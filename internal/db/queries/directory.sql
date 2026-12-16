@@ -34,3 +34,45 @@ SELECT id FROM users WHERE tenant_id = $1 AND state = 'active' ORDER BY id FOR U
 
 -- name: SetUserState :exec
 UPDATE users SET state = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
+
+-- name: CreatePermission :exec
+INSERT INTO permissions (tenant_id, name) VALUES ($1, $2);
+
+-- name: DeletePermission :execrows
+DELETE FROM permissions WHERE tenant_id = $1 AND name = $2;
+
+-- name: CreateRole :exec
+INSERT INTO roles (tenant_id, id, name) VALUES ($1, $2, $3);
+
+-- name: UpdateRole :execrows
+-- The row lock this takes serializes concurrent updates of one role.
+UPDATE roles SET name = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
+
+-- name: DeleteRole :execrows
+DELETE FROM roles WHERE tenant_id = $1 AND id = $2;
+
+-- name: AddRolePermission :exec
+INSERT INTO role_permissions (tenant_id, role_id, permission) VALUES ($1, $2, $3);
+
+-- name: ClearRolePermissions :exec
+DELETE FROM role_permissions WHERE tenant_id = $1 AND role_id = $2;
+
+-- name: AssignRole :exec
+INSERT INTO user_roles (tenant_id, user_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: RemoveRole :execrows
+DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3;
+
+-- name: RemoveAllRoles :exec
+DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2;
+
+-- name: UserRoles :many
+SELECT role_id FROM user_roles WHERE tenant_id = $1 AND user_id = $2 ORDER BY role_id COLLATE "C";
+
+-- name: UserPermissions :many
+SELECT rp.permission
+FROM user_roles ur
+JOIN role_permissions rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id
+WHERE ur.tenant_id = $1 AND ur.user_id = $2
+GROUP BY rp.permission
+ORDER BY rp.permission COLLATE "C";

@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addRolePermission = `-- name: AddRolePermission :exec
+INSERT INTO role_permissions (tenant_id, role_id, permission) VALUES ($1, $2, $3)
+`
+
+type AddRolePermissionParams struct {
+	TenantID   string
+	RoleID     string
+	Permission string
+}
+
+func (q *Queries) AddRolePermission(ctx context.Context, arg AddRolePermissionParams) error {
+	_, err := q.db.Exec(ctx, addRolePermission, arg.TenantID, arg.RoleID, arg.Permission)
+	return err
+}
+
 const anonymizeUser = `-- name: AnonymizeUser :exec
 UPDATE users SET state = 'deleted', email = NULL, username = NULL, password_hash = NULL,
     name = '', metadata = '{}', updated_at = now()
@@ -24,6 +39,64 @@ type AnonymizeUserParams struct {
 
 func (q *Queries) AnonymizeUser(ctx context.Context, arg AnonymizeUserParams) error {
 	_, err := q.db.Exec(ctx, anonymizeUser, arg.TenantID, arg.ID)
+	return err
+}
+
+const assignRole = `-- name: AssignRole :exec
+INSERT INTO user_roles (tenant_id, user_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+`
+
+type AssignRoleParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	RoleID   string
+}
+
+func (q *Queries) AssignRole(ctx context.Context, arg AssignRoleParams) error {
+	_, err := q.db.Exec(ctx, assignRole, arg.TenantID, arg.UserID, arg.RoleID)
+	return err
+}
+
+const clearRolePermissions = `-- name: ClearRolePermissions :exec
+DELETE FROM role_permissions WHERE tenant_id = $1 AND role_id = $2
+`
+
+type ClearRolePermissionsParams struct {
+	TenantID string
+	RoleID   string
+}
+
+func (q *Queries) ClearRolePermissions(ctx context.Context, arg ClearRolePermissionsParams) error {
+	_, err := q.db.Exec(ctx, clearRolePermissions, arg.TenantID, arg.RoleID)
+	return err
+}
+
+const createPermission = `-- name: CreatePermission :exec
+INSERT INTO permissions (tenant_id, name) VALUES ($1, $2)
+`
+
+type CreatePermissionParams struct {
+	TenantID string
+	Name     string
+}
+
+func (q *Queries) CreatePermission(ctx context.Context, arg CreatePermissionParams) error {
+	_, err := q.db.Exec(ctx, createPermission, arg.TenantID, arg.Name)
+	return err
+}
+
+const createRole = `-- name: CreateRole :exec
+INSERT INTO roles (tenant_id, id, name) VALUES ($1, $2, $3)
+`
+
+type CreateRoleParams struct {
+	TenantID string
+	ID       string
+	Name     string
+}
+
+func (q *Queries) CreateRole(ctx context.Context, arg CreateRoleParams) error {
+	_, err := q.db.Exec(ctx, createRole, arg.TenantID, arg.ID, arg.Name)
 	return err
 }
 
@@ -81,6 +154,40 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Metadata,
 	)
 	return i, err
+}
+
+const deletePermission = `-- name: DeletePermission :execrows
+DELETE FROM permissions WHERE tenant_id = $1 AND name = $2
+`
+
+type DeletePermissionParams struct {
+	TenantID string
+	Name     string
+}
+
+func (q *Queries) DeletePermission(ctx context.Context, arg DeletePermissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePermission, arg.TenantID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteRole = `-- name: DeleteRole :execrows
+DELETE FROM roles WHERE tenant_id = $1 AND id = $2
+`
+
+type DeleteRoleParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) DeleteRole(ctx context.Context, arg DeleteRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRole, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getUser = `-- name: GetUser :one
@@ -171,6 +278,38 @@ func (q *Queries) LockUser(ctx context.Context, arg LockUserParams) (string, err
 	return state, err
 }
 
+const removeAllRoles = `-- name: RemoveAllRoles :exec
+DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2
+`
+
+type RemoveAllRolesParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+}
+
+func (q *Queries) RemoveAllRoles(ctx context.Context, arg RemoveAllRolesParams) error {
+	_, err := q.db.Exec(ctx, removeAllRoles, arg.TenantID, arg.UserID)
+	return err
+}
+
+const removeRole = `-- name: RemoveRole :execrows
+DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3
+`
+
+type RemoveRoleParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	RoleID   string
+}
+
+func (q *Queries) RemoveRole(ctx context.Context, arg RemoveRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeRole, arg.TenantID, arg.UserID, arg.RoleID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setUserState = `-- name: SetUserState :exec
 UPDATE users SET state = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2
 `
@@ -184,6 +323,25 @@ type SetUserStateParams struct {
 func (q *Queries) SetUserState(ctx context.Context, arg SetUserStateParams) error {
 	_, err := q.db.Exec(ctx, setUserState, arg.TenantID, arg.ID, arg.State)
 	return err
+}
+
+const updateRole = `-- name: UpdateRole :execrows
+UPDATE roles SET name = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2
+`
+
+type UpdateRoleParams struct {
+	TenantID string
+	ID       string
+	Name     string
+}
+
+// The row lock this takes serializes concurrent updates of one role.
+func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateRole, arg.TenantID, arg.ID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateUser = `-- name: UpdateUser :one
@@ -224,4 +382,67 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.Metadata,
 	)
 	return i, err
+}
+
+const userPermissions = `-- name: UserPermissions :many
+SELECT rp.permission
+FROM user_roles ur
+JOIN role_permissions rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id
+WHERE ur.tenant_id = $1 AND ur.user_id = $2
+GROUP BY rp.permission
+ORDER BY rp.permission COLLATE "C"
+`
+
+type UserPermissionsParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+}
+
+func (q *Queries) UserPermissions(ctx context.Context, arg UserPermissionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, userPermissions, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		items = append(items, permission)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const userRoles = `-- name: UserRoles :many
+SELECT role_id FROM user_roles WHERE tenant_id = $1 AND user_id = $2 ORDER BY role_id COLLATE "C"
+`
+
+type UserRolesParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+}
+
+func (q *Queries) UserRoles(ctx context.Context, arg UserRolesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, userRoles, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var role_id string
+		if err := rows.Scan(&role_id); err != nil {
+			return nil, err
+		}
+		items = append(items, role_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
