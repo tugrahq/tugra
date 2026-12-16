@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const anonymizeUser = `-- name: AnonymizeUser :exec
+UPDATE users SET state = 'deleted', email = NULL, username = NULL, password_hash = NULL,
+    name = '', metadata = '{}', updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+`
+
+type AnonymizeUserParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) AnonymizeUser(ctx context.Context, arg AnonymizeUserParams) error {
+	_, err := q.db.Exec(ctx, anonymizeUser, arg.TenantID, arg.ID)
+	return err
+}
+
 const createTenant = `-- name: CreateTenant :exec
 INSERT INTO tenants (id, name) VALUES ($1, $2)
 `
@@ -25,8 +41,10 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) erro
 	return err
 }
 
-const createUser = `-- name: CreateUser :exec
-INSERT INTO users (tenant_id, email, username, password_hash) VALUES ($1, $2, $3, $4)
+const createUser = `-- name: CreateUser :one
+INSERT INTO users (tenant_id, email, username, password_hash, name, metadata, state)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata
 `
 
 type CreateUserParams struct {
@@ -34,16 +52,62 @@ type CreateUserParams struct {
 	Email        pgtype.Text
 	Username     pgtype.Text
 	PasswordHash pgtype.Text
+	Name         string
+	Metadata     []byte
+	State        string
 }
 
-func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
-	_, err := q.db.Exec(ctx, createUser,
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, createUser,
 		arg.TenantID,
 		arg.Email,
 		arg.Username,
 		arg.PasswordHash,
+		arg.Name,
+		arg.Metadata,
+		arg.State,
 	)
-	return err
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+	)
+	return i, err
+}
+
+const getUser = `-- name: GetUser :one
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND id = $2
+`
+
+type GetUserParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, getUser, arg.TenantID, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+	)
+	return i, err
 }
 
 const hasUsers = `-- name: HasUsers :one
@@ -91,7 +155,23 @@ func (q *Queries) LockInitialAdmin(ctx context.Context) error {
 	return err
 }
 
-const setUserState = `-- name: SetUserState :execrows
+const lockUser = `-- name: LockUser :one
+SELECT state FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockUserParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) LockUser(ctx context.Context, arg LockUserParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockUser, arg.TenantID, arg.ID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
+const setUserState = `-- name: SetUserState :exec
 UPDATE users SET state = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2
 `
 
@@ -101,10 +181,47 @@ type SetUserStateParams struct {
 	State    string
 }
 
-func (q *Queries) SetUserState(ctx context.Context, arg SetUserStateParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setUserState, arg.TenantID, arg.ID, arg.State)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) SetUserState(ctx context.Context, arg SetUserStateParams) error {
+	_, err := q.db.Exec(ctx, setUserState, arg.TenantID, arg.ID, arg.State)
+	return err
+}
+
+const updateUser = `-- name: UpdateUser :one
+UPDATE users SET email = $3, username = $4, name = $5, metadata = $6, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted'
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata
+`
+
+type UpdateUserParams struct {
+	TenantID string
+	ID       pgtype.UUID
+	Email    pgtype.Text
+	Username pgtype.Text
+	Name     string
+	Metadata []byte
+}
+
+func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUser,
+		arg.TenantID,
+		arg.ID,
+		arg.Email,
+		arg.Username,
+		arg.Name,
+		arg.Metadata,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+	)
+	return i, err
 }

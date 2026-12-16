@@ -12,7 +12,6 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
-	"github.com/tugrahq/tugra/internal/password"
 )
 
 var (
@@ -80,7 +79,7 @@ func TestInitialAdminIsCreatedOnce(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT email, password_hash FROM users WHERE tenant_id = 'system'").Scan(&email, &hash); err != nil {
 		t.Fatal(err)
 	}
-	if count(t, pool, "SELECT count(*) FROM users") != 1 || email != "root@example.com" || !password.Verify(hash, admin.Password) {
+	if count(t, pool, "SELECT count(*) FROM users") != 1 || email != "root@example.com" || !matches(t, hash, admin.Password) {
 		t.Errorf("administrator was duplicated or overwritten: %q", email)
 	}
 }

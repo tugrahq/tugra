@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -15,21 +14,16 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/identity"
-	"github.com/tugrahq/tugra/internal/password"
 )
 
-const (
-	// SystemTenant is the reserved tenant of system administrators.
-	SystemTenant = "system"
-
-	minAdminPassword = 12
-)
+// SystemTenant is the reserved tenant of system administrators.
+const SystemTenant = "system"
 
 var (
 	// ErrLastAdmin reports a change that would leave no active system administrator.
 	ErrLastAdmin = errors.New("the last active system administrator cannot be removed or suspended")
-	// ErrNotFound reports a user that does not exist in the tenant.
-	ErrNotFound = errors.New("user not found")
+	// ErrNotFound reports a tenant or a user of the tenant that does not exist.
+	ErrNotFound = errors.New("not found")
 )
 
 // Admin describes the initial system administrator.
@@ -57,53 +51,34 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, admin Admin, lo
 		if err != nil || exists {
 			return err
 		}
+		if admin != (Admin{}) && admin.Password == "" {
+			return fmt.Errorf("%w: TUGRA_ADMIN_PASSWORD is required", ErrInvalid)
+		}
 		if admin == (Admin{}) {
 			logger.Warn("there is no system administrator; set TUGRA_ADMIN_EMAIL or TUGRA_ADMIN_USERNAME, and TUGRA_ADMIN_PASSWORD")
 			return nil
 		}
-		user, err := admin.user()
-		if err != nil {
-			return fmt.Errorf("initial administrator: %w", err)
-		}
-		if err := q.CreateUser(ctx, user); err != nil {
-			return err
+		if _, err := insertUser(ctx, q, SystemTenant, admin.user()); err != nil {
+			return fmt.Errorf("initial administrator (TUGRA_ADMIN_*): %w", err)
 		}
 		logger.Info("initial administrator created")
 		return nil
 	})
 }
 
-func (a Admin) user() (dbgen.CreateUserParams, error) {
-	u := dbgen.CreateUserParams{TenantID: SystemTenant}
-	if a.Email == "" && a.Username == "" {
-		return u, errors.New("TUGRA_ADMIN_EMAIL or TUGRA_ADMIN_USERNAME is required")
-	}
-	if utf8.RuneCountInString(a.Password) < minAdminPassword {
-		return u, fmt.Errorf("TUGRA_ADMIN_PASSWORD must have at least %d characters", minAdminPassword)
-	}
-	if a.Email != "" {
-		email, err := identity.Email(a.Email)
-		if err != nil {
-			return u, err
-		}
-		u.Email = pgtype.Text{String: email, Valid: true}
-	}
-	if a.Username != "" {
-		username, err := identity.Username(a.Username)
-		if err != nil {
-			return u, err
-		}
-		u.Username = pgtype.Text{String: username, Valid: true}
-	}
-	u.PasswordHash = pgtype.Text{String: password.Hash(a.Password), Valid: true}
-	return u, nil
+func (a Admin) user() NewUser {
+	return NewUser{Profile: Profile{Email: a.Email, Username: a.Username}, Password: a.Password}
 }
 
-// SetState changes the lifecycle state of a user.
+// SetState changes the lifecycle state of a user to active, suspended or
+// deleted. Deleting removes the personal data and cannot be undone.
 func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, state string) error {
+	if state != stateActive && state != stateSuspended && state != stateDeleted {
+		return fmt.Errorf("%w: unknown state %q", ErrInvalid, state)
+	}
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
-		if tenantID == SystemTenant && state != "active" {
+		if tenantID == SystemTenant && state != stateActive {
 			// Locking every active administrator serializes concurrent changes.
 			active, err := q.LockActiveUsers(ctx, SystemTenant)
 			if err != nil {
@@ -113,10 +88,16 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 				return ErrLastAdmin
 			}
 		}
-		changed, err := q.SetUserState(ctx, dbgen.SetUserStateParams{TenantID: tenantID, ID: userID, State: state})
-		if err == nil && changed == 0 {
+		current, err := q.LockUser(ctx, dbgen.LockUserParams{TenantID: tenantID, ID: userID})
+		if errors.Is(err, pgx.ErrNoRows) || current == stateDeleted {
 			return ErrNotFound
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if state == stateDeleted {
+			return q.AnonymizeUser(ctx, dbgen.AnonymizeUserParams{TenantID: tenantID, ID: userID})
+		}
+		return q.SetUserState(ctx, dbgen.SetUserStateParams{TenantID: tenantID, ID: userID, State: state})
 	})
 }
