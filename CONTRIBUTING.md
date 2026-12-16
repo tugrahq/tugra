@@ -11,8 +11,14 @@ Thank you for your interest. Tugra is in early development, so the most useful c
 
 You need Go 1.22 or newer; the version set in `go.mod` is downloaded automatically.
 
+Tests that need PostgreSQL are skipped unless `TUGRA_TEST_DATABASE_URL` points to a server where they may create databases. A throwaway one:
+
 ```bash
-go test -race ./...
+docker run -d --rm --name tugra-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine
+```
+
+```bash
+TUGRA_TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' go test -race ./...
 ```
 
 ```bash
@@ -21,7 +27,7 @@ go build ./cmd/tugra
 
 ## Checks and dependency updates
 
-A pull request merges only when `lint`, `test`, `govulncheck`, `sonar` and `pr-title` pass. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
+A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, images and actions current. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
