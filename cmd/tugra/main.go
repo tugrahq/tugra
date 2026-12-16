@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/tugrahq/tugra/internal/config"
+	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/server"
 )
 
@@ -29,10 +30,18 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL, logger)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
 	l, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
-	return server.Serve(ctx, l, server.Handler(), logger)
+	return server.Serve(ctx, l, server.Handler(pool.Ping, logger), logger)
 }

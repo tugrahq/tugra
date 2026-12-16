@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -13,12 +14,32 @@ import (
 
 func TestHealthz(t *testing.T) {
 	w := httptest.NewRecorder()
-	Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	Handler(nil, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if w.Code != http.StatusOK || w.Body.String() != `{"status":"ok"}` {
 		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 	if got := w.Header().Get("Content-Type"); got != "application/json" {
 		t.Errorf("Content-Type = %q", got)
+	}
+}
+
+func TestReadyz(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		code int
+		body string
+	}{
+		"ready":       {nil, http.StatusOK, `{"status":"ok"}`},
+		"unreachable": {errors.New("dial tcp 10.0.0.5:5432: refused"), http.StatusServiceUnavailable, `{"status":"unavailable"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ready := func(context.Context) error { return c.err }
+			w := httptest.NewRecorder()
+			Handler(ready, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			if w.Code != c.code || w.Body.String() != c.body {
+				t.Fatalf("got %d %q", w.Code, w.Body.String())
+			}
+		})
 	}
 }
 
@@ -68,5 +89,16 @@ func TestServeFinishesRunningRequestsOnShutdown(t *testing.T) {
 	}
 	if err := <-served; err != nil {
 		t.Errorf("Serve = %v", err)
+	}
+}
+
+func TestServeReportsListenerFailure(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	if err := Serve(context.Background(), l, http.NotFoundHandler(), slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("want an error")
 	}
 }
