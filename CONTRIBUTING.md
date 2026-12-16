@@ -7,6 +7,15 @@ Thank you for your interest. Tugra is at the design stage, so the most useful co
 - Open an issue before large changes, so the approach can be agreed first.
 - Write code, comments, commit messages and documentation in English.
 
+## Commits, pull requests and releases
+
+- Work on a short-lived branch (`feat/...`, `fix/...`) and open a pull request into `main`. Direct pushes to `main` are blocked.
+- The pull request title follows [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(tokens): rotate refresh tokens`. Allowed types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
+- Pull requests are squash merged, so the title becomes the commit on `main`.
+- Versions follow [Semantic Versioning](https://semver.org/). `fix` raises the patch number, `feat` the minor number, and a breaking change (`!`) the major number. Before `1.0`, a breaking change raises the minor number.
+- A hotfix is an ordinary `fix` pull request. A `release/x.y` branch is created only when `main` holds changes that must not ship yet.
+- Releases will be automated once there is code to release: merging the release pull request creates the tag, the notes and the artifacts.
+
 ## Sign-off
 
 There is no contributor license agreement. You keep the copyright to your work.

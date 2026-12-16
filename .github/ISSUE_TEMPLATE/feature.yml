@@ -1,0 +1,13 @@
+name: Feature or design feedback
+description: A need, a missing case or an unclear rule
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: The problem
+      description: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Suggested solution
