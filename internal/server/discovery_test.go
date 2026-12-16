@@ -1,0 +1,106 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/tugrahq/tugra/internal/keys"
+)
+
+const publicURL = "https://id.example.com/auth"
+
+func get(t *testing.T, publicKeys PublicKeys, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	Handler(nil, publicURL, publicKeys, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	return w
+}
+
+// fakeKeys knows the tenant acme and the system realm.
+func fakeKeys(t *testing.T) PublicKeys {
+	t.Helper()
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(_ context.Context, tenant string) (jose.JSONWebKeySet, error) {
+		if tenant != "acme" && tenant != "system" {
+			return jose.JSONWebKeySet{}, keys.ErrNotFound
+		}
+		key := jose.JSONWebKey{Key: &private.PublicKey, KeyID: tenant + "-key", Algorithm: "RS256", Use: "sig"}
+		return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key}}, nil
+	}
+}
+
+func TestDiscovery(t *testing.T) {
+	publicKeys := fakeKeys(t)
+	for path, issuer := range map[string]string{
+		"/t/acme": publicURL + "/t/acme",
+		"/system": publicURL + "/system",
+	} {
+		w := get(t, publicKeys, path+"/.well-known/openid-configuration")
+		var doc struct {
+			Issuer     string   `json:"issuer"`
+			JWKSURI    string   `json:"jwks_uri"`
+			Subjects   []string `json:"subject_types_supported"`
+			Algorithms []string `json:"id_token_signing_alg_values_supported"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %q", path, w.Code, w.Body.String())
+		}
+		if doc.Issuer != issuer || doc.JWKSURI != issuer+"/.well-known/jwks.json" ||
+			strings.Join(doc.Subjects, " ") != "public" || strings.Join(doc.Algorithms, " ") != "RS256" {
+			t.Errorf("%s: %+v", path, doc)
+		}
+	}
+}
+
+func TestJWKS(t *testing.T) {
+	publicKeys := fakeKeys(t)
+	for path, kid := range map[string]string{"/t/acme": "acme-key", "/system": "system-key"} {
+		w := get(t, publicKeys, path+"/.well-known/jwks.json")
+		var set jose.JSONWebKeySet
+		if err := json.Unmarshal(w.Body.Bytes(), &set); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %q", path, w.Code, w.Body.String())
+		}
+		if len(set.Keys) != 1 || set.Keys[0].KeyID != kid || !set.Keys[0].IsPublic() {
+			t.Errorf("%s: %q", path, w.Body.String())
+		}
+		if w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "public, max-age=300" {
+			t.Errorf("%s: headers %v", path, w.Header())
+		}
+	}
+}
+
+func TestDiscoveryUnknownRealm(t *testing.T) {
+	publicKeys := fakeKeys(t)
+	for _, path := range []string{"/t/nobody", "/t/system", "/t/UPPER", "/t/a%00b"} {
+		for _, document := range []string{"/.well-known/jwks.json", "/.well-known/openid-configuration"} {
+			if w := get(t, publicKeys, path+document); w.Code != http.StatusNotFound {
+				t.Errorf("%s%s: %d", path, document, w.Code)
+			}
+		}
+	}
+}
+
+func TestDiscoveryHidesFailures(t *testing.T) {
+	broken := func(context.Context, string) (jose.JSONWebKeySet, error) {
+		return jose.JSONWebKeySet{}, errors.New("dial tcp 10.0.0.5:5432: refused")
+	}
+	for _, document := range []string{"/.well-known/jwks.json", "/.well-known/openid-configuration"} {
+		w := get(t, broken, "/t/acme"+document)
+		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "10.0.0.5") || w.Header().Get("Cache-Control") != "" {
+			t.Errorf("%s: %d %q %v", document, w.Code, w.Body.String(), w.Header())
+		}
+	}
+}

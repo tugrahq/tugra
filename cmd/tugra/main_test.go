@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -51,6 +52,15 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	}
 	if !ready {
 		t.Error("/readyz never answered 200")
+	}
+	res, err := client.Get("http://" + address + "/system/.well-known/jwks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"kty":"RSA"`) || strings.Contains(string(body), `"d":`) {
+		t.Errorf("system keys: %d %s", res.StatusCode, body)
 	}
 	cancel()
 	if err := <-done; err != nil {

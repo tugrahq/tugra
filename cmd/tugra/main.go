@@ -12,6 +12,8 @@ import (
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/server"
 )
 
@@ -43,10 +45,15 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err := directory.EnsureInitialAdmin(ctx, pool, admin, logger); err != nil {
 		return err
 	}
+	box, err := encrypt.New(cfg.EncryptionKey)
+	if err != nil {
+		return err
+	}
+	signingKeys := keys.NewStore(pool, box)
 	l, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
-	return server.Serve(ctx, l, server.Handler(pool.Ping, logger), logger)
+	return server.Serve(ctx, l, server.Handler(pool.Ping, cfg.PublicURL, signingKeys.Public, logger), logger)
 }

@@ -1,0 +1,157 @@
+// Package keys manages the signing keys of the tenants and the system realm.
+package keys
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/encrypt"
+)
+
+const (
+	bits = 2048
+	// retention is how long a replaced key stays published, so that tokens it
+	// signed stay verifiable. It has to exceed the longest token lifetime.
+	retention = 24 * time.Hour
+)
+
+// ErrNotFound reports a tenant that does not exist.
+var ErrNotFound = errors.New("tenant not found")
+
+// Key signs the tokens of one tenant.
+type Key struct {
+	ID      string
+	Private *rsa.PrivateKey
+}
+
+// Store keeps signing keys in the database, private keys encrypted.
+type Store struct {
+	pool *pgxpool.Pool
+	box  *encrypt.Box
+}
+
+// NewStore returns a Store that encrypts private keys with box.
+func NewStore(pool *pgxpool.Pool, box *encrypt.Box) *Store {
+	return &Store{pool: pool, box: box}
+}
+
+// Signing returns the key that signs for tenant and creates the first one.
+func (s *Store) Signing(ctx context.Context, tenant string) (Key, error) {
+	q := dbgen.New(s.pool)
+	row, err := q.ActiveSigningKey(ctx, tenant)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := s.create(ctx, q, tenant); err != nil {
+			return Key{}, err
+		}
+		row, err = q.ActiveSigningKey(ctx, tenant)
+	}
+	if err != nil {
+		return Key{}, err
+	}
+	der, err := s.box.Open(row.PrivateKey, use(tenant, row.Kid))
+	if err != nil {
+		return Key{}, fmt.Errorf("signing key %s of %s: %w", row.Kid, tenant, err)
+	}
+	private, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
+		return Key{}, fmt.Errorf("signing key %s of %s: %w", row.Kid, tenant, err)
+	}
+	rsaKey, ok := private.(*rsa.PrivateKey)
+	if !ok {
+		return Key{}, fmt.Errorf("signing key %s of %s is not an RSA key", row.Kid, tenant)
+	}
+	return Key{ID: row.Kid, Private: rsaKey}, nil
+}
+
+// Public returns the keys that verify the tokens of tenant, newest first. It
+// needs no private key.
+func (s *Store) Public(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
+	q := dbgen.New(s.pool)
+	params := dbgen.PublishedSigningKeysParams{TenantID: tenant, RetentionSeconds: retention.Seconds()}
+	rows, err := q.PublishedSigningKeys(ctx, params)
+	if err != nil {
+		return jose.JSONWebKeySet{}, err
+	}
+	// A tenant publishes its key before it signs the first token.
+	if len(rows) == 0 {
+		if err := s.create(ctx, q, tenant); err != nil {
+			return jose.JSONWebKeySet{}, err
+		}
+		if rows, err = q.PublishedSigningKeys(ctx, params); err != nil {
+			return jose.JSONWebKeySet{}, err
+		}
+	}
+	set := jose.JSONWebKeySet{Keys: make([]jose.JSONWebKey, 0, len(rows))}
+	for _, row := range rows {
+		public, err := x509.ParsePKIXPublicKey(row.PublicKey)
+		if err != nil {
+			return jose.JSONWebKeySet{}, fmt.Errorf("signing key %s of %s: %w", row.Kid, tenant, err)
+		}
+		set.Keys = append(set.Keys, jose.JSONWebKey{Key: public, KeyID: row.Kid, Algorithm: string(jose.RS256), Use: "sig"})
+	}
+	return set, nil
+}
+
+// Rotate makes a new key sign for tenant. The old key stays published for a
+// day, and keys retired longer ago are deleted.
+func (s *Store) Rotate(ctx context.Context, tenant string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if _, err := q.LockTenant(ctx, tenant); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if err := q.RetireSigningKey(ctx, tenant); err != nil {
+			return err
+		}
+		expired := dbgen.DeleteExpiredSigningKeysParams{TenantID: tenant, RetentionSeconds: retention.Seconds()}
+		if err := q.DeleteExpiredSigningKeys(ctx, expired); err != nil {
+			return err
+		}
+		return s.create(ctx, q, tenant)
+	})
+}
+
+// create adds a signing key, unless the tenant already has one.
+func (s *Store) create(ctx context.Context, q *dbgen.Queries, tenant string) error {
+	exists, err := q.TenantExists(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	private, err := rsa.GenerateKey(rand.Reader, bits)
+	if err != nil {
+		return err
+	}
+	privateDER, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		return err
+	}
+	publicDER, err := x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err != nil {
+		return err
+	}
+	kid := rand.Text()
+	return q.CreateSigningKey(ctx, dbgen.CreateSigningKeyParams{
+		TenantID:   tenant,
+		Kid:        kid,
+		PrivateKey: s.box.Seal(privateDER, use(tenant, kid)),
+		PublicKey:  publicDER,
+	})
+}
+
+// use binds an encrypted private key to its row.
+func use(tenant, kid string) string { return "signing_key/" + tenant + "/" + kid }
