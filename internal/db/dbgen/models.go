@@ -8,6 +8,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Permission struct {
+	TenantID  string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type Role struct {
+	TenantID  string
+	ID        string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type RolePermission struct {
+	TenantID              string
+	RoleID                string
+	Permission            string
+	ApplicationPermission pgtype.Text
+}
+
 type Tenant struct {
 	ID        string
 	Name      string
@@ -26,4 +47,10 @@ type User struct {
 	UpdatedAt    pgtype.Timestamptz
 	Name         string
 	Metadata     []byte
+}
+
+type UserRole struct {
+	TenantID string
+	UserID   pgtype.UUID
+	RoleID   string
 }

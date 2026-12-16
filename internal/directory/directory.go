@@ -96,6 +96,9 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 			return err
 		}
 		if state == stateDeleted {
+			if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
+				return err
+			}
 			return q.AnonymizeUser(ctx, dbgen.AnonymizeUserParams{TenantID: tenantID, ID: userID})
 		}
 		return q.SetUserState(ctx, dbgen.SetUserStateParams{TenantID: tenantID, ID: userID, State: state})

@@ -1,0 +1,172 @@
+package directory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+)
+
+// ErrExists reports a permission or role that the tenant already has.
+var ErrExists = errors.New("already exists")
+
+const managementPrefix = "tugra:"
+
+// managementPermissions are Tugra's own permissions, as listed in
+// docs/architecture.md.
+var managementPermissions = []string{
+	"tugra:audit:read",
+	"tugra:clients:read", "tugra:clients:write",
+	"tugra:roles:read", "tugra:roles:write",
+	"tugra:settings:read", "tugra:settings:write",
+	"tugra:users:read", "tugra:users:write",
+}
+
+var (
+	roleID     = regexp.MustCompile(`^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$`)
+	permission = regexp.MustCompile(`^[a-z0-9_.:-]{1,128}$`)
+)
+
+// Role groups permissions within a tenant.
+type Role struct {
+	ID, Name    string
+	Permissions []string
+}
+
+// Access is what a user may do.
+type Access struct {
+	Roles, Permissions []string
+}
+
+// CreatePermission adds an application permission.
+func CreatePermission(ctx context.Context, pool *pgxpool.Pool, tenantID, name string) error {
+	if !permission.MatchString(name) || strings.HasPrefix(name, managementPrefix) {
+		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix", ErrInvalid, name, managementPrefix)
+	}
+	return created(dbgen.New(pool).CreatePermission(ctx, dbgen.CreatePermissionParams{TenantID: tenantID, Name: name}))
+}
+
+// DeletePermission removes a permission, also from the roles that hold it.
+func DeletePermission(ctx context.Context, pool *pgxpool.Pool, tenantID, name string) error {
+	return affected(dbgen.New(pool).DeletePermission(ctx, dbgen.DeletePermissionParams{TenantID: tenantID, Name: name}))
+}
+
+// CreateRole adds a role.
+func CreateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role Role) error {
+	if !roleID.MatchString(role.ID) {
+		return fmt.Errorf("%w: role id %q: 1 to 64 lower case letters, digits and inner _.-", ErrInvalid, role.ID)
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		err := q.CreateRole(ctx, dbgen.CreateRoleParams{TenantID: tenantID, ID: role.ID, Name: role.Name})
+		if err != nil {
+			return created(err)
+		}
+		return addPermissions(ctx, q, tenantID, role)
+	})
+}
+
+// UpdateRole replaces the name and permissions of a role.
+func UpdateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role Role) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if err := affected(q.UpdateRole(ctx, dbgen.UpdateRoleParams{TenantID: tenantID, ID: role.ID, Name: role.Name})); err != nil {
+			return err
+		}
+		if err := q.ClearRolePermissions(ctx, dbgen.ClearRolePermissionsParams{TenantID: tenantID, RoleID: role.ID}); err != nil {
+			return err
+		}
+		return addPermissions(ctx, q, tenantID, role)
+	})
+}
+
+func addPermissions(ctx context.Context, q *dbgen.Queries, tenantID string, role Role) error {
+	for _, p := range slices.Compact(slices.Sorted(slices.Values(role.Permissions))) {
+		if strings.HasPrefix(p, managementPrefix) && !slices.Contains(managementPermissions, p) {
+			return fmt.Errorf("%w: permission %q", ErrNotFound, p)
+		}
+		err := q.AddRolePermission(ctx, dbgen.AddRolePermissionParams{TenantID: tenantID, RoleID: role.ID, Permission: p})
+		if err != nil {
+			return fmt.Errorf("permission %q: %w", p, translate(err))
+		}
+	}
+	return nil
+}
+
+// DeleteRole removes a role and its assignments.
+func DeleteRole(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) error {
+	return affected(dbgen.New(pool).DeleteRole(ctx, dbgen.DeleteRoleParams{TenantID: tenantID, ID: id}))
+}
+
+// AssignRole gives a user a role. Repeating it changes nothing.
+func AssignRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, roleID string) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		// The lock keeps the user from being deleted until the role is stored.
+		state, err := q.LockUser(ctx, dbgen.LockUserParams{TenantID: tenantID, ID: userID})
+		if errors.Is(err, pgx.ErrNoRows) || state == stateDeleted {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		err = q.AssignRole(ctx, dbgen.AssignRoleParams{TenantID: tenantID, UserID: userID, RoleID: roleID})
+		if err != nil {
+			return translate(err)
+		}
+		return nil
+	})
+}
+
+// RemoveRole takes a role away from a user.
+func RemoveRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, roleID string) error {
+	return affected(dbgen.New(pool).RemoveRole(ctx, dbgen.RemoveRoleParams{TenantID: tenantID, UserID: userID, RoleID: roleID}))
+}
+
+// UserAccess returns the roles of a user and the permissions they add up to.
+func UserAccess(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID) (Access, error) {
+	var access Access
+	// One snapshot, so that roles and permissions always belong together.
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if _, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenantID, ID: userID}); err != nil {
+			return translate(err)
+		}
+		var err error
+		if access.Roles, err = q.UserRoles(ctx, dbgen.UserRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		access.Permissions, err = q.UserPermissions(ctx, dbgen.UserPermissionsParams{TenantID: tenantID, UserID: userID})
+		return err
+	})
+	return access, err
+}
+
+// created translates the error of an insert of a permission or role.
+func created(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
+		return ErrExists
+	}
+	if err != nil {
+		return translate(err)
+	}
+	return nil
+}
+
+// affected reports ErrNotFound when a statement matched no row.
+func affected(rows int64, err error) error {
+	if err == nil && rows == 0 {
+		return ErrNotFound
+	}
+	return err
+}
