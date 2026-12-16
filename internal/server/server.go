@@ -16,8 +16,8 @@ const (
 )
 
 // Handler returns the routes of the service. ready reports whether the service
-// can do its work.
-func Handler(ready func(context.Context) error, logger *slog.Logger) http.Handler {
+// can do its work. publicURL is the start of every token issuer.
+func Handler(ready func(context.Context) error, publicURL string, publicKeys PublicKeys, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeStatus(w, http.StatusOK, "ok")
@@ -32,6 +32,7 @@ func Handler(ready func(context.Context) error, logger *slog.Logger) http.Handle
 		}
 		writeStatus(w, http.StatusOK, "ok")
 	})
+	discovery(mux, publicURL, publicKeys, logger)
 	return mux
 }
 

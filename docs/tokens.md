@@ -55,6 +55,8 @@ Your backend verifies the signature with the tenant's public keys and checks the
 - Discovery: `<issuer>/.well-known/openid-configuration`
 - Keys: `<issuer>/.well-known/jwks.json`
 
+Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A verifier that meets an unknown key ID fetches the keys again.
+
 An introspection endpoint is available for the few operations that need an immediate revocation check.
 
 ### Access token claims

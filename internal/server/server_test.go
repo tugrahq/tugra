@@ -14,7 +14,7 @@ import (
 
 func TestHealthz(t *testing.T) {
 	w := httptest.NewRecorder()
-	Handler(nil, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	Handler(nil, "", nil, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if w.Code != http.StatusOK || w.Body.String() != `{"status":"ok"}` {
 		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
@@ -35,7 +35,7 @@ func TestReadyz(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ready := func(context.Context) error { return c.err }
 			w := httptest.NewRecorder()
-			Handler(ready, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			Handler(ready, "", nil, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 			if w.Code != c.code || w.Body.String() != c.body {
 				t.Fatalf("got %d %q", w.Code, w.Body.String())
 			}
