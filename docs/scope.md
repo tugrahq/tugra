@@ -42,6 +42,8 @@ Each phase is usable and testable on its own.
 
 Result: your backend can use Tugra through the API.
 
+There is no admin panel yet, so the first access to an installation is a system client defined in the YAML file.
+
 ### Phase 2: OpenID Connect
 
 - Authorization code flow with PKCE, ID token, UserInfo
