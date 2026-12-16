@@ -194,6 +194,9 @@ func RemoveClientSecret(ctx context.Context, pool *pgxpool.Pool, tenantID, clien
 // AuthenticateClient returns the client if it is enabled and the secret is one
 // of its own.
 func AuthenticateClient(ctx context.Context, pool *pgxpool.Pool, tenantID, clientID, secret string) (Client, error) {
+	if !roleID.MatchString(clientID) {
+		return Client{}, ErrBadCredentials
+	}
 	secrets, err := dbgen.New(pool).ClientSecrets(ctx, dbgen.ClientSecretsParams{TenantID: tenantID, ClientID: clientID})
 	if err != nil {
 		return Client{}, err
