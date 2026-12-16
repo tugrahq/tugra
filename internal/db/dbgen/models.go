@@ -8,6 +8,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Client struct {
+	TenantID      string
+	ID            string
+	Name          string
+	Public        bool
+	Grants        []string
+	ManagementApi bool
+	Audience      string
+	Disabled      bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type ClientRole struct {
+	TenantID     string
+	ClientID     string
+	RoleID       string
+	ClientPublic bool
+}
+
+type ClientSecret struct {
+	TenantID     string
+	ClientID     string
+	Slot         int16
+	Hash         []byte
+	ClientPublic bool
+	CreatedAt    pgtype.Timestamptz
+}
+
 type Permission struct {
 	TenantID  string
 	Name      string
