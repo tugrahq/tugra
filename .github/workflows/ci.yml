@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: mirror.gcr.io/library/postgres:18-alpine
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
         ports: ["5432:5432"]
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: mirror.gcr.io/library/postgres:18-alpine
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
         ports: ["5432:5432"]

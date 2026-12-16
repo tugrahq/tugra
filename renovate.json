@@ -19,7 +19,7 @@
   "packageRules": [
     {
       "description": "Keep the Go version current, not only the dependencies",
-      "matchDepNames": ["go", "golang"],
+      "matchDepNames": ["go", "golang", "mirror.gcr.io/library/golang"],
       "rangeStrategy": "bump",
       "groupName": "go toolchain"
     }

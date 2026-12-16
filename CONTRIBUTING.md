@@ -14,7 +14,7 @@ You need Go 1.22 or newer; the version set in `go.mod` is downloaded automatical
 Tests that need PostgreSQL are skipped unless `TUGRA_TEST_DATABASE_URL` points to a server where they may create databases. A throwaway one:
 
 ```bash
-docker run -d --rm --name tugra-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine
+docker run -d --rm --name tugra-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust mirror.gcr.io/library/postgres:18-alpine
 ```
 
 ```bash
@@ -38,6 +38,10 @@ A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, images and actions current. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
 The checks also run every week, and a failure opens an issue.
+
+Container images are pulled through `mirror.gcr.io`, because Docker Hub rejects pulls from CI runners at times.
+
+Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto --squash`); only release pull requests are merged by hand.
 
 ## Commits, pull requests and releases
 
