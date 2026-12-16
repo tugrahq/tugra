@@ -17,6 +17,11 @@ type Config struct {
 	DatabaseURL   string
 	PublicURL     string // without a trailing slash
 	EncryptionKey []byte
+
+	// The initial system administrator, used only while there is none.
+	AdminEmail    string
+	AdminUsername string
+	AdminPassword string
 }
 
 // Load reads the settings through getenv and reports every problem at once.
@@ -32,6 +37,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{ListenAddr: getenv("TUGRA_LISTEN_ADDR"), DatabaseURL: required("TUGRA_DATABASE_URL")}
+	c.AdminEmail = getenv("TUGRA_ADMIN_EMAIL")
+	c.AdminUsername = getenv("TUGRA_ADMIN_USERNAME")
+	c.AdminPassword = getenv("TUGRA_ADMIN_PASSWORD")
 	if c.ListenAddr == "" {
 		c.ListenAddr = ":8080"
 	}

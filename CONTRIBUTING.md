@@ -25,6 +25,12 @@ TUGRA_TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=di
 go build ./cmd/tugra
 ```
 
+SQL lives in `internal/db/queries` and the Go code in `internal/db/dbgen` is generated from it; do not edit it. After changing a query or a migration, regenerate and commit the result:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.31.1 generate
+```
+
 ## Checks and dependency updates
 
 A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.

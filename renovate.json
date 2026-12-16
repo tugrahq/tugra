@@ -26,10 +26,10 @@
   ],
   "customManagers": [
     {
-      "description": "golangci-lint version passed to its action",
+      "description": "Tool versions passed to actions",
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/.+\\.yml$/"],
-      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+version: (?<currentValue>\\S+)"]
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s+(?:sqlc-)?version: (?<currentValue>\\S+)"]
     }
   ]
 }

@@ -75,3 +75,10 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadInitialAdmin(t *testing.T) {
+	c, err := Load(env(map[string]string{"TUGRA_ADMIN_EMAIL": "a@b.co", "TUGRA_ADMIN_USERNAME": "root", "TUGRA_ADMIN_PASSWORD": "pw"}))
+	if err != nil || c.AdminEmail != "a@b.co" || c.AdminUsername != "root" || c.AdminPassword != "pw" {
+		t.Fatalf("admin settings not read: %v", err)
+	}
+}
