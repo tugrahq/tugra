@@ -19,6 +19,14 @@ go test -race ./...
 go build ./cmd/tugra
 ```
 
+## Checks and dependency updates
+
+A pull request merges only when `lint`, `test`, `govulncheck`, `sonar` and `pr-title` pass. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
+
+[Renovate](https://docs.renovatebot.com/) keeps Go, modules, images and actions current. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
+
+The checks also run every week, and a failure opens an issue.
+
 ## Commits, pull requests and releases
 
 - Work on a short-lived branch (`feat/...`, `fix/...`) and open a pull request into `main`. Direct pushes to `main` are blocked.

@@ -31,7 +31,7 @@ func TestServeFinishesRunningRequestsOnShutdown(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		close(started)
 		<-release
-		io.WriteString(w, "done")
+		_, _ = io.WriteString(w, "done")
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -46,7 +46,7 @@ func TestServeFinishesRunningRequestsOnShutdown(t *testing.T) {
 			body <- err.Error()
 			return
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		b, _ := io.ReadAll(res.Body)
 		body <- string(b)
 	}()
