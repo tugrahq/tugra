@@ -1,6 +1,6 @@
 # Decisions
 
-Status: design stage. Last updated 2026-12-16.
+Status: design stage. Last updated 2026-12-17.
 
 | Decision | Choice | Reason |
 |---|---|---|
@@ -13,6 +13,7 @@ Status: design stage. Last updated 2026-12-16.
 | Login identifier | email or username | on-premise users may have no email |
 | Custom user fields | `metadata` JSON | avoids a second user table in applications |
 | Integration | direct API and OpenID Connect | own UI for your apps, SSO for off-the-shelf apps |
+| OpenID Connect library | `zitadel/oidc`, without a fork | see [OpenID Connect library](#openid-connect-library) |
 | Sign-in page | minimal, optional, replaceable | no theme system to maintain |
 | Permission checks | claims in the access token | no call to Tugra per request |
 | Machine access | `client_credentials` | standard; no separate API key system |
@@ -43,6 +44,48 @@ Status: design stage. Last updated 2026-12-16.
 
 - The GitHub organization is `tugrahq`; the Go module path is `github.com/tugrahq/tugra`.
 
-## Open items
+## OpenID Connect library
 
-- OpenID Connect library. `zitadel/oidc` is the first candidate. It is evaluated in Phase 1, before tokens are built, because changing the token design later is expensive.
+Tugra builds on [`zitadel/oidc`](https://github.com/zitadel/oidc) v3, used as a dependency and not forked. It signs with `go-jose`, leaves storage to the application, and lets the application replace the token endpoint handlers.
+
+### Alternatives
+
+| Candidate | Why not |
+|---|---|
+| `authelia/oauth2-provider` | meets RFC 9068 out of the box, but brings its own JOSE fork without published advisories, has one main developer, and gives each concurrent refresh a different valid token |
+| `luikyv/go-oidc` | one developer, young; reads stored clients only through its dynamic registration interface |
+| `ory/fosite` | no release since December 2024; not tried |
+| Our own implementation | request parsing, redirect checks, client authentication, PKCE, ID token and logout would all be ours to get right, with no outside users to report flaws |
+
+### What Tugra does itself
+
+`zitadel/oidc` writes `typ: JWT` on access tokens. Tugra replaces the `client_credentials`, authorization code and refresh token handlers and signs access tokens itself with `typ: at+jwt`. Storage, browser sessions, the sign-in page, keys and tenants are also Tugra's.
+
+The library sits behind one package, and the token and session tables are Tugra's own, so it can be replaced later.
+
+### Security requirements
+
+The library does not guarantee these. Each one needs a test that runs in CI, added with the feature it protects:
+
+- An authorization code is consumed atomically and works once, also across replicas.
+- A `code_challenge` sent at authorization makes `code_verifier` mandatory for every client. In v3.55.1 the default handler appears to skip the check for confidential clients that omit the verifier (read in the code, not tested).
+- Concurrent use of one refresh token returns the same new token; use after the grace period ends the session.
+- Refresh tokens are stored hashed. The successor kept for the grace period is encrypted.
+- Only the client a token belongs to can revoke it.
+- Sign-out ends the session named by `sid`, which Tugra adds to the ID token.
+- Access tokens carry `typ: at+jwt`. The ID token audience is the client only.
+- Token responses carry `Cache-Control: no-store`.
+- Nothing issued by one tenant is accepted by another.
+
+In addition: CodeQL in CI, fuzz tests where Tugra parses untrusted input, the OpenID conformance tests in Phase 2, and a security review before `v1.0`.
+
+### Trial results
+
+The library was tried with PostgreSQL, two replicas, sign-out, revocation and key rotation. The OpenID Foundation conformance suite was run against that trial server on 2026-12-17:
+
+| Plan | Result |
+|---|---|
+| Config OP | passed |
+| Basic OP, 35 tests | 25 passed, 4 warnings, 5 not concluded, 1 skipped |
+
+The five open tests need screenshots uploaded by hand or a real browser session, which the trial server does not have. This is not a certification. Phase 2 has to cover `prompt`, `max_age`, single sign-on, and UserInfo rejecting tokens of an ended session.
