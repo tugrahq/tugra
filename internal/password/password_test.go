@@ -1,19 +1,40 @@
 package password
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
+func hash(t *testing.T, p string) string {
+	t.Helper()
+	h, err := Hash(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func verify(t *testing.T, h, p string) bool {
+	t.Helper()
+	ok, err := Verify(context.Background(), h, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
 func TestHashAndVerify(t *testing.T) {
-	h := Hash("correct horse battery")
+	h := hash(t, "correct horse battery")
 	if !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
 		t.Fatalf("hash = %q", h)
 	}
-	if h == Hash("correct horse battery") {
+	if h == hash(t, "correct horse battery") {
 		t.Error("two hashes of one password are equal, so there is no salt")
 	}
-	if !Verify(h, "correct horse battery") {
+	if !verify(t, h, "correct horse battery") {
 		t.Error("right password rejected")
 	}
 	for name, c := range map[string]struct{ hash, password string }{
@@ -23,8 +44,27 @@ func TestHashAndVerify(t *testing.T) {
 		"empty key":      {h[:strings.LastIndex(h, "$")+1], "correct horse battery"},
 		"zero cost":      {"$argon2id$v=19$m=19456,t=0,p=0$c2FsdHNhbHQ$aGFzaA", "p"},
 	} {
-		if Verify(c.hash, c.password) {
+		if verify(t, c.hash, c.password) {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestHashingIsBounded(t *testing.T) {
+	for range cap(slots) {
+		slots <- struct{}{}
+	}
+	defer func() {
+		for range cap(slots) {
+			<-slots
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := Hash(ctx, "a password"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Hash with no free slot: err = %v", err)
+	}
+	if ok, err := Verify(ctx, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$"+strings.Repeat("A", 43), "p"); ok || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Verify with no free slot: %v, %v", ok, err)
 	}
 }

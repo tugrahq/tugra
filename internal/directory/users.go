@@ -1,0 +1,189 @@
+package directory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/password"
+)
+
+const (
+	stateInvited   = "invited"
+	stateActive    = "active"
+	stateSuspended = "suspended"
+	stateDeleted   = "deleted"
+
+	minPassword      = 8
+	minAdminPassword = 12
+	maxPasswordBytes = 1024
+	maxName          = 200
+	maxMetadataBytes = 16 * 1024 // selected keys end up in tokens
+)
+
+var (
+	// ErrInvalid marks input the caller has to correct.
+	ErrInvalid = errors.New("invalid input")
+	// ErrIdentifierTaken reports an email or username already used in the tenant.
+	ErrIdentifierTaken = errors.New("email or username is already in use")
+)
+
+// Profile is the editable part of a user.
+type Profile struct {
+	Email, Username, Name string
+	Metadata              map[string]any
+}
+
+// NewUser describes a user to create. Without a password the user is invited.
+type NewUser struct {
+	Profile
+	Password string
+}
+
+// User is an account in a tenant.
+type User struct {
+	Profile
+	ID    pgtype.UUID
+	State string
+}
+
+// CreateUser adds a user to a tenant.
+func CreateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, user NewUser) (User, error) {
+	return insertUser(ctx, dbgen.New(pool), tenantID, user)
+}
+
+func insertUser(ctx context.Context, q *dbgen.Queries, tenantID string, user NewUser) (User, error) {
+	fields, err := user.fields()
+	if err != nil {
+		return User{}, err
+	}
+	params := dbgen.CreateUserParams{
+		TenantID: tenantID, State: stateInvited,
+		Email: fields.email, Username: fields.username, Name: fields.name, Metadata: fields.metadata,
+	}
+	if user.Password != "" {
+		minimum := minPassword
+		if tenantID == SystemTenant {
+			minimum = minAdminPassword
+		}
+		if utf8.RuneCountInString(user.Password) < minimum || len(user.Password) > maxPasswordBytes {
+			return User{}, fmt.Errorf("%w: the password needs at least %d characters and at most %d bytes", ErrInvalid, minimum, maxPasswordBytes)
+		}
+		hash, err := password.Hash(ctx, user.Password)
+		if err != nil {
+			return User{}, err
+		}
+		params.PasswordHash, params.State = text(hash), stateActive
+	}
+	row, err := q.CreateUser(ctx, params)
+	if err != nil {
+		return User{}, translate(err)
+	}
+	return toUser(row)
+}
+
+// GetUser returns a user of the tenant.
+func GetUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype.UUID) (User, error) {
+	row, err := dbgen.New(pool).GetUser(ctx, dbgen.GetUserParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		return User{}, translate(err)
+	}
+	return toUser(row)
+}
+
+// UpdateUser replaces the profile of a user.
+func UpdateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype.UUID, profile Profile) (User, error) {
+	fields, err := profile.fields()
+	if err != nil {
+		return User{}, err
+	}
+	row, err := dbgen.New(pool).UpdateUser(ctx, dbgen.UpdateUserParams{
+		TenantID: tenantID, ID: id,
+		Email: fields.email, Username: fields.username, Name: fields.name, Metadata: fields.metadata,
+	})
+	if err != nil {
+		return User{}, translate(err)
+	}
+	return toUser(row)
+}
+
+type profileFields struct {
+	email, username pgtype.Text
+	name            string
+	metadata        []byte
+}
+
+// fields validates a profile and returns its stored form.
+func (p Profile) fields() (profileFields, error) {
+	var f profileFields
+	if p.Email == "" && p.Username == "" {
+		return f, fmt.Errorf("%w: an email or a username is required", ErrInvalid)
+	}
+	if p.Email != "" {
+		email, err := identity.Email(p.Email)
+		if err != nil {
+			return f, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		f.email = text(email)
+	}
+	if p.Username != "" {
+		username, err := identity.Username(p.Username)
+		if err != nil {
+			return f, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		f.username = text(username)
+	}
+	f.name = strings.TrimSpace(p.Name)
+	if utf8.RuneCountInString(f.name) > maxName || strings.ContainsFunc(f.name, unicode.IsControl) {
+		return f, fmt.Errorf("%w: the name has more than %d characters or contains control characters", ErrInvalid, maxName)
+	}
+	f.metadata = []byte("{}")
+	if p.Metadata != nil {
+		encoded, err := json.Marshal(p.Metadata)
+		if err != nil || len(encoded) > maxMetadataBytes {
+			return f, fmt.Errorf("%w: metadata must be JSON of at most %d bytes", ErrInvalid, maxMetadataBytes)
+		}
+		f.metadata = encoded
+	}
+	return f, nil
+}
+
+func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
+
+func toUser(row dbgen.User) (User, error) {
+	u := User{
+		ID: row.ID, State: row.State,
+		Profile: Profile{Email: row.Email.String, Username: row.Username.String, Name: row.Name},
+	}
+	if err := json.Unmarshal(row.Metadata, &u.Metadata); err != nil {
+		return User{}, fmt.Errorf("stored metadata: %w", err)
+	}
+	return u, nil
+}
+
+// translate turns database errors the caller can act on into package errors.
+func translate(err error) error {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrNotFound
+	case !errors.As(err, &pgErr):
+		return err
+	case pgErr.Code == "23505": // unique_violation
+		return ErrIdentifierTaken
+	case pgErr.Code == "23503": // foreign_key_violation: no such tenant
+		return ErrNotFound
+	}
+	return err
+}

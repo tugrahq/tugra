@@ -24,4 +24,6 @@ type User struct {
 	State        string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Name         string
+	Metadata     []byte
 }
