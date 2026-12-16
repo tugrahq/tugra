@@ -24,6 +24,7 @@ Status: design stage. Last updated 2026-12-16.
 | CI | GitHub Actions, SonarCloud | public contributions, no private infrastructure |
 | License | AGPL-3.0-or-later; `examples/` and future SDKs Apache-2.0 | changes stay open; users' applications stay unaffected |
 | Contributions | DCO sign-off, no CLA | trust over relicensing rights |
+| Dependency updates | Renovate (Mend hosted), all updates merge automatically when checks pass, after three days | stay current without manual work; the delay guards against bad releases |
 
 ## Further decisions
 
