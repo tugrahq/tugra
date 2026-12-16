@@ -22,7 +22,7 @@ const publicURL = "https://id.example.com/auth"
 func get(t *testing.T, publicKeys PublicKeys, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	Handler(nil, publicURL, publicKeys, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	Handler(nil, publicURL, publicKeys, nil, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	return w
 }
 
@@ -54,11 +54,14 @@ func TestDiscovery(t *testing.T) {
 			JWKSURI    string   `json:"jwks_uri"`
 			Subjects   []string `json:"subject_types_supported"`
 			Algorithms []string `json:"id_token_signing_alg_values_supported"`
+			Token      string   `json:"token_endpoint"`
+			Grants     []string `json:"grant_types_supported"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %q", path, w.Code, w.Body.String())
 		}
 		if doc.Issuer != issuer || doc.JWKSURI != issuer+"/.well-known/jwks.json" ||
+			doc.Token != issuer+"/oauth/token" || strings.Join(doc.Grants, " ") != "client_credentials" ||
 			strings.Join(doc.Subjects, " ") != "public" || strings.Join(doc.Algorithms, " ") != "RS256" {
 			t.Errorf("%s: %+v", path, doc)
 		}

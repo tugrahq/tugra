@@ -116,6 +116,12 @@ client_id + client_secret -> access token
 
 Applications use the `client_credentials` grant. The token carries the roles assigned to the client and is verified the same way as a user token. There is no separate API key mechanism.
 
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials https://auth.example.com/t/acme/oauth/token
+```
+
+The token endpoint is `<issuer>/oauth/token`. The client authenticates with HTTP Basic or with `client_id` and `client_secret` in the request body, never in the URL. A request with a `scope` is refused: a machine token takes its permissions from the client's roles. Cross-origin browser requests are not allowed.
+
 Personal access tokens, which end users would create for their own scripts, are not part of the first releases.
 
 ## Client capabilities

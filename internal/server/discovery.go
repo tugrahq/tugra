@@ -9,8 +9,10 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/oauth"
 )
 
 const (
@@ -24,18 +26,39 @@ const (
 // keys.ErrNotFound for a tenant that does not exist.
 type PublicKeys func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error)
 
+// TokenHandler answers the token requests of one issuer.
+type TokenHandler func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string)
+
 type discoveryDocument struct {
 	Issuer            string   `json:"issuer"`
 	JWKSURI           string   `json:"jwks_uri"`
+	TokenEndpoint     string   `json:"token_endpoint"`
+	GrantTypes        []string `json:"grant_types_supported"`
+	AuthMethods       []string `json:"token_endpoint_auth_methods_supported"`
 	SubjectTypes      []string `json:"subject_types_supported"`
 	SigningAlgorithms []string `json:"id_token_signing_alg_values_supported"`
 }
 
-// discovery adds the public documents of every issuer: one per tenant under
-// /t/, and one for the system realm.
-func discovery(mux *http.ServeMux, publicURL string, publicKeys PublicKeys, logger *slog.Logger) {
-	serve := func(document func(issuer string, set jose.JSONWebKeySet) any) (tenant, system http.HandlerFunc) {
-		respond := func(w http.ResponseWriter, r *http.Request, realm, issuerPath string) {
+// issuers adds the routes of every issuer: one per tenant under /t/, and one for
+// the system realm.
+func issuers(mux *http.ServeMux, publicURL string, publicKeys PublicKeys, token TokenHandler, logger *slog.Logger) {
+	// handle serves path below every issuer.
+	handle := func(method, path string, serve func(w http.ResponseWriter, r *http.Request, realm, issuerURL string)) {
+		mux.HandleFunc(method+" /t/{tenant}"+path, func(w http.ResponseWriter, r *http.Request) {
+			id := r.PathValue("tenant")
+			if identity.TenantID(id) != nil { // includes the reserved id of the system realm
+				http.NotFound(w, r)
+				return
+			}
+			serve(w, r, id, publicURL+"/t/"+id)
+		})
+		mux.HandleFunc(method+" /system"+path, func(w http.ResponseWriter, r *http.Request) {
+			serve(w, r, directory.SystemTenant, publicURL+"/system")
+		})
+	}
+	// document serves a public JSON document of an issuer that exists.
+	document := func(path string, build func(issuerURL string, set jose.JSONWebKeySet) any) {
+		handle(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request, realm, issuerURL string) {
 			set, err := publicKeys(r.Context(), realm)
 			if errors.Is(err, keys.ErrNotFound) {
 				http.NotFound(w, r)
@@ -48,33 +71,22 @@ func discovery(mux *http.ServeMux, publicURL string, publicKeys PublicKeys, logg
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", cacheControl)
-			if err := json.NewEncoder(w).Encode(document(publicURL+issuerPath, set)); err != nil {
+			if err := json.NewEncoder(w).Encode(build(issuerURL, set)); err != nil {
 				logger.Debug("cannot write response", "error", err.Error())
 			}
-		}
-		return func(w http.ResponseWriter, r *http.Request) {
-				id := r.PathValue("tenant")
-				if identity.TenantID(id) != nil { // includes the reserved id of the system realm
-					http.NotFound(w, r)
-					return
-				}
-				respond(w, r, id, "/t/"+id)
-			}, func(w http.ResponseWriter, r *http.Request) {
-				respond(w, r, "system", "/system")
-			}
+		})
 	}
-	handle := func(path string, document func(string, jose.JSONWebKeySet) any) {
-		tenant, system := serve(document)
-		mux.HandleFunc("GET /t/{tenant}"+path, tenant)
-		mux.HandleFunc("GET /system"+path, system)
-	}
-	handle(jwksPath, func(_ string, set jose.JSONWebKeySet) any { return set })
-	handle(discoveryPath, func(issuer string, _ jose.JSONWebKeySet) any {
+	document(jwksPath, func(_ string, set jose.JSONWebKeySet) any { return set })
+	document(discoveryPath, func(issuerURL string, _ jose.JSONWebKeySet) any {
 		return discoveryDocument{
-			Issuer:            issuer,
-			JWKSURI:           issuer + jwksPath,
+			Issuer:            issuerURL,
+			JWKSURI:           issuerURL + jwksPath,
+			TokenEndpoint:     issuerURL + oauth.TokenPath,
+			GrantTypes:        []string{directory.GrantClientCredentials},
+			AuthMethods:       []string{"client_secret_basic", "client_secret_post"},
 			SubjectTypes:      []string{"public"},
 			SigningAlgorithms: []string{string(jose.RS256)},
 		}
 	})
+	handle(http.MethodPost, oauth.TokenPath, token)
 }

@@ -14,11 +14,13 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/server"
 )
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger) // libraries log through the default logger
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -55,5 +57,5 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
-	return server.Serve(ctx, l, server.Handler(pool.Ping, cfg.PublicURL, signingKeys.Public, logger), logger)
+	return server.Serve(ctx, l, server.Handler(pool.Ping, cfg.PublicURL, signingKeys.Public, oauth.NewTokenEndpoint(pool, signingKeys, logger).Serve, logger), logger)
 }
