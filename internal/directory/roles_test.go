@@ -3,6 +3,7 @@ package directory
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -168,9 +169,17 @@ func TestNothingReachesAcrossTenants(t *testing.T) {
 // Every query has to name the tenant it works in, so that a new query cannot
 // silently span tenants.
 func TestEveryQueryIsScopedToATenant(t *testing.T) {
-	raw, err := os.ReadFile("../db/queries/directory.sql")
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob("../db/queries/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no query files: %v", err)
+	}
+	var raw []byte
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, content...)
 	}
 	unscoped := []string{"CreateTenant", "LockInitialAdmin"}
 	for _, query := range strings.Split(string(raw), "-- name: ")[1:] {

@@ -97,7 +97,7 @@ Your application can build its own user and role screens in two ways:
 ## Security
 
 - Passwords are hashed with argon2id.
-- Client secrets are stored hashed. A client can have two active secrets, so they can be rotated without downtime.
+- Client secrets are stored hashed. A client can have two active secrets, so they can be rotated without downtime. A secret has at least 32 characters and must be random, for example from `openssl rand -base64 32`.
 - Secrets that must be read back, such as SMTP passwords and signing keys, are encrypted with `TUGRA_ENCRYPTION_KEY`. Each ciphertext records which key encrypted it, so the key can be rotated.
 - Signing keys are per tenant and can be rotated.
 - Rate limiting and temporary lockout protect sign-in. Their state is kept in PostgreSQL and shared by all replicas.
