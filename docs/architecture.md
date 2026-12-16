@@ -117,6 +117,6 @@ Your application can build its own user and role screens in two ways:
 | `TUGRA_LISTEN_ADDR` | Address to listen on, `:8080` by default |
 | `TUGRA_CONFIG` | Path to the YAML file (optional) |
 | `TUGRA_ADMIN_EMAIL` / `TUGRA_ADMIN_USERNAME` | Initial administrator |
-| `TUGRA_ADMIN_PASSWORD` | Used only when the administrator is first created |
+| `TUGRA_ADMIN_PASSWORD` | At least 12 characters. Used only when the administrator is first created |
 
 Changing `TUGRA_PUBLIC_URL` changes every issuer and breaks existing integrations.

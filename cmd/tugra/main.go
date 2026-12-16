@@ -11,6 +11,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/server"
 )
 
@@ -36,6 +37,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	defer pool.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
+	admin := directory.Admin{Email: cfg.AdminEmail, Username: cfg.AdminUsername, Password: cfg.AdminPassword}
+	if err := directory.EnsureInitialAdmin(ctx, pool, admin, logger); err != nil {
 		return err
 	}
 	l, err := net.Listen("tcp", cfg.ListenAddr)
