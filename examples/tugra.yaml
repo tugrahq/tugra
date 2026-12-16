@@ -1,0 +1,71 @@
+# Example declarative configuration.
+# The format is a design draft and may change before the first release.
+# See docs/declarative-config.md for the rules.
+version: 1
+revision: 1                      # raise it when you change the file
+
+system:
+  settings:
+    mfa: required                # off | optional | required
+  smtp:
+    host: smtp.example.com
+    port: 587
+    username: mailer
+    password: ${SMTP_PASSWORD}
+    from: no-reply@example.com
+  clients:
+    - id: provisioner            # creates tenants from your own automation
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+
+tenants:
+  - id: acme                     # permanent, part of the token issuer
+    name: Acme Inc
+    settings:
+      password_min_length: 12
+      mfa: optional              # off | optional | required
+      access_token_ttl: 10m
+      refresh_token_idle_ttl: 14d
+      refresh_token_max_ttl: 90d
+      token_metadata_claims: [department]
+
+    permissions:
+      - invoice:read
+      - invoice:write
+      - invoice:delete
+
+    roles:
+      - id: accountant
+        name: Accountant
+        permissions: [invoice:read, invoice:write]
+      - id: viewer               # permissions are optional
+        name: Viewer
+      - id: user-manager
+        name: User manager
+        permissions:
+          - tugra:users:read
+          - tugra:users:write
+          - tugra:roles:read
+          - tugra:roles:write
+
+    clients:
+      - id: backend              # your application's backend
+        name: Backend
+        secret: ${BACKEND_CLIENT_SECRET}
+        grants: [client_credentials, direct_sign_in, refresh_token]
+        management_api: true
+        roles: [user-manager]
+      - id: web                  # OpenID Connect sign-in
+        name: Web App
+        secret: ${WEB_CLIENT_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris:
+          - https://app.example.com/callback
+        scopes: [openid, profile, email, offline_access]
+      - id: mobile               # public client, PKCE, no secret
+        name: Mobile App
+        public: true
+        grants: [authorization_code, refresh_token]
+        redirect_uris:
+          - com.example.app:/callback
+        scopes: [openid, profile, email, offline_access]

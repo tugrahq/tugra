@@ -1,0 +1,79 @@
+# Scope
+
+## What Tugra is
+
+Tugra is a self-hosted identity and access management (IAM) service. It manages users, signs them in, and issues tokens that your applications verify on their own.
+
+## Why
+
+Existing solutions can be heavy to run, hard to configure, or hard to adapt to your own user interface. Tugra aims for a small footprint and a configuration you can read in one sitting and keep in Git.
+
+## Goals
+
+- Lightweight: low resource usage, one binary, one required dependency (PostgreSQL).
+- Simple to configure: sensible defaults and few settings.
+- Declarative: tenants, roles, permissions and clients can be defined in a YAML file.
+- Two ways to integrate: a plain HTTP API, or standard OAuth 2.0 / OpenID Connect.
+- Multi-tenant with strict isolation.
+
+## Non-goals
+
+- A theme engine or customizable UI framework for the sign-in page.
+- Per-client role or permission models. Authorization belongs to the tenant.
+- Shipping predefined roles or permissions. Every installation defines its own.
+- Running PostgreSQL for you.
+
+## Phases
+
+Each phase is usable and testable on its own.
+
+### Phase 1: Core
+
+- Tenants, users, roles, permissions
+- Password sign-in through the HTTP API
+- Access and refresh tokens, sessions, discovery and JWKS
+- `client_credentials` for machine access
+- System realm and management API
+- Declarative YAML configuration
+- Rate limiting and temporary lockout
+- Audit event recording
+- Database migrations, health and metrics endpoints
+- Docker image
+
+Result: your backend can use Tugra through the API.
+
+### Phase 2: OpenID Connect
+
+- Authorization code flow with PKCE, ID token, UserInfo
+- Single sign-on sessions and RP-initiated logout
+- Built-in sign-in page and custom login URL support
+- SMTP, password reset, invitations, email verification
+
+Result: off-the-shelf applications such as Grafana or Argo CD can use Tugra for single sign-on.
+
+### Phase 3: Admin panel and hardening
+
+- Web admin panel
+- Multi-factor authentication (TOTP)
+- Audit log viewer
+- Helm chart
+
+Result: the first public release, `v1.0`.
+
+The sign-in API is designed for additional challenge steps from Phase 1, so MFA does not change it. Until Phase 3, any `mfa` value other than `off` is rejected.
+
+### Later
+
+- SAML
+- Back-channel logout
+- External identity providers (Google, Azure AD, LDAP) and social login
+- Passkeys
+- SCIM provisioning
+- Personal access tokens (long-lived keys that end users create)
+- MFA recovery codes, phone verification
+- Suspicious sign-in detection
+- Optional Redis, if load testing shows a need
+- Language SDKs
+- Multiple languages
+- OpenID Certification
+- A hosted service

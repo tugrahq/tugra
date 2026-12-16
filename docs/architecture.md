@@ -1,0 +1,121 @@
+# Architecture
+
+## Components
+
+```
+                       +---------------------------+
+ your backend  ------> |  Tugra (single binary)    |
+ OIDC apps     ------> |  - HTTP API               | ----> PostgreSQL (yours)
+ browsers      ------> |  - OAuth 2.0 / OIDC       | ----> SMTP server (yours)
+                       |  - sign-in pages, panel   |
+                       +---------------------------+
+```
+
+- **Backend:** Go.
+- **Web:** TypeScript. The sign-in pages and the admin panel are embedded in the binary.
+- **Database:** an external PostgreSQL. It is the only required dependency.
+- **Distribution:** binary, container image, Helm chart.
+
+There is one authentication core. The built-in pages use separate browser endpoints of that core, bound to a pending sign-in request and protected against CSRF, because a browser cannot hold a client secret.
+
+OAuth 2.0, OpenID Connect and cryptography are built on maintained libraries, not written from scratch.
+
+## Tenants
+
+A tenant is an isolated space. Users, roles, permissions, clients, settings, sessions and signing keys belong to exactly one tenant.
+
+- A user belongs to one tenant. The same email address in two tenants means two separate accounts.
+- Each tenant has its own token issuer (`<public-url>/t/<tenant-id>`) and signing keys.
+- The tenant `id` is permanent because it is part of the issuer URL.
+
+## The system realm
+
+System administrators and system clients are not members of any tenant. They live in a system realm with its own issuer (`<public-url>/system`) and signing keys. `system` is a reserved tenant `id`.
+
+- There can be several system administrators. The last active one cannot be removed or suspended.
+- Their MFA policy is `system.settings.mfa`.
+
+## Access levels
+
+| Who | Identity | Can access |
+|---|---|---|
+| System administrator | an account in the system realm | all tenants and instance settings |
+| System client | `client_id` and secret, used for automation | the same, through the API |
+| Tenant client | `client_id` and secret, used by an application backend | its own tenant, limited by its roles |
+| Tenant user | email or username, and password | their own account, plus tenant management if a role grants it |
+
+System credentials are never given to tenant applications or customers.
+
+## Users
+
+- Signs in with an email address or a username. At least one is required.
+- Both are stored normalized (Unicode NFKC, lower case) and are unique within the tenant. A username cannot contain `@`, so it can never collide with an email address.
+- Has a display `name`.
+- A user without an email address cannot reset the password alone. An administrator resets it.
+- Lifecycle: invited, active, suspended, deleted. Deleting removes personal data and frees the email and username. The user ID is never reused.
+- Carries a free-form `metadata` JSON object for application-specific fields. Only administrators and clients with `tugra:users:write` can write it, never the users themselves, because applications may trust it.
+
+## Authorization
+
+- Permissions are tenant-level strings, for example `invoice:read`.
+- Roles group permissions. A role may have no permissions.
+- Users and confidential clients are assigned roles. Public clients cannot have roles.
+- The `tugra:` prefix is reserved for Tugra's own management permissions.
+
+| Permission | Allows |
+|---|---|
+| `tugra:users:read` / `write` | users, their metadata, role assignments, MFA reset |
+| `tugra:roles:read` / `write` | roles and permissions |
+| `tugra:clients:read` / `write` | clients |
+| `tugra:settings:read` / `write` | tenant settings and SMTP |
+| `tugra:audit:read` | the audit log |
+
+Escalation rules:
+
+- A role that holds a `tugra:` permission you do not hold, before or after the change, cannot be created, changed, deleted, assigned or removed by you.
+- You cannot manage a user or client that holds a `tugra:` permission you do not hold.
+- A client that has `login_url` or access to the management API can be changed only by a system administrator or the configuration file.
+- Application permissions (without the prefix) can be assigned freely by anyone allowed to manage roles.
+
+## Management API
+
+The management API accepts only access tokens issued for the audience `tugra`.
+
+- A client may request that audience only if it has `management_api: true`. Tokens for other audiences never carry `tugra:` permissions, so an application that receives a user's token cannot manage Tugra with it.
+- Tugra checks permissions against the current database state, not only the token claims.
+
+## Managing users from your own application
+
+Your application can build its own user and role screens in two ways:
+
+1. **As the application:** the backend requests a token with `client_credentials` and calls the management API. Your application decides who may use the screen.
+2. **As the signed-in user:** the backend, using a client with `management_api: true`, obtains a token for the `tugra` audience for that user. Tugra checks the user's `tugra:` permissions, and the audit log shows the person.
+
+## Security
+
+- Passwords are hashed with argon2id.
+- Client secrets are stored hashed. A client can have two active secrets, so they can be rotated without downtime.
+- Secrets that must be read back, such as SMTP passwords and signing keys, are encrypted with `TUGRA_ENCRYPTION_KEY`. Each ciphertext records which key encrypted it, so the key can be rotated.
+- Signing keys are per tenant and can be rotated.
+- Rate limiting and temporary lockout protect sign-in. Their state is kept in PostgreSQL and shared by all replicas.
+- Multi-factor authentication (TOTP) applies to the whole system. Each tenant, and the system realm, sets it to off, optional or required.
+- Sign-ins, permission changes and administrator actions are written to the audit log.
+
+## Operations
+
+- Database migrations run at startup under a lock.
+- `/healthz`, `/readyz` and Prometheus `/metrics` endpoints.
+- Structured JSON logs.
+
+### Bootstrap settings
+
+| Variable | Purpose |
+|---|---|
+| `TUGRA_DATABASE_URL` | PostgreSQL connection |
+| `TUGRA_PUBLIC_URL` | External URL, used in token issuers |
+| `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets |
+| `TUGRA_CONFIG` | Path to the YAML file (optional) |
+| `TUGRA_ADMIN_EMAIL` / `TUGRA_ADMIN_USERNAME` | Initial administrator |
+| `TUGRA_ADMIN_PASSWORD` | Used only when the administrator is first created |
+
+Changing `TUGRA_PUBLIC_URL` changes every issuer and breaks existing integrations.

@@ -1,0 +1,81 @@
+# Declarative configuration
+
+You can describe the stable parts of an installation in a YAML file and keep it in Git. The file is optional. A complete example is in [examples/tugra.yaml](../examples/tugra.yaml).
+
+This is not a continuous GitOps reconciler. Tugra reads the file when it starts. Your deployment tool (Helm, Argo CD, or anything else) restarts Tugra when the file changes.
+
+## What can be defined where
+
+| Object | YAML | API / panel |
+|---|---|---|
+| Tenant and tenant settings | yes | yes |
+| SMTP | yes | yes |
+| Client | yes | yes |
+| Permission | yes | yes |
+| Role and its permissions | yes | yes |
+| System client and system settings | yes | yes |
+| User | no | yes |
+| Role assignment to a user | no | yes |
+| Initial administrator | no, environment variables | yes |
+
+## Ownership
+
+Every object has an owner.
+
+- **Config-owned:** defined in the file. The API and the panel cannot change or delete it.
+- **API-owned:** created through the API or the panel. The file does not touch it.
+- **Released:** was in the file and has been removed from it. It can be managed like an API-owned object.
+
+Tugra never deletes an object because it disappeared from the file. An administrator deletes it if that is wanted. Releasing is logged and audited.
+
+A released object that nobody has changed since is claimed again if it returns to the file. An API-owned object, or a released one that has since been changed, is claimed only with `adopt: true` on that object.
+
+## Outcomes
+
+| Situation | Result |
+|---|---|
+| In the file, not in the database | created |
+| Changed in the file | updated |
+| Editing or deleting a config-owned object through the API or panel | rejected: "managed by configuration" |
+| Deleting an object that a config-owned object refers to | rejected |
+| A new object added through the panel | left alone |
+| `name` changed | updated |
+| `id` changed | a new object is created and the old one is released |
+| Removed from the file | released, not deleted |
+| Released, unchanged, added back | claimed by the file again |
+| The file uses the `id` of an API-owned or changed released object | startup fails with an error, unless it has `adopt: true` |
+| A permission removed from a config-owned role | the role loses the permission |
+
+## Rules
+
+- **`id` is the key.** It never changes. `name` is only a label.
+- **Lists inside an object are exact.** A role's `permissions`, and a client's `redirect_uris`, `grants` and `roles`, are applied as written. Removing an entry removes it.
+- **Omitted settings use their defaults.** A config-owned object is locked as a whole.
+- **Locks are per object.** You can still add clients or roles to a config-owned tenant through the API or panel.
+- **References** may point to any existing object of the same tenant, whether it is in the file or not. A missing reference is an error.
+- **Removing is not revoking.** A released client keeps working. To cut its access, set `disabled: true` before removing it, or delete it afterwards.
+- **SMTP:** if an `smtp` block is present, it replaces what was set through the API and is locked. If not, configure SMTP in the panel or through the API. A tenant block overrides the system block.
+
+## Secrets
+
+Never write secrets into the file. Reference them:
+
+```yaml
+secret: ${WEB_CLIENT_SECRET}          # environment variable
+secret: ${file:/secrets/web-client}   # mounted file
+```
+
+On Kubernetes this fits Secrets and Sealed Secrets:
+
+```
+SealedSecret -> Secret -> environment variable or mounted file -> ${...}
+```
+
+A missing variable or file stops startup. Changing the value updates the stored secret on the next start. To rotate without downtime, list the old and new values under `secrets` and remove the old one later.
+
+## How the file is applied
+
+1. The whole file is validated. If it is invalid, Tugra does not start. During a rolling update the previous version keeps running. Values that the installed version does not support yet are invalid.
+2. A database lock is taken, so several replicas do not collide.
+3. If the file has a `revision` lower than the one already applied, it is skipped with a warning. This stops a restarting old replica from undoing a newer file. To roll back on purpose, raise the revision.
+4. All changes are applied in one transaction.

@@ -1,0 +1,130 @@
+# Sign-in and tokens
+
+## Two ways to sign users in
+
+### Direct API
+
+```
+browser -> your backend -> Tugra
+```
+
+Your application renders its own forms. Your backend sends the credentials to Tugra and receives tokens. There are no redirects.
+
+- Only a confidential client with the `direct_sign_in` grant can call it.
+- The response either contains tokens or a challenge naming the next step, such as MFA. New challenge types can be added without breaking the API.
+- The backend forwards the end user's IP address, otherwise rate limiting sees only the backend. Tugra accepts it only from clients with the `direct_sign_in` grant.
+
+### OpenID Connect
+
+```
+your app -> Tugra -> sign-in page -> back to your app with a code
+```
+
+Standard authorization code flow with PKCE. Use it for off-the-shelf applications, single-page applications and mobile apps.
+
+By default Tugra shows its built-in sign-in page. A tenant can set its own title and logo. The built-in pages cover sign-in, MFA, password reset and accepting an invitation. There is no self-registration page.
+
+A client can instead set `login_url` and `login_client`:
+
+1. Tugra stores the authorization request and redirects the browser to `login_url` with a single-use, short-lived `login_challenge`.
+2. Your application authenticates the user and completes the challenge through the API, using the confidential client named in `login_client`.
+3. Tugra returns a redirect URL. The browser follows it, and Tugra checks a cookie set in step 1, so a challenge cannot be completed in someone else's browser.
+
+## Sessions and sign-out
+
+A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a session cookie, which gives single sign-on across the tenant's applications.
+
+Signing out, suspending a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. OpenID Connect RP-initiated logout is supported; back-channel logout comes later.
+
+## Tokens
+
+| | Access token | Refresh token |
+|---|---|---|
+| Format | signed JWT (RS256) | random opaque string |
+| Default lifetime | 10 minutes | 14 days idle, 90 days maximum |
+| Verified by | your backend, using JWKS | Tugra only |
+| Stored | no | hashed |
+| Revocation | valid until it expires | immediate |
+
+Lifetimes are tenant settings.
+
+### Verifying access tokens
+
+Your backend verifies the signature with the tenant's public keys and checks the header `typ` is `at+jwt`, and `iss`, `aud` and `exp`. Checking `typ` stops an ID token from being accepted as an access token. It does not call Tugra for each request.
+
+- Discovery: `<issuer>/.well-known/openid-configuration`
+- Keys: `<issuer>/.well-known/jwks.json`
+
+An introspection endpoint is available for the few operations that need an immediate revocation check.
+
+### Access token claims
+
+Access tokens follow the JWT profile of RFC 9068.
+
+```json
+{
+  "iss": "https://auth.example.com/t/acme",
+  "sub": "8f1c...",
+  "aud": "backend",
+  "client_id": "web",
+  "sid": "5b2e...",
+  "jti": "c93a...",
+  "iat": 1800000000,
+  "exp": 1800000600,
+  "scope": "openid profile email",
+  "email": "ada@acme.com",
+  "email_verified": true,
+  "name": "Ada",
+  "preferred_username": "ada",
+  "roles": ["accountant"],
+  "permissions": ["invoice:read"],
+  "metadata": { "department": "finance" }
+}
+```
+
+- `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
+- `email` is absent for users who have none.
+- `metadata` contains only the keys listed in the tenant setting `token_metadata_claims`.
+- Tenants with many permissions can include only roles to keep tokens small.
+- For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
+
+### ID token and scopes
+
+| Scope | Claims in the ID token and UserInfo |
+|---|---|
+| `openid` | `sub` |
+| `profile` | `name`, `preferred_username`, `roles`, `permissions`, `metadata` |
+| `email` | `email`, `email_verified` |
+| `offline_access` | none; required to receive a refresh token through OpenID Connect |
+
+The direct API always returns a refresh token.
+
+### Refresh rules
+
+- **Rotation:** every use returns a new refresh token and invalidates the old one.
+- **Grace period:** for a few seconds, repeating the old token returns the same new token, which covers concurrent requests. The new token is kept encrypted for that period only.
+- **Reuse detection:** after the grace period, using an old token ends the session.
+- Roles and permissions are read again on every refresh, so changes apply within one access token lifetime.
+
+## Machine access
+
+```
+client_id + client_secret -> access token
+```
+
+Applications use the `client_credentials` grant. The token carries the roles assigned to the client and is verified the same way as a user token. There is no separate API key mechanism.
+
+Personal access tokens, which end users would create for their own scripts, are not part of the first releases.
+
+## Client capabilities
+
+Each client lists what it may do. These are protocol capabilities, not an authorization model.
+
+| Setting | Meaning |
+|---|---|
+| `grants` | any of `authorization_code`, `refresh_token`, `client_credentials`, `direct_sign_in` |
+| `public` | no secret; only `authorization_code` with PKCE and `refresh_token` |
+| `management_api` | may request tokens for the `tugra` audience |
+| `audience` | `aud` of its access tokens |
+
+`direct_sign_in` enables Tugra's own sign-in API for a trusted backend. It is not the deprecated OAuth 2.0 password grant, and it is off unless a confidential client enables it.
