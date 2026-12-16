@@ -1,11 +1,23 @@
 # Contributing
 
-Thank you for your interest. Tugra is at the design stage, so the most useful contribution right now is feedback: open an issue about a missing case, an unclear rule, or a need the design does not cover.
+Thank you for your interest. Tugra is in early development, so the most useful contribution right now is feedback: open an issue about a missing case, an unclear rule, or a need the design does not cover.
 
 ## Changes
 
 - Open an issue before large changes, so the approach can be agreed first.
 - Write code, comments, commit messages and documentation in English.
+
+## Development
+
+You need Go 1.22 or newer; the version set in `go.mod` is downloaded automatically.
+
+```bash
+go test -race ./...
+```
+
+```bash
+go build ./cmd/tugra
+```
 
 ## Commits, pull requests and releases
 

@@ -113,7 +113,8 @@ Your application can build its own user and role screens in two ways:
 |---|---|
 | `TUGRA_DATABASE_URL` | PostgreSQL connection |
 | `TUGRA_PUBLIC_URL` | External URL, used in token issuers |
-| `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets |
+| `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets: 32 random bytes in base64 (`openssl rand -base64 32`) |
+| `TUGRA_LISTEN_ADDR` | Address to listen on, `:8080` by default |
 | `TUGRA_CONFIG` | Path to the YAML file (optional) |
 | `TUGRA_ADMIN_EMAIL` / `TUGRA_ADMIN_USERNAME` | Initial administrator |
 | `TUGRA_ADMIN_PASSWORD` | Used only when the administrator is first created |
