@@ -220,3 +220,37 @@ func TestConcurrentUseKeepsOneSigningKey(t *testing.T) {
 		t.Fatalf("%d active keys, want 1", active)
 	}
 }
+
+func TestDamagedKeysAreReported(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	sign(t, s, "acme")
+	if _, err := pool.Exec(ctx, "UPDATE signing_keys SET public_key = '\\x00'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Public(ctx, "acme"); err == nil {
+		t.Error("a damaged public key was published")
+	}
+	// A private key copied from another row must not be used.
+	sign(t, s, "globex")
+	if _, err := pool.Exec(ctx, `UPDATE signing_keys SET private_key =
+		(SELECT private_key FROM signing_keys WHERE tenant_id = 'globex') WHERE tenant_id = 'acme'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Signing(ctx, "acme"); err == nil {
+		t.Error("the private key of another tenant was accepted")
+	}
+}
+
+func TestDatabaseFailureIsNotAnUnknownTenant(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	pool.Close()
+	_, signing := s.Signing(ctx, "acme")
+	_, public := s.Public(ctx, "acme")
+	for name, err := range map[string]error{"Signing": signing, "Public": public, "Rotate": s.Rotate(ctx, "acme")} {
+		if err == nil || errors.Is(err, keys.ErrNotFound) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+}
