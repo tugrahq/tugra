@@ -18,6 +18,7 @@ Status: design stage. Last updated 2026-12-16.
 | Machine access | `client_credentials` | standard; no separate API key system |
 | Declarative config | ownership and lock, never delete | protects data created at runtime |
 | SDKs | HTTP API first | works from every language |
+| HTTP and data access | standard `net/http`, `pgx` with `sqlc`, `goose` migrations, no ORM | few dependencies, explicit SQL |
 | UI and docs language | English only | global project; no i18n library yet |
 | Repository | single repository, Helm chart published as OCI | UI and API change together |
 | CI | GitHub Actions, SonarCloud | public contributions, no private infrastructure |
@@ -43,4 +44,4 @@ Status: design stage. Last updated 2026-12-16.
 
 ## Open items
 
-- OpenID Connect library. `zitadel/oidc` is the first candidate and will be evaluated before Phase 2.
+- OpenID Connect library. `zitadel/oidc` is the first candidate. It is evaluated in Phase 1, before tokens are built, because changing the token design later is expensive.
