@@ -1,0 +1,77 @@
+package config
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+)
+
+var key = base64.StdEncoding.EncodeToString(make([]byte, 32))
+
+func env(overrides map[string]string) func(string) string {
+	m := map[string]string{
+		"TUGRA_DATABASE_URL":   "postgres://localhost/tugra",
+		"TUGRA_PUBLIC_URL":     "https://auth.example.com",
+		"TUGRA_ENCRYPTION_KEY": key,
+	}
+	for k, v := range overrides {
+		m[k] = v
+	}
+	return func(k string) string { return m[k] }
+}
+
+func TestLoad(t *testing.T) {
+	c, err := Load(env(map[string]string{"TUGRA_PUBLIC_URL": "https://example.com/auth/"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ListenAddr != ":8080" || c.DatabaseURL != "postgres://localhost/tugra" || len(c.EncryptionKey) != 32 {
+		t.Errorf("unexpected config: addr=%q db=%q keylen=%d", c.ListenAddr, c.DatabaseURL, len(c.EncryptionKey))
+	}
+	if c.PublicURL != "https://example.com/auth" {
+		t.Errorf("PublicURL = %q, want the trailing slash removed", c.PublicURL)
+	}
+}
+
+func TestLoadListenAddr(t *testing.T) {
+	c, err := Load(env(map[string]string{"TUGRA_LISTEN_ADDR": "127.0.0.1:9000"}))
+	if err != nil || c.ListenAddr != "127.0.0.1:9000" {
+		t.Fatalf("ListenAddr = %q, err = %v", c.ListenAddr, err)
+	}
+}
+
+func TestLoadReportsEveryMissingSetting(t *testing.T) {
+	_, err := Load(func(string) string { return "" })
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, name := range []string{"TUGRA_DATABASE_URL", "TUGRA_PUBLIC_URL", "TUGRA_ENCRYPTION_KEY"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not name %s: %v", name, err)
+		}
+	}
+}
+
+func TestLoadRejectsInvalidValues(t *testing.T) {
+	short := base64.StdEncoding.EncodeToString(make([]byte, 16))
+	for name, c := range map[string]struct{ variable, value string }{
+		"relative URL":   {"TUGRA_PUBLIC_URL", "auth.example.com"},
+		"other scheme":   {"TUGRA_PUBLIC_URL", "ftp://auth.example.com"},
+		"no host":        {"TUGRA_PUBLIC_URL", "https://"},
+		"query":          {"TUGRA_PUBLIC_URL", "https://auth.example.com?a=1"},
+		"fragment":       {"TUGRA_PUBLIC_URL", "https://auth.example.com#a"},
+		"user info":      {"TUGRA_PUBLIC_URL", "https://user:pw@auth.example.com"},
+		"key not base64": {"TUGRA_ENCRYPTION_KEY", "not-base64!"},
+		"key wrong size": {"TUGRA_ENCRYPTION_KEY", short},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(env(map[string]string{c.variable: c.value}))
+			if err == nil || !strings.Contains(err.Error(), c.variable) {
+				t.Fatalf("err = %v, want one naming %s", err, c.variable)
+			}
+			if c.variable == "TUGRA_ENCRYPTION_KEY" && strings.Contains(err.Error(), c.value) {
+				t.Errorf("error leaks the key: %v", err)
+			}
+		})
+	}
+}

@@ -1,0 +1,60 @@
+// Package config reads the settings Tugra needs before it can start.
+package config
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+)
+
+const keySize = 32
+
+// Config holds the bootstrap settings.
+type Config struct {
+	ListenAddr    string
+	DatabaseURL   string
+	PublicURL     string // without a trailing slash
+	EncryptionKey []byte
+}
+
+// Load reads the settings through getenv and reports every problem at once.
+// Errors never contain secret values.
+func Load(getenv func(string) string) (Config, error) {
+	var errs []error
+	required := func(name string) string {
+		v := getenv(name)
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is required", name))
+		}
+		return v
+	}
+
+	c := Config{ListenAddr: getenv("TUGRA_LISTEN_ADDR"), DatabaseURL: required("TUGRA_DATABASE_URL")}
+	if c.ListenAddr == "" {
+		c.ListenAddr = ":8080"
+	}
+
+	if v := required("TUGRA_PUBLIC_URL"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(v, "#") {
+			errs = append(errs, errors.New("TUGRA_PUBLIC_URL must be an absolute http or https URL without user info, query or fragment"))
+		}
+		c.PublicURL = strings.TrimRight(v, "/")
+	}
+
+	if v := required("TUGRA_ENCRYPTION_KEY"); v != "" {
+		key, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(key) != keySize {
+			errs = append(errs, fmt.Errorf("TUGRA_ENCRYPTION_KEY must be %d random bytes in base64", keySize))
+		}
+		c.EncryptionKey = key
+	}
+
+	if err := errors.Join(errs...); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}

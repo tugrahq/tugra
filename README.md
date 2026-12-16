@@ -4,7 +4,7 @@ A lightweight, self-hosted identity and access management service.
 
 A *tuğra* was the official signature of an Ottoman sultan: the mark that showed a document was genuine and carried authority.
 
-> **Status: design stage.** There is no code to run yet. The documents in this repository describe what we are building. Feedback is welcome.
+> **Status: early development.** Nothing is usable yet. The documents in this repository describe what we are building. Feedback is welcome.
 
 ## What it is for
 

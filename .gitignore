@@ -1,0 +1,5 @@
+/bin/
+/tugra
+*.test
+coverage.out
+.env
