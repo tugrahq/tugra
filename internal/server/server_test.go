@@ -91,3 +91,14 @@ func TestServeFinishesRunningRequestsOnShutdown(t *testing.T) {
 		t.Errorf("Serve = %v", err)
 	}
 }
+
+func TestServeReportsListenerFailure(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	if err := Serve(context.Background(), l, http.NotFoundHandler(), slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("want an error")
+	}
+}

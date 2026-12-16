@@ -59,3 +59,14 @@ func TestOpenRejectsInvalidURL(t *testing.T) {
 		t.Fatalf("err = %v, want one without the password", err)
 	}
 }
+
+func TestMigrateReportsDatabaseErrors(t *testing.T) {
+	pool, err := Open(context.Background(), dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	if err := Migrate(context.Background(), pool); err == nil || !strings.HasPrefix(err.Error(), "migrations: ") {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -57,3 +57,31 @@ func TestRunServesUntilCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRunFails(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+
+	for name, c := range map[string]struct{ databaseURL, listen, want string }{
+		"database unreachable": {"postgres://u@127.0.0.1:1/x", "127.0.0.1:0", "database not reachable"},
+		"address in use":       {dbtest.New(t), busy.Addr().String(), "address already in use"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{
+				"TUGRA_DATABASE_URL":   c.databaseURL,
+				"TUGRA_PUBLIC_URL":     "http://localhost:8080",
+				"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+				"TUGRA_LISTEN_ADDR":    c.listen,
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			err := run(ctx, func(k string) string { return env[k] }, discard)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
