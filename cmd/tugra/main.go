@@ -21,6 +21,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/metrics"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -69,6 +70,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	recorder := audit.NewRecorder(pool, logger)
+	meter := metrics.New(pool)
+	recorder.Observe = meter.Event
 	if file != nil {
 		if _, err := declarative.Apply(ctx, pool, *file, recorder, logger); err != nil {
 			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
@@ -100,8 +103,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
-	return server.Serve(ctx, l, server.Handler(server.Options{
+	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
 		Ready:      pool.Ping,
+		Metrics:    meter.Handler(),
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
 		API:        api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), cfg.PublicURL, recorder, logger).Handler(),
@@ -110,5 +114,5 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		SignOut:    direct.SignOut,
 
 		ChangePassword: direct.ChangePassword,
-	}, logger), logger)
+	}, logger)), logger)
 }

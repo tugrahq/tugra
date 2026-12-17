@@ -26,6 +26,8 @@ type Options struct {
 	Token, SignIn, SignOut, ChangePassword IssuerHandler
 	// API serves the management API below /api/v1/. It may be nil.
 	API http.Handler
+	// Metrics serves /metrics. It may be nil.
+	Metrics http.Handler
 }
 
 // Handler returns the routes of the service.
@@ -44,6 +46,9 @@ func Handler(o Options, logger *slog.Logger) http.Handler {
 		}
 		writeStatus(w, http.StatusOK, "ok")
 	})
+	if o.Metrics != nil {
+		mux.Handle("GET /metrics", o.Metrics)
+	}
 	issuers(mux, o, logger)
 	if o.API != nil {
 		mux.Handle("/api/v1/", o.API)

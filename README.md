@@ -57,6 +57,7 @@ Details are in [docs/scope.md](docs/scope.md).
 ## Documentation
 
 - [Scope and phases](docs/scope.md)
+- [Installation guide](docs/installation.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)
 - [Management API](docs/management-api.md)
