@@ -12,7 +12,7 @@ Your application renders its own forms. Your backend sends the credentials to Tu
 
 - Only a confidential client with the `direct_sign_in` grant can call it.
 - The response either contains tokens or a challenge naming the next step, such as MFA. New challenge types can be added without breaking the API.
-- The backend forwards the end user's IP address, otherwise rate limiting sees only the backend. Tugra accepts it only from clients with the `direct_sign_in` grant.
+- The backend forwards the end user's IP address in the `ip` field of the request, otherwise rate limiting sees only the backend. Tugra accepts it only from clients with the `direct_sign_in` grant, and a request without it is limited per account only.
 
 ```bash
 curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
@@ -29,7 +29,18 @@ A client has to check `status`. Other values will name a next step, such as `mfa
 
 `POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. Both need the same client authentication.
 
-Errors are `{"error": "..."}`: `invalid_request` (400), `invalid_client` (401), `unauthorized_client` (403, the client lacks `direct_sign_in`), `invalid_credentials` (401) and `server_error` (500). `invalid_credentials` is the same for a wrong password, an unknown user and a user who cannot sign in, so it does not reveal which accounts exist. Only active users with a password can sign in.
+### Rate limiting
+
+`sign-in` and `change-password` count every attempt, right or wrong, against the account (the login, in any spelling) and against the end user's IP address. Counters are in PostgreSQL and shared by all replicas.
+
+| | Attempts | Per |
+|---|---|---|
+| Account | 5 | 15 minutes |
+| IP address | 20 | 15 minutes |
+
+The attempt over the limit and every attempt after it are refused with `429` and `{"error": "too_many_attempts"}` for 15 minutes, even with the right password. The response has a `Retry-After` header. A refused attempt does not extend the lock. A successful sign-in resets the account's count and gives its attempt back to the IP address, so many users behind one address do not use up its limit. IPv6 addresses count by their /64 prefix. The response is the same for an account that exists and one that does not. Counters hold hashes only, no email addresses or IP addresses.
+
+Errors are `{"error": "..."}`: `invalid_request` (400), `invalid_client` (401), `unauthorized_client` (403, the client lacks `direct_sign_in`), `invalid_credentials` (401), `too_many_attempts` (429) and `server_error` (500). `invalid_credentials` is the same for a wrong password, an unknown user and a user who cannot sign in, so it does not reveal which accounts exist. Only active users with a password can sign in.
 
 ### OpenID Connect
 

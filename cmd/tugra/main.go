@@ -8,13 +8,16 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -57,12 +60,15 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	signingKeys := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, logger)
-	maintenance, stopMaintenance := context.WithCancel(ctx)
+	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), logger)
+	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
 	go func() {
 		defer close(maintained)
-		session.Maintain(maintenance, pool, logger)
+		maintenance.Run(maintenanceCtx, logger, time.Minute,
+			maintenance.Task{Name: "refresh tokens", Run: func(ctx context.Context) error { return session.Purge(ctx, pool) }},
+			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
+		)
 	}()
 	defer func() {
 		stopMaintenance()

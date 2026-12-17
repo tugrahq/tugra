@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -26,8 +25,6 @@ const (
 	// grace is how long a refresh token that was used still gets the same
 	// answer, which covers requests that arrive together.
 	grace = 10 * time.Second
-	// purgeEvery is how often old refresh tokens are removed.
-	purgeEvery = time.Minute
 )
 
 // ErrInvalidGrant covers every reason a refresh token is refused.
@@ -173,22 +170,6 @@ func Purge(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	_, err := q.DeleteExpiredRefreshTokens(ctx)
 	return err
-}
-
-// Maintain purges until ctx ends.
-func Maintain(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) {
-	ticker := time.NewTicker(purgeEvery)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := Purge(ctx, pool); err != nil && ctx.Err() == nil {
-				logger.Error("cannot purge refresh tokens", "error", err.Error())
-			}
-		}
-	}
 }
 
 // newToken returns a random refresh token. It is long and random, so a plain

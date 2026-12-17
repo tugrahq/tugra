@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -102,7 +104,7 @@ func newFixture(t *testing.T) fixture {
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, discard)
+	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), discard)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
@@ -581,5 +583,105 @@ func TestChangePassword(t *testing.T) {
 	}
 	if res := f.backend(t, login("ada", "a brand new password")); res.status != 200 {
 		t.Errorf("the new password: %d", res.status)
+	}
+}
+
+func loginFrom(ip, login, password string) string {
+	b, _ := json.Marshal(map[string]string{"login": login, "password": password, "ip": ip})
+	return string(b)
+}
+
+func TestSignInIsLimitedPerAccount(t *testing.T) {
+	f := newFixture(t)
+	attempts := func(login string) (statuses []int, bodies []string) {
+		for range 7 {
+			res := f.backend(t, loginFrom("", login, "wrong password"))
+			statuses, bodies = append(statuses, res.status), append(bodies, res.raw)
+		}
+		return statuses, bodies
+	}
+	known, knownBodies := attempts("ada")
+	unknown, unknownBodies := attempts("nobody")
+	want := []int{401, 401, 401, 401, 401, 429, 429}
+	if !slices.Equal(known, want) || !slices.Equal(unknown, want) {
+		t.Fatalf("known %v, unknown %v, want %v", known, unknown, want)
+	}
+	// An account that exists looks like one that does not.
+	if !slices.Equal(knownBodies, unknownBodies) || !strings.Contains(knownBodies[5], `"too_many_attempts"`) {
+		t.Errorf("%q differs from %q", knownBodies, unknownBodies)
+	}
+
+	// A locked account refuses even the right password, and opens no session.
+	res := f.backend(t, login("ada", "correct horse battery"))
+	retry, err := strconv.Atoi(res.header.Get("Retry-After"))
+	if res.status != 429 || err != nil || retry < 14*60 || retry > 15*60 || res.body["access_token"] != nil {
+		t.Errorf("%d %s Retry-After %q", res.status, res.raw, res.header.Get("Retry-After"))
+	}
+	if f.sessions(t, false) != 0 {
+		t.Error("a locked account got a session")
+	}
+	if res := f.backend(t, login("grace@acme.com", "another long password")); res.status != 200 {
+		t.Errorf("another account: %d", res.status)
+	}
+}
+
+func TestSuccessfulSignInStartsTheCountOver(t *testing.T) {
+	f := newFixture(t)
+	for range 4 {
+		f.backend(t, login("ada", "wrong"))
+	}
+	if res := f.backend(t, login("ada", "correct horse battery")); res.status != 200 {
+		t.Fatalf("%d", res.status)
+	}
+	for i := 1; i <= 5; i++ {
+		if res := f.backend(t, login("ada", "wrong")); res.status != 401 {
+			t.Fatalf("attempt %d after the success: %d", i, res.status)
+		}
+	}
+}
+
+func TestSignInIsLimitedPerIPAddress(t *testing.T) {
+	f := newFixture(t)
+	for i := range 20 {
+		if res := f.backend(t, loginFrom("203.0.113.7", "user"+strconv.Itoa(i), "wrong")); res.status != 401 {
+			t.Fatalf("attempt %d: %d", i+1, res.status)
+		}
+	}
+	if res := f.backend(t, loginFrom("203.0.113.7", "grace@acme.com", "another long password")); res.status != 429 {
+		t.Errorf("the 21st attempt from one address: %d", res.status)
+	}
+	if res := f.backend(t, loginFrom("203.0.113.8", "grace@acme.com", "another long password")); res.status != 200 {
+		t.Errorf("another address: %d", res.status)
+	}
+	// Without an address only the account counts.
+	for i := range 30 {
+		if res := f.backend(t, loginFrom("", "other"+strconv.Itoa(i), "wrong")); res.status != 401 {
+			t.Fatalf("attempt %d without an address: %d", i+1, res.status)
+		}
+	}
+	for _, ip := range []string{"not an ip", "203.0.113.7/24", "1.2.3"} {
+		if res := f.backend(t, loginFrom(ip, "ada", "wrong")); res.status != 400 || res.body["error"] != "invalid_request" {
+			t.Errorf("ip %q: %d %s", ip, res.status, res.raw)
+		}
+	}
+}
+
+func TestChangePasswordIsLimited(t *testing.T) {
+	f := newFixture(t)
+	change := func(current string) response {
+		b, _ := json.Marshal(map[string]string{"login": "ada", "password": current, "new_password": "a brand new password", "ip": "203.0.113.9"})
+		return f.send(t, request{path: "/t/acme/change-password", client: "backend", secret: f.secrets["backend"], body: string(b)})
+	}
+	for i := 1; i <= 5; i++ {
+		if res := change("wrong"); res.status != 401 {
+			t.Fatalf("attempt %d: %d", i, res.status)
+		}
+	}
+	if res := change("correct horse battery"); res.status != 429 {
+		t.Errorf("the right password of a locked account: %d", res.status)
+	}
+	// Both endpoints count against the same account.
+	if res := f.backend(t, loginFrom("", "ada", "correct horse battery")); res.status != 429 {
+		t.Errorf("sign-in after the failed changes: %d", res.status)
 	}
 }

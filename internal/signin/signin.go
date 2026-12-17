@@ -9,13 +9,17 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
 )
@@ -36,17 +40,19 @@ const (
 type Endpoint struct {
 	pool     *pgxpool.Pool
 	sessions *session.Service
+	limiter  *ratelimit.Limiter
 	logger   *slog.Logger
 }
 
-// NewEndpoint returns the sign-in endpoint.
-func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, logger *slog.Logger) *Endpoint {
-	return &Endpoint{pool: pool, sessions: sessions, logger: logger}
+// NewEndpoint returns the direct API.
+func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, logger *slog.Logger) *Endpoint {
+	return &Endpoint{pool: pool, sessions: sessions, limiter: limiter, logger: logger}
 }
 
 type signInRequest struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
+	IP       string `json:"ip"`
 }
 
 type signOutRequest struct {
@@ -57,6 +63,7 @@ type changePasswordRequest struct {
 	Login       string `json:"login"`
 	Password    string `json:"password"`
 	NewPassword string `json:"new_password"`
+	IP          string `json:"ip"`
 }
 
 // signInResponse is the answer to a sign-in that succeeded. A client has to
@@ -80,7 +87,7 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		fail(w, http.StatusBadRequest, "invalid_request", "login and password are required; a password has at most 1024 bytes")
 		return
 	}
-	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password)
+	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password, req.IP)
 	if !ok {
 		return
 	}
@@ -128,7 +135,7 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 		fail(w, http.StatusBadRequest, "invalid_request", "login, password and new_password are required")
 		return
 	}
-	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password)
+	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password, req.IP)
 	if !ok {
 		return
 	}
@@ -159,7 +166,28 @@ func begin[T any](e *Endpoint, w http.ResponseWriter, r *http.Request, tenant st
 }
 
 // authenticateUser answers and returns false unless the credentials are right.
-func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tenant, login, secret string) (directory.User, bool) {
+// The attempt counts against the limits of the account and of ip, the address
+// of the end user as the backend saw it; without one only the account counts.
+func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tenant, login, secret, ip string) (directory.User, bool) {
+	var address netip.Addr
+	if ip != "" {
+		var err error
+		if address, err = netip.ParseAddr(ip); err != nil {
+			fail(w, http.StatusBadRequest, "invalid_request", "ip is not an IP address")
+			return directory.User{}, false
+		}
+	}
+	attempt, err := e.limiter.Begin(r.Context(), tenant, login, address)
+	var limited *ratelimit.LimitedError
+	if errors.As(err, &limited) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(limited.RetryAfter/time.Second)))
+		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
+		return directory.User{}, false
+	}
+	if err != nil {
+		e.serverError(w, "cannot count the attempt", tenant, err)
+		return directory.User{}, false
+	}
 	user, err := directory.AuthenticateUser(r.Context(), e.pool, tenant, login, secret)
 	if errors.Is(err, directory.ErrBadLogin) {
 		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
@@ -168,6 +196,9 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tena
 	if err != nil {
 		e.serverError(w, "cannot check the credentials", tenant, err)
 		return user, false
+	}
+	if err := attempt.Succeeded(r.Context()); err != nil {
+		e.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
 	}
 	return user, true
 }

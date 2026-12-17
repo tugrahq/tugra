@@ -49,6 +49,9 @@ func TenantID(s string) error {
 	return nil
 }
 
+// Normalize returns the form in which emails and usernames are compared.
+func Normalize(s string) string { return normalize(s) }
+
 func normalize(s string) string {
 	return strings.ToLower(norm.NFKC.String(strings.TrimSpace(s)))
 }

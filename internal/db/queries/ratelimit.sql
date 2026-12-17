@@ -1,0 +1,35 @@
+-- name: RegisterAttempt :one
+-- Counts an attempt before it is checked, so that attempts made at the same
+-- moment cannot all pass. Attempts while locked change nothing, so hammering a
+-- locked key does not extend the lock. The attempt over the limit locks the key
+-- and is refused. A window or a lock that has ended starts a new window.
+INSERT INTO rate_limits AS r (tenant_id, key, attempts, window_start)
+VALUES (@tenant_id, @key, 1, now())
+ON CONFLICT (tenant_id, key) DO UPDATE SET
+    attempts = CASE
+        WHEN r.locked_until > now() THEN r.attempts
+        WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => @window_seconds::float8) THEN 1
+        ELSE r.attempts + 1 END,
+    window_start = CASE
+        WHEN r.locked_until > now() THEN r.window_start
+        WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => @window_seconds::float8) THEN now()
+        ELSE r.window_start END,
+    locked_until = CASE
+        WHEN r.locked_until > now() THEN r.locked_until
+        WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => @window_seconds::float8) THEN NULL
+        WHEN r.attempts + 1 > @max_attempts::int THEN now() + make_interval(secs => @lockout_seconds::float8)
+        ELSE NULL END
+RETURNING COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0)::int AS retry_seconds;
+
+-- name: ClearAttempts :exec
+DELETE FROM rate_limits WHERE tenant_id = $1 AND key = $2;
+
+-- name: RefundAttempt :exec
+UPDATE rate_limits SET attempts = attempts - 1
+WHERE tenant_id = $1 AND key = $2 AND attempts > 0 AND locked_until IS NULL;
+
+-- name: PurgeRateLimits :execrows
+-- Runs over all tenants.
+DELETE FROM rate_limits
+WHERE window_start <= now() - make_interval(secs => @window_seconds::float8)
+  AND (locked_until IS NULL OR locked_until <= now());
