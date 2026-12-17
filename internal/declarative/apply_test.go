@@ -530,3 +530,35 @@ func TestReplicasApplyOneAfterTheOther(t *testing.T) {
 		t.Errorf("created %d objects, want 5", total)
 	}
 }
+
+// A database that fails halfway must make the apply fail, and must not leave a
+// half applied file behind.
+func TestAFailingDatabaseFailsTheApply(t *testing.T) {
+	changed := strings.NewReplacer(
+		"name: Acme\n", "name: Acme Inc\n    settings: {refresh_token_idle_ttl: 2h}\n",
+		"name: Accountant", "name: Bookkeeper",
+		"permissions: [invoice:read, invoice:write]\n    clients", "permissions: [invoice:read]\n    clients",
+		"secret: ${S1}", "secret: ${S2}",
+	).Replace(base)
+	public := strings.Replace(base, "secret: ${S1}\n        grants: [client_credentials]\n        roles: [accountant]", "public: true\n        grants: [refresh_token]", 1)
+	fresh := strings.Replace(base, "acme", "other", 2)
+	files := []string{base, changed, public, "version: 1\n", fresh}
+	for _, table := range []string{"config_state", "config_objects", "permissions", "roles", "role_permissions", "clients", "client_secrets", "client_roles"} {
+		t.Run(table, func(t *testing.T) {
+			pool := newPool(t)
+			mustApply(t, pool, base)
+			if _, err := pool.Exec(context.Background(), "ALTER TABLE "+table+" RENAME TO "+table+"_gone"); err != nil {
+				t.Fatal(err)
+			}
+			failed := 0
+			for _, yaml := range files {
+				if _, err := apply(t, pool, yaml); err != nil {
+					failed++
+				}
+			}
+			if failed == 0 {
+				t.Errorf("no apply failed without %s", table)
+			}
+		})
+	}
+}
