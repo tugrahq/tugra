@@ -603,3 +603,14 @@ func TestUnknownRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLastSystemAdministratorStays(t *testing.T) {
+	f := newFixture(t)
+	admin := f.expect(t, 201, f.system, "POST", "/tenants/system/users", map[string]any{"email": "root@example.com", "password": "correct horse battery"})
+	path := "/tenants/system/users/" + admin.body["id"].(string)
+	f.expectError(t, 409, "last_administrator", f.system, "PUT", path+"/state", map[string]any{"state": "suspended"})
+	f.expectError(t, 409, "last_administrator", f.system, "DELETE", path, nil)
+	// With another administrator the first may go.
+	f.expect(t, 201, f.system, "POST", "/tenants/system/users", map[string]any{"email": "second@example.com", "password": "correct horse battery"})
+	f.expect(t, 204, f.system, "PUT", path+"/state", map[string]any{"state": "suspended"})
+}
