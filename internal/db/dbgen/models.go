@@ -43,6 +43,14 @@ type Permission struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type RateLimit struct {
+	TenantID    string
+	Key         []byte
+	Attempts    int32
+	WindowStart pgtype.Timestamptz
+	LockedUntil pgtype.Timestamptz
+}
+
 type RefreshToken struct {
 	TenantID        string
 	Hash            []byte

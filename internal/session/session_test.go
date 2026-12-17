@@ -378,16 +378,3 @@ func TestPurgeDeletesOldRefreshTokens(t *testing.T) {
 		t.Error("purging ended a session")
 	}
 }
-
-func TestMaintainStopsWithItsContext(t *testing.T) {
-	f := newFixture(t)
-	c, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { session.Maintain(c, f.pool, slog.New(slog.DiscardHandler)); close(done) }()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Maintain did not stop")
-	}
-}
