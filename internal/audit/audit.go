@@ -30,6 +30,8 @@ const (
 	User      = "user"
 	Client    = "client"
 	Anonymous = "anonymous"
+	// Configuration is the configuration file, applied at startup.
+	Configuration = "configuration"
 )
 
 const (

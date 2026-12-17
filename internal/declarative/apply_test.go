@@ -1,0 +1,564 @@
+package declarative_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/dbtest"
+	"github.com/tugrahq/tugra/internal/declarative"
+	"github.com/tugrahq/tugra/internal/directory"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func newPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dbtest.New(t), quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+var applyEnv = env(map[string]string{"S1": secret("one"), "S2": secret("two")}, nil)
+
+// base is a file; the cases change it.
+const base = `version: 1
+tenants:
+  - id: acme
+    name: Acme
+    permissions: [invoice:read, invoice:write]
+    roles:
+      - id: accountant
+        name: Accountant
+        permissions: [invoice:read, invoice:write]
+    clients:
+      - id: backend
+        name: Backend
+        secret: ${S1}
+        grants: [client_credentials]
+        roles: [accountant]
+`
+
+func apply(t *testing.T, pool *pgxpool.Pool, yaml string) (declarative.Result, error) {
+	t.Helper()
+	f, err := declarative.Parse([]byte(yaml), applyEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return declarative.Apply(context.Background(), pool, f, audit.NewRecorder(pool, quiet), quiet)
+}
+
+func mustApply(t *testing.T, pool *pgxpool.Pool, yaml string) declarative.Result {
+	t.Helper()
+	r, err := apply(t, pool, yaml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func actions(r declarative.Result) []string {
+	var out []string
+	for _, c := range r.Changes {
+		out = append(out, c.Action+" "+c.Kind+" "+c.ID)
+	}
+	return out
+}
+
+func has(r declarative.Result, want string) bool {
+	for _, a := range actions(r) {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCreatesWhatIsMissingAndChangesNothingTwice(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	r := mustApply(t, pool, base)
+	for _, want := range []string{"created tenant acme", "created permission invoice:read", "created role accountant", "created client backend"} {
+		if !has(r, want) {
+			t.Errorf("%q missing from %v", want, actions(r))
+		}
+	}
+	role, err := directory.RolePermissions(ctx, pool, "acme", "accountant")
+	if err != nil || len(role) != 2 {
+		t.Fatalf("%v %v", role, err)
+	}
+	client, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret("one"))
+	if err != nil || client.Name != "Backend" {
+		t.Fatalf("%+v %v", client, err)
+	}
+	if access, err := directory.ClientAccess(ctx, pool, "acme", "backend"); err != nil || len(access.Permissions) != 2 {
+		t.Fatalf("%+v %v", access, err)
+	}
+	if r := mustApply(t, pool, base); len(r.Changes) != 0 {
+		t.Errorf("the same file again: %v", actions(r))
+	}
+}
+
+func TestChangesInTheFileUpdate(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	changed := strings.NewReplacer(
+		"name: Acme\n", "name: Acme Inc\n    settings: {refresh_token_idle_ttl: 2h}\n",
+		"name: Accountant", "name: Bookkeeper",
+		"permissions: [invoice:read, invoice:write]\n    clients", "permissions: [invoice:read, invoice:write]\n    clients",
+		"secret: ${S1}", "secret: ${S2}",
+		"grants: [client_credentials]", "grants: [client_credentials, refresh_token]\n        disabled: true",
+	).Replace(base)
+	r := mustApply(t, pool, changed)
+	for _, want := range []string{"updated tenant acme", "updated role accountant", "updated client backend"} {
+		if !has(r, want) {
+			t.Errorf("%q missing from %v", want, actions(r))
+		}
+	}
+	tenants, _ := directory.GetTenant(ctx, pool, "acme")
+	settings, _ := directory.GetSettings(ctx, pool, "acme")
+	if tenants.Name != "Acme Inc" || settings.RefreshIdle.Hours() != 2 {
+		t.Errorf("%+v %+v", tenants, settings)
+	}
+	c, err := directory.GetClient(ctx, pool, "acme", "backend")
+	if err != nil || !c.Disabled || len(c.Grants) != 2 {
+		t.Errorf("%+v %v", c, err)
+	}
+	// The secret was replaced, not added.
+	if _, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret("one")); err == nil {
+		t.Error("the old secret still works")
+	}
+}
+
+func TestAClientBecomesPublicAndConfidentialAgain(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	public := strings.Replace(base, "secret: ${S1}\n        grants: [client_credentials]\n        roles: [accountant]", "public: true\n        grants: [refresh_token]", 1)
+	mustApply(t, pool, public)
+	if c, err := directory.GetClient(ctx, pool, "acme", "backend"); err != nil || !c.Public {
+		t.Fatalf("%+v %v", c, err)
+	}
+	mustApply(t, pool, base)
+	if _, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret("one")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSecretsRotate(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	two := strings.Replace(base, "secret: ${S1}", "secrets:\n          - ${S2}\n          - ${S1}", 1)
+	mustApply(t, pool, two)
+	for _, s := range []string{"one", "two"} {
+		if _, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret(s)); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	// Another order is the same state.
+	if r := mustApply(t, pool, strings.Replace(base, "secret: ${S1}", "secrets:\n          - ${S1}\n          - ${S2}", 1)); len(r.Changes) != 0 {
+		t.Errorf("%v", actions(r))
+	}
+	mustApply(t, pool, strings.Replace(base, "secret: ${S1}", "secret: ${S2}", 1))
+	if _, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret("one")); err == nil {
+		t.Error("the removed secret works")
+	}
+}
+
+func TestConfigOwnedObjectsAreLockedAgainstTheAPI(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	role := directory.Role{ID: "accountant", Name: "x", Permissions: []string{"invoice:read"}}
+	got := map[string]error{
+		"update role":       directory.UpdateRole(ctx, pool, "acme", role),
+		"delete role":       directory.DeleteRole(ctx, pool, "acme", "accountant"),
+		"delete permission": directory.DeletePermission(ctx, pool, "acme", "invoice:read"),
+		"update client":     directory.UpdateClient(ctx, pool, "acme", directory.Client{ID: "backend", Name: "x", Grants: []string{}}),
+		"delete client":     directory.DeleteClient(ctx, pool, "acme", "backend"),
+		"remove role":       directory.RemoveClientRole(ctx, pool, "acme", "backend", "accountant"),
+		"remove secret":     directory.RemoveClientSecret(ctx, pool, "acme", "backend", 1),
+		"settings":          directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings),
+	}
+	_, got["add secret"] = directory.AddClientSecret(ctx, pool, "acme", "backend", directory.NewSecret())
+	if err := directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	got["assign role"] = directory.AssignClientRole(ctx, pool, "acme", "backend", "other")
+	for name, err := range got {
+		if !errors.Is(err, directory.ErrManaged) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The client still has everything.
+	if _, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret("one")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestReferencedObjectsCannotBeDeleted(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	// An API-owned role holds a permission of the file, and an API-owned client holds the role.
+	if err := directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "mine", Permissions: []string{"invoice:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing owned refers to "mine", so it can go; the permission is held by an owned role.
+	if err := directory.DeleteRole(ctx, pool, "acme", "mine"); err != nil {
+		t.Errorf("%v", err)
+	}
+	if err := directory.DeletePermission(ctx, pool, "acme", "invoice:read"); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("a permission of an owned role: %v", err)
+	}
+	// A permission nobody refers to that was added through the API goes.
+	if err := directory.CreatePermission(ctx, pool, "acme", "report:read"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.DeletePermission(ctx, pool, "acme", "report:read"); err != nil {
+		t.Errorf("%v", err)
+	}
+	// A role that an owned client holds, but that the file does not own.
+	pool2 := newPool(t)
+	noPerms := strings.Replace(base, "        permissions: [invoice:read, invoice:write]\n    clients", "    clients", 1)
+	mustApply(t, pool2, noPerms)
+	if err := directory.CreateRole(ctx, pool2, "acme", directory.Role{ID: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, pool2, strings.Replace(noPerms, "roles: [accountant]", "roles: [accountant, mine]", 1))
+	if err := directory.DeleteRole(ctx, pool2, "acme", "mine"); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("a role of an owned client: %v", err)
+	}
+}
+
+func TestObjectsAddedThroughTheAPIAreLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	if err := directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "viewer", Name: "Viewer"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateClient(ctx, pool, "acme", directory.Client{ID: "extra", Name: "Extra", Grants: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateClient(ctx, pool, "system", directory.Client{ID: "ops", Name: "Ops", Grants: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	r := mustApply(t, pool, base)
+	if len(r.Changes) != 0 {
+		t.Errorf("%v", actions(r))
+	}
+	if _, err := directory.GetClient(ctx, pool, "acme", "extra"); err != nil {
+		t.Error(err)
+	}
+	// And they can be changed through the API.
+	if err := directory.UpdateRole(ctx, pool, "acme", directory.Role{ID: "viewer", Name: "V"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestIDChangeCreatesAndReleases(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	r := mustApply(t, pool, strings.NewReplacer("- id: accountant", "- id: bookkeeper", "roles: [accountant]", "roles: [bookkeeper]").Replace(base))
+	if !has(r, "created role bookkeeper") || !has(r, "released role accountant") {
+		t.Errorf("%v", actions(r))
+	}
+	// Released is not deleted, and now the API may change it.
+	if _, err := directory.RolePermissions(ctx, pool, "acme", "accountant"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.UpdateRole(ctx, pool, "acme", directory.Role{ID: "accountant", Name: "Old"}); err != nil {
+		t.Errorf("a released role: %v", err)
+	}
+	if err := directory.DeleteRole(ctx, pool, "acme", "accountant"); err != nil {
+		t.Errorf("a released role: %v", err)
+	}
+}
+
+func TestRemovedObjectsAreReleasedNotDeleted(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	r := mustApply(t, pool, "version: 1\n")
+	for _, want := range []string{"released tenant acme", "released permission invoice:read", "released role accountant", "released client backend"} {
+		if !has(r, want) {
+			t.Errorf("%q missing from %v", want, actions(r))
+		}
+	}
+	// A released client keeps working.
+	if _, err := directory.AuthenticateClient(ctx, pool, "acme", "backend", secret("one")); err != nil {
+		t.Error(err)
+	}
+	// Releasing twice does nothing more.
+	if r := mustApply(t, pool, "version: 1\n"); len(r.Changes) != 0 {
+		t.Errorf("%v", actions(r))
+	}
+}
+
+func TestReleasedAndUnchangedIsClaimedAgain(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	mustApply(t, pool, "version: 1\n")
+	r := mustApply(t, pool, base)
+	for _, want := range []string{"claimed tenant acme", "claimed role accountant", "claimed client backend"} {
+		if !has(r, want) {
+			t.Errorf("%q missing from %v", want, actions(r))
+		}
+	}
+	if err := directory.DeleteRole(ctx, pool, "acme", "accountant"); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("claimed again but not locked: %v", err)
+	}
+}
+
+func TestReleasedAndChangedNeedsAdopt(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	mustApply(t, pool, "version: 1\n")
+	if err := directory.UpdateRole(ctx, pool, "acme", directory.Role{ID: "accountant", Name: "Changed", Permissions: []string{"invoice:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := apply(t, pool, base)
+	if err == nil || !strings.Contains(err.Error(), "role accountant in acme exists and the file does not own it") || !strings.Contains(err.Error(), "adopt: true") {
+		t.Fatalf("%v", err)
+	}
+	// Nothing was claimed: the failed apply left no trace.
+	if err := directory.UpdateRole(ctx, pool, "acme", directory.Role{ID: "accountant", Name: "Changed again"}); err != nil {
+		t.Errorf("rolled back: %v", err)
+	}
+	adopted := strings.Replace(base, "- id: accountant\n", "- id: accountant\n        adopt: true\n", 1)
+	r := mustApply(t, pool, adopted)
+	if !has(r, "claimed role accountant") {
+		t.Errorf("%v", actions(r))
+	}
+	got, _ := directory.RolePermissions(ctx, pool, "acme", "accountant")
+	if len(got) != 2 {
+		t.Errorf("the file's permissions are applied: %v", got)
+	}
+}
+
+func TestAnObjectOfSomebodyElseNeedsAdopt(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	for _, c := range []struct {
+		name, setup, yaml string
+	}{
+		{"tenant", "", "version: 1\ntenants:\n  - id: acme\n    name: New name\n"},
+		{"client", "", base},
+	} {
+		if err := directory.CreateTenant(ctx, pool, "acme", "Acme"); err != nil && !errors.Is(err, directory.ErrExists) {
+			t.Fatal(err)
+		}
+		if c.name == "client" {
+			if err := directory.CreateClient(ctx, pool, "acme", directory.Client{ID: "backend", Name: "Mine", Grants: []string{}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := apply(t, pool, c.yaml)
+		if err == nil || !strings.Contains(err.Error(), "the file does not own it") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// With adopt on the tenant and the client the file takes over.
+	yaml := strings.Replace(strings.Replace(base, "- id: acme\n", "- id: acme\n    adopt: true\n", 1), "- id: backend\n", "- id: backend\n        adopt: true\n", 1)
+	mustApply(t, pool, yaml)
+	if err := directory.DeleteClient(ctx, pool, "acme", "backend"); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("adopted: %v", err)
+	}
+}
+
+func TestAPermissionRemovedFromARoleIsGone(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	mustApply(t, pool, strings.Replace(base, "permissions: [invoice:read, invoice:write]\n    clients", "permissions: [invoice:read]\n    clients", 1))
+	got, _ := directory.RolePermissions(ctx, pool, "acme", "accountant")
+	if len(got) != 1 || got[0] != "invoice:read" {
+		t.Errorf("%v", got)
+	}
+	if access, _ := directory.ClientAccess(ctx, pool, "acme", "backend"); len(access.Permissions) != 1 {
+		t.Errorf("%+v", access)
+	}
+}
+
+func TestReferencesMustExist(t *testing.T) {
+	pool := newPool(t)
+	_, err := apply(t, pool, strings.NewReplacer("roles: [accountant]", "roles: [accountant, ghost]", "permissions: [invoice:read, invoice:write]\n    clients", "permissions: [invoice:read, invoice:write, nothing:here]\n    clients").Replace(base))
+	if err == nil || !strings.Contains(err.Error(), `the role "ghost" does not exist`) || !strings.Contains(err.Error(), `the permission "nothing:here" does not exist`) {
+		t.Fatalf("%v", err)
+	}
+	// Nothing was created.
+	if _, err := directory.GetTenant(context.Background(), pool, "acme"); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+	// An object outside the file is a good reference.
+	if err := directory.CreateTenant(context.Background(), pool, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreatePermission(context.Background(), pool, "acme", "report:read"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateRole(context.Background(), pool, "acme", directory.Role{ID: "ghost"}); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, pool, strings.NewReplacer("- id: acme\n", "- id: acme\n    adopt: true\n", "roles: [accountant]", "roles: [accountant, ghost]", "invoice:write]\n    roles", "invoice:write]\n    roles").Replace(base))
+}
+
+func TestSystemClients(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	yaml := "version: 1\nsystem:\n  clients:\n    - id: provisioner\n      secret: ${S1}\n      grants: [client_credentials]\n      management_api: true\n"
+	r := mustApply(t, pool, yaml)
+	if !has(r, "created client provisioner") {
+		t.Errorf("%v", actions(r))
+	}
+	if c, err := directory.AuthenticateClient(ctx, pool, "system", "provisioner", secret("one")); err != nil || !c.ManagementAPI {
+		t.Errorf("%+v %v", c, err)
+	}
+	if err := directory.DeleteClient(ctx, pool, "system", "provisioner"); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestRevision(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	at := func(n string, extra string) string { return "version: 1\nrevision: " + n + "\n" + extra }
+	acme := "tenants:\n  - id: acme\n    name: Acme\n"
+	if r := mustApply(t, pool, at("5", acme)); r.Skipped || r.Applied != 5 {
+		t.Fatalf("%+v", r)
+	}
+	// Older: skipped, nothing changes.
+	r := mustApply(t, pool, at("4", acme+"    roles:\n      - id: late\n"))
+	if !r.Skipped || r.Applied != 5 || len(r.Changes) != 0 {
+		t.Errorf("%+v", r)
+	}
+	if _, err := directory.RolePermissions(ctx, pool, "acme", "late"); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("an old file was applied: %v", err)
+	}
+	// The same revision is applied again, a newer one moves it, and a file without one leaves it.
+	if r := mustApply(t, pool, at("5", acme+"    roles:\n      - id: same\n")); r.Skipped || !has(r, "created role same") {
+		t.Errorf("%+v", r)
+	}
+	if r := mustApply(t, pool, at("9", acme)); r.Applied != 9 {
+		t.Errorf("%+v", r)
+	}
+	if r := mustApply(t, pool, "version: 1\n"+acme); r.Skipped || r.Applied != 9 {
+		t.Errorf("%+v", r)
+	}
+	if r := mustApply(t, pool, at("8", acme)); !r.Skipped {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestEventsAreAudited(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	mustApply(t, pool, "version: 1\n")
+	events, err := audit.List(ctx, pool, "acme", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range events {
+		if e.Actor.Type != audit.Configuration {
+			t.Errorf("%+v", e)
+		}
+		seen[e.Action+" "+e.Target.Type+" "+e.Target.ID] = true
+	}
+	for _, want := range []string{"config.created role accountant", "config.created client backend", "config.released client backend", "config.released tenant acme"} {
+		if !seen[want] {
+			t.Errorf("%q is not in %v", want, seen)
+		}
+	}
+}
+
+func TestReplicasApplyOneAfterTheOther(t *testing.T) {
+	pool := newPool(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	created := make(chan int, 6)
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := apply(t, pool, base)
+			errs <- err
+			n := 0
+			for _, c := range r.Changes {
+				if c.Action == "created" {
+					n++
+				}
+			}
+			created <- n
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(created)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	total := 0
+	for n := range created {
+		total += n
+	}
+	// 1 tenant, 2 permissions, 1 role, 1 client, created once in all.
+	if total != 5 {
+		t.Errorf("created %d objects, want 5", total)
+	}
+}
+
+// A database that fails halfway must make the apply fail, and must not leave a
+// half applied file behind.
+func TestAFailingDatabaseFailsTheApply(t *testing.T) {
+	changed := strings.NewReplacer(
+		"name: Acme\n", "name: Acme Inc\n    settings: {refresh_token_idle_ttl: 2h}\n",
+		"name: Accountant", "name: Bookkeeper",
+		"permissions: [invoice:read, invoice:write]\n    clients", "permissions: [invoice:read]\n    clients",
+		"secret: ${S1}", "secret: ${S2}",
+	).Replace(base)
+	public := strings.Replace(base, "secret: ${S1}\n        grants: [client_credentials]\n        roles: [accountant]", "public: true\n        grants: [refresh_token]", 1)
+	fresh := strings.Replace(base, "acme", "other", 2)
+	files := []string{base, changed, public, "version: 1\n", fresh}
+	for _, table := range []string{"config_state", "config_objects", "permissions", "roles", "role_permissions", "clients", "client_secrets", "client_roles"} {
+		t.Run(table, func(t *testing.T) {
+			pool := newPool(t)
+			mustApply(t, pool, base)
+			if _, err := pool.Exec(context.Background(), "ALTER TABLE "+table+" RENAME TO "+table+"_gone"); err != nil {
+				t.Fatal(err)
+			}
+			failed := 0
+			for _, yaml := range files {
+				if _, err := apply(t, pool, yaml); err != nil {
+					failed++
+				}
+			}
+			if failed == 0 {
+				t.Errorf("no apply failed without %s", table)
+			}
+		})
+	}
+}

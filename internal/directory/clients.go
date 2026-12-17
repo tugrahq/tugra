@@ -117,10 +117,12 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 	if err != nil {
 		return err
 	}
-	err = affected(dbgen.New(pool).UpdateClient(ctx, dbgen.UpdateClientParams{
-		TenantID: tenantID, ID: c.ID, Name: c.Name, Public: c.Public, Grants: c.Grants,
-		ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
-	}))
+	err = mutate(ctx, pool, tenantID, KindClient, c.ID, func(q *dbgen.Queries) error {
+		return affected(q.UpdateClient(ctx, dbgen.UpdateClientParams{
+			TenantID: tenantID, ID: c.ID, Name: c.Name, Public: c.Public, Grants: c.Grants,
+			ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
+		}))
+	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
 		return fmt.Errorf("%w: remove the secrets and roles before making the client public", ErrInvalid)
@@ -173,14 +175,15 @@ func (c Client) normalized() (Client, error) {
 
 // DeleteClient removes a client with its secrets and roles.
 func DeleteClient(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) error {
-	return affected(dbgen.New(pool).DeleteClient(ctx, dbgen.DeleteClientParams{TenantID: tenantID, ID: id}))
+	return mutate(ctx, pool, tenantID, KindClient, id, func(q *dbgen.Queries) error {
+		return affected(q.DeleteClient(ctx, dbgen.DeleteClientParams{TenantID: tenantID, ID: id}))
+	})
 }
 
 // withConfidentialClient runs fn while the client is locked. Public clients are
 // rejected, because they have neither secrets nor roles.
 func withConfidentialClient(ctx context.Context, pool *pgxpool.Pool, tenantID, clientID string, fn func(*dbgen.Queries) error) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		q := dbgen.New(tx)
+	return mutate(ctx, pool, tenantID, KindClient, clientID, func(q *dbgen.Queries) error {
 		public, err := q.LockClient(ctx, dbgen.LockClientParams{TenantID: tenantID, ID: clientID})
 		if err != nil {
 			return translate(err)
@@ -219,7 +222,9 @@ func AddClientSecret(ctx context.Context, pool *pgxpool.Pool, tenantID, clientID
 
 // RemoveClientSecret deletes the secret in a slot.
 func RemoveClientSecret(ctx context.Context, pool *pgxpool.Pool, tenantID, clientID string, slot int16) error {
-	return affected(dbgen.New(pool).RemoveClientSecret(ctx, dbgen.RemoveClientSecretParams{TenantID: tenantID, ClientID: clientID, Slot: slot}))
+	return mutate(ctx, pool, tenantID, KindClient, clientID, func(q *dbgen.Queries) error {
+		return affected(q.RemoveClientSecret(ctx, dbgen.RemoveClientSecretParams{TenantID: tenantID, ClientID: clientID, Slot: slot}))
+	})
 }
 
 // AuthenticateClient returns the client if it is enabled and the secret is one
@@ -256,7 +261,9 @@ func AssignClientRole(ctx context.Context, pool *pgxpool.Pool, tenantID, clientI
 
 // RemoveClientRole takes a role away from a client.
 func RemoveClientRole(ctx context.Context, pool *pgxpool.Pool, tenantID, clientID, roleID string) error {
-	return affected(dbgen.New(pool).RemoveClientRole(ctx, dbgen.RemoveClientRoleParams{TenantID: tenantID, ClientID: clientID, RoleID: roleID}))
+	return mutate(ctx, pool, tenantID, KindClient, clientID, func(q *dbgen.Queries) error {
+		return affected(q.RemoveClientRole(ctx, dbgen.RemoveClientRoleParams{TenantID: tenantID, ClientID: clientID, RoleID: roleID}))
+	})
 }
 
 // ClientAccess returns the roles of a client and the permissions they add up to.

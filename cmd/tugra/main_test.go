@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
+	"github.com/tugrahq/tugra/internal/directory"
 )
 
 var discard = slog.New(slog.DiscardHandler)
@@ -140,4 +142,50 @@ func TestRunChecksTheConfigurationFileFirst(t *testing.T) {
 
 func runWith(ctx context.Context, env map[string]string) error {
 	return run(ctx, func(k string) string { return env[k] }, discard)
+}
+
+func TestRunAppliesTheConfigurationFile(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := l.Addr().String()
+	_ = l.Close()
+	path := filepath.Join(t.TempDir(), "tugra.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nrevision: 1\ntenants:\n  - id: filed\n    name: From the file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	url := dbtest.New(t)
+	env := map[string]string{
+		"TUGRA_DATABASE_URL": url, "TUGRA_PUBLIC_URL": "http://localhost:8080", "TUGRA_LISTEN_ADDR": address,
+		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "TUGRA_CONFIG": path,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runWith(ctx, env) }()
+
+	pool, err := db.Open(context.Background(), url, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		tenant, err := directory.GetTenant(context.Background(), pool, "filed")
+		if err == nil {
+			if tenant.Name != "From the file" {
+				t.Errorf("%+v", tenant)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the file was not applied: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("run: %v", err)
+	}
 }

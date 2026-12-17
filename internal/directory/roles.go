@@ -93,7 +93,12 @@ func CreatePermission(ctx context.Context, pool *pgxpool.Pool, tenantID, name st
 
 // DeletePermission removes a permission, also from the roles that hold it.
 func DeletePermission(ctx context.Context, pool *pgxpool.Pool, tenantID, name string) error {
-	return affected(dbgen.New(pool).DeletePermission(ctx, dbgen.DeletePermissionParams{TenantID: tenantID, Name: name}))
+	return mutate(ctx, pool, tenantID, KindPermission, name, func(q *dbgen.Queries) error {
+		if err := notReferenced(ctx, q, tenantID, KindPermission, name); err != nil {
+			return err
+		}
+		return affected(q.DeletePermission(ctx, dbgen.DeletePermissionParams{TenantID: tenantID, Name: name}))
+	})
 }
 
 // CreateRole adds a role.
@@ -113,8 +118,7 @@ func CreateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role R
 
 // UpdateRole replaces the name and permissions of a role.
 func UpdateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role Role) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		q := dbgen.New(tx)
+	return mutate(ctx, pool, tenantID, KindRole, role.ID, func(q *dbgen.Queries) error {
 		if err := affected(q.UpdateRole(ctx, dbgen.UpdateRoleParams{TenantID: tenantID, ID: role.ID, Name: role.Name})); err != nil {
 			return err
 		}
@@ -140,7 +144,12 @@ func addPermissions(ctx context.Context, q *dbgen.Queries, tenantID string, role
 
 // DeleteRole removes a role and its assignments.
 func DeleteRole(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) error {
-	return affected(dbgen.New(pool).DeleteRole(ctx, dbgen.DeleteRoleParams{TenantID: tenantID, ID: id}))
+	return mutate(ctx, pool, tenantID, KindRole, id, func(q *dbgen.Queries) error {
+		if err := notReferenced(ctx, q, tenantID, KindRole, id); err != nil {
+			return err
+		}
+		return affected(q.DeleteRole(ctx, dbgen.DeleteRoleParams{TenantID: tenantID, ID: id}))
+	})
 }
 
 // AssignRole gives a user a role. Repeating it changes nothing.
