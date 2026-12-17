@@ -16,13 +16,15 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `user.sign_in` | A direct sign-in. Failures say `reason`: `invalid_credentials` or `rate_limited`. The login that was typed is not stored, because it may be a password in the wrong field, and the reason is the same for accounts that exist and that do not. |
 | `user.password_change` | A user changes their own password. Failures as for sign-in. |
 | `session.end` | A sign-out. |
-| `session.reuse_detected` | A refresh token that was already used is presented again. The session ends. |
+| `session.reuse_detect` | A refresh token that was already used is presented again. The session ends. |
 | `token.issue` | A client gets a token for the management API. |
 | `tenant.create`, `settings.update` | Management API. |
 | `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
-| `config.created`, `config.updated`, `config.claimed`, `config.released` | The configuration file, at startup. The target is the tenant, permission, role or client. A change that leaves an object as it was is not recorded. |
+| `config.create`, `config.update`, `config.claim`, `config.release` | The configuration file, at startup. The target is the tenant, permission, role or client. A change that leaves an object as it was is not recorded. |
 | `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. |
+
+Actions are named `<object>.<verb>`, with the verb in its base form (`create`, `state_set`, `reuse_detect`), or `<object>.<thing>_<verb>` for something that belongs to the object (`client.secret_add`). The names are stored in events and are the `action` label of `tugra_audit_events_total`, so they do not change without a note in the release notes.
 
 Reads are not recorded. A request without a valid token or without the permission leaves no event, but a request that has them and breaks an escalation rule leaves a `denied` event.
 

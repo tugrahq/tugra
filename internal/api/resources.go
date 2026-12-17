@@ -44,7 +44,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: user, permission: usersRead, tag: "Users", summary: "Read a user with their roles", response: userBody{}, status: ok, handle: getUser},
 		{method: "PUT", path: user, permission: usersWrite, tag: "Users", summary: "Replace the profile of a user", request: profileBody{}, response: userBody{}, status: ok, guarded: true, audit: "user.update", handle: putUser},
 		{method: "DELETE", path: user, permission: usersWrite, tag: "Users", summary: "Delete a user, removing their personal data", status: 204, guarded: true, audit: "user.delete", handle: deleteUser},
-		{method: "PUT", path: user + "/state", permission: usersWrite, tag: "Users", summary: "Activate or suspend a user", request: stateBody{}, status: 204, guarded: true, audit: "user.state_change", handle: putUserState},
+		{method: "PUT", path: user + "/state", permission: usersWrite, tag: "Users", summary: "Activate or suspend a user", request: stateBody{}, status: 204, guarded: true, audit: "user.state_set", handle: putUserState},
 		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, audit: "user.password_set", handle: putUserPassword},
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},

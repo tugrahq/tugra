@@ -43,7 +43,7 @@ func TestAdministratorActionsAreAudited(t *testing.T) {
 	}
 	want := []string{
 		"user.create/success", "role.create/success", "user.role_assign/success", "user.password_set/success",
-		"user.state_change/success", "client.create/success", "client.secret_add/success", "settings.update/success", "role.create/denied", "client.create/denied",
+		"user.state_set/success", "client.create/success", "client.secret_add/success", "settings.update/success", "role.create/denied", "client.create/denied",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events\n%v\nwant\n%v", got, want)
@@ -58,7 +58,7 @@ func TestAdministratorActionsAreAudited(t *testing.T) {
 		t.Errorf("user.role_assign %+v", e)
 	}
 	if e := events[4]; e.Details["state"] != "suspended" {
-		t.Errorf("user.state_change %+v", e)
+		t.Errorf("user.state_set %+v", e)
 	}
 	if e := events[8]; e.Actor.ID != "limited" || e.Target.ID != "sneaky" {
 		t.Errorf("denied %+v", e)
@@ -67,7 +67,7 @@ func TestAdministratorActionsAreAudited(t *testing.T) {
 	// A system administrator acting in a tenant is in that tenant's log, with their own realm.
 	f.expect(t, 204, f.system, "PUT", acme+"/users/"+user+"/state", map[string]any{"state": "active"})
 	events = f.events(t, "acme")
-	if e := events[len(events)-1]; e.Actor.ID != "automation" || e.Actor.Realm != "system" || e.Action != "user.state_change" {
+	if e := events[len(events)-1]; e.Actor.ID != "automation" || e.Actor.Realm != "system" || e.Action != "user.state_set" {
 		t.Errorf("%+v", e)
 	}
 	// Creating a tenant goes in the system log.

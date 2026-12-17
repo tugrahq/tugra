@@ -133,7 +133,7 @@ func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc
 	if errors.As(err, &reuse) {
 		// A stolen refresh token is the likely cause: worth a record.
 		s.audit.Record(ctx, audit.Event{
-			Tenant: rl.tenant, Action: "session.reuse_detected", Outcome: audit.Failure,
+			Tenant: rl.tenant, Action: "session.reuse_detect", Outcome: audit.Failure,
 			Actor:   audit.Actor{Type: audit.Client, ID: client.ID, Realm: rl.tenant},
 			Target:  audit.Target{Type: "session", ID: reuse.SessionID},
 			Details: map[string]any{"user": reuse.UserID},

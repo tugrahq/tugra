@@ -93,7 +93,7 @@ func TestLockoutAndReuseAreAudited(t *testing.T) {
 	g.refresh(t, "backend", refresh)
 	events := g.events(t, "acme")
 	last := events[len(events)-1]
-	if last.Action != "session.reuse_detected" || last.Outcome != audit.Failure || last.Actor.ID != "backend" ||
+	if last.Action != "session.reuse_detect" || last.Outcome != audit.Failure || last.Actor.ID != "backend" ||
 		last.Target.ID != sessionID(t, access) || last.Details["user"] != directory.UUIDString(g.ada.ID) {
 		t.Errorf("%+v", last)
 	}
