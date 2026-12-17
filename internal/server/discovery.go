@@ -13,6 +13,7 @@ import (
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/signin"
 )
 
 const (
@@ -26,8 +27,8 @@ const (
 // keys.ErrNotFound for a tenant that does not exist.
 type PublicKeys func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error)
 
-// TokenHandler answers the token requests of one issuer.
-type TokenHandler func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string)
+// IssuerHandler answers a request to one issuer.
+type IssuerHandler func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string)
 
 type discoveryDocument struct {
 	Issuer            string   `json:"issuer"`
@@ -41,7 +42,8 @@ type discoveryDocument struct {
 
 // issuers adds the routes of every issuer: one per tenant under /t/, and one for
 // the system realm.
-func issuers(mux *http.ServeMux, publicURL string, publicKeys PublicKeys, token TokenHandler, logger *slog.Logger) {
+func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
+	publicURL, publicKeys := o.PublicURL, o.PublicKeys
 	// handle serves path below every issuer.
 	handle := func(method, path string, serve func(w http.ResponseWriter, r *http.Request, realm, issuerURL string)) {
 		mux.HandleFunc(method+" /t/{tenant}"+path, func(w http.ResponseWriter, r *http.Request) {
@@ -88,5 +90,6 @@ func issuers(mux *http.ServeMux, publicURL string, publicKeys PublicKeys, token 
 			SigningAlgorithms: []string{string(jose.RS256)},
 		}
 	})
-	handle(http.MethodPost, oauth.TokenPath, token)
+	handle(http.MethodPost, oauth.TokenPath, o.Token)
+	handle(http.MethodPost, signin.Path, o.SignIn)
 }

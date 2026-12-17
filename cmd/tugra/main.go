@@ -16,6 +16,8 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/server"
+	"github.com/tugrahq/tugra/internal/signin"
+	"github.com/tugrahq/tugra/internal/token"
 )
 
 func main() {
@@ -52,10 +54,17 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	signingKeys := keys.NewStore(pool, box)
+	issuer := token.NewIssuer(signingKeys)
 	l, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
-	return server.Serve(ctx, l, server.Handler(pool.Ping, cfg.PublicURL, signingKeys.Public, oauth.NewTokenEndpoint(pool, signingKeys, logger).Serve, logger), logger)
+	return server.Serve(ctx, l, server.Handler(server.Options{
+		Ready:      pool.Ping,
+		PublicURL:  cfg.PublicURL,
+		PublicKeys: signingKeys.Public,
+		Token:      oauth.NewTokenEndpoint(pool, issuer, logger).Serve,
+		SignIn:     signin.NewEndpoint(pool, issuer, logger).Serve,
+	}, logger), logger)
 }

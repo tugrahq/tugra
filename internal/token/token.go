@@ -1,0 +1,88 @@
+// Package token issues access tokens.
+package token
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/tugrahq/tugra/internal/keys"
+)
+
+// AccessLifetime is how long an access token is valid.
+const AccessLifetime = 10 * time.Minute
+
+// Access describes an access token of the JWT profile of RFC 9068. Empty
+// fields are left out of the token, except the roles and permissions.
+type Access struct {
+	Subject   string // the user id, or the client id for machine tokens
+	Audience  string
+	ClientID  string
+	SessionID string // empty for machine tokens
+
+	Email, Username, Name string
+	Roles, Permissions    []string
+}
+
+// Issuer signs access tokens with the keys of an issuer.
+type Issuer struct {
+	keys *keys.Store
+}
+
+// NewIssuer returns an Issuer that signs with the keys in store.
+func NewIssuer(store *keys.Store) *Issuer {
+	return &Issuer{keys: store}
+}
+
+// Access returns a signed token for tenant, issued by issuerURL.
+func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access) (string, error) {
+	now := time.Now()
+	claims := map[string]any{
+		"iss":         issuerURL,
+		"sub":         a.Subject,
+		"aud":         a.Audience,
+		"client_id":   a.ClientID,
+		"jti":         rand.Text(),
+		"iat":         now.Unix(),
+		"exp":         now.Add(AccessLifetime).Unix(),
+		"roles":       list(a.Roles),
+		"permissions": list(a.Permissions),
+	}
+	for name, value := range map[string]string{
+		"sid": a.SessionID, "email": a.Email, "preferred_username": a.Username, "name": a.Name,
+	} {
+		if value != "" {
+			claims[name] = value
+		}
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	key, err := i.keys.Signing(ctx, tenant)
+	if err != nil {
+		return "", err
+	}
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key.Private, KeyID: key.ID}},
+		(&jose.SignerOptions{}).WithType("at+jwt"))
+	if err != nil {
+		return "", err
+	}
+	signed, err := signer.Sign(payload)
+	if err != nil {
+		return "", err
+	}
+	return signed.CompactSerialize()
+}
+
+// list turns no entries into an empty JSON array instead of null.
+func list(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

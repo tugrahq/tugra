@@ -14,6 +14,21 @@ Your application renders its own forms. Your backend sends the credentials to Tu
 - The response either contains tokens or a challenge naming the next step, such as MFA. New challenge types can be added without breaking the API.
 - The backend forwards the end user's IP address, otherwise rate limiting sees only the backend. Tugra accepts it only from clients with the `direct_sign_in` grant.
 
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
+  -d '{"login": "ada@acme.com", "password": "..."}' https://auth.example.com/t/acme/sign-in
+```
+
+`POST <issuer>/sign-in` takes a JSON body with `login`, an email address or a username, and `password`. The client authenticates with HTTP Basic, as at the token endpoint. A successful sign-in creates a session and answers `200`:
+
+```json
+{ "status": "authenticated", "access_token": "eyJ...", "token_type": "Bearer", "expires_in": 600 }
+```
+
+A client has to check `status`. Other values will name a next step, such as `mfa_required`, and the response will then carry what the next request needs. A client that does not know a status treats it as a failure.
+
+Errors are `{"error": "..."}`: `invalid_request` (400), `invalid_client` (401), `unauthorized_client` (403, the client lacks `direct_sign_in`), `invalid_credentials` (401) and `server_error` (500). `invalid_credentials` is the same for a wrong password, an unknown user and a user who cannot sign in, so it does not reveal which accounts exist. Only active users with a password can sign in.
+
 ### OpenID Connect
 
 ```
@@ -87,6 +102,7 @@ Access tokens follow the JWT profile of RFC 9068.
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys listed in the tenant setting `token_metadata_claims`.
+- Until Tugra can verify email addresses and has the setting `token_metadata_claims`, tokens carry neither `email_verified` nor `metadata`.
 - Tenants with many permissions can include only roles to keep tokens small.
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
 

@@ -25,6 +25,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/server"
+	"github.com/tugrahq/tugra/internal/token"
 )
 
 const publicURL = "https://id.example.com"
@@ -82,8 +83,8 @@ func newFixture(t *testing.T) fixture {
 	box, err := encrypt.New(make([]byte, 32))
 	must(err)
 	store := keys.NewStore(pool, box)
-	tokens := oauth.NewTokenEndpoint(pool, store, discard)
-	srv := httptest.NewServer(server.Handler(pool.Ping, publicURL, store.Public, tokens.Serve, discard))
+	tokens := oauth.NewTokenEndpoint(pool, token.NewIssuer(store), discard)
+	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public, Token: tokens.Serve}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	return f
