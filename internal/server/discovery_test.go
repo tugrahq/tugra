@@ -22,7 +22,7 @@ const publicURL = "https://id.example.com/auth"
 func get(t *testing.T, publicKeys PublicKeys, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	Handler(nil, publicURL, publicKeys, nil, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	Handler(Options{PublicURL: publicURL, PublicKeys: publicKeys}, slog.New(slog.DiscardHandler)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	return w
 }
 

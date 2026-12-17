@@ -95,6 +95,12 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 		if err != nil {
 			return err
 		}
+		if state != stateActive {
+			// Sessions end with the access that made them.
+			if err := endSessions(ctx, q, tenantID, userID); err != nil {
+				return err
+			}
+		}
 		if state == stateDeleted {
 			if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
 				return err

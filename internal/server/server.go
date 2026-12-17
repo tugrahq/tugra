@@ -15,9 +15,19 @@ const (
 	readyTimeout    = 2 * time.Second
 )
 
-// Handler returns the routes of the service. ready reports whether the service
-// can do its work. publicURL is the start of every token issuer.
-func Handler(ready func(context.Context) error, publicURL string, publicKeys PublicKeys, token TokenHandler, logger *slog.Logger) http.Handler {
+// Options are what the routes need.
+type Options struct {
+	// Ready reports whether the service can do its work.
+	Ready func(context.Context) error
+	// PublicURL is the start of every token issuer.
+	PublicURL  string
+	PublicKeys PublicKeys
+	// Token and SignIn answer requests below an issuer.
+	Token, SignIn IssuerHandler
+}
+
+// Handler returns the routes of the service.
+func Handler(o Options, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeStatus(w, http.StatusOK, "ok")
@@ -25,14 +35,14 @@ func Handler(ready func(context.Context) error, publicURL string, publicKeys Pub
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 		defer cancel()
-		if err := ready(ctx); err != nil {
+		if err := o.Ready(ctx); err != nil {
 			logger.Warn("not ready", "error", err.Error())
 			writeStatus(w, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
 		writeStatus(w, http.StatusOK, "ok")
 	})
-	issuers(mux, publicURL, publicKeys, token, logger)
+	issuers(mux, o, logger)
 	return mux
 }
 

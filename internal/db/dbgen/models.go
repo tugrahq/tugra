@@ -58,6 +58,15 @@ type RolePermission struct {
 	ApplicationPermission pgtype.Text
 }
 
+type Session struct {
+	TenantID  string
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	ClientID  string
+	CreatedAt pgtype.Timestamptz
+	EndedAt   pgtype.Timestamptz
+}
+
 type SigningKey struct {
 	TenantID   string
 	Kid        string
