@@ -1,0 +1,467 @@
+package declarative
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/directory"
+)
+
+// systemRealm holds the clients of the system section.
+const systemRealm = "system"
+
+// Change is something that applying the file did to an object.
+type Change struct {
+	Tenant, Kind, ID string
+	// Action is created, updated, claimed or released.
+	Action string
+}
+
+// Result says what applying a file did.
+type Result struct {
+	// Skipped is set if the database holds a newer revision than the file.
+	Skipped bool
+	// Applied is the revision the database holds afterwards, zero if none.
+	Applied int64
+	Changes []Change
+}
+
+// Apply makes the database match the file, in one transaction under a database
+// lock, so that replicas that start together apply it one after the other. If
+// anything is wrong, such as an object of the file that somebody else owns, the
+// transaction is rolled back and nothing changes. Objects that were removed from
+// the file are released, never deleted. Changes are written to the audit log
+// after the commit; recorder may be nil.
+func Apply(ctx context.Context, pool *pgxpool.Pool, file File, recorder *audit.Recorder, logger *slog.Logger) (Result, error) {
+	var result Result
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, want: map[object]bool{}}
+		var err error
+		result, err = a.run()
+		return err
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if result.Skipped {
+		logger.Warn("the configuration file is older than the one that was applied, so it is not applied",
+			"revision", file.Revision, "applied", result.Applied)
+		return result, nil
+	}
+	for _, c := range result.Changes {
+		if recorder == nil {
+			break
+		}
+		realm := c.Tenant
+		recorder.Record(ctx, audit.Event{
+			Tenant: realm, Action: "config." + c.Action, Outcome: "success",
+			Actor:   audit.Actor{Type: audit.Configuration, ID: "file", Realm: systemRealm},
+			Target:  audit.Target{Type: c.Kind, ID: c.ID},
+			Details: map[string]any{"revision": file.Revision},
+		})
+	}
+	logger.Info("the configuration file is applied", "revision", file.Revision, "changes", len(result.Changes))
+	return result, nil
+}
+
+type object struct{ tenant, kind, id string }
+
+type applier struct {
+	ctx      context.Context
+	q        *dbgen.Queries
+	file     File
+	want     map[object]bool
+	changes  []Change
+	problems []error
+}
+
+func (a *applier) run() (Result, error) {
+	if err := a.q.LockConfig(a.ctx); err != nil {
+		return Result{}, err
+	}
+	applied, err := a.q.GetConfigRevision(a.ctx)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		applied = 0
+	case err != nil:
+		return Result{}, err
+	}
+	if a.file.Revision != 0 && a.file.Revision < applied {
+		return Result{Skipped: true, Applied: applied}, nil
+	}
+
+	for _, c := range a.file.System.Clients {
+		if err := a.client(systemRealm, c); err != nil {
+			return Result{}, err
+		}
+	}
+	for _, t := range a.file.Tenants {
+		if err := a.tenant(t); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := a.release(); err != nil {
+		return Result{}, err
+	}
+	if len(a.problems) > 0 {
+		return Result{}, fmt.Errorf("the configuration file cannot be applied:\n%w", errors.Join(a.problems...))
+	}
+	if a.file.Revision > applied {
+		applied = a.file.Revision
+		if err := a.q.SetConfigRevision(a.ctx, applied); err != nil {
+			return Result{}, err
+		}
+	}
+	return Result{Applied: applied, Changes: a.changes}, nil
+}
+
+func (a *applier) problem(format string, args ...any) {
+	a.problems = append(a.problems, fmt.Errorf(format, args...))
+}
+
+// object brings one object of the file under its ownership and writes it. It
+// decides from the ownership table and the state of the database whether the
+// file may do that.
+func (a *applier) object(o object, adopt bool, write func(exists bool) error) error {
+	a.want[o] = true
+	before, exists, err := a.digest(o)
+	if err != nil {
+		return err
+	}
+	row, err := a.q.GetConfigObject(a.ctx, dbgen.GetConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id})
+	known := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var action string
+	switch {
+	case !exists:
+		action = "created"
+	case known && row.State == "owned":
+		action = "updated"
+	case known && row.State == "released" && bytes.Equal(row.Digest, before):
+		action = "claimed"
+	case adopt:
+		action = "claimed"
+	default:
+		a.problem("%s %s in %s exists and the file does not own it. Add adopt: true to the object in the file to take it over", o.kind, o.id, o.tenant)
+		return nil
+	}
+	if err := write(exists); err != nil {
+		return fmt.Errorf("%s %s in %s: %w", o.kind, o.id, o.tenant, err)
+	}
+	after, _, err := a.digest(o)
+	if err != nil {
+		return err
+	}
+	if action != "updated" || !bytes.Equal(before, after) {
+		a.changes = append(a.changes, Change{Tenant: o.tenant, Kind: o.kind, ID: o.id, Action: action})
+	}
+	return a.q.SetConfigObject(a.ctx, dbgen.SetConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id, State: "owned", Digest: []byte{}})
+}
+
+func (a *applier) tenant(t Tenant) error {
+	o := object{t.ID, directory.KindTenant, t.ID}
+	err := a.object(o, t.Adopt, func(exists bool) error {
+		if !exists {
+			if err := a.q.CreateTenant(a.ctx, dbgen.CreateTenantParams{ID: t.ID, Name: t.Name}); err != nil {
+				return err
+			}
+		} else if _, err := a.q.RenameTenant(a.ctx, dbgen.RenameTenantParams{ID: t.ID, Name: t.Name}); err != nil {
+			return err
+		}
+		_, err := a.q.UpdateTenantSettings(a.ctx, dbgen.UpdateTenantSettingsParams{
+			ID: t.ID, RefreshIdleSeconds: int32(t.Settings.RefreshIdle / time.Second), RefreshMaxSeconds: int32(t.Settings.RefreshMax / time.Second),
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	// Whatever the tenant block holds needs the tenant, which a problem may have prevented.
+	if exists, err := a.q.TenantExists(a.ctx, t.ID); err != nil || !exists {
+		return err
+	}
+	for _, p := range t.Permissions {
+		err := a.object(object{t.ID, directory.KindPermission, p.Name}, p.Adopt, func(exists bool) error {
+			if exists {
+				return nil
+			}
+			return a.q.CreatePermission(a.ctx, dbgen.CreatePermissionParams{TenantID: t.ID, Name: p.Name})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for _, r := range t.Roles {
+		if err := a.role(t.ID, r); err != nil {
+			return err
+		}
+	}
+	for _, c := range t.Clients {
+		if err := a.client(t.ID, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *applier) role(tenant string, r Role) error {
+	for _, p := range r.Permissions {
+		if strings.HasPrefix(p, directory.ManagementPrefix) {
+			continue
+		}
+		ok, err := a.q.PermissionExists(a.ctx, dbgen.PermissionExistsParams{TenantID: tenant, Name: p})
+		if err != nil {
+			return err
+		}
+		if !ok && !a.want[object{tenant, directory.KindPermission, p}] {
+			a.problem("role %s in %s: the permission %q does not exist", r.ID, tenant, p)
+		}
+	}
+	return a.object(object{tenant, directory.KindRole, r.ID}, r.Adopt, func(exists bool) error {
+		if exists {
+			if _, err := a.q.UpdateRole(a.ctx, dbgen.UpdateRoleParams{TenantID: tenant, ID: r.ID, Name: r.Name}); err != nil {
+				return err
+			}
+			if err := a.q.ClearRolePermissions(a.ctx, dbgen.ClearRolePermissionsParams{TenantID: tenant, RoleID: r.ID}); err != nil {
+				return err
+			}
+		} else if err := a.q.CreateRole(a.ctx, dbgen.CreateRoleParams{TenantID: tenant, ID: r.ID, Name: r.Name}); err != nil {
+			return err
+		}
+		for _, p := range slices.Compact(slices.Sorted(slices.Values(r.Permissions))) {
+			if ok, _ := a.q.PermissionExists(a.ctx, dbgen.PermissionExistsParams{TenantID: tenant, Name: p}); !ok && !strings.HasPrefix(p, directory.ManagementPrefix) {
+				continue // reported as a problem above
+			}
+			if err := a.q.AddRolePermission(a.ctx, dbgen.AddRolePermissionParams{TenantID: tenant, RoleID: r.ID, Permission: p}); err != nil {
+				return fmt.Errorf("permission %q: %w", p, err)
+			}
+		}
+		return nil
+	})
+}
+
+func (a *applier) client(tenant string, c Client) error {
+	for _, r := range c.Roles {
+		if _, err := a.q.GetRole(a.ctx, dbgen.GetRoleParams{TenantID: tenant, ID: r}); errors.Is(err, pgx.ErrNoRows) {
+			a.problem("client %s in %s: the role %q does not exist", c.ID, tenant, r)
+		} else if err != nil {
+			return err
+		}
+	}
+	grants := slices.Compact(slices.Sorted(slices.Values(c.Grants)))
+	if grants == nil {
+		grants = []string{}
+	}
+	return a.object(object{tenant, directory.KindClient, c.ID}, c.Adopt, func(exists bool) error {
+		// A public client can have no secrets and roles, so they go before it becomes public.
+		if exists && c.Public {
+			if err := a.clearClient(tenant, c.ID); err != nil {
+				return err
+			}
+		}
+		if exists {
+			_, err := a.q.UpdateClient(a.ctx, dbgen.UpdateClientParams{
+				TenantID: tenant, ID: c.ID, Name: c.Name, Public: c.Public, Grants: grants,
+				ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			err := a.q.CreateClient(a.ctx, dbgen.CreateClientParams{
+				TenantID: tenant, ID: c.ID, Name: c.Name, Public: c.Public, Grants: grants,
+				ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if c.Public {
+			return nil
+		}
+		return a.clientAccess(tenant, c)
+	})
+}
+
+// clearClient removes the secrets and roles of a client.
+func (a *applier) clearClient(tenant, id string) error {
+	secrets, err := a.q.ClientSecrets(a.ctx, dbgen.ClientSecretsParams{TenantID: tenant, ClientID: id})
+	if err != nil {
+		return err
+	}
+	for _, s := range secrets {
+		if _, err := a.q.RemoveClientSecret(a.ctx, dbgen.RemoveClientSecretParams{TenantID: tenant, ClientID: id, Slot: s.Slot}); err != nil {
+			return err
+		}
+	}
+	roles, err := a.q.ClientRoles(a.ctx, dbgen.ClientRolesParams{TenantID: tenant, ClientID: id})
+	if err != nil {
+		return err
+	}
+	for _, r := range roles {
+		if _, err := a.q.RemoveClientRole(a.ctx, dbgen.RemoveClientRoleParams{TenantID: tenant, ClientID: id, RoleID: r}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// clientAccess makes the secrets and roles of a client the ones of the file.
+func (a *applier) clientAccess(tenant string, c Client) error {
+	wanted := make([][]byte, len(c.Secrets))
+	for i, s := range c.Secrets {
+		h := sha256.Sum256([]byte(s.Reveal()))
+		wanted[i] = h[:]
+	}
+	have, err := a.q.ClientSecrets(a.ctx, dbgen.ClientSecretsParams{TenantID: tenant, ClientID: c.ID})
+	if err != nil {
+		return err
+	}
+	same := len(have) == len(wanted)
+	for _, h := range have {
+		same = same && slices.ContainsFunc(wanted, func(w []byte) bool { return bytes.Equal(w, h.Hash) })
+	}
+	if !same {
+		for _, h := range have {
+			if _, err := a.q.RemoveClientSecret(a.ctx, dbgen.RemoveClientSecretParams{TenantID: tenant, ClientID: c.ID, Slot: h.Slot}); err != nil {
+				return err
+			}
+		}
+		for i, h := range wanted {
+			err := a.q.AddClientSecret(a.ctx, dbgen.AddClientSecretParams{TenantID: tenant, ClientID: c.ID, Slot: int16(i + 1), Hash: h})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	current, err := a.q.ClientRoles(a.ctx, dbgen.ClientRolesParams{TenantID: tenant, ClientID: c.ID})
+	if err != nil {
+		return err
+	}
+	for _, r := range current {
+		if !slices.Contains(c.Roles, r) {
+			if _, err := a.q.RemoveClientRole(a.ctx, dbgen.RemoveClientRoleParams{TenantID: tenant, ClientID: c.ID, RoleID: r}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, r := range c.Roles {
+		if ok, _ := a.q.GetRole(a.ctx, dbgen.GetRoleParams{TenantID: tenant, ID: r}); ok.ID == "" {
+			continue // reported as a problem
+		}
+		if err := a.q.AssignClientRole(a.ctx, dbgen.AssignClientRoleParams{TenantID: tenant, ClientID: c.ID, RoleID: r}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// release lets go of the objects that the file owned and no longer mentions.
+// They are not touched. Their digest is what they are now, so that putting
+// them back into the file claims them only if nobody changed them meanwhile.
+func (a *applier) release() error {
+	owned, err := a.q.OwnedConfigObjects(a.ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range owned {
+		o := object{row.TenantID, row.Kind, row.ID}
+		if a.want[o] {
+			continue
+		}
+		sum, exists, err := a.digest(o)
+		if err != nil {
+			return err
+		}
+		if !exists { // deleted behind the back of Tugra
+			if err := a.q.DeleteConfigObject(a.ctx, dbgen.DeleteConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id}); err != nil {
+				return err
+			}
+			continue
+		}
+		err = a.q.SetConfigObject(a.ctx, dbgen.SetConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id, State: "released", Digest: sum})
+		if err != nil {
+			return err
+		}
+		a.changes = append(a.changes, Change{Tenant: o.tenant, Kind: o.kind, ID: o.id, Action: "released"})
+	}
+	return nil
+}
+
+// digest summarises everything of an object that the file can define, so that
+// a change from anywhere shows. It reports whether the object exists.
+func (a *applier) digest(o object) ([]byte, bool, error) {
+	h := sha256.New()
+	field := func(v ...any) { _, _ = fmt.Fprintf(h, "%q\n", fmt.Sprint(v...)) }
+	switch o.kind {
+	case directory.KindTenant:
+		t, err := a.q.GetTenant(a.ctx, o.id)
+		if err != nil {
+			return nil, false, notFound(err)
+		}
+		s, err := a.q.TenantSettings(a.ctx, o.id)
+		if err != nil {
+			return nil, false, err
+		}
+		field(t.Name, s.RefreshIdleSeconds, s.RefreshMaxSeconds)
+	case directory.KindPermission:
+		ok, err := a.q.PermissionExists(a.ctx, dbgen.PermissionExistsParams{TenantID: o.tenant, Name: o.id})
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		field(o.id)
+	case directory.KindRole:
+		r, err := a.q.GetRole(a.ctx, dbgen.GetRoleParams{TenantID: o.tenant, ID: o.id})
+		if err != nil {
+			return nil, false, notFound(err)
+		}
+		perms, err := a.q.RolePermissions(a.ctx, dbgen.RolePermissionsParams{TenantID: o.tenant, RoleID: o.id})
+		if err != nil {
+			return nil, false, err
+		}
+		field(r.Name, perms)
+	case directory.KindClient:
+		c, err := a.q.GetClient(a.ctx, dbgen.GetClientParams{TenantID: o.tenant, ID: o.id})
+		if err != nil {
+			return nil, false, notFound(err)
+		}
+		secrets, err := a.q.ClientSecrets(a.ctx, dbgen.ClientSecretsParams{TenantID: o.tenant, ClientID: o.id})
+		if err != nil {
+			return nil, false, err
+		}
+		hashes := make([]string, len(secrets))
+		for i, s := range secrets {
+			hashes[i] = fmt.Sprintf("%x", s.Hash)
+		}
+		slices.Sort(hashes)
+		roles, err := a.q.ClientRoles(a.ctx, dbgen.ClientRolesParams{TenantID: o.tenant, ClientID: o.id})
+		if err != nil {
+			return nil, false, err
+		}
+		grants := slices.Sorted(slices.Values(c.Grants))
+		field(c.Name, c.Public, grants, c.ManagementApi, c.Audience, c.Disabled, hashes, roles)
+	}
+	return h.Sum(nil), true, nil
+}
+
+// notFound turns a missing row into "does not exist".
+func notFound(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}

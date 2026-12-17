@@ -209,6 +209,8 @@ func (c *call) fail(err error) {
 		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
 	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets):
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
+	case errors.Is(err, directory.ErrManaged):
+		status, body = http.StatusConflict, errorBody{"managed_by_configuration", "managed by configuration"}
 	case errors.Is(err, management.ErrEscalation):
 		status, body = http.StatusForbidden, errorBody{"escalation", err.Error()}
 	case errors.Is(err, management.ErrSystemOnly):

@@ -56,7 +56,9 @@ func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s 
 	if err := s.Validate(); err != nil {
 		return err
 	}
-	return affected(dbgen.New(pool).UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
-		ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
-	}))
+	return mutate(ctx, pool, tenantID, KindTenant, tenantID, func(q *dbgen.Queries) error {
+		return affected(q.UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
+			ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
+		}))
+	})
 }

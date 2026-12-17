@@ -5,7 +5,7 @@ Tugra records who did what, in the table `audit_events`, one log per tenant. An 
 An event has a time, an `action`, an `outcome`, the actor, the target, and a few `details`.
 
 - **Outcome:** `success`, `failure` (an attempt that did not work, such as a wrong password) or `denied` (a change that the escalation rules refused).
-- **Actor:** `user` or `client` with its id and the realm where it is known. A failed sign-in has the actor `anonymous`, because nobody is known.
+- **Actor:** `user` or `client` with its id and the realm where it is known, or `configuration` (id `file`) when the configuration file is applied at startup. A failed sign-in has the actor `anonymous`, because nobody is known.
 - **Target:** the type and id of what it was done to.
 - A system administrator who acts in a tenant is in that tenant's log with the realm `system`. Creating a tenant is in the log of the system realm.
 
@@ -21,6 +21,7 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `tenant.create`, `settings.update` | Management API. |
 | `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
+| `config.created`, `config.updated`, `config.claimed`, `config.released` | The configuration file, at startup. The target is the tenant, permission, role or client. A change that leaves an object as it was is not recorded. |
 | `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. |
 
 Reads are not recorded. A request without a valid token or without the permission leaves no event, but a request that has them and breaks an escalation rule leaves a `denied` event.

@@ -48,13 +48,13 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	// Before anything else, so that a wrong file stops a new version while the
 	// old one keeps running.
+	var file *declarative.File
 	if cfg.ConfigPath != "" {
-		file, err := declarative.Load(cfg.ConfigPath, declarative.Env{})
+		f, err := declarative.Load(cfg.ConfigPath, declarative.Env{})
 		if err != nil {
 			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
 		}
-		logger.Warn("the configuration file is valid, but this version does not apply it yet",
-			"path", cfg.ConfigPath, "revision", file.Revision, "tenants", len(file.Tenants))
+		file = &f
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL, logger)
 	if err != nil {
@@ -68,6 +68,12 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err := directory.EnsureInitialAdmin(ctx, pool, admin, logger); err != nil {
 		return err
 	}
+	recorder := audit.NewRecorder(pool, logger)
+	if file != nil {
+		if _, err := declarative.Apply(ctx, pool, *file, recorder, logger); err != nil {
+			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
+		}
+	}
 	box, err := encrypt.New(cfg.EncryptionKey)
 	if err != nil {
 		return err
@@ -75,7 +81,6 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	signingKeys := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	recorder := audit.NewRecorder(pool, logger)
 	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), recorder, logger)
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})

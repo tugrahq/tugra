@@ -15,7 +15,7 @@ Send an access token for the audience `tugra` in the `Authorization: Bearer` hea
 - Bodies are JSON with `Content-Type: application/json`, at most 64 KiB. Unknown fields are refused, so a misspelled field fails instead of being ignored.
 - `PUT` replaces the object. Send every field you want to keep.
 - Lists return `{"items": [...], "next": "..."}` in a stable order. Send `next` as `after` to get the next page. `limit` is 1 to 500, 100 by default.
-- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409) and `server_error` (500). A `server_error` says nothing more. The details are in the log.
+- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409), `managed_by_configuration` (409) and `server_error` (500). A `server_error` says nothing more. The details are in the log.
 - Responses carry `Cache-Control: no-store`.
 - A deleted user does not exist for the API. Deleting a user removes personal data and ends their sessions.
 - A secret is returned once, when it is added. Tugra keeps only its hash.

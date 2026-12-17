@@ -51,6 +51,20 @@ type ClientSecret struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type ConfigObject struct {
+	TenantID string
+	Kind     string
+	ID       string
+	State    string
+	Digest   []byte
+}
+
+type ConfigState struct {
+	Singleton bool
+	Revision  int64
+	AppliedAt pgtype.Timestamptz
+}
+
 type Permission struct {
 	TenantID  string
 	Name      string

@@ -6,7 +6,9 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-This version reads and checks the file, and stops with an error if it is wrong. It does not apply it yet: ownership, creating and updating objects come next. Supported today are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`), permissions, roles, and clients that use `client_credentials`, `direct_sign_in` and `refresh_token`. The other keys of the format are errors until a version supports them: `smtp`, `mfa`, `password_min_length`, `access_token_ttl`, `token_metadata_claims`, `redirect_uris`, `scopes` and the `authorization_code` grant.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`), permissions, roles, and clients that use `client_credentials`, `direct_sign_in` and `refresh_token`. The other keys of the format are errors until a version supports them: `smtp`, `mfa`, `password_min_length`, `access_token_ttl`, `token_metadata_claims`, `redirect_uris`, `scopes` and the `authorization_code` grant.
+
+The API answers `409 managed_by_configuration` to a change of a config-owned object. Every change that applying makes, including releasing, is written to the audit log with the actor type `configuration`, as `config.created`, `config.updated`, `config.claimed` and `config.released`.
 
 ## What can be defined where
 
