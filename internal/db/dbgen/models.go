@@ -43,6 +43,15 @@ type Permission struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type RefreshToken struct {
+	TenantID        string
+	Hash            []byte
+	SessionID       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	UsedAt          pgtype.Timestamptz
+	SuccessorSealed []byte
+}
+
 type Role struct {
 	TenantID  string
 	ID        string
@@ -77,10 +86,12 @@ type SigningKey struct {
 }
 
 type Tenant struct {
-	ID        string
-	Name      string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID                 string
+	Name               string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	RefreshIdleSeconds int32
+	RefreshMaxSeconds  int32
 }
 
 type User struct {

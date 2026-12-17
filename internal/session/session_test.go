@@ -1,0 +1,393 @@
+package session_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/dbtest"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/session"
+	"github.com/tugrahq/tugra/internal/token"
+)
+
+const issuerURL = "https://id.example.com/t/acme"
+
+var ctx = context.Background()
+
+type fixture struct {
+	pool    *pgxpool.Pool
+	service *session.Service
+	user    directory.User
+	backend directory.Client // may refresh
+	other   directory.Client // may refresh
+	plain   directory.Client // may not refresh
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	pool, err := db.Open(ctx, dbtest.New(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.Migrate(ctx, pool))
+	must(directory.CreateTenant(ctx, pool, "acme", "Acme"))
+	client := func(id string, grants ...string) directory.Client {
+		c := directory.Client{ID: id, Grants: grants}
+		must(directory.CreateClient(ctx, pool, "acme", c))
+		return c
+	}
+	f := fixture{
+		pool:    pool,
+		backend: client("backend", directory.GrantDirectSignIn, directory.GrantRefreshToken),
+		other:   client("other", directory.GrantDirectSignIn, directory.GrantRefreshToken),
+		plain:   client("plain", directory.GrantDirectSignIn),
+	}
+	f.user, err = directory.CreateUser(ctx, pool, "acme", directory.NewUser{
+		Profile: directory.Profile{Email: "ada@acme.com", Name: "Ada"}, Password: "correct horse battery"})
+	must(err)
+	box, err := encrypt.New(bytes.Repeat([]byte{7}, 32))
+	must(err)
+	f.service = session.NewService(pool, box, token.NewIssuer(keys.NewStore(pool, box)))
+	return f
+}
+
+func (f fixture) start(t *testing.T, client directory.Client) session.Tokens {
+	t.Helper()
+	tokens, err := f.service.Start(ctx, "acme", issuerURL, f.user, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokens
+}
+
+func (f fixture) refresh(client directory.Client, refresh string) (session.Tokens, error) {
+	return f.service.Refresh(ctx, "acme", issuerURL, client, refresh)
+}
+
+func (f fixture) count(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (f fixture) exec(t *testing.T, query string, args ...any) {
+	t.Helper()
+	if _, err := f.pool.Exec(ctx, query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f fixture) openSessions(t *testing.T) int {
+	return f.count(t, "SELECT count(*) FROM sessions WHERE ended_at IS NULL")
+}
+
+func claims(t *testing.T, access string) map[string]any {
+	t.Helper()
+	parsed, err := jwt.ParseSigned(access, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	if err := parsed.UnsafeClaimsWithoutVerification(&c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestStartIssuesRefreshTokenOnlyForClientsThatMayRefresh(t *testing.T) {
+	f := newFixture(t)
+	if first := f.start(t, f.backend); first.Refresh == "" || first.Access == "" {
+		t.Errorf("%+v", first)
+	}
+	if plain := f.start(t, f.plain); plain.Refresh != "" || plain.Access == "" {
+		t.Errorf("%+v", plain)
+	}
+	if n := f.count(t, "SELECT count(*) FROM refresh_tokens"); n != 1 {
+		t.Errorf("%d refresh tokens stored, want 1", n)
+	}
+}
+
+func TestRefreshRotates(t *testing.T) {
+	f := newFixture(t)
+	first := f.start(t, f.backend)
+	if err := directory.CreatePermission(ctx, f.pool, "acme", "invoice:read"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "accountant", Permissions: []string{"invoice:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.AssignRole(ctx, f.pool, "acme", f.user.ID, "accountant"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directory.UpdateUser(ctx, f.pool, "acme", f.user.ID, directory.Profile{Email: "ada@acme.com", Name: "Ada Lovelace"}); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := f.refresh(f.backend, first.Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Refresh == "" || second.Refresh == first.Refresh {
+		t.Fatal("the refresh token was not replaced")
+	}
+	before, after := claims(t, first.Access), claims(t, second.Access)
+	if before["sid"] != after["sid"] || before["jti"] == after["jti"] || after["sub"] != f.user.Subject() {
+		t.Errorf("before %v after %v", before, after)
+	}
+	// Roles and the profile are read again.
+	if perms, _ := after["permissions"].([]any); len(perms) != 1 || after["name"] != "Ada Lovelace" {
+		t.Errorf("claims %v", after)
+	}
+	third, err := f.refresh(f.backend, second.Refresh)
+	if err != nil || third.Refresh == second.Refresh {
+		t.Fatalf("%+v %v", third, err)
+	}
+}
+
+func TestRefreshTokensAreStoredHashed(t *testing.T) {
+	f := newFixture(t)
+	first := f.start(t, f.backend)
+	second, err := f.refresh(f.backend, first.Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.pool.Query(ctx, "SELECT hash, coalesce(successor_sealed, ''::bytea) FROM refresh_tokens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var hash, sealed []byte
+		if err := rows.Scan(&hash, &sealed); err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{first.Refresh, second.Refresh} {
+			if bytes.Contains(hash, []byte(secret)) || bytes.Contains(sealed, []byte(secret)) {
+				t.Fatal("a refresh token is readable in the database")
+			}
+		}
+		n++
+	}
+	if n != 2 {
+		t.Errorf("%d rows, want 2", n)
+	}
+}
+
+func TestRepeatInGraceReturnsTheSameSuccessor(t *testing.T) {
+	f := newFixture(t)
+	first := f.start(t, f.backend)
+	successors := map[string]bool{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			next, err := f.refresh(f.backend, first.Refresh)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			successors[next.Refresh] = true
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if len(successors) != 1 {
+		t.Fatalf("%d different successors, want 1", len(successors))
+	}
+	if n := f.count(t, "SELECT count(*) FROM refresh_tokens"); n != 2 {
+		t.Errorf("%d refresh tokens stored, want the first and its successor", n)
+	}
+	if f.openSessions(t) != 1 {
+		t.Error("the session ended")
+	}
+}
+
+func TestReuseAfterGraceEndsTheSession(t *testing.T) {
+	f := newFixture(t)
+	first := f.start(t, f.backend)
+	second, err := f.refresh(f.backend, first.Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, "UPDATE refresh_tokens SET used_at = now() - interval '11 seconds' WHERE used_at IS NOT NULL")
+	if _, err := f.refresh(f.backend, first.Refresh); !errors.Is(err, session.ErrInvalidGrant) {
+		t.Fatalf("err = %v", err)
+	}
+	if f.openSessions(t) != 0 {
+		t.Error("the session is still open")
+	}
+	if _, err := f.refresh(f.backend, second.Refresh); !errors.Is(err, session.ErrInvalidGrant) {
+		t.Errorf("the successor still works: %v", err)
+	}
+}
+
+func TestSuccessorIsForgottenAfterGrace(t *testing.T) {
+	f := newFixture(t)
+	first := f.start(t, f.backend)
+	if _, err := f.refresh(f.backend, first.Refresh); err != nil {
+		t.Fatal(err)
+	}
+	sealed := "SELECT count(*) FROM refresh_tokens WHERE successor_sealed IS NOT NULL"
+	if err := session.Purge(ctx, f.pool); err != nil || f.count(t, sealed) != 1 {
+		t.Fatalf("a successor was forgotten inside the grace period: %v", err)
+	}
+	f.exec(t, "UPDATE refresh_tokens SET used_at = now() - interval '11 seconds' WHERE used_at IS NOT NULL")
+	if err := session.Purge(ctx, f.pool); err != nil || f.count(t, sealed) != 0 {
+		t.Fatalf("a successor was kept after the grace period: %v", err)
+	}
+}
+
+func TestRefreshIsRefused(t *testing.T) {
+	f := newFixture(t)
+	setup := func() string { return f.start(t, f.backend).Refresh }
+
+	for name, c := range map[string]struct {
+		client  directory.Client
+		token   func() string
+		prepare func(t *testing.T)
+	}{
+		"unknown token":  {f.backend, func() string { return "nope" }, nil},
+		"empty token":    {f.backend, func() string { return "" }, nil},
+		"another client": {f.other, setup, nil},
+		"ended session":  {f.backend, setup, func(t *testing.T) { f.exec(t, "UPDATE sessions SET ended_at = now()") }},
+		"suspended user": {f.backend, setup, func(t *testing.T) {
+			if err := directory.SetState(ctx, f.pool, "acme", f.user.ID, "suspended"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"idle too long":   {f.backend, setup, func(t *testing.T) { f.exec(t, "UPDATE refresh_tokens SET created_at = now() - interval '15 days'") }},
+		"session too old": {f.backend, setup, func(t *testing.T) { f.exec(t, "UPDATE sessions SET created_at = now() - interval '91 days'") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.exec(t, "DELETE FROM sessions")
+			f.exec(t, "UPDATE users SET state = 'active'")
+			presented := c.token()
+			if c.prepare != nil {
+				c.prepare(t)
+			}
+			if _, err := f.refresh(c.client, presented); !errors.Is(err, session.ErrInvalidGrant) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	f.exec(t, "UPDATE users SET state = 'active'")
+	if _, err := f.refresh(f.backend, setup()); err != nil {
+		t.Errorf("refusals stop a valid token: %v", err)
+	}
+}
+
+func TestLifetimesAreTenantSettings(t *testing.T) {
+	f := newFixture(t)
+	settings, err := directory.GetSettings(ctx, f.pool, "acme")
+	if err != nil || settings.RefreshIdle != 14*24*time.Hour || settings.RefreshMax != 90*24*time.Hour {
+		t.Fatalf("%+v %v", settings, err)
+	}
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", directory.Settings{RefreshIdle: time.Hour, RefreshMax: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	first := f.start(t, f.backend)
+	f.exec(t, "UPDATE refresh_tokens SET created_at = now() - interval '61 minutes'")
+	if _, err := f.refresh(f.backend, first.Refresh); !errors.Is(err, session.ErrInvalidGrant) {
+		t.Errorf("idle: %v", err)
+	}
+	second := f.start(t, f.backend)
+	f.exec(t, "UPDATE sessions SET created_at = now() - interval '121 minutes' WHERE ended_at IS NULL")
+	if _, err := f.refresh(f.backend, second.Refresh); !errors.Is(err, session.ErrInvalidGrant) {
+		t.Errorf("maximum: %v", err)
+	}
+	for name, s := range map[string]directory.Settings{
+		"idle below a minute":  {RefreshIdle: time.Second, RefreshMax: time.Hour},
+		"maximum below idle":   {RefreshIdle: 2 * time.Hour, RefreshMax: time.Hour},
+		"maximum above a year": {RefreshIdle: time.Hour, RefreshMax: 366 * 24 * time.Hour},
+		"fractions":            {RefreshIdle: time.Hour + time.Millisecond, RefreshMax: 2 * time.Hour},
+	} {
+		if err := directory.UpdateSettings(ctx, f.pool, "acme", s); !errors.Is(err, directory.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := directory.UpdateSettings(ctx, f.pool, "nobody", directory.Settings{RefreshIdle: time.Hour, RefreshMax: time.Hour}); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("unknown tenant: %v", err)
+	}
+	if _, err := directory.GetSettings(ctx, f.pool, "nobody"); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("unknown tenant: %v", err)
+	}
+}
+
+func TestEnd(t *testing.T) {
+	f := newFixture(t)
+	first := f.start(t, f.backend)
+	var sid string
+	if err := f.pool.QueryRow(ctx, "SELECT id::text FROM sessions").Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.End(ctx, "acme", f.other, sid); err != nil || f.openSessions(t) != 1 {
+		t.Fatalf("another client ended the session: %v", err)
+	}
+	if err := f.service.End(ctx, "acme", f.backend, "not-a-uuid"); !errors.Is(err, directory.ErrInvalid) {
+		t.Errorf("malformed id: %v", err)
+	}
+	for range 2 { // ending twice is fine
+		if err := f.service.End(ctx, "acme", f.backend, sid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.openSessions(t) != 0 {
+		t.Error("the session is still open")
+	}
+	if _, err := f.refresh(f.backend, first.Refresh); !errors.Is(err, session.ErrInvalidGrant) {
+		t.Errorf("refresh after sign-out: %v", err)
+	}
+}
+
+func TestPurgeDeletesOldRefreshTokens(t *testing.T) {
+	f := newFixture(t)
+	f.start(t, f.backend)
+	f.start(t, f.backend)
+	f.exec(t, "UPDATE refresh_tokens SET created_at = now() - interval '15 days' WHERE hash = (SELECT hash FROM refresh_tokens LIMIT 1)")
+	if err := session.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM refresh_tokens"); n != 1 {
+		t.Errorf("%d refresh tokens left, want 1", n)
+	}
+	if f.openSessions(t) != 2 {
+		t.Error("purging ended a session")
+	}
+}
+
+func TestMaintainStopsWithItsContext(t *testing.T) {
+	f := newFixture(t)
+	c, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { session.Maintain(c, f.pool, slog.New(slog.DiscardHandler)); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Maintain did not stop")
+	}
+}

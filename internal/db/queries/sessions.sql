@@ -16,3 +16,45 @@ RETURNING id;
 
 -- name: EndUserSessions :exec
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND ended_at IS NULL;
+
+-- name: EndSession :execrows
+UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND client_id = $3 AND ended_at IS NULL;
+
+-- name: ForceEndSession :exec
+UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL;
+
+-- name: TenantSettings :one
+SELECT refresh_idle_seconds, refresh_max_seconds FROM tenants WHERE id = $1;
+
+-- name: UpdateTenantSettings :execrows
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, updated_at = now() WHERE id = $1;
+
+-- name: AddRefreshToken :exec
+INSERT INTO refresh_tokens (tenant_id, hash, session_id) VALUES ($1, $2, $3);
+
+-- name: LockRefreshToken :one
+-- The row lock makes concurrent uses of one token take turns.
+SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
+       s.client_id, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now
+FROM refresh_tokens rt
+JOIN sessions s ON s.tenant_id = rt.tenant_id AND s.id = rt.session_id
+JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
+WHERE rt.tenant_id = $1 AND rt.hash = $2
+FOR UPDATE OF rt;
+
+-- name: UseRefreshToken :exec
+UPDATE refresh_tokens SET used_at = now(), successor_sealed = $3 WHERE tenant_id = $1 AND hash = $2;
+
+-- name: ForgetSealedSuccessors :execrows
+-- Runs over all tenants.
+UPDATE refresh_tokens SET successor_sealed = NULL
+WHERE successor_sealed IS NOT NULL AND used_at < now() - make_interval(secs => @grace_seconds::float8);
+
+-- name: DeleteExpiredRefreshTokens :execrows
+-- Runs over all tenants. A token older than the idle lifetime of its tenant is
+-- refused anyway.
+DELETE FROM refresh_tokens rt USING tenants t
+WHERE t.id = rt.tenant_id AND rt.created_at < now() - make_interval(secs => t.refresh_idle_seconds);
+
+-- name: SetUserPasswordHash :execrows
+UPDATE users SET password_hash = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted';

@@ -16,68 +16,75 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
 )
 
+// Paths of the endpoints below an issuer.
 const (
-	// Path is the endpoint below an issuer.
-	Path = "/sign-in"
+	Path               = "/sign-in"
+	SignOutPath        = "/sign-out"
+	ChangePasswordPath = "/change-password"
+)
 
+const (
 	maxRequest  = 16 << 10
 	maxPassword = 1024
 )
 
-// Endpoint signs users in for every issuer.
+// Endpoint serves the direct API for every issuer.
 type Endpoint struct {
-	pool   *pgxpool.Pool
-	issuer *token.Issuer
-	logger *slog.Logger
+	pool     *pgxpool.Pool
+	sessions *session.Service
+	logger   *slog.Logger
 }
 
 // NewEndpoint returns the sign-in endpoint.
-func NewEndpoint(pool *pgxpool.Pool, issuer *token.Issuer, logger *slog.Logger) *Endpoint {
-	return &Endpoint{pool: pool, issuer: issuer, logger: logger}
+func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, logger *slog.Logger) *Endpoint {
+	return &Endpoint{pool: pool, sessions: sessions, logger: logger}
 }
 
-type request struct {
+type signInRequest struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
 }
 
-// response is the answer to a sign-in that succeeded. A client has to check
-// Status: other values will name a next step, such as a second factor.
-type response struct {
-	Status      string `json:"status"`
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int    `json:"expires_in"`
+type signOutRequest struct {
+	SessionID string `json:"session_id"`
+}
+
+type changePasswordRequest struct {
+	Login       string `json:"login"`
+	Password    string `json:"password"`
+	NewPassword string `json:"new_password"`
+}
+
+// signInResponse is the answer to a sign-in that succeeded. A client has to
+// check Status: other values will name a next step, such as a second factor.
+type signInResponse struct {
+	Status       string `json:"status"`
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int    `json:"expires_in"`
 }
 
 // Serve signs a user of tenant in. The client authenticates with HTTP Basic
 // authentication and needs the direct_sign_in grant.
 func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
-
-	client, ok := e.authenticateClient(w, r, tenant)
+	client, req, ok := begin[signInRequest](e, w, r, tenant)
 	if !ok {
 		return
 	}
-	req, ok := readRequest(w, r)
+	if req.Login == "" || !validPassword(req.Password) {
+		fail(w, http.StatusBadRequest, "invalid_request", "login and password are required; a password has at most 1024 bytes")
+		return
+	}
+	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password)
 	if !ok {
 		return
 	}
-	user, err := directory.AuthenticateUser(r.Context(), e.pool, tenant, req.Login, req.Password)
-	if errors.Is(err, directory.ErrBadLogin) {
-		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
-		return
-	}
-	if err != nil {
-		e.serverError(w, "cannot check the credentials", tenant, err)
-		return
-	}
-	sid, err := directory.StartSession(r.Context(), e.pool, tenant, user.ID, client.ID)
+	tokens, err := e.sessions.Start(r.Context(), tenant, issuerURL, user, client)
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
 		return
@@ -86,23 +93,83 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		e.serverError(w, "cannot start the session", tenant, err)
 		return
 	}
-	access, err := directory.UserAccess(r.Context(), e.pool, tenant, user.ID)
-	if err != nil {
-		e.serverError(w, "cannot read the roles of the user", tenant, err)
+	reply(w, http.StatusOK, signInResponse{
+		Status: "authenticated", AccessToken: tokens.Access, RefreshToken: tokens.Refresh,
+		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),
+	})
+}
+
+// SignOut ends a session of the client.
+func (e *Endpoint) SignOut(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	client, req, ok := begin[signOutRequest](e, w, r, tenant)
+	if !ok {
 		return
 	}
-	accessToken, err := e.issuer.Access(r.Context(), tenant, issuerURL, token.Access{
-		Subject: user.Subject(), Audience: client.TokenAudience(), ClientID: client.ID, SessionID: sid,
-		Email: user.Email, Username: user.Username, Name: user.Name,
-		Roles: access.Roles, Permissions: access.Permissions,
-	})
-	if err != nil {
-		e.serverError(w, "cannot sign the access token", tenant, err)
+	err := e.sessions.End(r.Context(), tenant, client, req.SessionID)
+	if errors.Is(err, directory.ErrInvalid) {
+		fail(w, http.StatusBadRequest, "invalid_request", "session_id is not a session id")
 		return
 	}
-	reply(w, http.StatusOK, response{
-		Status: "authenticated", AccessToken: accessToken, TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),
-	})
+	if err != nil {
+		e.serverError(w, "cannot end the session", tenant, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ChangePassword replaces the password of a user who knows the current one and
+// ends all of the user's sessions.
+func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	_, req, ok := begin[changePasswordRequest](e, w, r, tenant)
+	if !ok {
+		return
+	}
+	if req.Login == "" || !validPassword(req.Password) || req.NewPassword == "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "login, password and new_password are required")
+		return
+	}
+	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password)
+	if !ok {
+		return
+	}
+	err := directory.SetPassword(r.Context(), e.pool, tenant, user.ID, req.NewPassword)
+	if errors.Is(err, directory.ErrInvalid) {
+		fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if err != nil {
+		e.serverError(w, "cannot change the password", tenant, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// begin starts every request of the direct API: it authenticates the client and
+// reads the body.
+func begin[T any](e *Endpoint, w http.ResponseWriter, r *http.Request, tenant string) (directory.Client, T, bool) {
+	var req T
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	client, ok := e.authenticateClient(w, r, tenant)
+	if !ok || !readJSON(w, r, &req) {
+		return client, req, false
+	}
+	return client, req, true
+}
+
+// authenticateUser answers and returns false unless the credentials are right.
+func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tenant, login, secret string) (directory.User, bool) {
+	user, err := directory.AuthenticateUser(r.Context(), e.pool, tenant, login, secret)
+	if errors.Is(err, directory.ErrBadLogin) {
+		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
+		return user, false
+	}
+	if err != nil {
+		e.serverError(w, "cannot check the credentials", tenant, err)
+		return user, false
+	}
+	return user, true
 }
 
 // authenticateClient answers and returns false unless the request comes from a
@@ -135,28 +202,25 @@ func unescape(s string) string {
 	return s
 }
 
-// readRequest answers and returns false unless the body is a valid sign-in request.
-func readRequest(w http.ResponseWriter, r *http.Request) (request, bool) {
-	var req request
+// readJSON answers and returns false unless the body is one JSON document.
+func readJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		fail(w, http.StatusBadRequest, "invalid_request", "the body has to be application/json")
-		return req, false
+		return false
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest))
-	if err := decoder.Decode(&req); err != nil {
-		fail(w, http.StatusBadRequest, "invalid_request", "the body is not a valid sign-in request")
-		return req, false
+	if err := decoder.Decode(into); err != nil {
+		fail(w, http.StatusBadRequest, "invalid_request", "the body is not valid")
+		return false
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		fail(w, http.StatusBadRequest, "invalid_request", "the body is not a valid sign-in request")
-		return req, false
+		fail(w, http.StatusBadRequest, "invalid_request", "the body is not valid")
+		return false
 	}
-	if req.Login == "" || req.Password == "" || len(req.Password) > maxPassword || !utf8.ValidString(req.Password) {
-		fail(w, http.StatusBadRequest, "invalid_request", "login and password are required; a password has at most 1024 bytes")
-		return req, false
-	}
-	return req, true
+	return true
 }
+
+func validPassword(s string) bool { return s != "" && len(s) <= maxPassword && utf8.ValidString(s) }
 
 func (e *Endpoint) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	e.logger.Error(message, "tenant", tenant, "error", err.Error())

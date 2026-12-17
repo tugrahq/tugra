@@ -27,6 +27,8 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
 
 A client has to check `status`. Other values will name a next step, such as `mfa_required`, and the response will then carry what the next request needs. A client that does not know a status treats it as a failure.
 
+`POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. Both need the same client authentication.
+
 Errors are `{"error": "..."}`: `invalid_request` (400), `invalid_client` (401), `unauthorized_client` (403, the client lacks `direct_sign_in`), `invalid_credentials` (401) and `server_error` (500). `invalid_credentials` is the same for a wrong password, an unknown user and a user who cannot sign in, so it does not reveal which accounts exist. Only active users with a password can sign in.
 
 ### OpenID Connect
@@ -49,7 +51,7 @@ A client can instead set `login_url` and `login_client`:
 
 A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a session cookie, which gives single sign-on across the tenant's applications.
 
-Signing out, suspending a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. OpenID Connect RP-initiated logout is supported; back-channel logout comes later.
+Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported; back-channel logout comes later.
 
 ## Tokens
 
@@ -61,7 +63,7 @@ Signing out, suspending a user and changing or resetting the password end the se
 | Stored | no | hashed |
 | Revocation | valid until it expires | immediate |
 
-Lifetimes are tenant settings.
+The lifetimes of refresh tokens are tenant settings: `refresh_token_idle` (14 days by default, at least a minute) and `refresh_token_max` (90 days by default, at most 365 days and not below the idle lifetime). Other lifetimes will follow.
 
 ### Verifying access tokens
 
@@ -115,13 +117,22 @@ Access tokens follow the JWT profile of RFC 9068.
 | `email` | `email`, `email_verified` |
 | `offline_access` | none; required to receive a refresh token through OpenID Connect |
 
-The direct API always returns a refresh token.
+The direct API returns a refresh token if the client holds the `refresh_token` grant.
 
 ### Refresh rules
 
 - **Rotation:** every use returns a new refresh token and invalidates the old one.
 - **Grace period:** for a few seconds, repeating the old token returns the same new token, which covers concurrent requests. The new token is kept encrypted for that period only.
 - **Reuse detection:** after the grace period, using an old token ends the session.
+- **Lifetimes:** a refresh token expires after `refresh_token_idle` without use. The session cannot be refreshed after `refresh_token_max`, whatever its use.
+- A refresh token belongs to the client it was issued to and works only for that client. Tugra deletes refresh tokens that are too old to be used, and forgets the encrypted successor after the grace period.
+
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=refresh_token -d refresh_token="$REFRESH_TOKEN" \
+  https://auth.example.com/t/acme/oauth/token
+```
+
+The client needs the `refresh_token` grant. The answer has a new `access_token` and `refresh_token`. A `scope` is refused. A token that is unknown, expired, replaced, issued to another client or part of an ended session gets `invalid_grant`.
 - Roles and permissions are read again on every refresh, so changes apply within one access token lifetime.
 
 ## Machine access

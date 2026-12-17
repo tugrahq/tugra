@@ -19,9 +19,10 @@ import (
 var ErrBadLogin = errors.New("invalid login or password")
 
 // Subject is the user id as it appears in tokens.
-func (u User) Subject() string { return uuidString(u.ID) }
+func (u User) Subject() string { return UUIDString(u.ID) }
 
-func uuidString(id pgtype.UUID) string {
+// UUIDString formats a uuid.
+func UUIDString(id pgtype.UUID) string {
 	b := id.Bytes
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
@@ -74,16 +75,6 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 		row, err = q.UserByUsername(ctx, dbgen.UserByUsernameParams{TenantID: tenantID, Username: text(username)})
 	}
 	return row, translate(err)
-}
-
-// StartSession records a sign-in of the user through the client and returns the
-// session id. It returns ErrNotFound unless the user is active.
-func StartSession(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, clientID string) (string, error) {
-	id, err := dbgen.New(pool).StartSession(ctx, dbgen.StartSessionParams{TenantID: tenantID, UserID: userID, ClientID: clientID})
-	if err != nil {
-		return "", translate(err)
-	}
-	return uuidString(id), nil
 }
 
 // endSessions ends every open session of the user.

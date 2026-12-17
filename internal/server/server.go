@@ -22,8 +22,8 @@ type Options struct {
 	// PublicURL is the start of every token issuer.
 	PublicURL  string
 	PublicKeys PublicKeys
-	// Token and SignIn answer requests below an issuer.
-	Token, SignIn IssuerHandler
+	// These answer requests below an issuer.
+	Token, SignIn, SignOut, ChangePassword IssuerHandler
 }
 
 // Handler returns the routes of the service.

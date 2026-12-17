@@ -61,7 +61,7 @@ func TestDiscovery(t *testing.T) {
 			t.Fatalf("%s: %d %q", path, w.Code, w.Body.String())
 		}
 		if doc.Issuer != issuer || doc.JWKSURI != issuer+"/.well-known/jwks.json" ||
-			doc.Token != issuer+"/oauth/token" || strings.Join(doc.Grants, " ") != "client_credentials" ||
+			doc.Token != issuer+"/oauth/token" || strings.Join(doc.Grants, " ") != "client_credentials refresh_token" ||
 			strings.Join(doc.Subjects, " ") != "public" || strings.Join(doc.Algorithms, " ") != "RS256" {
 			t.Errorf("%s: %+v", path, doc)
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/server"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/token"
 )
@@ -55,6 +56,18 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	signingKeys := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(signingKeys)
+	sessions := session.NewService(pool, box, issuer)
+	direct := signin.NewEndpoint(pool, sessions, logger)
+	maintenance, stopMaintenance := context.WithCancel(ctx)
+	maintained := make(chan struct{})
+	go func() {
+		defer close(maintained)
+		session.Maintain(maintenance, pool, logger)
+	}()
+	defer func() {
+		stopMaintenance()
+		<-maintained
+	}()
 	l, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
@@ -64,7 +77,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Ready:      pool.Ping,
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
-		Token:      oauth.NewTokenEndpoint(pool, issuer, logger).Serve,
-		SignIn:     signin.NewEndpoint(pool, issuer, logger).Serve,
+		Token:      oauth.NewTokenEndpoint(pool, issuer, sessions, logger).Serve,
+		SignIn:     direct.Serve,
+		SignOut:    direct.SignOut,
+
+		ChangePassword: direct.ChangePassword,
 	}, logger), logger)
 }
