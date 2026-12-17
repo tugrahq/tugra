@@ -130,13 +130,9 @@ func Parse(data []byte, env Env) (File, error) {
 	return file, nil
 }
 
-// describe cleans up an error of the YAML decoder, which may quote values of
-// the file: it only names a line and a kind of problem.
+// describe words an error of the YAML decoder, which only names a line and a
+// kind of problem, and quotes at most the start of a value.
 func describe(err error) string {
-	var typeErr *yaml.TypeError
-	if errors.As(err, &typeErr) {
-		return strings.Join(typeErr.Errors, "; ")
-	}
 	return err.Error()
 }
 

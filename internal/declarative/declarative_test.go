@@ -110,7 +110,7 @@ func TestWrongFiles(t *testing.T) {
 	cases := map[string]struct{ yaml, want string }{
 		"no version":                    {"revision: 1\n", "version: is required"},
 		"another version":               {"version: 2\n", "version: 2 is not supported"},
-		"version text":                  {"version: one\n", "cannot unmarshal"},
+		"version text":                  {"version: one\n", "into int"},
 		"negative revision":             {header + "revision: -1\n", "revision: must not be negative"},
 		"unknown key":                   {header + "tenant: []\n", "field tenant not found"},
 		"unknown key in tenant":         {tenant("colour: red\n"), "field colour not found"},
