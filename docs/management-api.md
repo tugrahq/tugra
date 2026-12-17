@@ -1,0 +1,29 @@
+# Management API
+
+The management API manages tenants, settings, users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
+
+## Calling it
+
+Send an access token for the audience `tugra` in the `Authorization: Bearer` header. How to get one, and what the permissions mean, is in [architecture.md](architecture.md#management-api) and [tokens.md](tokens.md#audience).
+
+- A token issued by a tenant manages that tenant: `/api/v1/tenants/{tenant}/...`. Using it for another tenant is `401`.
+- A token issued by the system realm manages every tenant, `/api/v1/tenants/system/...` (the system administrators), and the instance: `GET` and `POST /api/v1/tenants`.
+- Each endpoint needs one permission, listed in the document as `x-tugra-permission`. Reading needs a `:read` permission, changing needs the `:write` one.
+
+## Conventions
+
+- Bodies are JSON with `Content-Type: application/json`, at most 64 KiB. Unknown fields are refused, so a misspelled field fails instead of being ignored.
+- `PUT` replaces the object. Send every field you want to keep.
+- Lists return `{"items": [...], "next": "..."}` in a stable order. Send `next` as `after` to get the next page. `limit` is 1 to 500, 100 by default.
+- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409) and `server_error` (500). A `server_error` says nothing more. The details are in the log.
+- Responses carry `Cache-Control: no-store`.
+- A deleted user does not exist for the API. Deleting a user removes personal data and ends their sessions.
+- A secret is returned once, when it is added. Tugra keeps only its hash.
+
+## Escalation
+
+The rules of [architecture.md](architecture.md#authorization) apply to every endpoint. A refused change is `403` with `escalation`, or with `system_only` when only a system administrator may make it. Changes that depend on what they read, such as assigning a role, take turns per tenant across all replicas, so two administrators cannot together do what neither may do alone.
+
+## Not yet in the API
+
+Tenant deletion, user sessions, MFA reset, the audit log and SMTP settings come with the features they belong to.

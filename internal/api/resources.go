@@ -1,0 +1,581 @@
+package api
+
+import (
+	"slices"
+	"strconv"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/management"
+)
+
+const (
+	usersRead, usersWrite       = "tugra:users:read", "tugra:users:write"
+	rolesRead, rolesWrite       = "tugra:roles:read", "tugra:roles:write"
+	clientsRead, clientsWrite   = "tugra:clients:read", "tugra:clients:write"
+	settingsRead, settingsWrite = "tugra:settings:read", "tugra:settings:write"
+)
+
+func (a *API) routes() []route {
+	const (
+		tenants     = "/tenants"
+		tenant      = "/tenants/{tenant}"
+		users       = tenant + "/users"
+		user        = users + "/{user}"
+		roles       = tenant + "/roles"
+		role        = roles + "/{role}"
+		permissions = tenant + "/permissions"
+		clients     = tenant + "/clients"
+		client      = clients + "/{client}"
+	)
+	created, ok := 201, 200
+	return []route{
+		{method: "GET", path: tenants, permission: settingsRead, tag: "Tenants", summary: "List tenants (system only)", response: tenantList{}, status: ok, paged: true, handle: listTenants},
+		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantBody{}, response: tenantBody{}, status: created, handle: createTenant},
+		{method: "GET", path: tenant, permission: settingsRead, tag: "Tenants", summary: "Read a tenant", response: tenantBody{}, status: ok, handle: getTenant},
+
+		{method: "GET", path: tenant + "/settings", permission: settingsRead, tag: "Settings", summary: "Read the settings of a tenant", response: settingsBody{}, status: ok, handle: getSettings},
+		{method: "PUT", path: tenant + "/settings", permission: settingsWrite, tag: "Settings", summary: "Replace the settings of a tenant", request: settingsBody{}, response: settingsBody{}, status: ok, handle: putSettings},
+
+		{method: "GET", path: users, permission: usersRead, tag: "Users", summary: "List users", response: userList{}, status: ok, paged: true, handle: listUsers},
+		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, handle: createUser},
+		{method: "GET", path: user, permission: usersRead, tag: "Users", summary: "Read a user with their roles", response: userBody{}, status: ok, handle: getUser},
+		{method: "PUT", path: user, permission: usersWrite, tag: "Users", summary: "Replace the profile of a user", request: profileBody{}, response: userBody{}, status: ok, guarded: true, handle: putUser},
+		{method: "DELETE", path: user, permission: usersWrite, tag: "Users", summary: "Delete a user, removing their personal data", status: 204, guarded: true, handle: deleteUser},
+		{method: "PUT", path: user + "/state", permission: usersWrite, tag: "Users", summary: "Activate or suspend a user", request: stateBody{}, status: 204, guarded: true, handle: putUserState},
+		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, handle: putUserPassword},
+		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, handle: assignUserRole},
+		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, handle: removeUserRole},
+
+		{method: "GET", path: roles, permission: rolesRead, tag: "Roles", summary: "List roles with their permissions", response: roleList{}, status: ok, paged: true, handle: listRoles},
+		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleBody{}, response: roleBody{}, status: created, guarded: true, handle: createRole},
+		{method: "GET", path: role, permission: rolesRead, tag: "Roles", summary: "Read a role", response: roleBody{}, status: ok, handle: getRole},
+		{method: "PUT", path: role, permission: rolesWrite, tag: "Roles", summary: "Replace the name and permissions of a role", request: updateRoleBody{}, response: roleBody{}, status: ok, guarded: true, handle: putRole},
+		{method: "DELETE", path: role, permission: rolesWrite, tag: "Roles", summary: "Delete a role, taking it from its users and clients", status: 204, guarded: true, handle: deleteRole},
+
+		{method: "GET", path: permissions, permission: rolesRead, tag: "Permissions", summary: "List application permissions", response: permissionList{}, status: ok, paged: true, handle: listPermissions},
+		{method: "POST", path: permissions, permission: rolesWrite, tag: "Permissions", summary: "Create an application permission", request: permissionBody{}, response: permissionBody{}, status: created, handle: createPermission},
+		{method: "DELETE", path: permissions + "/{permission}", permission: rolesWrite, tag: "Permissions", summary: "Delete a permission, taking it from the roles that hold it", status: 204, handle: deletePermission},
+
+		{method: "GET", path: clients, permission: clientsRead, tag: "Clients", summary: "List clients", response: clientList{}, status: ok, paged: true, handle: listClients},
+		{method: "POST", path: clients, permission: clientsWrite, tag: "Clients", summary: "Create a client", request: createClientBody{}, response: clientBody{}, status: created, guarded: true, handle: createClient},
+		{method: "GET", path: client, permission: clientsRead, tag: "Clients", summary: "Read a client with its roles", response: clientBody{}, status: ok, handle: getClient},
+		{method: "PUT", path: client, permission: clientsWrite, tag: "Clients", summary: "Replace the settings of a client", request: updateClientBody{}, response: clientBody{}, status: ok, guarded: true, handle: putClient},
+		{method: "DELETE", path: client, permission: clientsWrite, tag: "Clients", summary: "Delete a client", status: 204, guarded: true, handle: deleteClient},
+		{method: "POST", path: client + "/secrets", permission: clientsWrite, tag: "Clients", summary: "Add a secret to a client", response: secretBody{}, status: created, guarded: true, handle: addClientSecret},
+		{method: "DELETE", path: client + "/secrets/{slot}", permission: clientsWrite, tag: "Clients", summary: "Remove a secret of a client", status: 204, guarded: true, handle: removeClientSecret},
+		{method: "PUT", path: client + "/roles/{role}", permission: clientsWrite, tag: "Clients", summary: "Give a client a role", status: 204, guarded: true, handle: assignClientRole},
+		{method: "DELETE", path: client + "/roles/{role}", permission: clientsWrite, tag: "Clients", summary: "Take a role away from a client", status: 204, guarded: true, handle: removeClientRole},
+	}
+}
+
+// Tenants
+
+func listTenants(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := directory.ListTenants(c.ctx(), c.pool, after, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	rows, next := trim(rows, limit, func(t directory.Tenant) string { return t.ID })
+	out := tenantList{Items: make([]tenantBody, len(rows)), Next: next}
+	for i, t := range rows {
+		out.Items[i] = tenantBody{ID: t.ID, Name: t.Name}
+	}
+	return out, nil
+}
+
+func createTenant(c *call) (any, error) {
+	in, err := decode[tenantBody](c)
+	if err != nil {
+		return nil, err
+	}
+	if err := identity.TenantID(in.ID); err != nil {
+		return nil, invalid("%v", err)
+	}
+	if err := directory.CreateTenant(c.ctx(), c.pool, in.ID, in.Name); err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+func getTenant(c *call) (any, error) {
+	t, err := directory.GetTenant(c.ctx(), c.pool, c.tenant)
+	return tenantBody{ID: t.ID, Name: t.Name}, err
+}
+
+// Settings
+
+func getSettings(c *call) (any, error) {
+	s, err := directory.GetSettings(c.ctx(), c.pool, c.tenant)
+	if err != nil {
+		return nil, err
+	}
+	return settingsBody{RefreshIdleSeconds: int64(s.RefreshIdle.Seconds()), RefreshMaxSeconds: int64(s.RefreshMax.Seconds())}, nil
+}
+
+func putSettings(c *call) (any, error) {
+	in, err := decode[settingsBody](c)
+	if err != nil {
+		return nil, err
+	}
+	err = directory.UpdateSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
+		RefreshIdle: secondsToDuration(in.RefreshIdleSeconds), RefreshMax: secondsToDuration(in.RefreshMaxSeconds),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+// Users
+
+func toUserBody(u directory.User) userBody {
+	meta := u.Metadata
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	return userBody{ID: u.Subject(), Email: u.Email, Username: u.Username, Name: u.Name, Metadata: meta, State: u.State}
+}
+
+func listUsers(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	var cursor pgtype.UUID
+	if after == "" {
+		cursor = pgtype.UUID{Valid: true}
+	} else if cursor, err = userID(after); err != nil {
+		return nil, invalid("after is not a user id")
+	}
+	rows, err := directory.ListUsers(c.ctx(), c.pool, c.tenant, cursor, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	rows, next := trim(rows, limit, func(u directory.User) string { return u.Subject() })
+	out := userList{Items: make([]userBody, len(rows)), Next: next}
+	for i, u := range rows {
+		out.Items[i] = toUserBody(u)
+	}
+	return out, nil
+}
+
+func createUser(c *call) (any, error) {
+	in, err := decode[createUserBody](c)
+	if err != nil {
+		return nil, err
+	}
+	u, err := directory.CreateUser(c.ctx(), c.pool, c.tenant, directory.NewUser{
+		Profile:  directory.Profile{Email: in.Email, Username: in.Username, Name: in.Name, Metadata: in.Metadata},
+		Password: in.Password,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return toUserBody(u), nil
+}
+
+func getUser(c *call) (any, error) {
+	id, err := userID(c.param("user"))
+	if err != nil {
+		return nil, err
+	}
+	u, err := c.user(id)
+	if err != nil {
+		return nil, err
+	}
+	access, err := directory.UserAccess(c.ctx(), c.pool, c.tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	body := toUserBody(u)
+	body.Roles = access.Roles
+	return body, nil
+}
+
+// user reads a user. A deleted user does not exist for the API.
+func (c *call) user(id pgtype.UUID) (directory.User, error) {
+	u, err := directory.GetUser(c.ctx(), c.pool, c.tenant, id)
+	if err == nil && u.State == "deleted" {
+		err = directory.ErrNotFound
+	}
+	return u, err
+}
+
+// manageUser reads the id of the user in the path and applies the rule that
+// protects users who hold tugra: permissions.
+func (c *call) manageUser() (pgtype.UUID, error) {
+	id, err := userID(c.param("user"))
+	if err != nil {
+		return id, err
+	}
+	if _, err := c.user(id); err != nil {
+		return id, err
+	}
+	access, err := directory.UserAccess(c.ctx(), c.pool, c.tenant, id)
+	if err != nil {
+		return id, err
+	}
+	return id, c.p.MayManageSubject(access.Permissions)
+}
+
+func putUser(c *call) (any, error) {
+	in, err := decode[profileBody](c)
+	if err != nil {
+		return nil, err
+	}
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	u, err := directory.UpdateUser(c.ctx(), c.pool, c.tenant, id, directory.Profile{Email: in.Email, Username: in.Username, Name: in.Name, Metadata: in.Metadata})
+	if err != nil {
+		return nil, err
+	}
+	return toUserBody(u), nil
+}
+
+func deleteUser(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	return nil, directory.SetState(c.ctx(), c.pool, c.tenant, id, "deleted")
+}
+
+func putUserState(c *call) (any, error) {
+	in, err := decode[stateBody](c)
+	if err != nil {
+		return nil, err
+	}
+	if in.State != "active" && in.State != "suspended" {
+		return nil, invalid("state is active or suspended; delete a user with DELETE")
+	}
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	return nil, directory.SetState(c.ctx(), c.pool, c.tenant, id, in.State)
+}
+
+func putUserPassword(c *call) (any, error) {
+	in, err := decode[passwordBody](c)
+	if err != nil {
+		return nil, err
+	}
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	return nil, directory.SetPassword(c.ctx(), c.pool, c.tenant, id, in.Password)
+}
+
+// roleToHandle returns the permissions of the role in the path, after checking
+// the escalation rule for roles.
+func (c *call) roleToHandle() ([]string, error) {
+	permissions, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, c.param("role"))
+	if err != nil {
+		return nil, err
+	}
+	return permissions, c.p.MayHandleRole(permissions, permissions)
+}
+
+func assignUserRole(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.roleToHandle(); err != nil {
+		return nil, err
+	}
+	return nil, directory.AssignRole(c.ctx(), c.pool, c.tenant, id, c.param("role"))
+}
+
+func removeUserRole(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.roleToHandle(); err != nil {
+		return nil, err
+	}
+	return nil, directory.RemoveRole(c.ctx(), c.pool, c.tenant, id, c.param("role"))
+}
+
+// Roles and permissions
+
+func toRoleBody(r directory.Role) roleBody {
+	return roleBody{ID: r.ID, Name: r.Name, Permissions: nonNil(r.Permissions)}
+}
+
+func listRoles(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := directory.ListRoles(c.ctx(), c.pool, c.tenant, after, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	rows, next := trim(rows, limit, func(r directory.Role) string { return r.ID })
+	out := roleList{Items: make([]roleBody, len(rows)), Next: next}
+	for i, r := range rows {
+		out.Items[i] = toRoleBody(r)
+	}
+	return out, nil
+}
+
+func getRole(c *call) (any, error) {
+	r, err := directory.GetRole(c.ctx(), c.pool, c.tenant, c.param("role"))
+	return toRoleBody(r), err
+}
+
+func createRole(c *call) (any, error) {
+	in, err := decode[roleBody](c)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.p.MayHandleRole(nil, in.Permissions); err != nil {
+		return nil, err
+	}
+	role := directory.Role{ID: in.ID, Name: in.Name, Permissions: in.Permissions}
+	if err := directory.CreateRole(c.ctx(), c.pool, c.tenant, role); err != nil {
+		return nil, err
+	}
+	return getRole2(c, in.ID)
+}
+
+func getRole2(c *call, id string) (any, error) {
+	r, err := directory.GetRole(c.ctx(), c.pool, c.tenant, id)
+	return toRoleBody(r), err
+}
+
+func putRole(c *call) (any, error) {
+	in, err := decode[updateRoleBody](c)
+	if err != nil {
+		return nil, err
+	}
+	before, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, c.param("role"))
+	if err != nil {
+		return nil, err
+	}
+	if err := c.p.MayHandleRole(before, in.Permissions); err != nil {
+		return nil, err
+	}
+	role := directory.Role{ID: c.param("role"), Name: in.Name, Permissions: in.Permissions}
+	if err := directory.UpdateRole(c.ctx(), c.pool, c.tenant, role); err != nil {
+		return nil, err
+	}
+	return getRole2(c, role.ID)
+}
+
+func deleteRole(c *call) (any, error) {
+	before, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, c.param("role"))
+	if err != nil {
+		return nil, err
+	}
+	if err := c.p.MayHandleRole(before, nil); err != nil {
+		return nil, err
+	}
+	return nil, directory.DeleteRole(c.ctx(), c.pool, c.tenant, c.param("role"))
+}
+
+func listPermissions(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := directory.ListPermissions(c.ctx(), c.pool, c.tenant, after, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	rows, next := trim(rows, limit, func(s string) string { return s })
+	out := permissionList{Items: make([]permissionBody, len(rows)), Next: next}
+	for i, name := range rows {
+		out.Items[i] = permissionBody{Name: name}
+	}
+	return out, nil
+}
+
+func createPermission(c *call) (any, error) {
+	in, err := decode[permissionBody](c)
+	if err != nil {
+		return nil, err
+	}
+	return in, directory.CreatePermission(c.ctx(), c.pool, c.tenant, in.Name)
+}
+
+func deletePermission(c *call) (any, error) {
+	return nil, directory.DeletePermission(c.ctx(), c.pool, c.tenant, c.param("permission"))
+}
+
+// Clients
+
+func toClientBody(cl directory.Client) clientBody {
+	return clientBody{
+		ID: cl.ID, Name: cl.Name, Audience: cl.Audience, Grants: nonNil(cl.Grants),
+		Public: cl.Public, ManagementAPI: cl.ManagementAPI, Disabled: cl.Disabled,
+	}
+}
+
+func listClients(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := directory.ListClients(c.ctx(), c.pool, c.tenant, after, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	rows, next := trim(rows, limit, func(cl directory.Client) string { return cl.ID })
+	out := clientList{Items: make([]clientBody, len(rows)), Next: next}
+	for i, cl := range rows {
+		out.Items[i] = toClientBody(cl)
+	}
+	return out, nil
+}
+
+func getClient(c *call) (any, error) {
+	cl, err := directory.GetClient(c.ctx(), c.pool, c.tenant, c.param("client"))
+	if err != nil {
+		return nil, err
+	}
+	access, err := directory.ClientAccess(c.ctx(), c.pool, c.tenant, cl.ID)
+	if err != nil {
+		return nil, err
+	}
+	body := toClientBody(cl)
+	body.Roles = access.Roles
+	return body, nil
+}
+
+func createClient(c *call) (any, error) {
+	in, err := decode[createClientBody](c)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.p.MayChangeClient(management.ClientState{}, management.ClientState{ManagementAPI: in.ManagementAPI}); err != nil {
+		return nil, err
+	}
+	cl := directory.Client{ID: in.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled}
+	if err := directory.CreateClient(c.ctx(), c.pool, c.tenant, cl); err != nil {
+		return nil, err
+	}
+	return getClient2(c, in.ID)
+}
+
+func getClient2(c *call, id string) (any, error) {
+	cl, err := directory.GetClient(c.ctx(), c.pool, c.tenant, id)
+	return toClientBody(cl), err
+}
+
+// clientState returns what the escalation rules need to know about the client
+// in the path, after applying the rule that protects clients that hold tugra:
+// permissions.
+func (c *call) clientState() (directory.Client, management.ClientState, error) {
+	cl, err := directory.GetClient(c.ctx(), c.pool, c.tenant, c.param("client"))
+	if err != nil {
+		return cl, management.ClientState{}, err
+	}
+	access, err := directory.ClientAccess(c.ctx(), c.pool, c.tenant, cl.ID)
+	if err != nil {
+		return cl, management.ClientState{}, err
+	}
+	return cl, management.ClientState{ManagementAPI: cl.ManagementAPI, Permissions: access.Permissions}, c.p.MayManageSubject(access.Permissions)
+}
+
+func putClient(c *call) (any, error) {
+	in, err := decode[updateClientBody](c)
+	if err != nil {
+		return nil, err
+	}
+	cl, before, err := c.clientState()
+	if err != nil {
+		return nil, err
+	}
+	after := management.ClientState{ManagementAPI: in.ManagementAPI, Permissions: before.Permissions}
+	if err := c.p.MayChangeClient(before, after); err != nil {
+		return nil, err
+	}
+	update := directory.Client{ID: cl.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled}
+	if err := directory.UpdateClient(c.ctx(), c.pool, c.tenant, update); err != nil {
+		return nil, err
+	}
+	return getClient2(c, cl.ID)
+}
+
+// changeClient applies the rules for a change of the client that keeps its
+// settings and permissions as they are.
+func (c *call) changeClient() (directory.Client, error) {
+	cl, state, err := c.clientState()
+	if err != nil {
+		return cl, err
+	}
+	return cl, c.p.MayChangeClient(state, state)
+}
+
+func deleteClient(c *call) (any, error) {
+	cl, err := c.changeClient()
+	if err != nil {
+		return nil, err
+	}
+	return nil, directory.DeleteClient(c.ctx(), c.pool, c.tenant, cl.ID)
+}
+
+func addClientSecret(c *call) (any, error) {
+	cl, err := c.changeClient()
+	if err != nil {
+		return nil, err
+	}
+	secret := directory.NewSecret()
+	slot, err := directory.AddClientSecret(c.ctx(), c.pool, c.tenant, cl.ID, secret)
+	if err != nil {
+		return nil, err
+	}
+	return secretBody{Slot: slot, Secret: secret}, nil
+}
+
+func removeClientSecret(c *call) (any, error) {
+	cl, err := c.changeClient()
+	if err != nil {
+		return nil, err
+	}
+	slot, err := strconv.ParseInt(c.param("slot"), 10, 16)
+	if err != nil {
+		return nil, directory.ErrNotFound
+	}
+	return nil, directory.RemoveClientSecret(c.ctx(), c.pool, c.tenant, cl.ID, int16(slot))
+}
+
+func assignClientRole(c *call) (any, error) {
+	cl, before, err := c.clientState()
+	if err != nil {
+		return nil, err
+	}
+	granted, err := c.roleToHandle()
+	if err != nil {
+		return nil, err
+	}
+	after := management.ClientState{ManagementAPI: before.ManagementAPI, Permissions: append(slices.Clone(before.Permissions), granted...)}
+	if err := c.p.MayChangeClient(before, after); err != nil {
+		return nil, err
+	}
+	return nil, directory.AssignClientRole(c.ctx(), c.pool, c.tenant, cl.ID, c.param("role"))
+}
+
+func removeClientRole(c *call) (any, error) {
+	cl, err := c.changeClient()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.roleToHandle(); err != nil {
+		return nil, err
+	}
+	return nil, directory.RemoveClientRole(c.ctx(), c.pool, c.tenant, cl.ID, c.param("role"))
+}

@@ -59,6 +59,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Scope and phases](docs/scope.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)
+- [Management API](docs/management-api.md)
 - [Declarative configuration](docs/declarative-config.md)
 - [Design decisions](docs/decisions.md)
 - [Example configuration](examples/tugra.yaml)

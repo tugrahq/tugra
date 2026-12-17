@@ -10,12 +10,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/api"
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/maintenance"
+	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -83,6 +85,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Ready:      pool.Ping,
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
+		API:        api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), cfg.PublicURL, logger).Handler(),
 		Token:      oauth.NewTokenEndpoint(pool, issuer, sessions, logger).Serve,
 		SignIn:     direct.Serve,
 		SignOut:    direct.SignOut,
