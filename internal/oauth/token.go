@@ -12,6 +12,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
@@ -30,8 +31,8 @@ type TokenEndpoint struct {
 }
 
 // NewTokenEndpoint returns the token endpoint.
-func NewTokenEndpoint(pool *pgxpool.Pool, issuer *token.Issuer, sessions *session.Service, logger *slog.Logger) *TokenEndpoint {
-	s := &tokenServer{pool: pool, issuer: issuer, sessions: sessions, logger: logger}
+func NewTokenEndpoint(pool *pgxpool.Pool, issuer *token.Issuer, sessions *session.Service, recorder *audit.Recorder, logger *slog.Logger) *TokenEndpoint {
+	s := &tokenServer{pool: pool, issuer: issuer, sessions: sessions, audit: recorder, logger: logger}
 	endpoints := op.Endpoints{Token: op.NewEndpoint(TokenPath)}
 	// Browsers have no business here: no client that may call it is public, so
 	// cross-origin requests are not allowed.
@@ -77,6 +78,7 @@ type tokenServer struct {
 	pool     *pgxpool.Pool
 	issuer   *token.Issuer
 	sessions *session.Service
+	audit    *audit.Recorder
 	logger   *slog.Logger
 }
 
@@ -125,7 +127,18 @@ func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc
 		return nil, oidc.ErrInvalidRequest().WithDescription("refresh_token missing")
 	}
 	rl := ctx.Value(realmKey{}).(realm)
-	tokens, err := s.sessions.Refresh(ctx, rl.tenant, rl.url, r.Client.(*confidentialClient).info, r.Data.RefreshToken)
+	client := r.Client.(*confidentialClient).info
+	tokens, err := s.sessions.Refresh(ctx, rl.tenant, rl.url, client, r.Data.RefreshToken)
+	var reuse *session.ReuseError
+	if errors.As(err, &reuse) {
+		// A stolen refresh token is the likely cause: worth a record.
+		s.audit.Record(ctx, audit.Event{
+			Tenant: rl.tenant, Action: "session.reuse_detected", Outcome: audit.Failure,
+			Actor:   audit.Actor{Type: audit.Client, ID: client.ID, Realm: rl.tenant},
+			Target:  audit.Target{Type: "session", ID: reuse.SessionID},
+			Details: map[string]any{"user": reuse.UserID},
+		})
+	}
 	if errors.Is(err, session.ErrInvalidGrant) {
 		return nil, oidc.ErrInvalidGrant()
 	}
@@ -159,6 +172,13 @@ func (s *tokenServer) ClientCredentialsExchange(ctx context.Context, r *op.Clien
 	access, err := directory.ClientAccess(ctx, s.pool, iss.tenant, c.ID)
 	if err != nil {
 		return nil, s.fail("cannot read the client's roles", iss.tenant, err)
+	}
+	if audience == directory.ManagementAudience {
+		s.audit.Record(ctx, audit.Event{
+			Tenant: iss.tenant, Action: "token.issue", Outcome: audit.Success,
+			Actor: audit.Actor{Type: audit.Client, ID: c.ID, Realm: iss.tenant}, Target: audit.Target{Type: "client", ID: c.ID},
+			Details: map[string]any{"audience": audience},
+		})
 	}
 	accessToken, err := s.issuer.Access(ctx, iss.tenant, iss.url, token.Access{
 		Subject: c.ID, Audience: audience, ClientID: c.ID, Roles: access.Roles, Permissions: access.Permissions,

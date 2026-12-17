@@ -30,6 +30,15 @@ const (
 // ErrInvalidGrant covers every reason a refresh token is refused.
 var ErrInvalidGrant = errors.New("invalid refresh token")
 
+// ReuseError is an ErrInvalidGrant for a refresh token that was used before.
+// The session is ended. It names the session and its user for the audit log.
+type ReuseError struct{ SessionID, UserID string }
+
+func (e *ReuseError) Error() string { return ErrInvalidGrant.Error() + " (reused)" }
+
+// Unwrap makes errors.Is(err, ErrInvalidGrant) true.
+func (e *ReuseError) Unwrap() error { return ErrInvalidGrant }
+
 // Tokens are what a client receives for a session.
 type Tokens struct {
 	Access string
@@ -129,7 +138,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 		return Tokens{}, err
 	}
 	if reuse {
-		return Tokens{}, ErrInvalidGrant
+		return Tokens{}, &ReuseError{SessionID: directory.UUIDString(row.SessionID), UserID: directory.UUIDString(row.UserID)}
 	}
 	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next)
 }

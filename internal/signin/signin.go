@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
@@ -41,12 +42,13 @@ type Endpoint struct {
 	pool     *pgxpool.Pool
 	sessions *session.Service
 	limiter  *ratelimit.Limiter
+	audit    *audit.Recorder
 	logger   *slog.Logger
 }
 
 // NewEndpoint returns the direct API.
-func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, logger *slog.Logger) *Endpoint {
-	return &Endpoint{pool: pool, sessions: sessions, limiter: limiter, logger: logger}
+func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, recorder *audit.Recorder, logger *slog.Logger) *Endpoint {
+	return &Endpoint{pool: pool, sessions: sessions, limiter: limiter, audit: recorder, logger: logger}
 }
 
 type signInRequest struct {
@@ -96,7 +98,7 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		fail(w, http.StatusBadRequest, "invalid_request", "the client may not request this audience")
 		return
 	}
-	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password, req.IP)
+	user, ok := e.authenticateUser(w, r, client, "user.sign_in", tenant, req.Login, req.Password, req.IP)
 	if !ok {
 		return
 	}
@@ -109,6 +111,8 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		e.serverError(w, "cannot start the session", tenant, err)
 		return
 	}
+	e.record(r, tenant, "user.sign_in", audit.Success, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
+		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "audience": audience})
 	reply(w, http.StatusOK, signInResponse{
 		Status: "authenticated", AccessToken: tokens.Access, RefreshToken: tokens.Refresh,
 		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),
@@ -130,13 +134,15 @@ func (e *Endpoint) SignOut(w http.ResponseWriter, r *http.Request, tenant, _ str
 		e.serverError(w, "cannot end the session", tenant, err)
 		return
 	}
+	e.record(r, tenant, "session.end", audit.Success, audit.Actor{Type: audit.Client, ID: client.ID, Realm: tenant},
+		audit.Target{Type: "session", ID: req.SessionID}, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // ChangePassword replaces the password of a user who knows the current one and
 // ends all of the user's sessions.
 func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant, _ string) {
-	_, req, ok := begin[changePasswordRequest](e, w, r, tenant)
+	client, req, ok := begin[changePasswordRequest](e, w, r, tenant)
 	if !ok {
 		return
 	}
@@ -144,7 +150,7 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 		fail(w, http.StatusBadRequest, "invalid_request", "login, password and new_password are required")
 		return
 	}
-	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password, req.IP)
+	user, ok := e.authenticateUser(w, r, client, "user.password_change", tenant, req.Login, req.Password, req.IP)
 	if !ok {
 		return
 	}
@@ -157,6 +163,8 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 		e.serverError(w, "cannot change the password", tenant, err)
 		return
 	}
+	e.record(r, tenant, "user.password_change", audit.Success, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
+		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -177,7 +185,7 @@ func begin[T any](e *Endpoint, w http.ResponseWriter, r *http.Request, tenant st
 // authenticateUser answers and returns false unless the credentials are right.
 // The attempt counts against the limits of the account and of ip, the address
 // of the end user as the backend saw it; without one only the account counts.
-func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tenant, login, secret, ip string) (directory.User, bool) {
+func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, client directory.Client, action, tenant, login, secret, ip string) (directory.User, bool) {
 	var address netip.Addr
 	if ip != "" {
 		var err error
@@ -190,6 +198,7 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tena
 	var limited *ratelimit.LimitedError
 	if errors.As(err, &limited) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(limited.RetryAfter/time.Second)))
+		e.recordFailure(r, tenant, action, client, "rate_limited")
 		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
 		return directory.User{}, false
 	}
@@ -199,6 +208,7 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tena
 	}
 	user, err := directory.AuthenticateUser(r.Context(), e.pool, tenant, login, secret)
 	if errors.Is(err, directory.ErrBadLogin) {
+		e.recordFailure(r, tenant, action, client, "invalid_credentials")
 		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
 		return user, false
 	}
@@ -210,6 +220,19 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, tena
 		e.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
 	}
 	return user, true
+}
+
+// record stores an audit event of the request.
+func (e *Endpoint) record(r *http.Request, tenant, action, outcome string, actor audit.Actor, target audit.Target, details map[string]any) {
+	e.audit.Record(r.Context(), audit.Event{Tenant: tenant, Action: action, Outcome: outcome, Actor: actor, Target: target, Details: details})
+}
+
+// recordFailure stores a sign-in that did not work. The login that was typed is
+// not stored, as it may be a password in the wrong field. The same reason is
+// given for an account that exists and one that does not.
+func (e *Endpoint) recordFailure(r *http.Request, tenant, action string, client directory.Client, reason string) {
+	e.record(r, tenant, action, audit.Failure, audit.Actor{Type: audit.Anonymous, Realm: tenant},
+		audit.Target{Type: "client", ID: client.ID}, map[string]any{"reason": reason})
 }
 
 // authenticateClient answers and returns false unless the request comes from a

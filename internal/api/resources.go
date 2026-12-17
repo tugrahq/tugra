@@ -33,41 +33,41 @@ func (a *API) routes() []route {
 	created, ok := 201, 200
 	return []route{
 		{method: "GET", path: tenants, permission: settingsRead, tag: "Tenants", summary: "List tenants (system only)", response: tenantList{}, status: ok, paged: true, handle: listTenants},
-		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantBody{}, response: tenantBody{}, status: created, handle: createTenant},
+		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantBody{}, response: tenantBody{}, status: created, audit: "tenant.create", handle: createTenant},
 		{method: "GET", path: tenant, permission: settingsRead, tag: "Tenants", summary: "Read a tenant", response: tenantBody{}, status: ok, handle: getTenant},
 
 		{method: "GET", path: tenant + "/settings", permission: settingsRead, tag: "Settings", summary: "Read the settings of a tenant", response: settingsBody{}, status: ok, handle: getSettings},
-		{method: "PUT", path: tenant + "/settings", permission: settingsWrite, tag: "Settings", summary: "Replace the settings of a tenant", request: settingsBody{}, response: settingsBody{}, status: ok, handle: putSettings},
+		{method: "PUT", path: tenant + "/settings", permission: settingsWrite, tag: "Settings", summary: "Replace the settings of a tenant", request: settingsBody{}, response: settingsBody{}, status: ok, audit: "settings.update", handle: putSettings},
 
 		{method: "GET", path: users, permission: usersRead, tag: "Users", summary: "List users", response: userList{}, status: ok, paged: true, handle: listUsers},
-		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, handle: createUser},
+		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, audit: "user.create", handle: createUser},
 		{method: "GET", path: user, permission: usersRead, tag: "Users", summary: "Read a user with their roles", response: userBody{}, status: ok, handle: getUser},
-		{method: "PUT", path: user, permission: usersWrite, tag: "Users", summary: "Replace the profile of a user", request: profileBody{}, response: userBody{}, status: ok, guarded: true, handle: putUser},
-		{method: "DELETE", path: user, permission: usersWrite, tag: "Users", summary: "Delete a user, removing their personal data", status: 204, guarded: true, handle: deleteUser},
-		{method: "PUT", path: user + "/state", permission: usersWrite, tag: "Users", summary: "Activate or suspend a user", request: stateBody{}, status: 204, guarded: true, handle: putUserState},
-		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, handle: putUserPassword},
-		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, handle: assignUserRole},
-		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, handle: removeUserRole},
+		{method: "PUT", path: user, permission: usersWrite, tag: "Users", summary: "Replace the profile of a user", request: profileBody{}, response: userBody{}, status: ok, guarded: true, audit: "user.update", handle: putUser},
+		{method: "DELETE", path: user, permission: usersWrite, tag: "Users", summary: "Delete a user, removing their personal data", status: 204, guarded: true, audit: "user.delete", handle: deleteUser},
+		{method: "PUT", path: user + "/state", permission: usersWrite, tag: "Users", summary: "Activate or suspend a user", request: stateBody{}, status: 204, guarded: true, audit: "user.state_change", handle: putUserState},
+		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, audit: "user.password_set", handle: putUserPassword},
+		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
+		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
 
 		{method: "GET", path: roles, permission: rolesRead, tag: "Roles", summary: "List roles with their permissions", response: roleList{}, status: ok, paged: true, handle: listRoles},
-		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleBody{}, response: roleBody{}, status: created, guarded: true, handle: createRole},
+		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleBody{}, response: roleBody{}, status: created, guarded: true, audit: "role.create", handle: createRole},
 		{method: "GET", path: role, permission: rolesRead, tag: "Roles", summary: "Read a role", response: roleBody{}, status: ok, handle: getRole},
-		{method: "PUT", path: role, permission: rolesWrite, tag: "Roles", summary: "Replace the name and permissions of a role", request: updateRoleBody{}, response: roleBody{}, status: ok, guarded: true, handle: putRole},
-		{method: "DELETE", path: role, permission: rolesWrite, tag: "Roles", summary: "Delete a role, taking it from its users and clients", status: 204, guarded: true, handle: deleteRole},
+		{method: "PUT", path: role, permission: rolesWrite, tag: "Roles", summary: "Replace the name and permissions of a role", request: updateRoleBody{}, response: roleBody{}, status: ok, guarded: true, audit: "role.update", handle: putRole},
+		{method: "DELETE", path: role, permission: rolesWrite, tag: "Roles", summary: "Delete a role, taking it from its users and clients", status: 204, guarded: true, audit: "role.delete", handle: deleteRole},
 
 		{method: "GET", path: permissions, permission: rolesRead, tag: "Permissions", summary: "List application permissions", response: permissionList{}, status: ok, paged: true, handle: listPermissions},
-		{method: "POST", path: permissions, permission: rolesWrite, tag: "Permissions", summary: "Create an application permission", request: permissionBody{}, response: permissionBody{}, status: created, handle: createPermission},
-		{method: "DELETE", path: permissions + "/{permission}", permission: rolesWrite, tag: "Permissions", summary: "Delete a permission, taking it from the roles that hold it", status: 204, handle: deletePermission},
+		{method: "POST", path: permissions, permission: rolesWrite, tag: "Permissions", summary: "Create an application permission", request: permissionBody{}, response: permissionBody{}, status: created, audit: "permission.create", handle: createPermission},
+		{method: "DELETE", path: permissions + "/{permission}", permission: rolesWrite, tag: "Permissions", summary: "Delete a permission, taking it from the roles that hold it", status: 204, audit: "permission.delete", handle: deletePermission},
 
 		{method: "GET", path: clients, permission: clientsRead, tag: "Clients", summary: "List clients", response: clientList{}, status: ok, paged: true, handle: listClients},
-		{method: "POST", path: clients, permission: clientsWrite, tag: "Clients", summary: "Create a client", request: createClientBody{}, response: clientBody{}, status: created, guarded: true, handle: createClient},
+		{method: "POST", path: clients, permission: clientsWrite, tag: "Clients", summary: "Create a client", request: createClientBody{}, response: clientBody{}, status: created, guarded: true, audit: "client.create", handle: createClient},
 		{method: "GET", path: client, permission: clientsRead, tag: "Clients", summary: "Read a client with its roles", response: clientBody{}, status: ok, handle: getClient},
-		{method: "PUT", path: client, permission: clientsWrite, tag: "Clients", summary: "Replace the settings of a client", request: updateClientBody{}, response: clientBody{}, status: ok, guarded: true, handle: putClient},
-		{method: "DELETE", path: client, permission: clientsWrite, tag: "Clients", summary: "Delete a client", status: 204, guarded: true, handle: deleteClient},
-		{method: "POST", path: client + "/secrets", permission: clientsWrite, tag: "Clients", summary: "Add a secret to a client", response: secretBody{}, status: created, guarded: true, handle: addClientSecret},
-		{method: "DELETE", path: client + "/secrets/{slot}", permission: clientsWrite, tag: "Clients", summary: "Remove a secret of a client", status: 204, guarded: true, handle: removeClientSecret},
-		{method: "PUT", path: client + "/roles/{role}", permission: clientsWrite, tag: "Clients", summary: "Give a client a role", status: 204, guarded: true, handle: assignClientRole},
-		{method: "DELETE", path: client + "/roles/{role}", permission: clientsWrite, tag: "Clients", summary: "Take a role away from a client", status: 204, guarded: true, handle: removeClientRole},
+		{method: "PUT", path: client, permission: clientsWrite, tag: "Clients", summary: "Replace the settings of a client", request: updateClientBody{}, response: clientBody{}, status: ok, guarded: true, audit: "client.update", handle: putClient},
+		{method: "DELETE", path: client, permission: clientsWrite, tag: "Clients", summary: "Delete a client", status: 204, guarded: true, audit: "client.delete", handle: deleteClient},
+		{method: "POST", path: client + "/secrets", permission: clientsWrite, tag: "Clients", summary: "Add a secret to a client", response: secretBody{}, status: created, guarded: true, audit: "client.secret_add", handle: addClientSecret},
+		{method: "DELETE", path: client + "/secrets/{slot}", permission: clientsWrite, tag: "Clients", summary: "Remove a secret of a client", status: 204, guarded: true, audit: "client.secret_remove", handle: removeClientSecret},
+		{method: "PUT", path: client + "/roles/{role}", permission: clientsWrite, tag: "Clients", summary: "Give a client a role", status: 204, guarded: true, audit: "client.role_assign", handle: assignClientRole},
+		{method: "DELETE", path: client + "/roles/{role}", permission: clientsWrite, tag: "Clients", summary: "Take a role away from a client", status: 204, guarded: true, audit: "client.role_remove", handle: removeClientRole},
 	}
 }
 
@@ -101,6 +101,7 @@ func createTenant(c *call) (any, error) {
 	if err := directory.CreateTenant(c.ctx(), c.pool, in.ID, in.Name); err != nil {
 		return nil, err
 	}
+	c.target = in.ID
 	return in, nil
 }
 
@@ -124,6 +125,7 @@ func putSettings(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"refresh_idle_seconds": in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds}
 	err = directory.UpdateSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
 		RefreshIdle: secondsToDuration(in.RefreshIdleSeconds), RefreshMax: secondsToDuration(in.RefreshMaxSeconds),
 	})
@@ -178,6 +180,7 @@ func createUser(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.target = u.Subject()
 	return toUserBody(u), nil
 }
 
@@ -254,6 +257,7 @@ func putUserState(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"state": in.State}
 	if in.State != "active" && in.State != "suspended" {
 		return nil, invalid("state is active or suspended; delete a user with DELETE")
 	}
@@ -291,6 +295,7 @@ func assignUserRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"role": c.param("role")}
 	if _, err := c.roleToHandle(); err != nil {
 		return nil, err
 	}
@@ -302,6 +307,7 @@ func removeUserRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"role": c.param("role")}
 	if _, err := c.roleToHandle(); err != nil {
 		return nil, err
 	}
@@ -341,6 +347,7 @@ func createRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.target, c.details = in.ID, map[string]any{"permissions": in.Permissions}
 	if err := c.p.MayHandleRole(nil, in.Permissions); err != nil {
 		return nil, err
 	}
@@ -365,6 +372,7 @@ func putRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"permissions_before": before, "permissions": in.Permissions}
 	if err := c.p.MayHandleRole(before, in.Permissions); err != nil {
 		return nil, err
 	}
@@ -380,6 +388,7 @@ func deleteRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"permissions_before": before}
 	if err := c.p.MayHandleRole(before, nil); err != nil {
 		return nil, err
 	}
@@ -408,6 +417,7 @@ func createPermission(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.target = in.Name
 	return in, directory.CreatePermission(c.ctx(), c.pool, c.tenant, in.Name)
 }
 
@@ -460,6 +470,7 @@ func createClient(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.target, c.details = in.ID, clientDetails(in.Grants, in.Public, in.ManagementAPI, in.Disabled)
 	if err := c.p.MayChangeClient(management.ClientState{}, management.ClientState{ManagementAPI: in.ManagementAPI}); err != nil {
 		return nil, err
 	}
@@ -499,6 +510,7 @@ func putClient(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = clientDetails(in.Grants, in.Public, in.ManagementAPI, in.Disabled)
 	after := management.ClientState{ManagementAPI: in.ManagementAPI, Permissions: before.Permissions}
 	if err := c.p.MayChangeClient(before, after); err != nil {
 		return nil, err
@@ -538,6 +550,7 @@ func addClientSecret(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"slot": slot}
 	return secretBody{Slot: slot, Secret: secret}, nil
 }
 
@@ -558,6 +571,7 @@ func assignClientRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.details = map[string]any{"role": c.param("role")}
 	granted, err := c.roleToHandle()
 	if err != nil {
 		return nil, err
@@ -570,6 +584,7 @@ func assignClientRole(c *call) (any, error) {
 }
 
 func removeClientRole(c *call) (any, error) {
+	c.details = map[string]any{"role": c.param("role")}
 	cl, err := c.changeClient()
 	if err != nil {
 		return nil, err
@@ -578,4 +593,8 @@ func removeClientRole(c *call) (any, error) {
 		return nil, err
 	}
 	return nil, directory.RemoveClientRole(c.ctx(), c.pool, c.tenant, cl.ID, c.param("role"))
+}
+
+func clientDetails(grants []string, public, managementAPI, disabled bool) map[string]any {
+	return map[string]any{"grants": nonNil(grants), "public": public, "management_api": managementAPI, "disabled": disabled}
 }
