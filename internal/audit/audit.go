@@ -1,0 +1,138 @@
+// Package audit records who did what. Events hold ids, names and states, never
+// passwords, tokens or secrets.
+package audit
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+)
+
+// Outcomes.
+const (
+	Success = "success"
+	// Failure is an attempt that did not work, such as a wrong password.
+	Failure = "failure"
+	// Denied is a change that the caller may not make.
+	Denied = "denied"
+)
+
+// Actor types. A client that acts for no user, and a user who signs in or
+// changes their own password, are both the actor of what they do.
+const (
+	User      = "user"
+	Client    = "client"
+	Anonymous = "anonymous"
+)
+
+const (
+	writeTimeout = 5 * time.Second
+	maxDetails   = 4096
+)
+
+// Event is something that happened. Tenant is the realm whose log it belongs to.
+type Event struct {
+	Tenant, Action, Outcome string
+	Actor                   Actor
+	Target                  Target
+	// Details are small facts such as the permissions of a role. Keys that name
+	// a secret are dropped.
+	Details map[string]any
+}
+
+// Actor is who did it. Realm is where the actor is known: a tenant, or system.
+type Actor struct{ Type, ID, Realm string }
+
+// Target is what it was done to.
+type Target struct{ Type, ID string }
+
+// Recorder writes events.
+type Recorder struct {
+	pool   *pgxpool.Pool
+	logger *slog.Logger
+}
+
+// NewRecorder returns a Recorder that writes to pool.
+func NewRecorder(pool *pgxpool.Pool, logger *slog.Logger) *Recorder {
+	return &Recorder{pool: pool, logger: logger}
+}
+
+// Record stores the event. It is called after what it describes happened, so a
+// failure to store it is logged, with the event, and cannot undo the action. It
+// outlives a request that was cancelled.
+func (r *Recorder) Record(ctx context.Context, e Event) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	details, err := encode(e.Details)
+	if err == nil {
+		err = dbgen.New(r.pool).InsertAuditEvent(ctx, dbgen.InsertAuditEventParams{
+			TenantID: e.Tenant, Action: e.Action, Outcome: e.Outcome,
+			ActorType: e.Actor.Type, ActorID: e.Actor.ID, ActorRealm: e.Actor.Realm,
+			TargetType: e.Target.Type, TargetID: e.Target.ID, Details: details,
+		})
+	}
+	if err != nil {
+		r.logger.Error("cannot record an audit event", "tenant", e.Tenant, "action", e.Action, "outcome", e.Outcome,
+			"actor", e.Actor.Type+":"+e.Actor.ID, "target", e.Target.Type+":"+e.Target.ID, "error", err.Error())
+	}
+}
+
+// secretWords mark keys of details that must not be stored.
+var secretWords = []string{"password", "secret", "token", "hash", "key", "credential"}
+
+func encode(details map[string]any) ([]byte, error) {
+	kept := make(map[string]any, len(details))
+	for k, v := range details {
+		lower := strings.ToLower(k)
+		drop := false
+		for _, w := range secretWords {
+			drop = drop || strings.Contains(lower, w)
+		}
+		if !drop {
+			kept[k] = v
+		}
+	}
+	raw, err := json.Marshal(kept)
+	if err == nil && len(raw) > maxDetails {
+		err = fmt.Errorf("details are %d bytes, at most %d", len(raw), maxDetails)
+	}
+	return raw, err
+}
+
+// Stored is an event as it was stored.
+type Stored struct {
+	ID              int64
+	At              time.Time
+	Action, Outcome string
+	Actor           Actor
+	Target          Target
+	Details         map[string]any
+}
+
+// List returns up to limit events of tenant, newest first, older than the event
+// id before. Pass 0 for the first page.
+func List(ctx context.Context, pool *pgxpool.Pool, tenant string, before int64, limit int) ([]Stored, error) {
+	rows, err := dbgen.New(pool).ListAuditEvents(ctx, dbgen.ListAuditEventsParams{TenantID: tenant, Before: before, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Stored, len(rows))
+	for i, row := range rows {
+		out[i] = Stored{
+			ID: row.ID, At: row.At.Time, Action: row.Action, Outcome: row.Outcome,
+			Actor:  Actor{Type: row.ActorType, ID: row.ActorID, Realm: row.ActorRealm},
+			Target: Target{Type: row.TargetType, ID: row.TargetID},
+		}
+		if err := json.Unmarshal(row.Details, &out[i].Details); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

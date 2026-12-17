@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/api"
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -87,7 +88,7 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	f := fixture{pool: pool, issuer: token.NewIssuer(store)}
-	handler := api.New(pool, management.NewAuthenticator(pool, store, discard), publicURL, discard).Handler()
+	handler := api.New(pool, management.NewAuthenticator(pool, store, discard), publicURL, audit.NewRecorder(pool, discard), discard).Handler()
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, API: handler}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

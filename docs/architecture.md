@@ -105,7 +105,7 @@ Your application can build its own user and role screens in two ways:
 - Signing keys are per tenant and can be rotated.
 - Rate limiting and temporary lockout protect sign-in. Their state is kept in PostgreSQL and shared by all replicas.
 - Multi-factor authentication (TOTP) applies to the whole system. Each tenant, and the system realm, sets it to off, optional or required.
-- Sign-ins, permission changes and administrator actions are written to the audit log.
+- Sign-ins, permission changes and administrator actions are written to the audit log. [Audit events](audit.md) lists what is recorded.
 
 ## Operations
 

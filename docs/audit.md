@@ -1,0 +1,31 @@
+# Audit events
+
+Tugra records who did what, in the table `audit_events`, one log per tenant. An event holds ids, names and states. It never holds a password, a token, a client secret or a hash, and the logs of Tugra never do either: tests check both.
+
+An event has a time, an `action`, an `outcome`, the actor, the target, and a few `details`.
+
+- **Outcome:** `success`, `failure` (an attempt that did not work, such as a wrong password) or `denied` (a change that the escalation rules refused).
+- **Actor:** `user` or `client` with its id and the realm where it is known. A failed sign-in has the actor `anonymous`, because nobody is known.
+- **Target:** the type and id of what it was done to.
+- A system administrator who acts in a tenant is in that tenant's log with the realm `system`. Creating a tenant is in the log of the system realm.
+
+## What is recorded
+
+| Action | When |
+|---|---|
+| `user.sign_in` | A direct sign-in. Failures say `reason`: `invalid_credentials` or `rate_limited`. The login that was typed is not stored, because it may be a password in the wrong field, and the reason is the same for accounts that exist and that do not. |
+| `user.password_change` | A user changes their own password. Failures as for sign-in. |
+| `session.end` | A sign-out. |
+| `session.reuse_detected` | A refresh token that was already used is presented again. The session ends. |
+| `token.issue` | A client gets a token for the management API. |
+| `tenant.create`, `settings.update` | Management API. |
+| `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
+| `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
+| `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. |
+
+Reads are not recorded. A request without a valid token or without the permission leaves no event, but a request that has them and breaks an escalation rule leaves a `denied` event.
+
+## Guarantees and limits
+
+- An event is stored after what it describes, in its own write. If the write fails, Tugra logs an error with the action, actor and target, but not the details, and the action stands.
+- Nothing in Tugra changes or deletes events. Retention and the viewer come with the audit log viewer in a later phase.

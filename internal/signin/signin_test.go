@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -35,7 +37,23 @@ import (
 
 const publicURL = "https://id.example.com"
 
-var discard = slog.New(slog.DiscardHandler)
+// syncBuffer collects what the server logs.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func newUser(p directory.Profile, password string) directory.NewUser {
 	return directory.NewUser{Profile: p, Password: password}
@@ -48,6 +66,7 @@ type fixture struct {
 	ada     directory.User
 
 	sessionService *session.Service
+	logs           *syncBuffer
 }
 
 // newFixture serves tenant acme, which has the user ada, and tenant globex.
@@ -55,7 +74,9 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	ctx := context.Background()
-	pool, err := db.Open(ctx, dbtest.New(t), discard)
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	pool, err := db.Open(ctx, dbtest.New(t), logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +88,7 @@ func newFixture(t *testing.T) fixture {
 		}
 	}
 	must(db.Migrate(ctx, pool))
-	f := fixture{pool: pool, secrets: map[string]string{}}
+	f := fixture{pool: pool, secrets: map[string]string{}, logs: logs}
 	for _, tenant := range []string{"acme", "globex"} {
 		must(directory.CreateTenant(ctx, pool, tenant, tenant))
 	}
@@ -107,13 +128,13 @@ func newFixture(t *testing.T) fixture {
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), discard)
+	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), audit.NewRecorder(pool, logger), logger)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
-		Token:  oauth.NewTokenEndpoint(pool, issuer, sessions, discard).Serve,
+		Token:  oauth.NewTokenEndpoint(pool, issuer, sessions, audit.NewRecorder(pool, logger), logger).Serve,
 		SignIn: direct.Serve, SignOut: direct.SignOut, ChangePassword: direct.ChangePassword,
-	}, discard))
+	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	return f

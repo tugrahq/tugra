@@ -18,6 +18,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -88,7 +89,7 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
-	tokens := oauth.NewTokenEndpoint(pool, issuer, session.NewService(pool, box, issuer), discard)
+	tokens := oauth.NewTokenEndpoint(pool, issuer, session.NewService(pool, box, issuer), audit.NewRecorder(pool, discard), discard)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public, Token: tokens.Serve}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
@@ -335,5 +336,21 @@ func TestAudienceOfAMachineToken(t *testing.T) {
 	}
 	if res := ops("audience", "something-else"); res.status != http.StatusBadRequest || res.body["error"] != "invalid_target" {
 		t.Errorf("an audience that is not the client's: %d %v", res.status, res.body)
+	}
+}
+
+func TestManagementTokensAreAudited(t *testing.T) {
+	f := newFixture(t)
+	f.post(t, "/t/acme/oauth/token", "ops", f.secrets["acme/ops"], machine())
+	f.post(t, "/t/acme/oauth/token", "ops", f.secrets["acme/ops"], machine("audience", "tugra"))
+	f.post(t, "/t/acme/oauth/token", "worker", f.secrets["acme/worker"], machine("audience", "tugra")) // refused
+	events, err := audit.List(context.Background(), f.pool, "acme", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the token for the management API is recorded, and who got it.
+	if len(events) != 1 || events[0].Action != "token.issue" || events[0].Actor.ID != "ops" || events[0].Actor.Type != audit.Client ||
+		events[0].Details["audience"] != "tugra" || events[0].Outcome != audit.Success {
+		t.Errorf("%+v", events)
 	}
 }

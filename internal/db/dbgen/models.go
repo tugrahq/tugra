@@ -8,6 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditEvent struct {
+	TenantID   string
+	ID         int64
+	At         pgtype.Timestamptz
+	Action     string
+	Outcome    string
+	ActorType  string
+	ActorID    string
+	ActorRealm string
+	TargetType string
+	TargetID   string
+	Details    []byte
+}
+
 type Client struct {
 	TenantID      string
 	ID            string

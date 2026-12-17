@@ -12,11 +12,13 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/management"
 )
@@ -34,6 +36,7 @@ type API struct {
 	pool      *pgxpool.Pool
 	auth      *management.Authenticator
 	publicURL string
+	audit     *audit.Recorder
 	logger    *slog.Logger
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so
@@ -43,8 +46,8 @@ type API struct {
 }
 
 // New returns the management API of the instance served at publicURL.
-func New(pool *pgxpool.Pool, auth *management.Authenticator, publicURL string, logger *slog.Logger) *API {
-	return &API{pool: pool, auth: auth, publicURL: publicURL, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
+func New(pool *pgxpool.Pool, auth *management.Authenticator, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
+	return &API{pool: pool, auth: auth, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
 }
 
 // Handler serves every route of the table.
@@ -72,7 +75,10 @@ type route struct {
 	// guarded takes the tenant's management lock first, for changes that check
 	// the escalation rules.
 	guarded bool
-	handle  func(*call) (any, error)
+	// audit names the event recorded when the change is made or refused. Reads
+	// are not recorded.
+	audit  string
+	handle func(*call) (any, error)
 }
 
 // call is a request that is authorized.
@@ -82,6 +88,10 @@ type call struct {
 	r      *http.Request
 	p      management.Principal
 	tenant string
+	// target is the id of what the change is about, if it is not a path
+	// parameter. details are non-secret facts for the audit event.
+	target  string
+	details map[string]any
 }
 
 func (c *call) ctx() context.Context { return c.r.Context() }
@@ -112,9 +122,11 @@ func (a *API) serve(rt route) http.HandlerFunc {
 		}
 		body, err := rt.handle(c)
 		if err != nil {
+			c.recordDenied(rt, err)
 			c.fail(err)
 			return
 		}
+		c.record(rt, audit.Success)
 		if body == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -142,6 +154,42 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 		return nil, err
 	}
 	return func() { release(); <-a.guards }, nil
+}
+
+// targetParams names the path parameter that identifies the target of an action.
+var targetParams = map[string]string{
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client",
+}
+
+// record stores the audit event of a change. Reads have none.
+func (c *call) record(rt route, outcome string) {
+	if rt.audit == "" {
+		return
+	}
+	targetType, _, _ := strings.Cut(rt.audit, ".")
+	target := c.target
+	if target == "" {
+		target = c.param(targetParams[targetType])
+	}
+	realm := c.tenant
+	if realm == "" {
+		realm = directory.SystemTenant
+	}
+	actor := audit.Actor{Type: audit.User, ID: c.p.Subject, Realm: c.p.Realm}
+	if c.p.Client {
+		actor.Type = audit.Client
+	}
+	c.audit.Record(c.ctx(), audit.Event{
+		Tenant: realm, Action: rt.audit, Outcome: outcome, Actor: actor,
+		Target: audit.Target{Type: targetType, ID: target}, Details: c.details,
+	})
+}
+
+// recordDenied records a change that the escalation rules refused.
+func (c *call) recordDenied(rt route, err error) {
+	if errors.Is(err, management.ErrEscalation) || errors.Is(err, management.ErrSystemOnly) {
+		c.record(rt, audit.Denied)
+	}
 }
 
 type errorBody struct {
