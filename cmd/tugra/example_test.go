@@ -63,8 +63,12 @@ tenants:
 	defer func() {
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Errorf("run: %v", err)
+			}
 		case <-time.After(10 * time.Second):
+			t.Error("the service did not stop")
 		}
 	}()
 
