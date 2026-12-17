@@ -1,0 +1,50 @@
+package directory
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+)
+
+// Limits of the refresh token lifetimes. The database checks them too.
+const (
+	minRefreshIdle = time.Minute
+	maxRefreshMax  = 365 * 24 * time.Hour
+)
+
+// Settings are the settings of a tenant.
+type Settings struct {
+	// RefreshIdle is how long a refresh token stays valid without use. It is 14
+	// days unless the tenant sets it.
+	RefreshIdle time.Duration
+	// RefreshMax is how long a session can be refreshed after sign-in, whatever
+	// its use. It is 90 days unless the tenant sets it.
+	RefreshMax time.Duration
+}
+
+// GetSettings returns the settings of a tenant.
+func GetSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Settings, error) {
+	row, err := dbgen.New(pool).TenantSettings(ctx, tenantID)
+	if err != nil {
+		return Settings{}, translate(err)
+	}
+	return Settings{
+		RefreshIdle: time.Duration(row.RefreshIdleSeconds) * time.Second,
+		RefreshMax:  time.Duration(row.RefreshMaxSeconds) * time.Second,
+	}, nil
+}
+
+// UpdateSettings replaces the settings of a tenant.
+func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s Settings) error {
+	if s.RefreshIdle < minRefreshIdle || s.RefreshMax < s.RefreshIdle || s.RefreshMax > maxRefreshMax ||
+		s.RefreshIdle%time.Second != 0 || s.RefreshMax%time.Second != 0 {
+		return fmt.Errorf("%w: the refresh token idle lifetime is at least a minute, the maximum is not shorter and at most 365 days, both in whole seconds", ErrInvalid)
+	}
+	return affected(dbgen.New(pool).UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
+		ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
+	}))
+}

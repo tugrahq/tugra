@@ -13,6 +13,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
 )
 
@@ -29,8 +30,8 @@ type TokenEndpoint struct {
 }
 
 // NewTokenEndpoint returns the token endpoint.
-func NewTokenEndpoint(pool *pgxpool.Pool, issuer *token.Issuer, logger *slog.Logger) *TokenEndpoint {
-	s := &tokenServer{pool: pool, issuer: issuer, logger: logger}
+func NewTokenEndpoint(pool *pgxpool.Pool, issuer *token.Issuer, sessions *session.Service, logger *slog.Logger) *TokenEndpoint {
+	s := &tokenServer{pool: pool, issuer: issuer, sessions: sessions, logger: logger}
 	endpoints := op.Endpoints{Token: op.NewEndpoint(TokenPath)}
 	// Browsers have no business here: no client that may call it is public, so
 	// cross-origin requests are not allowed.
@@ -73,24 +74,25 @@ func (c *challenge) WriteHeader(status int) {
 
 type tokenServer struct {
 	op.UnimplementedServer
-	pool   *pgxpool.Pool
-	issuer *token.Issuer
-	logger *slog.Logger
+	pool     *pgxpool.Pool
+	issuer   *token.Issuer
+	sessions *session.Service
+	logger   *slog.Logger
 }
 
-// machineClient is what the library sees of a client. The client_credentials
+// confidentialClient is what the library sees of a client. The client_credentials
 // route calls only the methods below; the rest of op.Client is not there.
-type machineClient struct {
+type confidentialClient struct {
 	op.Client // nil
 	info      directory.Client
 }
 
-func (c *machineClient) GetID() string { return c.info.ID }
+func (c *confidentialClient) GetID() string { return c.info.ID }
 
 // AuthMethod only has to be other than none: the secret is already verified.
-func (*machineClient) AuthMethod() oidc.AuthMethod { return oidc.AuthMethodBasic }
+func (*confidentialClient) AuthMethod() oidc.AuthMethod { return oidc.AuthMethodBasic }
 
-func (c *machineClient) GrantTypes() []oidc.GrantType {
+func (c *confidentialClient) GrantTypes() []oidc.GrantType {
 	grants := make([]oidc.GrantType, len(c.info.Grants))
 	for i, g := range c.info.Grants {
 		grants[i] = oidc.GrantType(g)
@@ -100,7 +102,7 @@ func (c *machineClient) GrantTypes() []oidc.GrantType {
 
 // VerifyClient authenticates the client of a token request.
 func (s *tokenServer) VerifyClient(ctx context.Context, r *op.Request[op.ClientCredentials]) (op.Client, error) {
-	if grant := oidc.GrantType(r.Form.Get("grant_type")); grant != oidc.GrantTypeClientCredentials {
+	if grant := oidc.GrantType(r.Form.Get("grant_type")); grant != oidc.GrantTypeClientCredentials && grant != oidc.GrantTypeRefreshToken {
 		return nil, oidc.ErrUnsupportedGrantType()
 	}
 	iss := ctx.Value(realmKey{}).(realm)
@@ -111,7 +113,31 @@ func (s *tokenServer) VerifyClient(ctx context.Context, r *op.Request[op.ClientC
 	if err != nil {
 		return nil, s.fail("cannot authenticate the client", iss.tenant, err)
 	}
-	return &machineClient{info: found}, nil
+	return &confidentialClient{info: found}, nil
+}
+
+// RefreshToken exchanges a refresh token for new tokens.
+func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc.RefreshTokenRequest]) (*op.Response, error) {
+	if len(r.Data.Scopes) > 0 {
+		return nil, oidc.ErrInvalidScope().WithDescription("a refresh keeps the scope of the session")
+	}
+	if r.Data.RefreshToken == "" {
+		return nil, oidc.ErrInvalidRequest().WithDescription("refresh_token missing")
+	}
+	rl := ctx.Value(realmKey{}).(realm)
+	tokens, err := s.sessions.Refresh(ctx, rl.tenant, rl.url, r.Client.(*confidentialClient).info, r.Data.RefreshToken)
+	if errors.Is(err, session.ErrInvalidGrant) {
+		return nil, oidc.ErrInvalidGrant()
+	}
+	if err != nil {
+		return nil, s.fail("cannot refresh the tokens", rl.tenant, err)
+	}
+	return op.NewResponse(&oidc.AccessTokenResponse{
+		AccessToken:  tokens.Access,
+		RefreshToken: tokens.Refresh,
+		TokenType:    oidc.BearerToken,
+		ExpiresIn:    uint64(token.AccessLifetime.Seconds()),
+	}), nil
 }
 
 // JWTProfile refuses the one grant that skips VerifyClient.
@@ -125,7 +151,7 @@ func (s *tokenServer) ClientCredentialsExchange(ctx context.Context, r *op.Clien
 		return nil, oidc.ErrInvalidScope().WithDescription("a machine token takes its permissions from the client's roles")
 	}
 	iss := ctx.Value(realmKey{}).(realm)
-	c := r.Client.(*machineClient).info
+	c := r.Client.(*confidentialClient).info
 	access, err := directory.ClientAccess(ctx, s.pool, iss.tenant, c.ID)
 	if err != nil {
 		return nil, s.fail("cannot read the client's roles", iss.tenant, err)

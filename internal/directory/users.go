@@ -73,14 +73,7 @@ func insertUser(ctx context.Context, q *dbgen.Queries, tenantID string, user New
 		Email: fields.email, Username: fields.username, Name: fields.name, Metadata: fields.metadata,
 	}
 	if user.Password != "" {
-		minimum := minPassword
-		if tenantID == SystemTenant {
-			minimum = minAdminPassword
-		}
-		if utf8.RuneCountInString(user.Password) < minimum || len(user.Password) > maxPasswordBytes {
-			return User{}, fmt.Errorf("%w: the password needs at least %d characters and at most %d bytes", ErrInvalid, minimum, maxPasswordBytes)
-		}
-		hash, err := password.Hash(ctx, user.Password)
+		hash, err := hashPassword(ctx, tenantID, user.Password)
 		if err != nil {
 			return User{}, err
 		}
@@ -91,6 +84,41 @@ func insertUser(ctx context.Context, q *dbgen.Queries, tenantID string, user New
 		return User{}, translate(err)
 	}
 	return toUser(row)
+}
+
+// hashPassword checks the password against the policy of the tenant and hashes it.
+func hashPassword(ctx context.Context, tenantID, secret string) (string, error) {
+	minimum := minPassword
+	if tenantID == SystemTenant {
+		minimum = minAdminPassword
+	}
+	if utf8.RuneCountInString(secret) < minimum || len(secret) > maxPasswordBytes {
+		return "", fmt.Errorf("%w: the password needs at least %d characters and at most %d bytes", ErrInvalid, minimum, maxPasswordBytes)
+	}
+	return password.Hash(ctx, secret)
+}
+
+// SetPassword replaces the password of a user and ends the user's sessions, so
+// that whoever held the old password is signed out. A user who is invited stays
+// invited.
+func SetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, secret string) error {
+	hash, err := hashPassword(ctx, tenantID, secret)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if state, err := q.LockUser(ctx, dbgen.LockUserParams{TenantID: tenantID, ID: userID}); err != nil || state == stateDeleted {
+			if err == nil || errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if err := affected(q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{TenantID: tenantID, ID: userID, PasswordHash: text(hash)})); err != nil {
+			return err
+		}
+		return endSessions(ctx, q, tenantID, userID)
+	})
 }
 
 // GetUser returns a user of the tenant.

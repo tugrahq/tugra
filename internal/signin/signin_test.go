@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/server"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/token"
 )
@@ -43,6 +44,8 @@ type fixture struct {
 	pool    *pgxpool.Pool
 	secrets map[string]string // by client id
 	ada     directory.User
+
+	sessionService *session.Service
 }
 
 // newFixture serves tenant acme, which has the user ada, and tenant globex.
@@ -76,7 +79,7 @@ func newFixture(t *testing.T) fixture {
 			f.secrets[c.ID] = secret
 		}
 	}
-	client(directory.Client{ID: "backend", Audience: "billing-api", Grants: []string{directory.GrantDirectSignIn}})
+	client(directory.Client{ID: "backend", Audience: "billing-api", Grants: []string{directory.GrantDirectSignIn, directory.GrantRefreshToken}})
 	client(directory.Client{ID: "off", Grants: []string{directory.GrantDirectSignIn}, Disabled: true})
 	client(directory.Client{ID: "worker", Grants: []string{directory.GrantClientCredentials}})
 	client(directory.Client{ID: "spa", Public: true, Grants: []string{directory.GrantAuthorizationCode}})
@@ -98,10 +101,13 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
+	sessions := session.NewService(pool, box, issuer)
+	direct := signin.NewEndpoint(pool, sessions, discard)
+	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
-		Token:  oauth.NewTokenEndpoint(pool, issuer, discard).Serve,
-		SignIn: signin.NewEndpoint(pool, issuer, discard).Serve,
+		Token:  oauth.NewTokenEndpoint(pool, issuer, sessions, discard).Serve,
+		SignIn: direct.Serve, SignOut: direct.SignOut, ChangePassword: direct.ChangePassword,
 	}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
@@ -206,7 +212,7 @@ func TestSignIn(t *testing.T) {
 	}
 
 	res := f.backend(t, login("ada", "correct horse battery"))
-	if res.header.Get("Cache-Control") != "no-store" || res.body["refresh_token"] != nil {
+	if res.header.Get("Cache-Control") != "no-store" || res.body["refresh_token"] == "" || res.body["refresh_token"] == nil {
 		t.Errorf("headers %v body %s", res.header, res.raw)
 	}
 	access := res.body["access_token"].(string)
@@ -377,7 +383,11 @@ func TestSuspendingEndsSessions(t *testing.T) {
 	if f.sessions(t, true) != 1 {
 		t.Errorf("%d open sessions, want the one of the other user", f.sessions(t, true))
 	}
-	if _, err := directory.StartSession(ctx, f.pool, "acme", f.ada.ID, "backend"); err == nil {
+	backend, err := directory.GetClient(ctx, f.pool, "acme", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sessionService.Start(ctx, "acme", publicURL+"/t/acme", f.ada, backend); err == nil {
 		t.Error("a suspended user got a session")
 	}
 }
@@ -388,5 +398,188 @@ func TestSignInFailureShowsNoDetails(t *testing.T) {
 	res := f.backend(t, login("ada", "correct horse battery"))
 	if res.status != 500 || res.body["error"] != "server_error" || res.body["error_description"] != nil || bytes.Contains([]byte(res.raw), []byte("pool")) {
 		t.Errorf("%d %s", res.status, res.raw)
+	}
+}
+
+// refresh calls the token endpoint with the refresh_token grant.
+func (f fixture) refresh(t *testing.T, client, refresh string, extra ...string) response {
+	t.Helper()
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}
+	for i := 0; i < len(extra); i += 2 {
+		form.Set(extra[i], extra[i+1])
+	}
+	secret := f.secrets[client]
+	return f.send(t, request{path: "/t/acme/oauth/token", client: client, secret: secret, body: form.Encode(),
+		contentType: "application/x-www-form-urlencoded"})
+}
+
+func (f fixture) signedIn(t *testing.T) (access, refresh string) {
+	t.Helper()
+	res := f.backend(t, login("ada", "correct horse battery"))
+	access, _ = res.body["access_token"].(string)
+	refresh, _ = res.body["refresh_token"].(string)
+	if res.status != http.StatusOK || refresh == "" {
+		t.Fatalf("%d %s", res.status, res.raw)
+	}
+	return access, refresh
+}
+
+func sessionID(t *testing.T, access string) string {
+	t.Helper()
+	parsed, err := jwt.ParseSigned(access, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := parsed.UnsafeClaimsWithoutVerification(&claims); err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := claims["sid"].(string)
+	return sid
+}
+
+func TestRefreshOverHTTP(t *testing.T) {
+	f := newFixture(t)
+	access, refresh := f.signedIn(t)
+
+	res := f.refresh(t, "backend", refresh)
+	next, _ := res.body["refresh_token"].(string)
+	if res.status != http.StatusOK || next == "" || next == refresh || res.body["token_type"] != "Bearer" ||
+		res.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %s %v", res.status, res.raw, res.header)
+	}
+	if sessionID(t, res.body["access_token"].(string)) != sessionID(t, access) {
+		t.Error("the session changed")
+	}
+	set := f.jwks(t, "/t/acme")
+	parsed, err := jwt.ParseSigned(res.body["access_token"].(string), []jose.SignatureAlgorithm{jose.RS256})
+	var claims jwt.Claims
+	if err != nil || parsed.Claims(set, &claims) != nil || claims.Issuer != publicURL+"/t/acme" || claims.Audience[0] != "billing-api" {
+		t.Errorf("%v %+v", err, claims)
+	}
+
+	again := f.refresh(t, "backend", refresh) // inside the grace period
+	if again.body["refresh_token"] != next {
+		t.Errorf("a repeat got %v, want the same successor", again.body["refresh_token"])
+	}
+
+	f.exec(t, "UPDATE refresh_tokens SET used_at = now() - interval '11 seconds' WHERE used_at IS NOT NULL")
+	reuse := f.refresh(t, "backend", refresh)
+	if reuse.status != 400 || reuse.body["error"] != "invalid_grant" || f.sessions(t, true) != 0 {
+		t.Errorf("reuse: %d %s, open sessions %d", reuse.status, reuse.raw, f.sessions(t, true))
+	}
+}
+
+func (f fixture) exec(t *testing.T, query string) {
+	t.Helper()
+	if _, err := f.pool.Exec(context.Background(), query); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefreshRefusals(t *testing.T) {
+	f := newFixture(t)
+	_, refresh := f.signedIn(t)
+	for name, c := range map[string]struct {
+		res    response
+		status int
+		error  string
+	}{
+		"unknown token":     {f.refresh(t, "backend", "nope"), 400, "invalid_grant"},
+		"no token":          {f.refresh(t, "backend", ""), 400, "invalid_request"},
+		"any scope":         {f.refresh(t, "backend", refresh, "scope", "openid"), 400, "invalid_scope"},
+		"client without it": {f.refresh(t, "worker", refresh), 400, "unauthorized_client"},
+		"wrong client":      {f.send(t, request{path: "/t/acme/oauth/token", client: "backend", secret: "nope", contentType: "application/x-www-form-urlencoded", body: "grant_type=refresh_token&refresh_token=" + refresh}), 401, "invalid_client"},
+	} {
+		if c.res.status != c.status || c.res.body["error"] != c.error || c.res.body["access_token"] != nil {
+			t.Errorf("%s: %d %s", name, c.res.status, c.res.raw)
+		}
+	}
+	// A refresh token belongs to the client it was issued to.
+	other := f.send(t, request{path: "/t/acme/oauth/token", client: "worker", secret: f.secrets["worker"], contentType: "application/x-www-form-urlencoded",
+		body: "grant_type=refresh_token&refresh_token=" + refresh})
+	if other.body["access_token"] != nil {
+		t.Errorf("another client refreshed: %s", other.raw)
+	}
+	if f.sessions(t, true) != 1 {
+		t.Error("a refused refresh ended the session")
+	}
+}
+
+func (f fixture) signOut(t *testing.T, r request) response {
+	t.Helper()
+	r.path = "/t/acme/sign-out"
+	return f.send(t, r)
+}
+
+func TestSignOut(t *testing.T) {
+	f := newFixture(t)
+	access, refresh := f.signedIn(t)
+	_, otherRefresh := f.signedIn(t)
+	body := `{"session_id": "` + sessionID(t, access) + `"}`
+
+	if res := f.signOut(t, request{client: "worker", secret: f.secrets["worker"], body: body}); res.status != 403 {
+		t.Errorf("a client without direct_sign_in: %d", res.status)
+	}
+	if res := f.signOut(t, request{body: body}); res.status != 401 {
+		t.Errorf("no client: %d", res.status)
+	}
+	if res := f.signOut(t, request{client: "backend", secret: f.secrets["backend"], body: `{"session_id": "x"}`}); res.status != 400 || res.body["error"] != "invalid_request" {
+		t.Errorf("malformed id: %d %s", res.status, res.raw)
+	}
+	res := f.signOut(t, request{client: "backend", secret: f.secrets["backend"], body: body})
+	if res.status != http.StatusNoContent || res.raw != "" {
+		t.Fatalf("%d %q", res.status, res.raw)
+	}
+	if f.sessions(t, true) != 1 {
+		t.Errorf("%d open sessions, want only the other one", f.sessions(t, true))
+	}
+	if res := f.refresh(t, "backend", refresh); res.body["error"] != "invalid_grant" {
+		t.Errorf("refresh after sign-out: %s", res.raw)
+	}
+	if res := f.refresh(t, "backend", otherRefresh); res.status != 200 {
+		t.Errorf("the other session: %s", res.raw)
+	}
+	unknown := `{"session_id": "00000000-0000-0000-0000-000000000000"}`
+	if res := f.signOut(t, request{client: "backend", secret: f.secrets["backend"], body: unknown}); res.status != http.StatusNoContent {
+		t.Errorf("unknown session: %d", res.status)
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	f := newFixture(t)
+	_, refresh := f.signedIn(t)
+	change := func(current, next string) response {
+		b, _ := json.Marshal(map[string]string{"login": "ada", "password": current, "new_password": next})
+		return f.send(t, request{path: "/t/acme/change-password", client: "backend", secret: f.secrets["backend"], body: string(b)})
+	}
+
+	if res := change("wrong", "a brand new password"); res.status != 401 || res.body["error"] != "invalid_credentials" {
+		t.Errorf("wrong password: %d %s", res.status, res.raw)
+	}
+	if res := change("correct horse battery", "short"); res.status != 400 || res.body["error"] != "invalid_request" {
+		t.Errorf("weak password: %d %s", res.status, res.raw)
+	}
+	if res := change("correct horse battery", ""); res.status != 400 {
+		t.Errorf("no new password: %d", res.status)
+	}
+	if f.sessions(t, true) != 1 {
+		t.Fatal("a refused change ended the session")
+	}
+
+	if res := change("correct horse battery", "a brand new password"); res.status != http.StatusNoContent || res.raw != "" {
+		t.Fatalf("%d %s", res.status, res.raw)
+	}
+	if f.sessions(t, true) != 0 {
+		t.Error("the sessions are still open")
+	}
+	if res := f.refresh(t, "backend", refresh); res.body["error"] != "invalid_grant" {
+		t.Errorf("refresh after the change: %s", res.raw)
+	}
+	if res := f.backend(t, login("ada", "correct horse battery")); res.status != 401 {
+		t.Errorf("the old password works: %d", res.status)
+	}
+	if res := f.backend(t, login("ada", "a brand new password")); res.status != 200 {
+		t.Errorf("the new password: %d", res.status)
 	}
 }

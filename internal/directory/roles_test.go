@@ -181,8 +181,9 @@ func TestEveryQueryIsScopedToATenant(t *testing.T) {
 		}
 		raw = append(raw, content...)
 	}
-	// LockTenant and TenantExists read the tenants table, where id is the tenant.
-	unscoped := []string{"CreateTenant", "LockInitialAdmin", "LockTenant", "TenantExists"}
+	// These read the tenants table, where id is the tenant, or purge every tenant on purpose.
+	unscoped := []string{"CreateTenant", "LockInitialAdmin", "LockTenant", "TenantExists", "TenantSettings", "UpdateTenantSettings",
+		"ForgetSealedSuccessors", "DeleteExpiredRefreshTokens"}
 	for _, query := range strings.Split(string(raw), "-- name: ")[1:] {
 		name, body, _ := strings.Cut(query, " ")
 		if !slices.Contains(unscoped, name) && !strings.Contains(body, "tenant_id") {

@@ -2,6 +2,7 @@ package directory
 
 import (
 	"errors"
+	"github.com/jackc/pgx/v5/pgtype"
 	"strings"
 	"testing"
 
@@ -142,5 +143,63 @@ func TestDeletingAUserRemovesPersonalData(t *testing.T) {
 	}
 	if err := SetState(ctx, pool, "acme", again.ID, "nonsense"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("unknown state: %v", err)
+	}
+}
+
+func TestSetPassword(t *testing.T) {
+	pool := database(t)
+	for _, id := range []string{"acme"} {
+		if err := CreateTenant(ctx, pool, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Username: "ada"}, Password: "long enough"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	invited, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Username: "grace"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Username: "gone"}, Password: "long enough"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetState(ctx, pool, "acme", gone.ID, "deleted"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SetPassword(ctx, pool, "acme", u.ID, "a different one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuthenticateUser(ctx, pool, "acme", "ada", "long enough"); !errors.Is(err, ErrBadLogin) {
+		t.Errorf("the old password works: %v", err)
+	}
+	if _, err := AuthenticateUser(ctx, pool, "acme", "ada", "a different one"); err != nil {
+		t.Errorf("the new password: %v", err)
+	}
+	if err := SetPassword(ctx, pool, "acme", invited.ID, "set by an admin"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := GetUser(ctx, pool, "acme", invited.ID); got.State != "invited" {
+		t.Errorf("state = %q, an invited user stays invited", got.State)
+	}
+	for name, err := range map[string]error{
+		"too short":    SetPassword(ctx, pool, "acme", u.ID, "short"),
+		"too long":     SetPassword(ctx, pool, "acme", u.ID, strings.Repeat("a", 1025)),
+		"system admin": SetPassword(ctx, pool, SystemTenant, u.ID, "long enough"),
+	} {
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"deleted user": SetPassword(ctx, pool, "acme", gone.ID, "a long password"),
+		"unknown user": SetPassword(ctx, pool, "acme", pgtype.UUID{Valid: true}, "a long password"),
+		"other tenant": SetPassword(ctx, pool, SystemTenant, u.ID, "a long enough password"),
+	} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

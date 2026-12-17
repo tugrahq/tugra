@@ -11,6 +11,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addRefreshToken = `-- name: AddRefreshToken :exec
+INSERT INTO refresh_tokens (tenant_id, hash, session_id) VALUES ($1, $2, $3)
+`
+
+type AddRefreshTokenParams struct {
+	TenantID  string
+	Hash      []byte
+	SessionID pgtype.UUID
+}
+
+func (q *Queries) AddRefreshToken(ctx context.Context, arg AddRefreshTokenParams) error {
+	_, err := q.db.Exec(ctx, addRefreshToken, arg.TenantID, arg.Hash, arg.SessionID)
+	return err
+}
+
+const deleteExpiredRefreshTokens = `-- name: DeleteExpiredRefreshTokens :execrows
+DELETE FROM refresh_tokens rt USING tenants t
+WHERE t.id = rt.tenant_id AND rt.created_at < now() - make_interval(secs => t.refresh_idle_seconds)
+`
+
+// Runs over all tenants. A token older than the idle lifetime of its tenant is
+// refused anyway.
+func (q *Queries) DeleteExpiredRefreshTokens(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredRefreshTokens)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endSession = `-- name: EndSession :execrows
+UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND client_id = $3 AND ended_at IS NULL
+`
+
+type EndSessionParams struct {
+	TenantID string
+	ID       pgtype.UUID
+	ClientID string
+}
+
+func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endSession, arg.TenantID, arg.ID, arg.ClientID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endUserSessions = `-- name: EndUserSessions :exec
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND ended_at IS NULL
 `
@@ -23,6 +71,99 @@ type EndUserSessionsParams struct {
 func (q *Queries) EndUserSessions(ctx context.Context, arg EndUserSessionsParams) error {
 	_, err := q.db.Exec(ctx, endUserSessions, arg.TenantID, arg.UserID)
 	return err
+}
+
+const forceEndSession = `-- name: ForceEndSession :exec
+UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL
+`
+
+type ForceEndSessionParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) ForceEndSession(ctx context.Context, arg ForceEndSessionParams) error {
+	_, err := q.db.Exec(ctx, forceEndSession, arg.TenantID, arg.ID)
+	return err
+}
+
+const forgetSealedSuccessors = `-- name: ForgetSealedSuccessors :execrows
+UPDATE refresh_tokens SET successor_sealed = NULL
+WHERE successor_sealed IS NOT NULL AND used_at < now() - make_interval(secs => $1::float8)
+`
+
+// Runs over all tenants.
+func (q *Queries) ForgetSealedSuccessors(ctx context.Context, graceSeconds float64) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetSealedSuccessors, graceSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockRefreshToken = `-- name: LockRefreshToken :one
+SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
+       s.client_id, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now
+FROM refresh_tokens rt
+JOIN sessions s ON s.tenant_id = rt.tenant_id AND s.id = rt.session_id
+JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
+WHERE rt.tenant_id = $1 AND rt.hash = $2
+FOR UPDATE OF rt
+`
+
+type LockRefreshTokenParams struct {
+	TenantID string
+	Hash     []byte
+}
+
+type LockRefreshTokenRow struct {
+	SessionID        pgtype.UUID
+	CreatedAt        pgtype.Timestamptz
+	UsedAt           pgtype.Timestamptz
+	SuccessorSealed  []byte
+	ClientID         string
+	UserID           pgtype.UUID
+	SessionCreatedAt pgtype.Timestamptz
+	EndedAt          pgtype.Timestamptz
+	UserState        string
+	Now              pgtype.Timestamptz
+}
+
+// The row lock makes concurrent uses of one token take turns.
+func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenParams) (LockRefreshTokenRow, error) {
+	row := q.db.QueryRow(ctx, lockRefreshToken, arg.TenantID, arg.Hash)
+	var i LockRefreshTokenRow
+	err := row.Scan(
+		&i.SessionID,
+		&i.CreatedAt,
+		&i.UsedAt,
+		&i.SuccessorSealed,
+		&i.ClientID,
+		&i.UserID,
+		&i.SessionCreatedAt,
+		&i.EndedAt,
+		&i.UserState,
+		&i.Now,
+	)
+	return i, err
+}
+
+const setUserPasswordHash = `-- name: SetUserPasswordHash :execrows
+UPDATE users SET password_hash = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted'
+`
+
+type SetUserPasswordHashParams struct {
+	TenantID     string
+	ID           pgtype.UUID
+	PasswordHash pgtype.Text
+}
+
+func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setUserPasswordHash, arg.TenantID, arg.ID, arg.PasswordHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const startSession = `-- name: StartSession :one
@@ -47,6 +188,55 @@ func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgt
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const tenantSettings = `-- name: TenantSettings :one
+SELECT refresh_idle_seconds, refresh_max_seconds FROM tenants WHERE id = $1
+`
+
+type TenantSettingsRow struct {
+	RefreshIdleSeconds int32
+	RefreshMaxSeconds  int32
+}
+
+func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettingsRow, error) {
+	row := q.db.QueryRow(ctx, tenantSettings, id)
+	var i TenantSettingsRow
+	err := row.Scan(&i.RefreshIdleSeconds, &i.RefreshMaxSeconds)
+	return i, err
+}
+
+const updateTenantSettings = `-- name: UpdateTenantSettings :execrows
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, updated_at = now() WHERE id = $1
+`
+
+type UpdateTenantSettingsParams struct {
+	ID                 string
+	RefreshIdleSeconds int32
+	RefreshMaxSeconds  int32
+}
+
+func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateTenantSettings, arg.ID, arg.RefreshIdleSeconds, arg.RefreshMaxSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const useRefreshToken = `-- name: UseRefreshToken :exec
+UPDATE refresh_tokens SET used_at = now(), successor_sealed = $3 WHERE tenant_id = $1 AND hash = $2
+`
+
+type UseRefreshTokenParams struct {
+	TenantID        string
+	Hash            []byte
+	SuccessorSealed []byte
+}
+
+func (q *Queries) UseRefreshToken(ctx context.Context, arg UseRefreshTokenParams) error {
+	_, err := q.db.Exec(ctx, useRefreshToken, arg.TenantID, arg.Hash, arg.SuccessorSealed)
+	return err
 }
 
 const userByEmail = `-- name: UserByEmail :one

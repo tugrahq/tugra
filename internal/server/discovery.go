@@ -84,7 +84,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			Issuer:            issuerURL,
 			JWKSURI:           issuerURL + jwksPath,
 			TokenEndpoint:     issuerURL + oauth.TokenPath,
-			GrantTypes:        []string{directory.GrantClientCredentials},
+			GrantTypes:        []string{directory.GrantClientCredentials, directory.GrantRefreshToken},
 			AuthMethods:       []string{"client_secret_basic", "client_secret_post"},
 			SubjectTypes:      []string{"public"},
 			SigningAlgorithms: []string{string(jose.RS256)},
@@ -92,4 +92,6 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	})
 	handle(http.MethodPost, oauth.TokenPath, o.Token)
 	handle(http.MethodPost, signin.Path, o.SignIn)
+	handle(http.MethodPost, signin.SignOutPath, o.SignOut)
+	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
 }

@@ -1,0 +1,210 @@
+// Package session starts and ends sessions and manages their refresh tokens.
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/token"
+)
+
+const (
+	// grace is how long a refresh token that was used still gets the same
+	// answer, which covers requests that arrive together.
+	grace = 10 * time.Second
+	// purgeEvery is how often old refresh tokens are removed.
+	purgeEvery = time.Minute
+)
+
+// ErrInvalidGrant covers every reason a refresh token is refused.
+var ErrInvalidGrant = errors.New("invalid refresh token")
+
+// Tokens are what a client receives for a session.
+type Tokens struct {
+	Access string
+	// Refresh is empty if the client may not refresh.
+	Refresh string
+}
+
+// Service manages the sessions of every tenant.
+type Service struct {
+	pool   *pgxpool.Pool
+	box    *encrypt.Box
+	issuer *token.Issuer
+}
+
+// NewService returns a Service. box protects the successor of a refresh token
+// for the grace period.
+func NewService(pool *pgxpool.Pool, box *encrypt.Box, issuer *token.Issuer) *Service {
+	return &Service{pool: pool, box: box, issuer: issuer}
+}
+
+// Start opens a session for a user who has signed in through the client. It
+// returns ErrNotFound unless the user is active. A refresh token is issued if
+// the client holds the refresh_token grant.
+func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client) (Tokens, error) {
+	var sid pgtype.UUID
+	var refresh string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		var err error
+		sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return directory.ErrNotFound
+		}
+		if err != nil || !slices.Contains(client.Grants, directory.GrantRefreshToken) {
+			return err
+		}
+		refresh = newToken()
+		return q.AddRefreshToken(ctx, dbgen.AddRefreshTokenParams{TenantID: tenant, Hash: hash(refresh), SessionID: sid})
+	})
+	if err != nil {
+		return Tokens{}, err
+	}
+	return s.tokens(ctx, tenant, issuerURL, client, sid, user.ID, refresh)
+}
+
+// Refresh exchanges a refresh token for new tokens. The old token stops
+// working, except that for a few seconds it returns the same new token.
+// Presenting it after that ends the session.
+func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client directory.Client, presented string) (Tokens, error) {
+	var (
+		row   dbgen.LockRefreshTokenRow
+		next  string
+		reuse bool
+	)
+	presentedHash := hash(presented)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		var err error
+		if row, err = q.LockRefreshToken(ctx, dbgen.LockRefreshTokenParams{TenantID: tenant, Hash: presentedHash}); errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidGrant
+		} else if err != nil {
+			return err
+		}
+		limits, err := q.TenantSettings(ctx, tenant)
+		if err != nil {
+			return err
+		}
+		now := row.Now.Time
+		idle, maximum := time.Duration(limits.RefreshIdleSeconds)*time.Second, time.Duration(limits.RefreshMaxSeconds)*time.Second
+		if row.ClientID != client.ID || row.EndedAt.Valid || row.UserState != "active" ||
+			now.After(row.CreatedAt.Time.Add(idle)) || now.After(row.SessionCreatedAt.Time.Add(maximum)) {
+			return ErrInvalidGrant
+		}
+		if !row.UsedAt.Valid {
+			next = newToken()
+			if err := q.AddRefreshToken(ctx, dbgen.AddRefreshTokenParams{TenantID: tenant, Hash: hash(next), SessionID: row.SessionID}); err != nil {
+				return err
+			}
+			return q.UseRefreshToken(ctx, dbgen.UseRefreshTokenParams{
+				TenantID: tenant, Hash: presentedHash, SuccessorSealed: s.box.Seal([]byte(next), use(tenant, presentedHash)),
+			})
+		}
+		if row.SuccessorSealed != nil && now.Sub(row.UsedAt.Time) <= grace {
+			opened, err := s.box.Open(row.SuccessorSealed, use(tenant, presentedHash))
+			next = string(opened)
+			return err
+		}
+		// Someone repeats a token that was already replaced: the token may have
+		// been stolen, so nobody keeps the session.
+		reuse = true
+		return q.ForceEndSession(ctx, dbgen.ForceEndSessionParams{TenantID: tenant, ID: row.SessionID})
+	})
+	if err != nil {
+		return Tokens{}, err
+	}
+	if reuse {
+		return Tokens{}, ErrInvalidGrant
+	}
+	return s.tokens(ctx, tenant, issuerURL, client, row.SessionID, row.UserID, next)
+}
+
+// End ends a session of the client. A session that does not exist, belongs to
+// another client or has ended already is not an error.
+func (s *Service) End(ctx context.Context, tenant string, client directory.Client, sessionID string) error {
+	var id pgtype.UUID
+	if err := id.Scan(sessionID); err != nil {
+		return fmt.Errorf("%w: session_id is not a session id", directory.ErrInvalid)
+	}
+	_, err := dbgen.New(s.pool).EndSession(ctx, dbgen.EndSessionParams{TenantID: tenant, ID: id, ClientID: client.ID})
+	return err
+}
+
+// tokens issues an access token for the session with the current name and
+// roles of the user.
+func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, sid, userID pgtype.UUID, refresh string) (Tokens, error) {
+	user, err := directory.GetUser(ctx, s.pool, tenant, userID)
+	if err != nil {
+		return Tokens{}, err
+	}
+	access, err := directory.UserAccess(ctx, s.pool, tenant, userID)
+	if err != nil {
+		return Tokens{}, err
+	}
+	accessToken, err := s.issuer.Access(ctx, tenant, issuerURL, token.Access{
+		Subject: user.Subject(), Audience: client.TokenAudience(), ClientID: client.ID, SessionID: directory.UUIDString(sid),
+		Email: user.Email, Username: user.Username, Name: user.Name,
+		Roles: access.Roles, Permissions: access.Permissions,
+	})
+	return Tokens{Access: accessToken, Refresh: refresh}, err
+}
+
+// Purge forgets the successors of used refresh tokens after the grace period and
+// deletes the refresh tokens that are too old to be used.
+func Purge(ctx context.Context, pool *pgxpool.Pool) error {
+	q := dbgen.New(pool)
+	if _, err := q.ForgetSealedSuccessors(ctx, grace.Seconds()); err != nil {
+		return err
+	}
+	_, err := q.DeleteExpiredRefreshTokens(ctx)
+	return err
+}
+
+// Maintain purges until ctx ends.
+func Maintain(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) {
+	ticker := time.NewTicker(purgeEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := Purge(ctx, pool); err != nil && ctx.Err() == nil {
+				logger.Error("cannot purge refresh tokens", "error", err.Error())
+			}
+		}
+	}
+}
+
+// newToken returns a random refresh token. It is long and random, so a plain
+// SHA-256 hash is enough to store.
+func newToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b) // never fails since Go 1.24
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func hash(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+// use binds a stored successor to the token it belongs to.
+func use(tenant string, hash []byte) string {
+	return fmt.Sprintf("refresh_successor/%s/%x", tenant, hash)
+}
