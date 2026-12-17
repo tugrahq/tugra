@@ -1,0 +1,147 @@
+# Installation guide
+
+This guide goes from an empty database to a first access token, and then to a backend that verifies it. It takes a few minutes and needs PostgreSQL 18, Go, `curl`, `jq` and `openssl`.
+
+## 1. Build
+
+```bash
+go build -o tugra ./cmd/tugra
+```
+
+A container image is built with `docker build -t tugra .`.
+
+## 2. Create a database
+
+Create an empty database and a user that owns it. Tugra creates its tables at startup.
+
+```bash
+createdb tugra
+```
+
+## 3. Choose the settings
+
+Settings that are needed before the database can be read come from environment variables. See [Bootstrap settings](architecture.md#bootstrap-settings) for all of them.
+
+```bash
+export TUGRA_DATABASE_URL="postgres://localhost/tugra?sslmode=disable"
+export TUGRA_PUBLIC_URL="http://localhost:8080"   # the URL that your users and backends use
+export TUGRA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+```
+
+Keep `TUGRA_ENCRYPTION_KEY`: without it the stored secrets cannot be read. `TUGRA_PUBLIC_URL` becomes part of every token issuer, so choose it once. Use `https` outside of a test.
+
+## 4. Describe tenants and clients
+
+The configuration file defines what is stable: tenants, roles, permissions and clients. [Declarative configuration](declarative-config.md) has the rules. This one has a tenant `acme`, a backend that signs users in, and a client of the system realm that creates users.
+
+```bash
+export PROVISIONER_SECRET="$(openssl rand -hex 32)"
+export BACKEND_SECRET="$(openssl rand -hex 32)"
+
+cat > tugra.yaml <<'YAML'
+version: 1
+system:
+  clients:
+    - id: provisioner
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+      management_api: true
+tenants:
+  - id: acme
+    name: Acme
+    permissions: [invoice:read]
+    roles:
+      - id: accountant
+        name: Accountant
+        permissions: [invoice:read]
+    clients:
+      - id: backend
+        name: Backend
+        secret: ${BACKEND_SECRET}
+        grants: [direct_sign_in]
+YAML
+export TUGRA_CONFIG="$PWD/tugra.yaml"
+```
+
+Secrets are never written into the file. `${NAME}` is replaced by the environment variable, and `${file:/path}` by the content of a file. A missing one stops startup.
+
+## 5. Start
+
+```bash
+./tugra
+```
+
+Tugra waits for the database, runs its migrations, applies the file, and listens on `:8080`. In another terminal:
+
+```bash
+curl -s localhost:8080/readyz      # {"status":"ok"}
+```
+
+A wrong configuration file stops startup with a message that names the line and never shows a secret.
+
+## 6. Create a user
+
+The management API needs an access token for the audience `tugra`. The client `provisioner` may ask for it:
+
+```bash
+TOKEN=$(curl -s -u "provisioner:$PROVISIONER_SECRET" \
+  -d grant_type=client_credentials -d audience=tugra \
+  localhost:8080/system/oauth/token | jq -r .access_token)
+
+USER_ID=$(curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"email":"ada@acme.com","name":"Ada","password":"correct horse battery"}' \
+  localhost:8080/api/v1/tenants/acme/users | jq -r .id)
+
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
+  localhost:8080/api/v1/tenants/acme/users/$USER_ID/roles/accountant
+```
+
+[Management API](management-api.md) lists the other endpoints.
+
+## 7. Sign in and get a token
+
+Your backend signs users in with the credentials of its client. The first token:
+
+```bash
+curl -s -u "backend:$BACKEND_SECRET" -H 'Content-Type: application/json' \
+  -d '{"login":"ada@acme.com","password":"correct horse battery","ip":"127.0.0.1"}' \
+  localhost:8080/t/acme/sign-in | jq
+```
+
+The answer has `"status": "authenticated"` and an `access_token`. [Tokens](tokens.md) describes its claims. A password in a shell history is for this test only.
+
+## 8. Verify the token in your backend
+
+[examples/backend](../examples/backend) is a small backend that does both steps: `POST /login` signs a user in, and `GET /invoices` verifies the access token without calling Tugra. It checks the signature with the public keys of the tenant, the `typ` header, the issuer, the audience and the expiry.
+
+```bash
+TUGRA_ISSUER=http://localhost:8080/t/acme CLIENT_ID=backend CLIENT_SECRET=$BACKEND_SECRET \
+  go run ./examples/backend/cmd/backend &
+
+ACCESS=$(curl -s -d '{"login":"ada@acme.com","password":"correct horse battery"}' localhost:9000/login | jq -r .access_token)
+curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
+```
+
+## Operating it
+
+- **Probes:** `/healthz` says the process runs, `/readyz` that the database answers.
+- **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
+- **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it, terminate TLS there, and do not publish `/metrics` to the internet.
+- **Replicas:** run as many as you need against the same database. Migrations and the configuration file are applied by one replica at a time.
+- **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` with it, separately.
+- **Logs:** structured JSON on standard output.
+
+## Metrics
+
+`GET /metrics` serves the Prometheus text format. It has no authentication and shows no secrets or user data.
+
+| Metric | Meaning |
+|---|---|
+| `tugra_http_requests_total{route,method,code}` | Requests. `route` is the pattern of the router, such as `POST /t/{tenant}/sign-in`, and `unmatched` for paths that do not exist, so the number of series stays small. |
+| `tugra_http_request_duration_seconds{route}` | Histogram of the time to answer. |
+| `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detected` is worth an alert. |
+| `tugra_db_connections{state}` | Database connections: `in_use`, `idle`, `max`. |
+| `tugra_db_acquires_total`, `tugra_db_acquires_waited_total` | Connections taken, and taken only after a wait. Many waits mean the pool is too small. |
+| `go_*`, `process_*` | The Go runtime and the process. |
+
+Counters start at zero when a replica starts. They count what that replica did.

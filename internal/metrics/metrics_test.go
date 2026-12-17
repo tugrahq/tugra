@@ -1,0 +1,85 @@
+package metrics_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/dbtest"
+	"github.com/tugrahq/tugra/internal/metrics"
+)
+
+func scrape(t *testing.T, m *metrics.Metrics) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body, _ := io.ReadAll(rec.Body)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	return string(body)
+}
+
+func TestRequestsAreCountedByRoutePattern(t *testing.T) {
+	m := metrics.New(nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /t/{tenant}/sign-in", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	mux.HandleFunc("GET /ok", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "fine") })
+	h := m.Middleware(mux)
+	for i := range 50 { // many tenants, one series
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", fmt.Sprintf("/t/tenant-%d/sign-in", i), nil))
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/ok", nil))
+	for i := range 20 { // and many wrong paths, one series
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", fmt.Sprintf("/nothing/%d", i), nil))
+	}
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_http_requests_total{code="418",method="GET",route="GET /t/{tenant}/sign-in"} 50`,
+		`tugra_http_requests_total{code="200",method="GET",route="GET /ok"} 1`,
+		`tugra_http_requests_total{code="404",method="GET",route="unmatched"} 20`,
+		`tugra_http_request_duration_seconds_count{route="GET /ok"} 1`,
+		"go_goroutines",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+	if strings.Contains(out, "tenant-1") || strings.Contains(out, "/nothing") {
+		t.Error("a requested path became a label")
+	}
+}
+
+func TestEventsAndPool(t *testing.T) {
+	pool, err := db.Open(context.Background(), dbtest.New(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	m := metrics.New(pool)
+	m.Event("user.sign_in", "failure")
+	m.Event("user.sign_in", "failure")
+	out := scrape(t, m)
+	for _, want := range []string{`tugra_audit_events_total{action="user.sign_in",outcome="failure"} 2`, `tugra_db_connections{state="max"}`, "tugra_db_acquires_total"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+}
+
+func TestAStatusIsTheFirstOneWritten(t *testing.T) {
+	m := metrics.New(nil)
+	h := m.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		w.WriteHeader(http.StatusInternalServerError) // ignored by net/http as well
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/x", nil))
+	if out := scrape(t, m); !strings.Contains(out, `code="201"`) || strings.Contains(out, `code="500"`) {
+		t.Error(out)
+	}
+}

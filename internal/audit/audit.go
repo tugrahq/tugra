@@ -59,6 +59,9 @@ type Target struct{ Type, ID string }
 type Recorder struct {
 	pool   *pgxpool.Pool
 	logger *slog.Logger
+	// Observe, if set, is told of every event, also when it cannot be stored.
+	// Set it before the recorder is used.
+	Observe func(action, outcome string)
 }
 
 // NewRecorder returns a Recorder that writes to pool.
@@ -70,6 +73,9 @@ func NewRecorder(pool *pgxpool.Pool, logger *slog.Logger) *Recorder {
 // failure to store it is logged, with the event, and cannot undo the action. It
 // outlives a request that was cancelled.
 func (r *Recorder) Record(ctx context.Context, e Event) {
+	if r.Observe != nil {
+		r.Observe(e.Action, e.Outcome)
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
 	details, err := encode(e.Details)

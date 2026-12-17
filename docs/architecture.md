@@ -110,7 +110,7 @@ Your application can build its own user and role screens in two ways:
 ## Operations
 
 - Database migrations run at startup under a lock. Startup waits up to 30 seconds for the database, then fails.
-- `/healthz`, `/readyz` and Prometheus `/metrics` endpoints.
+- `/healthz`, `/readyz` and Prometheus `/metrics` endpoints. [Installation guide](installation.md#metrics) lists the metrics.
 - Structured JSON logs.
 
 ### Bootstrap settings
