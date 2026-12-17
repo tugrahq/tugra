@@ -1,0 +1,241 @@
+// Package api serves the management API below /api/v1. Every route is declared
+// once in a table, from which the handlers are registered and the OpenAPI
+// document is generated, so the two cannot differ.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"mime"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/management"
+)
+
+const (
+	prefix       = "/api/v1"
+	maxBody      = 64 << 10
+	defaultLimit = 100
+	maxLimit     = 500
+	lockWait     = 15 * time.Second
+)
+
+// API is the management API.
+type API struct {
+	pool      *pgxpool.Pool
+	auth      *management.Authenticator
+	publicURL string
+	logger    *slog.Logger
+	// guards limits the changes that hold the management lock. Each pins a
+	// connection while it waits for the lock, and its work needs another one, so
+	// without a limit enough waiting changes would take every connection and
+	// the one that holds the lock could never finish.
+	guards chan struct{}
+}
+
+// New returns the management API of the instance served at publicURL.
+func New(pool *pgxpool.Pool, auth *management.Authenticator, publicURL string, logger *slog.Logger) *API {
+	return &API{pool: pool, auth: auth, publicURL: publicURL, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
+}
+
+// Handler serves every route of the table.
+func (a *API) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for _, rt := range a.routes() {
+		mux.HandleFunc(rt.method+" "+prefix+rt.path, a.serve(rt))
+	}
+	return mux
+}
+
+// route declares one endpoint.
+type route struct {
+	method, path string
+	// permission is what the caller needs. A path without {tenant} is about
+	// the instance and only for system callers.
+	permission string
+	tag        string
+	summary    string
+	// request and response are values of the body types, nil for none.
+	request, response any
+	status            int
+	// paged adds the query parameters limit and after.
+	paged bool
+	// guarded takes the tenant's management lock first, for changes that check
+	// the escalation rules.
+	guarded bool
+	handle  func(*call) (any, error)
+}
+
+// call is a request that is authorized.
+type call struct {
+	*API
+	w      http.ResponseWriter
+	r      *http.Request
+	p      management.Principal
+	tenant string
+}
+
+func (c *call) ctx() context.Context { return c.r.Context() }
+
+func (c *call) param(name string) string { return c.r.PathValue(name) }
+
+func (a *API) serve(rt route) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tenant := r.PathValue("tenant")
+		p, ok := a.auth.AuthorizeTenant(w, r, tenant, a.publicURL, rt.permission)
+		if !ok {
+			return
+		}
+		c := &call{API: a, w: w, r: r, p: p, tenant: tenant}
+		if tenant != "" {
+			if _, err := directory.GetTenant(r.Context(), a.pool, tenant); err != nil {
+				c.fail(err)
+				return
+			}
+		}
+		if rt.guarded {
+			unlock, err := a.lock(r.Context(), tenant)
+			if err != nil {
+				c.fail(err)
+				return
+			}
+			defer unlock()
+		}
+		body, err := rt.handle(c)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if body == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rt.status)
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			a.logger.Warn("cannot write the response", "error", err.Error())
+		}
+	}
+}
+
+// lock takes the management lock of the tenant, or gives up after lockWait.
+func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error) {
+	ctx, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	select {
+	case a.guards <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("too many management changes at once: %w", ctx.Err())
+	}
+	release, err := directory.LockManagement(ctx, a.pool, tenant)
+	if err != nil {
+		<-a.guards
+		return nil, err
+	}
+	return func() { release(); <-a.guards }, nil
+}
+
+type errorBody struct {
+	Error       string `json:"error"`
+	Description string `json:"error_description,omitempty"`
+}
+
+// fail answers with the status that err stands for. What the caller may learn
+// is the input that is wrong or the rule that applies. Anything else is logged
+// and answered with a plain server_error.
+func (c *call) fail(err error) {
+	status, body := http.StatusInternalServerError, errorBody{Error: "server_error"}
+	switch {
+	case errors.Is(err, directory.ErrInvalid):
+		status, body = http.StatusBadRequest, errorBody{"invalid_request", err.Error()}
+	case errors.Is(err, directory.ErrNotFound):
+		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
+	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets):
+		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
+	case errors.Is(err, management.ErrEscalation):
+		status, body = http.StatusForbidden, errorBody{"escalation", err.Error()}
+	case errors.Is(err, management.ErrSystemOnly):
+		status, body = http.StatusForbidden, errorBody{"system_only", err.Error()}
+	default:
+		c.logger.Error("management request failed", "method", c.r.Method, "path", c.r.URL.Path, "tenant", c.tenant, "error", err.Error())
+	}
+	c.w.Header().Set("Content-Type", "application/json")
+	c.w.WriteHeader(status)
+	_ = json.NewEncoder(c.w).Encode(body)
+}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", directory.ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// decode reads the JSON body of the request. Unknown fields are refused, so a
+// misspelled field is not silently ignored.
+func decode[T any](c *call) (T, error) {
+	var v T
+	if mt, _, err := mime.ParseMediaType(c.r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return v, invalid("the Content-Type must be application/json")
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		return v, invalid("the body is not the expected JSON document: %v", err)
+	}
+	if dec.More() {
+		return v, invalid("the body has more than one JSON document")
+	}
+	return v, nil
+}
+
+// pageOf reads limit and after from the query.
+func (c *call) pageOf() (limit int, after string, err error) {
+	q := c.r.URL.Query()
+	limit = defaultLimit
+	if s := q.Get("limit"); s != "" {
+		if limit, err = strconv.Atoi(s); err != nil || limit < 1 || limit > maxLimit {
+			return 0, "", invalid("limit is a number from 1 to %d", maxLimit)
+		}
+	}
+	return limit, q.Get("after"), nil
+}
+
+// trim cuts items fetched with one more than limit, and returns the cursor of
+// the next page if there is one.
+func trim[T any](items []T, limit int, key func(T) string) ([]T, string) {
+	if len(items) <= limit {
+		return items, ""
+	}
+	return items[:limit], key(items[limit-1])
+}
+
+// userID reads a user id from the path.
+func userID(s string) (pgtype.UUID, error) {
+	var id pgtype.UUID
+	if err := id.Scan(s); err != nil {
+		return id, directory.ErrNotFound
+	}
+	return id, nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func secondsToDuration(s int64) time.Duration {
+	const max = int64(1<<63-1) / int64(time.Second)
+	if s > max || s < -max {
+		return time.Duration(1<<63 - 1)
+	}
+	return time.Duration(s) * time.Second
+}

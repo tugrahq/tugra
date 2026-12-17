@@ -78,7 +78,38 @@ GROUP BY rp.permission
 ORDER BY rp.permission COLLATE "C";
 
 -- name: GetRole :one
-SELECT id FROM roles WHERE tenant_id = $1 AND id = $2;
+SELECT id, name FROM roles WHERE tenant_id = $1 AND id = $2;
 
 -- name: RolePermissions :many
 SELECT permission FROM role_permissions WHERE tenant_id = $1 AND role_id = $2 ORDER BY permission COLLATE "C";
+
+-- name: GetTenant :one
+SELECT id, name FROM tenants WHERE id = $1;
+
+-- name: ListTenants :many
+SELECT id, name FROM tenants WHERE id COLLATE "C" > @after::text AND id <> 'system' ORDER BY id COLLATE "C" LIMIT @max_rows::int;
+
+-- name: ListUsers :many
+SELECT * FROM users
+WHERE tenant_id = @tenant_id AND id > @after AND state <> 'deleted'
+ORDER BY id LIMIT @max_rows::int;
+
+-- name: ListRoles :many
+SELECT r.id, r.name,
+       COALESCE(array_agg(rp.permission ORDER BY rp.permission COLLATE "C") FILTER (WHERE rp.permission IS NOT NULL), '{}')::text[] AS permissions
+FROM roles r
+LEFT JOIN role_permissions rp ON rp.tenant_id = r.tenant_id AND rp.role_id = r.id
+WHERE r.tenant_id = @tenant_id AND r.id COLLATE "C" > @after::text
+GROUP BY r.id, r.name
+ORDER BY r.id COLLATE "C" LIMIT @max_rows::int;
+
+-- name: ListPermissions :many
+SELECT name FROM permissions WHERE tenant_id = @tenant_id AND name COLLATE "C" > @after::text ORDER BY name COLLATE "C" LIMIT @max_rows::int;
+
+-- name: ListClients :many
+SELECT * FROM clients WHERE tenant_id = @tenant_id AND id COLLATE "C" > @after::text ORDER BY id COLLATE "C" LIMIT @max_rows::int;
+
+-- name: LockManagement :exec
+-- Held until the transaction ends. Management changes that check the escalation
+-- rules take turns per tenant, so the rules are checked against what they change.
+SELECT pg_advisory_xact_lock(hashtextextended('tugra.management.' || @tenant_id::text, 0));

@@ -191,7 +191,7 @@ func (q *Queries) DeleteRole(ctx context.Context, arg DeleteRoleParams) (int64, 
 }
 
 const getRole = `-- name: GetRole :one
-SELECT id FROM roles WHERE tenant_id = $1 AND id = $2
+SELECT id, name FROM roles WHERE tenant_id = $1 AND id = $2
 `
 
 type GetRoleParams struct {
@@ -199,11 +199,32 @@ type GetRoleParams struct {
 	ID       string
 }
 
-func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (string, error) {
+type GetRoleRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (GetRoleRow, error) {
 	row := q.db.QueryRow(ctx, getRole, arg.TenantID, arg.ID)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i GetRoleRow
+	err := row.Scan(&i.ID, &i.Name)
+	return i, err
+}
+
+const getTenant = `-- name: GetTenant :one
+SELECT id, name FROM tenants WHERE id = $1
+`
+
+type GetTenantRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) GetTenant(ctx context.Context, id string) (GetTenantRow, error) {
+	row := q.db.QueryRow(ctx, getTenant, id)
+	var i GetTenantRow
+	err := row.Scan(&i.ID, &i.Name)
+	return i, err
 }
 
 const getUser = `-- name: GetUser :one
@@ -244,6 +265,196 @@ func (q *Queries) HasUsers(ctx context.Context, tenantID string) (bool, error) {
 	return exists, err
 }
 
+const listClients = `-- name: ListClients :many
+SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at FROM clients WHERE tenant_id = $1 AND id COLLATE "C" > $2::text ORDER BY id COLLATE "C" LIMIT $3::int
+`
+
+type ListClientsParams struct {
+	TenantID string
+	After    string
+	MaxRows  int32
+}
+
+func (q *Queries) ListClients(ctx context.Context, arg ListClientsParams) ([]Client, error) {
+	rows, err := q.db.Query(ctx, listClients, arg.TenantID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Client
+	for rows.Next() {
+		var i Client
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.Name,
+			&i.Public,
+			&i.Grants,
+			&i.ManagementApi,
+			&i.Audience,
+			&i.Disabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPermissions = `-- name: ListPermissions :many
+SELECT name FROM permissions WHERE tenant_id = $1 AND name COLLATE "C" > $2::text ORDER BY name COLLATE "C" LIMIT $3::int
+`
+
+type ListPermissionsParams struct {
+	TenantID string
+	After    string
+	MaxRows  int32
+}
+
+func (q *Queries) ListPermissions(ctx context.Context, arg ListPermissionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPermissions, arg.TenantID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoles = `-- name: ListRoles :many
+SELECT r.id, r.name,
+       COALESCE(array_agg(rp.permission ORDER BY rp.permission COLLATE "C") FILTER (WHERE rp.permission IS NOT NULL), '{}')::text[] AS permissions
+FROM roles r
+LEFT JOIN role_permissions rp ON rp.tenant_id = r.tenant_id AND rp.role_id = r.id
+WHERE r.tenant_id = $1 AND r.id COLLATE "C" > $2::text
+GROUP BY r.id, r.name
+ORDER BY r.id COLLATE "C" LIMIT $3::int
+`
+
+type ListRolesParams struct {
+	TenantID string
+	After    string
+	MaxRows  int32
+}
+
+type ListRolesRow struct {
+	ID          string
+	Name        string
+	Permissions []string
+}
+
+func (q *Queries) ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRolesRow, error) {
+	rows, err := q.db.Query(ctx, listRoles, arg.TenantID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRolesRow
+	for rows.Next() {
+		var i ListRolesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Permissions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenants = `-- name: ListTenants :many
+SELECT id, name FROM tenants WHERE id COLLATE "C" > $1::text AND id <> 'system' ORDER BY id COLLATE "C" LIMIT $2::int
+`
+
+type ListTenantsParams struct {
+	After   string
+	MaxRows int32
+}
+
+type ListTenantsRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]ListTenantsRow, error) {
+	rows, err := q.db.Query(ctx, listTenants, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTenantsRow
+	for rows.Next() {
+		var i ListTenantsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users
+WHERE tenant_id = $1 AND id > $2 AND state <> 'deleted'
+ORDER BY id LIMIT $3::int
+`
+
+type ListUsersParams struct {
+	TenantID string
+	After    pgtype.UUID
+	MaxRows  int32
+}
+
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsers, arg.TenantID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Email,
+			&i.Username,
+			&i.PasswordHash,
+			&i.State,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Name,
+			&i.Metadata,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveUsers = `-- name: LockActiveUsers :many
 SELECT id FROM users WHERE tenant_id = $1 AND state = 'active' ORDER BY id FOR UPDATE
 `
@@ -275,6 +486,17 @@ SELECT pg_advisory_xact_lock(hashtext('tugra.initial_admin'))
 // Held until the transaction ends, so that replicas starting together take turns.
 func (q *Queries) LockInitialAdmin(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockInitialAdmin)
+	return err
+}
+
+const lockManagement = `-- name: LockManagement :exec
+SELECT pg_advisory_xact_lock(hashtextextended('tugra.management.' || $1::text, 0))
+`
+
+// Held until the transaction ends. Management changes that check the escalation
+// rules take turns per tenant, so the rules are checked against what they change.
+func (q *Queries) LockManagement(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockManagement, tenantID)
 	return err
 }
 

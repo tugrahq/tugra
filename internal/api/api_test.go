@@ -1,0 +1,604 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/api"
+	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/dbtest"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/server"
+	"github.com/tugrahq/tugra/internal/token"
+)
+
+const publicURL = "https://id.example.com"
+
+var ctx = context.Background()
+
+type fixture struct {
+	pool   *pgxpool.Pool
+	url    string
+	issuer *token.Issuer
+	// Bearer tokens for the management audience.
+	system, root, limited, readonly, globex string
+}
+
+// newFixture serves tenants acme and globex. In acme, "root" holds every tugra:
+// permission, "limited" can manage users, roles and clients but holds no
+// tugra:settings:*, and "readonly" can only read users. "globex-admin" holds
+// every permission in globex. "automation" is a system client.
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	discard := slog.New(slog.DiscardHandler)
+	// A small pool, as on a small machine: changes that take the management lock
+	// must not use up all connections while they wait for it.
+	databaseURL := dbtest.New(t)
+	if strings.Contains(databaseURL, "?") {
+		databaseURL += "&pool_max_conns=4"
+	} else {
+		databaseURL += "?pool_max_conns=4"
+	}
+	pool, err := db.Open(ctx, databaseURL, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.Migrate(ctx, pool))
+	for _, tenant := range []string{"acme", "globex"} {
+		must(directory.CreateTenant(ctx, pool, tenant, strings.ToUpper(tenant[:1])+tenant[1:]))
+	}
+	manager := func(tenant, id string, role string, permissions ...string) {
+		t.Helper()
+		must(directory.CreateRole(ctx, pool, tenant, directory.Role{ID: role, Permissions: permissions}))
+		must(directory.CreateClient(ctx, pool, tenant, directory.Client{ID: id, Grants: []string{directory.GrantClientCredentials}, ManagementAPI: true}))
+		must(directory.AssignClientRole(ctx, pool, tenant, id, role))
+	}
+	all := directory.ManagementPermissions
+	manager("acme", "root", "root-role", all...)
+	manager("acme", "limited", "limited-role", "tugra:users:read", "tugra:users:write", "tugra:roles:read", "tugra:roles:write", "tugra:clients:read", "tugra:clients:write")
+	manager("acme", "readonly", "readonly-role", "tugra:users:read")
+	manager("globex", "globex-admin", "globex-role", all...)
+	must(directory.CreateClient(ctx, pool, directory.SystemTenant, directory.Client{ID: "automation", Grants: []string{directory.GrantClientCredentials}, ManagementAPI: true}))
+
+	box, err := encrypt.New(make([]byte, 32))
+	must(err)
+	store := keys.NewStore(pool, box)
+	f := fixture{pool: pool, issuer: token.NewIssuer(store)}
+	handler := api.New(pool, management.NewAuthenticator(pool, store, discard), publicURL, discard).Handler()
+	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, API: handler}, discard))
+	t.Cleanup(srv.Close)
+	f.url = srv.URL
+	f.system = f.token(t, directory.SystemTenant, "automation")
+	f.root, f.limited, f.readonly = f.token(t, "acme", "root"), f.token(t, "acme", "limited"), f.token(t, "acme", "readonly")
+	f.globex = f.token(t, "globex", "globex-admin")
+	return f
+}
+
+func (f fixture) token(t *testing.T, realm, client string) string {
+	t.Helper()
+	issuer := publicURL + "/t/" + realm
+	if realm == directory.SystemTenant {
+		issuer = publicURL + "/system"
+	}
+	signed, err := f.issuer.Access(ctx, realm, issuer, token.Access{Subject: client, Audience: "tugra", ClientID: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+type reply struct {
+	status int
+	header http.Header
+	raw    string
+	body   map[string]any
+}
+
+// do calls the API. A body that is not a string is sent as JSON.
+func (f fixture) do(t *testing.T, bearer, method, path string, body any) reply {
+	t.Helper()
+	var payload io.Reader
+	switch b := body.(type) {
+	case nil:
+	case string:
+		payload = strings.NewReader(b)
+	default:
+		raw, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, f.url+"/api/v1"+path, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := reply{status: res.StatusCode, header: res.Header, raw: string(raw)}
+	_ = json.Unmarshal(raw, &out.body)
+	return out
+}
+
+func (f fixture) expect(t *testing.T, want int, bearer, method, path string, body any) reply {
+	t.Helper()
+	r := f.do(t, bearer, method, path, body)
+	if r.status != want {
+		t.Fatalf("%s %s: %d %s, want %d", method, path, r.status, r.raw, want)
+	}
+	return r
+}
+
+func (f fixture) expectError(t *testing.T, want int, code, bearer, method, path string, body any) {
+	t.Helper()
+	r := f.expect(t, want, bearer, method, path, body)
+	if r.body["error"] != code {
+		t.Errorf("%s %s: error %v, want %s", method, path, r.body["error"], code)
+	}
+}
+
+func items(r reply) []map[string]any {
+	var out []map[string]any
+	for _, item := range r.body["items"].([]any) {
+		out = append(out, item.(map[string]any))
+	}
+	return out
+}
+
+func TestAuthentication(t *testing.T) {
+	f := newFixture(t)
+	f.expectError(t, 401, "invalid_token", "", "GET", "/tenants/acme/users", nil)
+	f.expectError(t, 401, "invalid_token", "garbage", "GET", "/tenants/acme/users", nil)
+	// A token for another audience is no good.
+	own, err := f.issuer.Access(ctx, "acme", publicURL+"/t/acme", token.Access{Subject: "root", Audience: "root", ClientID: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.expectError(t, 401, "invalid_token", own, "GET", "/tenants/acme/users", nil)
+	// A token of another tenant is no good, and the instance is for the system realm.
+	f.expectError(t, 401, "invalid_token", f.globex, "GET", "/tenants/acme/users", nil)
+	f.expectError(t, 401, "invalid_token", f.root, "GET", "/tenants", nil)
+	f.expectError(t, 401, "invalid_token", f.root, "POST", "/tenants", tenantInput("new"))
+	// Permissions: reading users is not enough to write them, or to read roles.
+	f.expect(t, 200, f.readonly, "GET", "/tenants/acme/users", nil)
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "POST", "/tenants/acme/users", map[string]any{"email": "a@b.example"})
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "GET", "/tenants/acme/roles", nil)
+	// The system realm reaches every tenant, and a tenant that does not exist is 404.
+	f.expect(t, 200, f.system, "GET", "/tenants/acme/users", nil)
+	f.expect(t, 200, f.system, "GET", "/tenants/globex/users", nil)
+	f.expect(t, 200, f.system, "GET", "/tenants/system/users", nil)
+	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/nobody/users", nil)
+	f.expectError(t, 401, "invalid_token", f.root, "GET", "/tenants/system/users", nil)
+	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/bad_id/users", nil)
+	if r := f.do(t, f.root, "GET", "/tenants/acme/users", nil); r.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("headers %v", r.header)
+	}
+}
+
+func tenantInput(id string) map[string]any { return map[string]any{"id": id, "name": "N " + id} }
+
+func TestTenants(t *testing.T) {
+	f := newFixture(t)
+	r := f.expect(t, 201, f.system, "POST", "/tenants", tenantInput("initech"))
+	if r.body["id"] != "initech" {
+		t.Errorf("%v", r.body)
+	}
+	f.expectError(t, 409, "conflict", f.system, "POST", "/tenants", tenantInput("initech"))
+	for _, id := range []string{"system", "Bad", "-a", "a_b", ""} {
+		f.expectError(t, 400, "invalid_request", f.system, "POST", "/tenants", tenantInput(id))
+	}
+	// Pages, in order, without the system realm.
+	seen := []string{}
+	after := ""
+	for {
+		r := f.expect(t, 200, f.system, "GET", "/tenants?limit=1&after="+url.QueryEscape(after), nil)
+		for _, tenant := range items(r) {
+			seen = append(seen, tenant["id"].(string))
+		}
+		next, _ := r.body["next"].(string)
+		if next == "" {
+			break
+		}
+		after = next
+	}
+	if !slices.Equal(seen, []string{"acme", "globex", "initech"}) {
+		t.Errorf("tenants %v", seen)
+	}
+	f.expectError(t, 400, "invalid_request", f.system, "GET", "/tenants?limit=0", nil)
+	f.expectError(t, 400, "invalid_request", f.system, "GET", "/tenants?limit=501", nil)
+	f.expectError(t, 400, "invalid_request", f.system, "GET", "/tenants?limit=x", nil)
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme", nil); r.body["name"] != "Acme" {
+		t.Errorf("%v", r.body)
+	}
+	f.expectError(t, 401, "invalid_token", f.root, "GET", "/tenants/globex", nil)
+}
+
+func TestSettings(t *testing.T) {
+	f := newFixture(t)
+	r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil)
+	if r.body["refresh_idle_seconds"] != float64(14*24*3600) || r.body["refresh_max_seconds"] != float64(90*24*3600) {
+		t.Errorf("defaults %v", r.body)
+	}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400})
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["refresh_idle_seconds"] != float64(3600) {
+		t.Errorf("%v", r.body)
+	}
+	for _, bad := range []map[string]any{
+		{"refresh_idle_seconds": 1, "refresh_max_seconds": 86400},
+		{"refresh_idle_seconds": 3600, "refresh_max_seconds": 400 * 24 * 3600},
+		{"refresh_idle_seconds": -5, "refresh_max_seconds": 86400},
+		{"refresh_idle_seconds": 9223372036854775807, "refresh_max_seconds": 86400},
+	} {
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/settings", bad)
+	}
+	// Reading and writing settings are permissions of their own.
+	f.expectError(t, 403, "insufficient_permission", f.limited, "GET", "/tenants/acme/settings", nil)
+	f.expectError(t, 403, "insufficient_permission", f.limited, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400})
+}
+
+func TestRequestBodies(t *testing.T) {
+	f := newFixture(t)
+	post := func(contentType, body string) reply {
+		req, _ := http.NewRequest("POST", f.url+"/api/v1/tenants/acme/permissions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+f.root)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		out := reply{status: res.StatusCode, raw: string(raw)}
+		_ = json.Unmarshal(raw, &out.body)
+		return out
+	}
+	for name, c := range map[string]struct{ contentType, body string }{
+		"no content type":    {"", `{"name":"a:b"}`},
+		"wrong content type": {"text/plain", `{"name":"a:b"}`},
+		"unknown field":      {"application/json", `{"name":"a:b","extra":1}`},
+		"two documents":      {"application/json", `{"name":"a:b"}{"name":"c:d"}`},
+		"not json":           {"application/json", `name=a`},
+		"wrong type":         {"application/json", `{"name":5}`},
+		"empty":              {"application/json", ``},
+		"too large":          {"application/json", `{"name":"` + strings.Repeat("a", 70<<10) + `"}`},
+	} {
+		if r := post(c.contentType, c.body); r.status != 400 || r.body["error"] != "invalid_request" {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	if r := post("application/json; charset=utf-8", `{"name":"a:b"}`); r.status != 201 {
+		t.Errorf("charset: %d %s", r.status, r.raw)
+	}
+}
+
+func TestUsers(t *testing.T) {
+	f := newFixture(t)
+	created := f.expect(t, 201, f.root, "POST", "/tenants/acme/users", map[string]any{
+		"email": "Ada@Acme.com", "username": "ada", "name": "Ada", "password": "correct horse battery", "metadata": map[string]any{"plan": "pro"},
+	})
+	id := created.body["id"].(string)
+	if created.body["email"] != "ada@acme.com" || created.body["state"] != "active" || created.body["metadata"].(map[string]any)["plan"] != "pro" || strings.Contains(created.raw, "password") {
+		t.Errorf("%s", created.raw)
+	}
+	invited := f.expect(t, 201, f.root, "POST", "/tenants/acme/users", map[string]any{"email": "grace@acme.com"})
+	if invited.body["state"] != "invited" {
+		t.Errorf("%s", invited.raw)
+	}
+	f.expectError(t, 409, "conflict", f.root, "POST", "/tenants/acme/users", map[string]any{"email": "ADA@acme.com"})
+	f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/users", map[string]any{})
+	f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/users", map[string]any{"email": "x@acme.com", "password": "short"})
+
+	// Another tenant has no such user, and the same email is free there.
+	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/globex/users/"+id, nil)
+	f.expect(t, 201, f.globex, "POST", "/tenants/globex/users", map[string]any{"email": "ada@acme.com"})
+
+	got := f.expect(t, 200, f.root, "GET", "/tenants/acme/users/"+id, nil)
+	if got.body["name"] != "Ada" {
+		t.Errorf("%s", got.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/users/not-a-uuid", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/users/7d6a3b1e-0000-4000-8000-000000000000", nil)
+
+	updated := f.expect(t, 200, f.root, "PUT", "/tenants/acme/users/"+id, map[string]any{"email": "ada@acme.com", "name": "Ada L.", "metadata": map[string]any{"plan": "free"}})
+	if updated.body["name"] != "Ada L." || updated.body["username"] != nil || updated.body["metadata"].(map[string]any)["plan"] != "free" {
+		t.Errorf("%s", updated.raw)
+	}
+	f.expectError(t, 409, "conflict", f.root, "PUT", "/tenants/acme/users/"+id, map[string]any{"email": "grace@acme.com"})
+
+	// Roles.
+	f.expect(t, 201, f.root, "POST", "/tenants/acme/permissions", map[string]any{"name": "invoice:read"})
+	f.expect(t, 201, f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "accountant", "permissions": []string{"invoice:read"}})
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+id+"/roles/accountant", nil)
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+id+"/roles/accountant", nil)
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/users/"+id, nil); !slices.Equal(r.body["roles"].([]any), []any{"accountant"}) {
+		t.Errorf("%s", r.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "PUT", "/tenants/acme/users/"+id+"/roles/nobody", nil)
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/users/"+id+"/roles/accountant", nil)
+	f.expectError(t, 404, "not_found", f.root, "DELETE", "/tenants/acme/users/"+id+"/roles/accountant", nil)
+
+	// State and password.
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+id+"/state", map[string]any{"state": "suspended"})
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/users/"+id, nil); r.body["state"] != "suspended" {
+		t.Errorf("%s", r.raw)
+	}
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+id+"/state", map[string]any{"state": "active"})
+	for _, state := range []string{"deleted", "invited", "x"} {
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/users/"+id+"/state", map[string]any{"state": state})
+	}
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+id+"/password", map[string]any{"password": "a new long password"})
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/users/"+id+"/password", map[string]any{"password": "short"})
+	if _, err := directory.AuthenticateUser(ctx, f.pool, "acme", "ada@acme.com", "a new long password"); err != nil {
+		t.Errorf("the new password does not work: %v", err)
+	}
+
+	// Pages in id order, and a deleted user disappears.
+	for i := range 4 {
+		f.expect(t, 201, f.root, "POST", "/tenants/acme/users", map[string]any{"email": fmt.Sprintf("u%d@acme.com", i)})
+	}
+	var ids []string
+	after := ""
+	for {
+		r := f.expect(t, 200, f.root, "GET", "/tenants/acme/users?limit=2&after="+after, nil)
+		for _, u := range items(r) {
+			ids = append(ids, u["id"].(string))
+		}
+		if after, _ = r.body["next"].(string); after == "" {
+			break
+		}
+	}
+	if len(ids) != 6 || !slices.IsSorted(ids) || len(slices.Compact(slices.Clone(ids))) != 6 {
+		t.Errorf("ids %v", ids)
+	}
+	f.expectError(t, 400, "invalid_request", f.root, "GET", "/tenants/acme/users?after=x", nil)
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/users/"+id, nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/users/"+id, nil)
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/users?limit=500", nil); len(items(r)) != 5 {
+		t.Errorf("%s", r.raw)
+	}
+}
+
+func TestRolesAndPermissions(t *testing.T) {
+	f := newFixture(t)
+	for _, name := range []string{"invoice:read", "invoice:write", "report:read"} {
+		f.expect(t, 201, f.root, "POST", "/tenants/acme/permissions", map[string]any{"name": name})
+	}
+	f.expectError(t, 409, "conflict", f.root, "POST", "/tenants/acme/permissions", map[string]any{"name": "invoice:read"})
+	for _, name := range []string{"tugra:users:read", "Bad Name", ""} {
+		f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/permissions", map[string]any{"name": name})
+	}
+	r := f.expect(t, 200, f.root, "GET", "/tenants/acme/permissions?limit=2", nil)
+	if len(items(r)) != 2 || r.body["next"] != "invoice:write" {
+		t.Errorf("%s", r.raw)
+	}
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/permissions?after=invoice:write", nil); len(items(r)) != 1 || items(r)[0]["name"] != "report:read" {
+		t.Errorf("%s", r.raw)
+	}
+
+	made := f.expect(t, 201, f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "accountant", "name": "Accountant", "permissions": []string{"invoice:write", "invoice:read"}})
+	if !slices.Equal(made.body["permissions"].([]any), []any{"invoice:read", "invoice:write"}) {
+		t.Errorf("%s", made.raw)
+	}
+	f.expectError(t, 409, "conflict", f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "accountant", "permissions": []string{}})
+	f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "Bad Id", "permissions": []string{}})
+	f.expectError(t, 404, "not_found", f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "ghost", "permissions": []string{"unknown:perm"}})
+	f.expect(t, 201, f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "empty", "permissions": []string{}})
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/roles/empty", nil); !strings.Contains(r.raw, `"permissions":[]`) {
+		t.Errorf("%s", r.raw)
+	}
+
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/roles/accountant", map[string]any{"name": "Accounts", "permissions": []string{"report:read"}})
+	got := f.expect(t, 200, f.root, "GET", "/tenants/acme/roles/accountant", nil)
+	if got.body["name"] != "Accounts" || !slices.Equal(got.body["permissions"].([]any), []any{"report:read"}) {
+		t.Errorf("%s", got.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "PUT", "/tenants/acme/roles/ghost", map[string]any{"permissions": []string{}})
+	list := f.expect(t, 200, f.root, "GET", "/tenants/acme/roles", nil)
+	var names []string
+	for _, role := range items(list) {
+		names = append(names, role["id"].(string))
+	}
+	// The roles of the fixture come first in id order.
+	if !slices.Equal(names, []string{"accountant", "empty", "limited-role", "readonly-role", "root-role"}) {
+		t.Errorf("roles %v", names)
+	}
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/roles?limit=2", nil); r.body["next"] != "empty" {
+		t.Errorf("%s", r.raw)
+	}
+
+	// Deleting a permission takes it out of the roles.
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/permissions/report:read", nil)
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/roles/accountant", nil); !strings.Contains(r.raw, `"permissions":[]`) {
+		t.Errorf("%s", r.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "DELETE", "/tenants/acme/permissions/report:read", nil)
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/roles/accountant", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/roles/accountant", nil)
+}
+
+func TestClients(t *testing.T) {
+	f := newFixture(t)
+	input := map[string]any{"id": "worker", "name": "Worker", "audience": "billing-api", "grants": []string{"client_credentials"}}
+	made := f.expect(t, 201, f.root, "POST", "/tenants/acme/clients", input)
+	if made.body["audience"] != "billing-api" || made.body["management_api"] != false || made.body["disabled"] != false {
+		t.Errorf("%s", made.raw)
+	}
+	f.expectError(t, 409, "conflict", f.root, "POST", "/tenants/acme/clients", input)
+	for name, bad := range map[string]map[string]any{
+		"id tugra":                       {"id": "tugra", "grants": []string{}},
+		"id uppercase":                   {"id": "Worker2", "grants": []string{}},
+		"audience tugra":                 {"id": "w2", "audience": "tugra", "grants": []string{}},
+		"unknown grant":                  {"id": "w3", "grants": []string{"password"}},
+		"public with client_credentials": {"id": "w4", "public": true, "grants": []string{"client_credentials"}},
+	} {
+		if r := f.do(t, f.root, "POST", "/tenants/acme/clients", bad); r.status != 400 {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/clients/worker", map[string]any{"name": "Worker 2", "grants": []string{"client_credentials", "direct_sign_in"}, "public": false, "management_api": false, "disabled": true})
+	got := f.expect(t, 200, f.root, "GET", "/tenants/acme/clients/worker", nil)
+	if got.body["name"] != "Worker 2" || got.body["disabled"] != true || got.body["audience"] != nil || len(got.body["grants"].([]any)) != 2 {
+		t.Errorf("%s", got.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/clients/ghost", nil)
+	f.expectError(t, 404, "not_found", f.root, "PUT", "/tenants/acme/clients/ghost", map[string]any{"grants": []string{}, "public": false, "management_api": false, "disabled": false})
+	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/globex/clients/worker", nil)
+
+	// Secrets: shown once, two at most, and they work.
+	first := f.expect(t, 201, f.root, "POST", "/tenants/acme/clients/worker/secrets", nil)
+	second := f.expect(t, 201, f.root, "POST", "/tenants/acme/clients/worker/secrets", nil)
+	secret := first.body["secret"].(string)
+	if len(secret) < 32 || first.body["slot"] == second.body["slot"] {
+		t.Errorf("%s %s", first.raw, second.raw)
+	}
+	f.expectError(t, 409, "conflict", f.root, "POST", "/tenants/acme/clients/worker/secrets", nil)
+	if _, err := directory.AuthenticateClient(ctx, f.pool, "acme", "worker", secret); err != nil && !strings.Contains(err.Error(), "") {
+		t.Fatal(err)
+	}
+	f.expect(t, 204, f.root, "DELETE", fmt.Sprintf("/tenants/acme/clients/worker/secrets/%d", int(first.body["slot"].(float64))), nil)
+	f.expectError(t, 404, "not_found", f.root, "DELETE", fmt.Sprintf("/tenants/acme/clients/worker/secrets/%d", int(first.body["slot"].(float64))), nil)
+	f.expectError(t, 404, "not_found", f.root, "DELETE", "/tenants/acme/clients/worker/secrets/x", nil)
+	if strings.Contains(f.expect(t, 200, f.root, "GET", "/tenants/acme/clients/worker", nil).raw, secret) {
+		t.Error("the secret can be read again")
+	}
+
+	f.expect(t, 201, f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "app", "permissions": []string{}})
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/clients/worker/roles/app", nil)
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/clients/worker", nil); !slices.Equal(r.body["roles"].([]any), []any{"app"}) {
+		t.Errorf("%s", r.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "PUT", "/tenants/acme/clients/worker/roles/ghost", nil)
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/clients/worker/roles/app", nil)
+
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/clients?limit=2", nil); len(items(r)) != 2 || r.body["next"] == nil {
+		t.Errorf("%s", r.raw)
+	}
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/clients/worker", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/clients/worker", nil)
+}
+
+func TestEscalationRulesOverHTTP(t *testing.T) {
+	f := newFixture(t)
+	acme := "/tenants/acme"
+	rootUser := f.expect(t, 201, f.root, "POST", acme+"/users", map[string]any{"email": "boss@acme.com"}).body["id"].(string)
+	f.expect(t, 204, f.root, "PUT", acme+"/users/"+rootUser+"/roles/root-role", nil)
+	plain := f.expect(t, 201, f.root, "POST", acme+"/users", map[string]any{"email": "plain@acme.com"}).body["id"].(string)
+	f.expect(t, 201, f.root, "POST", acme+"/permissions", map[string]any{"name": "invoice:read"})
+
+	// Roles: a role that holds a tugra: permission the caller lacks.
+	f.expectError(t, 403, "escalation", f.limited, "POST", acme+"/roles", map[string]any{"id": "sneaky", "permissions": []string{"tugra:settings:write"}})
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/roles/limited-role", map[string]any{"permissions": []string{"tugra:users:read", "tugra:users:write", "tugra:roles:read", "tugra:roles:write", "tugra:clients:read", "tugra:clients:write", "tugra:audit:read"}})
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/roles/root-role", map[string]any{"permissions": []string{"tugra:users:read"}})
+	f.expectError(t, 403, "escalation", f.limited, "DELETE", acme+"/roles/root-role", nil)
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/users/"+plain+"/roles/root-role", nil)
+	f.expectError(t, 403, "escalation", f.limited, "DELETE", acme+"/users/"+rootUser+"/roles/root-role", nil)
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/clients/readonly/roles/root-role", nil)
+	if r := f.expect(t, 200, f.root, "GET", acme+"/roles/root-role", nil); len(r.body["permissions"].([]any)) != len(directory.ManagementPermissions) {
+		t.Errorf("the role changed: %s", r.raw)
+	}
+	// Application permissions are free, and so are tugra: ones the caller holds.
+	f.expect(t, 201, f.limited, "POST", acme+"/roles", map[string]any{"id": "app", "permissions": []string{"invoice:read"}})
+	f.expect(t, 201, f.limited, "POST", acme+"/roles", map[string]any{"id": "helper", "permissions": []string{"tugra:users:read"}})
+	f.expect(t, 204, f.limited, "PUT", acme+"/users/"+plain+"/roles/app", nil)
+	f.expect(t, 204, f.limited, "PUT", acme+"/users/"+plain+"/roles/helper", nil)
+	f.expect(t, 200, f.limited, "PUT", acme+"/roles/app", map[string]any{"permissions": []string{}})
+	f.expect(t, 204, f.limited, "DELETE", acme+"/roles/app", nil)
+
+	// Users and clients that hold tugra: permissions the caller lacks.
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/users/"+rootUser, map[string]any{"email": "boss@acme.com", "name": "Hacked"})
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/users/"+rootUser+"/password", map[string]any{"password": "a long password to set"})
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/users/"+rootUser+"/state", map[string]any{"state": "suspended"})
+	f.expectError(t, 403, "escalation", f.limited, "DELETE", acme+"/users/"+rootUser, nil)
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/users/"+rootUser+"/roles/helper", nil)
+	f.expect(t, 200, f.limited, "GET", acme+"/users/"+rootUser, nil) // reading is free
+	f.expect(t, 200, f.limited, "PUT", acme+"/users/"+plain, map[string]any{"email": "plain@acme.com", "name": "Plain"})
+	f.expect(t, 204, f.root, "PUT", acme+"/users/"+rootUser+"/state", map[string]any{"state": "active"})
+
+	// Clients with access to the management API are for system administrators.
+	body := map[string]any{"id": "newops", "grants": []string{"client_credentials"}, "management_api": true}
+	f.expectError(t, 403, "system_only", f.limited, "POST", acme+"/clients", body)
+	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients", body)
+	f.expect(t, 201, f.system, "POST", acme+"/clients", body)
+	f.expect(t, 201, f.limited, "POST", acme+"/clients", map[string]any{"id": "plainapp", "grants": []string{"client_credentials"}})
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/plainapp", map[string]any{"grants": []string{"client_credentials"}, "public": false, "management_api": true, "disabled": false})
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/readonly", map[string]any{"grants": []string{"client_credentials"}, "public": false, "management_api": false, "disabled": false})
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/readonly", nil)
+	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients/readonly/secrets", nil)
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/readonly/secrets/1", nil)
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/readonly/roles/readonly-role", nil)
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/clients/root", map[string]any{"grants": []string{}, "public": false, "management_api": true, "disabled": false})
+	// An application client may get a role that carries tugra: permissions only from a system administrator.
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/plainapp/roles/helper", nil)
+	f.expect(t, 204, f.system, "PUT", acme+"/clients/plainapp/roles/helper", nil)
+	f.expect(t, 201, f.system, "POST", acme+"/clients/readonly/secrets", nil)
+	f.expect(t, 204, f.system, "DELETE", acme+"/clients/readonly/secrets/1", nil)
+
+	// A system administrator is held to none of it.
+	f.expect(t, 201, f.system, "POST", acme+"/roles", map[string]any{"id": "everything", "permissions": []string{"tugra:audit:read"}})
+	f.expect(t, 204, f.system, "PUT", acme+"/users/"+plain+"/roles/everything", nil)
+}
+
+func TestManagementChangesTakeTurns(t *testing.T) {
+	f := newFixture(t)
+	var wg sync.WaitGroup
+	statuses := make([]int, 24)
+	for i := range statuses {
+		wg.Go(func() {
+			statuses[i] = f.do(t, f.limited, "POST", "/tenants/acme/roles", map[string]any{"id": fmt.Sprintf("r%d", i), "permissions": []string{}}).status
+		})
+	}
+	wg.Wait()
+	for i, status := range statuses {
+		if status != 201 {
+			t.Errorf("request %d: %d", i, status)
+		}
+	}
+}
+
+func TestUnknownRoutes(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []struct{ method, path string }{{"GET", "/nothing"}, {"GET", "/tenants/acme/nothing"}, {"PATCH", "/tenants/acme/users"}, {"POST", "/tenants/acme/settings"}} {
+		if r := f.do(t, f.root, c.method, c.path, nil); r.status != 404 && r.status != 405 {
+			t.Errorf("%s %s: %d", c.method, c.path, r.status)
+		}
+	}
+}

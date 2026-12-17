@@ -24,6 +24,8 @@ type Options struct {
 	PublicKeys PublicKeys
 	// These answer requests below an issuer.
 	Token, SignIn, SignOut, ChangePassword IssuerHandler
+	// API serves the management API below /api/v1/. It may be nil.
+	API http.Handler
 }
 
 // Handler returns the routes of the service.
@@ -43,6 +45,9 @@ func Handler(o Options, logger *slog.Logger) http.Handler {
 		writeStatus(w, http.StatusOK, "ok")
 	})
 	issuers(mux, o, logger)
+	if o.API != nil {
+		mux.Handle("/api/v1/", o.API)
+	}
 	return mux
 }
 

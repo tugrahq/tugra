@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -36,7 +39,10 @@ func CreateTenant(ctx context.Context, pool *pgxpool.Pool, id, name string) erro
 	if err := identity.TenantID(id); err != nil {
 		return err
 	}
-	return dbgen.New(pool).CreateTenant(ctx, dbgen.CreateTenantParams{ID: id, Name: name})
+	if utf8.RuneCountInString(name) > maxName || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("%w: tenant name: at most %d characters, no control characters", ErrInvalid, maxName)
+	}
+	return created(dbgen.New(pool).CreateTenant(ctx, dbgen.CreateTenantParams{ID: id, Name: name}))
 }
 
 // EnsureInitialAdmin creates the administrator unless the system realm already

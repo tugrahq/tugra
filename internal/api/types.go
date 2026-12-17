@@ -1,0 +1,127 @@
+package api
+
+// The bodies of requests and responses. The OpenAPI document is generated from
+// these types.
+
+type tenantBody struct {
+	ID   string `json:"id" doc:"1 to 63 lower case letters, digits or inner hyphens; never system"`
+	Name string `json:"name"`
+}
+
+type tenantList struct {
+	Items []tenantBody `json:"items"`
+	Next  string       `json:"next,omitempty" doc:"pass it as after to get the next page; absent on the last page"`
+}
+
+type settingsBody struct {
+	RefreshIdleSeconds int64 `json:"refresh_idle_seconds" doc:"how long a refresh token stays valid without use; at least 60"`
+	RefreshMaxSeconds  int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days"`
+}
+
+type userBody struct {
+	ID       string         `json:"id"`
+	Email    string         `json:"email,omitempty"`
+	Username string         `json:"username,omitempty"`
+	Name     string         `json:"name,omitempty"`
+	Metadata map[string]any `json:"metadata" doc:"free-form object for application fields; at most 16 KiB"`
+	State    string         `json:"state" enum:"invited,active,suspended,deleted"`
+	Roles    []string       `json:"roles,omitempty" doc:"only when a single user is read"`
+}
+
+type userList struct {
+	Items []userBody `json:"items"`
+	Next  string     `json:"next,omitempty"`
+}
+
+type createUserBody struct {
+	Email    string         `json:"email,omitempty"`
+	Username string         `json:"username,omitempty"`
+	Name     string         `json:"name,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
+	Password string         `json:"password,omitempty" doc:"without it the user is invited"`
+}
+
+type profileBody struct {
+	Email    string         `json:"email,omitempty"`
+	Username string         `json:"username,omitempty"`
+	Name     string         `json:"name,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
+}
+
+type stateBody struct {
+	State string `json:"state" enum:"active,suspended"`
+}
+
+type passwordBody struct {
+	Password string `json:"password"`
+}
+
+type roleBody struct {
+	ID          string   `json:"id" doc:"1 to 64 lower case letters, digits and inner _.-"`
+	Name        string   `json:"name,omitempty"`
+	Permissions []string `json:"permissions"`
+}
+
+type roleList struct {
+	Items []roleBody `json:"items"`
+	Next  string     `json:"next,omitempty"`
+}
+
+type updateRoleBody struct {
+	Name        string   `json:"name,omitempty"`
+	Permissions []string `json:"permissions" doc:"replaces the permissions of the role"`
+}
+
+type permissionBody struct {
+	Name string `json:"name" doc:"lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix"`
+}
+
+type permissionList struct {
+	Items []permissionBody `json:"items"`
+	Next  string           `json:"next,omitempty"`
+}
+
+type clientBody struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name,omitempty"`
+	Audience      string   `json:"audience,omitempty" doc:"the aud claim of access tokens; the client id if empty"`
+	Grants        []string `json:"grants" doc:"authorization_code, refresh_token, client_credentials or direct_sign_in"`
+	Public        bool     `json:"public"`
+	ManagementAPI bool     `json:"management_api" doc:"may request tokens for the management API; only a system administrator can change it"`
+	Disabled      bool     `json:"disabled"`
+	Roles         []string `json:"roles,omitempty" doc:"only when a single client is read"`
+}
+
+type clientList struct {
+	Items []clientBody `json:"items"`
+	Next  string       `json:"next,omitempty"`
+}
+
+type createClientBody struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name,omitempty"`
+	Audience      string   `json:"audience,omitempty"`
+	Grants        []string `json:"grants"`
+	Public        bool     `json:"public,omitempty"`
+	ManagementAPI bool     `json:"management_api,omitempty"`
+	Disabled      bool     `json:"disabled,omitempty"`
+}
+
+type updateClientBody struct {
+	Name          string   `json:"name,omitempty"`
+	Audience      string   `json:"audience,omitempty"`
+	Grants        []string `json:"grants"`
+	Public        bool     `json:"public"`
+	ManagementAPI bool     `json:"management_api"`
+	Disabled      bool     `json:"disabled"`
+}
+
+type secretBody struct {
+	Slot   int16  `json:"slot" doc:"1 or 2; a client has at most two secrets, so they can be rotated"`
+	Secret string `json:"secret" doc:"shown once; Tugra stores only a hash"`
+}
+
+type errorResponse struct {
+	Error       string `json:"error"`
+	Description string `json:"error_description,omitempty"`
+}

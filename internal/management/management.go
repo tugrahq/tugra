@@ -242,6 +242,45 @@ func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm,
 	return Principal{}, false
 }
 
+// AuthorizeTenant is Authorize for a request about tenant. A system token and a
+// token of the tenant itself can both be right, so the issuer of the token, read
+// before it is verified, picks the realm it is verified in. Verification then
+// requires that issuer, so the choice grants nothing. An empty tenant means a
+// request about the instance, which only the system realm can make.
+func (a *Authenticator) AuthorizeTenant(w http.ResponseWriter, r *http.Request, tenant, publicURL, permission string) (Principal, bool) {
+	realm := tenant
+	if tenant == "" || unverifiedIssuer(r) == publicURL+"/system" {
+		realm = directory.SystemTenant
+	}
+	issuer := publicURL + "/t/" + realm
+	if realm == directory.SystemTenant {
+		issuer = publicURL + "/system"
+	}
+	p, ok := a.Authorize(w, r, realm, issuer, permission)
+	if !ok {
+		return p, false
+	}
+	if !p.CanAccessTenant(tenant) && tenant != "" || tenant == "" && !p.System() {
+		reply(w, http.StatusForbidden, "insufficient_permission")
+		return Principal{}, false
+	}
+	return p, true
+}
+
+// unverifiedIssuer returns the iss claim of the bearer token, or "".
+func unverifiedIssuer(r *http.Request) string {
+	bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	parsed, err := jwt.ParseSigned(bearer, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		return ""
+	}
+	var claims jwt.Claims
+	if parsed.UnsafeClaimsWithoutVerification(&claims) != nil {
+		return ""
+	}
+	return claims.Issuer
+}
+
 func reply(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
