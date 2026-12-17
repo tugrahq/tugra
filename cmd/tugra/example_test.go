@@ -62,7 +62,10 @@ tenants:
 	go func() { done <- runWith(ctx, env) }()
 	defer func() {
 		cancel()
-		_ = <-done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+		}
 	}()
 
 	pool, err := db.Open(ctx, url, discard)
