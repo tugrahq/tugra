@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -94,4 +96,48 @@ func TestRunFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunChecksTheConfigurationFileFirst(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		path := filepath.Join(dir, "tugra.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	run := func(path string) error {
+		env := map[string]string{
+			"TUGRA_DATABASE_URL":   "postgres://u@127.0.0.1:1/x", // never reached by a wrong file
+			"TUGRA_PUBLIC_URL":     "http://localhost:8080",
+			"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			"TUGRA_CONFIG":         path,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return runWith(ctx, env)
+	}
+	const secret = "SECRET-in-the-file-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for name, c := range map[string]struct{ body, want string }{
+		"unsupported key":   {"version: 1\nsystem:\n  smtp: {host: x}\n", `"smtp" is not supported`},
+		"missing reference": {"version: 1\nsystem:\n  clients:\n    - id: a\n      secret: ${TUGRA_TEST_UNSET_VARIABLE}\n      grants: []\n", "TUGRA_TEST_UNSET_VARIABLE"},
+		"secret too short":  {"version: 1\nsystem:\n  clients:\n    - id: a\n      secret: short\n      grants: []\n", "a client secret needs"},
+	} {
+		err := run(write(c.body))
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := run(filepath.Join(dir, "missing.yaml")); err == nil || !strings.Contains(err.Error(), "cannot read the configuration file") {
+		t.Errorf("missing file: %v", err)
+	}
+	// A good file lets startup go on, to the database.
+	if err := run(write("version: 1\nrevision: 3\n")); err == nil || !strings.Contains(err.Error(), "database not reachable") {
+		t.Errorf("good file: %v", err)
+	}
+}
+
+func runWith(ctx context.Context, env map[string]string) error {
+	return run(ctx, func(k string) string { return env[k] }, discard)
 }

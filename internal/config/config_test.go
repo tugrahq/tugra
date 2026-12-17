@@ -82,3 +82,17 @@ func TestLoadInitialAdmin(t *testing.T) {
 		t.Fatalf("admin settings not read: %v", err)
 	}
 }
+
+func TestLoadConfigPath(t *testing.T) {
+	base := map[string]string{
+		"TUGRA_DATABASE_URL": "postgres://localhost/tugra", "TUGRA_PUBLIC_URL": "https://id.example.com",
+		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+	}
+	if c, err := Load(env(base)); err != nil || c.ConfigPath != "" {
+		t.Errorf("%q %v", c.ConfigPath, err)
+	}
+	base["TUGRA_CONFIG"] = "/etc/tugra/tugra.yaml"
+	if c, err := Load(env(base)); err != nil || c.ConfigPath != "/etc/tugra/tugra.yaml" {
+		t.Errorf("%q %v", c.ConfigPath, err)
+	}
+}

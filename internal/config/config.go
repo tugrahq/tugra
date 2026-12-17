@@ -17,6 +17,8 @@ type Config struct {
 	DatabaseURL   string
 	PublicURL     string // without a trailing slash
 	EncryptionKey []byte
+	// ConfigPath is the declarative configuration file, empty if there is none.
+	ConfigPath string
 
 	// The initial system administrator, used only while there is none.
 	AdminEmail    string
@@ -37,6 +39,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{ListenAddr: getenv("TUGRA_LISTEN_ADDR"), DatabaseURL: required("TUGRA_DATABASE_URL")}
+	c.ConfigPath = getenv("TUGRA_CONFIG")
 	c.AdminEmail = getenv("TUGRA_ADMIN_EMAIL")
 	c.AdminUsername = getenv("TUGRA_ADMIN_USERNAME")
 	c.AdminPassword = getenv("TUGRA_ADMIN_PASSWORD")
