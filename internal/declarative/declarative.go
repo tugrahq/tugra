@@ -1,0 +1,446 @@
+// Package declarative reads and validates the configuration file. The file
+// describes the stable parts of an installation, as docs/declarative-config.md
+// says. This package only reads it: a file that is wrong in any way is an error
+// that stops startup.
+package declarative
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/identity"
+)
+
+const (
+	// Version is the only schema version this release reads.
+	Version = 1
+	// maxFileSize bounds the file, which is read whole.
+	maxFileSize = 1 << 20
+	// maxErrors bounds what one wrong file reports.
+	maxErrors = 50
+)
+
+// File is what the configuration file says, validated.
+type File struct {
+	// Revision is zero if the file has none.
+	Revision int64
+	System   System
+	Tenants  []Tenant
+}
+
+// System holds what is defined in the system realm.
+type System struct{ Clients []Client }
+
+// Tenant is a tenant and the objects the file defines in it.
+type Tenant struct {
+	ID, Name string
+	// Settings are complete: what the file omits has its default.
+	Settings    directory.Settings
+	Permissions []Permission
+	Roles       []Role
+	Clients     []Client
+	// Adopt claims an existing object that was not defined by the file.
+	Adopt bool
+}
+
+// Permission is an application permission.
+type Permission struct {
+	Name  string
+	Adopt bool
+}
+
+// Role is a role and its permissions.
+type Role struct {
+	ID, Name    string
+	Permissions []string
+	Adopt       bool
+}
+
+// Client is a client and its secrets. The roles are ids of roles of the same
+// tenant: whether they exist is for whoever applies the file to check.
+type Client struct {
+	directory.Client
+	Secrets []Secret
+	Roles   []string
+	Adopt   bool
+}
+
+// Load reads and validates the file at path. References to environment
+// variables and files are replaced by their values. Every problem is reported,
+// and no error contains a secret.
+func Load(path string, env Env) (File, error) {
+	f, err := os.Open(path) //nolint:gosec // the operator names the configuration file
+	if err != nil {
+		return File{}, fmt.Errorf("cannot read the configuration file: %s", reason(err))
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return File{}, fmt.Errorf("cannot read the configuration file: %s", reason(err))
+	}
+	return Parse(data, env)
+}
+
+// Parse validates the content of a configuration file.
+func Parse(data []byte, env Env) (File, error) {
+	if len(data) > maxFileSize {
+		return File{}, fmt.Errorf("the configuration file is larger than %d bytes", maxFileSize)
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return File{}, fmt.Errorf("the configuration file is not valid YAML: %w", err)
+	}
+	if root.Kind == 0 || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return File{}, errors.New("the configuration file must be a YAML mapping")
+	}
+	if err := expand(&root, env); err != nil {
+		return File{}, fmt.Errorf("the configuration file has references that cannot be resolved:\n%w", err)
+	}
+	// Decoding the expanded tree again, strictly, makes unknown keys and duplicates errors.
+	expanded, err := yaml.Marshal(&root)
+	if err != nil {
+		return File{}, fmt.Errorf("the configuration file cannot be read: %w", err)
+	}
+	var raw rawFile
+	dec := yaml.NewDecoder(bytes.NewReader(expanded))
+	dec.KnownFields(true)
+	if err := dec.Decode(&raw); err != nil {
+		return File{}, fmt.Errorf("the configuration file is wrong: %s", describe(err))
+	}
+	v := &validator{}
+	file := v.file(raw)
+	if len(v.errs) > 0 {
+		shown := v.errs
+		if len(shown) > maxErrors {
+			shown = append(slices.Clone(shown[:maxErrors]), fmt.Errorf("and %d more", len(v.errs)-maxErrors))
+		}
+		return File{}, fmt.Errorf("the configuration file is wrong:\n%w", errors.Join(shown...))
+	}
+	return file, nil
+}
+
+// describe cleans up an error of the YAML decoder, which may quote values of
+// the file: it only names a line and a kind of problem.
+func describe(err error) string {
+	var typeErr *yaml.TypeError
+	if errors.As(err, &typeErr) {
+		return strings.Join(typeErr.Errors, "; ")
+	}
+	return err.Error()
+}
+
+// The raw types mirror the file. A field of the type yaml.Node is one that the
+// format names but this release does not support yet.
+
+type rawFile struct {
+	Version  *int        `yaml:"version"`
+	Revision int64       `yaml:"revision"`
+	System   *rawSystem  `yaml:"system"`
+	Tenants  []rawTenant `yaml:"tenants"`
+}
+
+type rawSystem struct {
+	Settings yaml.Node   `yaml:"settings"`
+	SMTP     yaml.Node   `yaml:"smtp"`
+	Clients  []rawClient `yaml:"clients"`
+}
+
+type rawTenant struct {
+	ID          string          `yaml:"id"`
+	Name        string          `yaml:"name"`
+	Adopt       bool            `yaml:"adopt"`
+	Settings    *rawSettings    `yaml:"settings"`
+	SMTP        yaml.Node       `yaml:"smtp"`
+	Permissions []rawPermission `yaml:"permissions"`
+	Roles       []rawRole       `yaml:"roles"`
+	Clients     []rawClient     `yaml:"clients"`
+}
+
+type rawSettings struct {
+	RefreshIdle *string `yaml:"refresh_token_idle_ttl"`
+	RefreshMax  *string `yaml:"refresh_token_max_ttl"`
+
+	PasswordMinLength   yaml.Node `yaml:"password_min_length"`
+	MFA                 yaml.Node `yaml:"mfa"`
+	AccessTokenTTL      yaml.Node `yaml:"access_token_ttl"`
+	TokenMetadataClaims yaml.Node `yaml:"token_metadata_claims"`
+}
+
+type rawRole struct {
+	ID          string   `yaml:"id"`
+	Name        string   `yaml:"name"`
+	Permissions []string `yaml:"permissions"`
+	Adopt       bool     `yaml:"adopt"`
+}
+
+type rawClient struct {
+	ID            string   `yaml:"id"`
+	Name          string   `yaml:"name"`
+	Audience      string   `yaml:"audience"`
+	Secret        *string  `yaml:"secret"`
+	Secrets       []string `yaml:"secrets"`
+	Grants        []string `yaml:"grants"`
+	Public        bool     `yaml:"public"`
+	ManagementAPI bool     `yaml:"management_api"`
+	Disabled      bool     `yaml:"disabled"`
+	Roles         []string `yaml:"roles"`
+	Adopt         bool     `yaml:"adopt"`
+
+	RedirectURIs yaml.Node `yaml:"redirect_uris"`
+	Scopes       yaml.Node `yaml:"scopes"`
+}
+
+// rawPermission is a name, or a mapping with a name and adopt.
+type rawPermission struct {
+	Name  string
+	Adopt bool
+}
+
+func (p *rawPermission) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		return n.Decode(&p.Name)
+	}
+	var full struct {
+		Name  string `yaml:"name"`
+		Adopt bool   `yaml:"adopt"`
+	}
+	dec := n // a mapping: strict like the rest of the file
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	if err := enc.Encode(dec); err != nil {
+		return err
+	}
+	d := yaml.NewDecoder(&buf)
+	d.KnownFields(true)
+	if err := d.Decode(&full); err != nil {
+		return err
+	}
+	p.Name, p.Adopt = full.Name, full.Adopt
+	return nil
+}
+
+type validator struct {
+	errs []error
+}
+
+func (v *validator) add(path, format string, args ...any) {
+	v.errs = append(v.errs, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, args...)))
+}
+
+func (v *validator) check(path string, err error) {
+	if err != nil {
+		v.add(path, "%s", strings.TrimPrefix(err.Error(), directory.ErrInvalid.Error()+": "))
+	}
+}
+
+// unsupported reports a key that the format names and this release lacks.
+func (v *validator) unsupported(path, key string, n yaml.Node) {
+	if n.Kind != 0 {
+		v.add(path, `line %d: "%s" is not supported by this version`, n.Line, key)
+	}
+}
+
+func (v *validator) file(raw rawFile) File {
+	switch {
+	case raw.Version == nil:
+		v.add("version", "is required, and must be %d", Version)
+	case *raw.Version != Version:
+		v.add("version", "%d is not supported: this version reads schema version %d", *raw.Version, Version)
+	}
+	if raw.Revision < 0 {
+		v.add("revision", "must not be negative")
+	}
+	out := File{Revision: raw.Revision}
+	if raw.System != nil {
+		v.unsupported("system", "settings", raw.System.Settings)
+		v.unsupported("system", "smtp", raw.System.SMTP)
+		out.System.Clients = v.clients("system.clients", raw.System.Clients)
+	}
+	seen := map[string]bool{}
+	for i, t := range raw.Tenants {
+		path := fmt.Sprintf("tenants[%d]", i)
+		if t.ID != "" {
+			path = fmt.Sprintf("tenants[%d] (%s)", i, t.ID)
+		}
+		if seen[t.ID] {
+			v.add(path, "the id is used twice")
+		}
+		seen[t.ID] = true
+		out.Tenants = append(out.Tenants, v.tenant(path, t))
+	}
+	return out
+}
+
+func (v *validator) tenant(path string, t rawTenant) Tenant {
+	if err := identity.TenantID(t.ID); err != nil {
+		v.add(path, "%v", err)
+	}
+	out := Tenant{ID: t.ID, Name: t.Name, Adopt: t.Adopt, Settings: directory.DefaultSettings}
+	v.unsupported(path, "smtp", t.SMTP)
+	if t.Settings != nil {
+		out.Settings = v.settings(path+".settings", *t.Settings)
+	}
+
+	names := map[string]bool{}
+	for i, p := range t.Permissions {
+		ppath := fmt.Sprintf("%s.permissions[%d]", path, i)
+		v.check(ppath, directory.ValidatePermission(p.Name))
+		if names[p.Name] {
+			v.add(ppath, "%q is listed twice", p.Name)
+		}
+		names[p.Name] = true
+		out.Permissions = append(out.Permissions, Permission(p))
+	}
+	ids := map[string]bool{}
+	for i, r := range t.Roles {
+		rpath := fmt.Sprintf("%s.roles[%d] (%s)", path, i, r.ID)
+		role := directory.Role{ID: r.ID, Name: r.Name, Permissions: r.Permissions}
+		v.check(rpath, directory.ValidateRole(role))
+		v.check(rpath+".name", checkName(r.Name))
+		if ids[r.ID] {
+			v.add(rpath, "the id is used twice")
+		}
+		ids[r.ID] = true
+		if dup := duplicate(r.Permissions); dup != "" {
+			v.add(rpath, "the permission %q is listed twice", dup)
+		}
+		out.Roles = append(out.Roles, Role{ID: r.ID, Name: r.Name, Permissions: slices.Clone(r.Permissions), Adopt: r.Adopt})
+	}
+	out.Clients = v.clients(path+".clients", t.Clients)
+	return out
+}
+
+func (v *validator) settings(path string, s rawSettings) directory.Settings {
+	v.unsupported(path, "password_min_length", s.PasswordMinLength)
+	v.unsupported(path, "mfa", s.MFA)
+	v.unsupported(path, "access_token_ttl", s.AccessTokenTTL)
+	v.unsupported(path, "token_metadata_claims", s.TokenMetadataClaims)
+	out := directory.DefaultSettings
+	for _, f := range []struct {
+		key string
+		raw *string
+		to  *time.Duration
+	}{{"refresh_token_idle_ttl", s.RefreshIdle, &out.RefreshIdle}, {"refresh_token_max_ttl", s.RefreshMax, &out.RefreshMax}} {
+		if f.raw == nil {
+			continue
+		}
+		d, err := parseDuration(*f.raw)
+		if err != nil {
+			v.add(path+"."+f.key, "%v", err)
+			continue
+		}
+		*f.to = d
+	}
+	v.check(path, out.Validate())
+	return out
+}
+
+func (v *validator) clients(path string, raws []rawClient) []Client {
+	var out []Client
+	ids := map[string]bool{}
+	for i, c := range raws {
+		cpath := fmt.Sprintf("%s[%d] (%s)", path, i, c.ID)
+		v.unsupported(cpath, "redirect_uris", c.RedirectURIs)
+		v.unsupported(cpath, "scopes", c.Scopes)
+		client := directory.Client{
+			ID: c.ID, Name: c.Name, Audience: c.Audience, Grants: c.Grants,
+			Public: c.Public, ManagementAPI: c.ManagementAPI, Disabled: c.Disabled,
+		}
+		v.check(cpath, client.Validate())
+		for _, g := range c.Grants {
+			if g == directory.GrantAuthorizationCode {
+				v.add(cpath+".grants", `"%s" is not supported by this version`, g)
+			}
+		}
+		if ids[c.ID] {
+			v.add(cpath, "the id is used twice")
+		}
+		ids[c.ID] = true
+		for _, r := range c.Roles {
+			v.check(cpath+".roles", directory.ValidateRole(directory.Role{ID: r}))
+		}
+		if dup := duplicate(c.Roles); dup != "" {
+			v.add(cpath, "the role %q is listed twice", dup)
+		}
+		out = append(out, Client{Client: client, Secrets: v.secrets(cpath, c), Roles: slices.Clone(c.Roles), Adopt: c.Adopt})
+	}
+	return out
+}
+
+// secrets returns the secrets of a client. A confidential client has one or two,
+// a public client none. The values are never part of an error.
+func (v *validator) secrets(path string, c rawClient) []Secret {
+	var values []string
+	switch {
+	case c.Secret != nil && c.Secrets != nil:
+		v.add(path, "use secret or secrets, not both")
+	case c.Secret != nil:
+		values = []string{*c.Secret}
+	default:
+		values = c.Secrets
+	}
+	switch {
+	case c.Public && len(values) > 0:
+		v.add(path, "a public client has no secret")
+		return nil
+	case !c.Public && len(values) == 0:
+		v.add(path, "a client needs a secret: use secret, or secrets while rotating, or make the client public")
+		return nil
+	case len(values) > 2:
+		v.add(path, "a client has at most two secrets")
+		return nil
+	}
+	out := make([]Secret, len(values))
+	for i, s := range values {
+		v.check(fmt.Sprintf("%s.secret #%d", path, i+1), directory.ValidateSecret(s))
+		out[i] = Secret(s)
+	}
+	if len(values) == 2 && values[0] == values[1] {
+		v.add(path, "the two secrets are the same")
+	}
+	return out
+}
+
+func checkName(name string) error {
+	return directory.Client{ID: "x", Name: name}.Validate()
+}
+
+func duplicate(list []string) string {
+	seen := map[string]bool{}
+	for _, s := range list {
+		if seen[s] {
+			return s
+		}
+		seen[s] = true
+	}
+	return ""
+}
+
+var days = regexp.MustCompile(`^(\d+)d$`)
+
+// parseDuration reads a lifetime such as 10m, 24h or 14d. Go has no unit for days.
+func parseDuration(s string) (time.Duration, error) {
+	if m := days.FindStringSubmatch(s); m != nil {
+		n, err := strconv.ParseInt(m[1], 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("%q is not a duration such as 10m, 24h or 14d", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%q is not a duration such as 10m, 24h or 14d", s)
+	}
+	return d, nil
+}

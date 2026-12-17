@@ -128,6 +128,20 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 	return err
 }
 
+// ValidateSecret checks the length of a client secret.
+func ValidateSecret(secret string) error {
+	if len(secret) < minSecret || len(secret) > maxSecret {
+		return fmt.Errorf("%w: a client secret needs %d to %d random characters", ErrInvalid, minSecret, maxSecret)
+	}
+	return nil
+}
+
+// Validate checks the id, name, audience and grants of a client.
+func (c Client) Validate() error {
+	_, err := c.normalized()
+	return err
+}
+
 func (c Client) normalized() (Client, error) {
 	if !roleID.MatchString(c.ID) || c.ID == ManagementAudience {
 		return c, fmt.Errorf("%w: client id %q: 1 to 64 lower case letters, digits and inner _.-, and not %q", ErrInvalid, c.ID, ManagementAudience)
@@ -181,8 +195,8 @@ func withConfidentialClient(ctx context.Context, pool *pgxpool.Pool, tenantID, c
 // AddClientSecret stores another secret and returns the slot that identifies
 // it. A client has two slots, so a secret can be replaced without downtime.
 func AddClientSecret(ctx context.Context, pool *pgxpool.Pool, tenantID, clientID, secret string) (int16, error) {
-	if len(secret) < minSecret || len(secret) > maxSecret {
-		return 0, fmt.Errorf("%w: a client secret needs %d to %d random characters", ErrInvalid, minSecret, maxSecret)
+	if err := ValidateSecret(secret); err != nil {
+		return 0, err
 	}
 	var slot int16
 	err := withConfidentialClient(ctx, pool, tenantID, clientID, func(q *dbgen.Queries) error {

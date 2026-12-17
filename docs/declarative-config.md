@@ -1,8 +1,12 @@
 # Declarative configuration
 
-You can describe the stable parts of an installation in a YAML file and keep it in Git. The file is optional. A complete example is in [examples/tugra.yaml](../examples/tugra.yaml).
+You can describe the stable parts of an installation in a YAML file and keep it in Git. The file is optional. Set its path in `TUGRA_CONFIG`. An example is in [examples/tugra.yaml](../examples/tugra.yaml).
 
 This is not a continuous GitOps reconciler. Tugra reads the file when it starts. Your deployment tool (Helm, Argo CD, or anything else) restarts Tugra when the file changes.
+
+## Status
+
+This version reads and checks the file, and stops with an error if it is wrong. It does not apply it yet: ownership, creating and updating objects come next. Supported today are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`), permissions, roles, and clients that use `client_credentials`, `direct_sign_in` and `refresh_token`. The other keys of the format are errors until a version supports them: `smtp`, `mfa`, `password_min_length`, `access_token_ttl`, `token_metadata_claims`, `redirect_uris`, `scopes` and the `authorization_code` grant.
 
 ## What can be defined where
 
@@ -71,11 +75,13 @@ On Kubernetes this fits Secrets and Sealed Secrets:
 SealedSecret -> Secret -> environment variable or mounted file -> ${...}
 ```
 
-A missing variable or file stops startup. Changing the value updates the stored secret on the next start. To rotate without downtime, list the old and new values under `secrets` and remove the old one later.
+A missing variable or file stops startup, and so does an empty one. A reference can stand alone or inside a longer text (`prefix-${NAME}`). The value is always text and never read again as a reference or as YAML, so it cannot change the file. Write `$${` for a literal `${`. A trailing newline of a file is removed.
+
+In a flow list such as `[a, b]`, quote the reference (`["${NAME}"]`), because YAML reads `{` as the start of a mapping. In a block list, as in the example, this is not needed. Changing the value updates the stored secret on the next start. To rotate without downtime, list the old and new values under `secrets` and remove the old one later.
 
 ## How the file is applied
 
-1. The whole file is validated. If it is invalid, Tugra does not start. During a rolling update the previous version keeps running. Values that the installed version does not support yet are invalid.
+1. The whole file is validated, all problems at once, without ever printing a secret. Unknown keys, duplicate keys, a `version` other than 1, and wrong values are errors. If it is invalid, Tugra does not start. During a rolling update the previous version keeps running. Values that the installed version does not support yet are invalid.
 2. A database lock is taken, so several replicas do not collide.
 3. If the file has a `revision` lower than the one already applied, it is skipped with a warning. This stops a restarting old replica from undoing a newer file. To roll back on purpose, raise the revision.
 4. All changes are applied in one transaction.

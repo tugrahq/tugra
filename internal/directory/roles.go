@@ -48,6 +48,32 @@ type Access struct {
 	Roles, Permissions []string
 }
 
+// ValidatePermission checks the name of an application permission.
+func ValidatePermission(name string) error {
+	if !permission.MatchString(name) || strings.HasPrefix(name, ManagementPrefix) {
+		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix", ErrInvalid, name, ManagementPrefix)
+	}
+	return nil
+}
+
+// ValidateRole checks the id of a role and the names of its permissions. A
+// permission with the tugra: prefix has to be one of Tugra's own.
+func ValidateRole(role Role) error {
+	if !roleID.MatchString(role.ID) {
+		return fmt.Errorf("%w: role id %q: 1 to 64 lower case letters, digits and inner _.-", ErrInvalid, role.ID)
+	}
+	for _, p := range role.Permissions {
+		if strings.HasPrefix(p, ManagementPrefix) {
+			if !slices.Contains(ManagementPermissions, p) {
+				return fmt.Errorf("%w: %q is not a Tugra permission", ErrInvalid, p)
+			}
+		} else if err := ValidatePermission(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RolePermissions returns the permissions of a role.
 func RolePermissions(ctx context.Context, pool *pgxpool.Pool, tenantID, roleID string) ([]string, error) {
 	q := dbgen.New(pool)
@@ -59,8 +85,8 @@ func RolePermissions(ctx context.Context, pool *pgxpool.Pool, tenantID, roleID s
 
 // CreatePermission adds an application permission.
 func CreatePermission(ctx context.Context, pool *pgxpool.Pool, tenantID, name string) error {
-	if !permission.MatchString(name) || strings.HasPrefix(name, ManagementPrefix) {
-		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix", ErrInvalid, name, ManagementPrefix)
+	if err := ValidatePermission(name); err != nil {
+		return err
 	}
 	return created(dbgen.New(pool).CreatePermission(ctx, dbgen.CreatePermissionParams{TenantID: tenantID, Name: name}))
 }

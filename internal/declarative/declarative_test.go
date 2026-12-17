@@ -1,0 +1,340 @@
+package declarative_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tugrahq/tugra/internal/declarative"
+	"github.com/tugrahq/tugra/internal/directory"
+)
+
+// secret returns a valid secret that is easy to find in output.
+func secret(tag string) string { return "SECRET-" + tag + "-" + strings.Repeat("x", 32) }
+
+func env(vars map[string]string, files map[string]string) declarative.Env {
+	return declarative.Env{
+		Lookup: func(name string) (string, bool) { v, ok := vars[name]; return v, ok },
+		ReadFile: func(path string) ([]byte, error) {
+			if c, ok := files[path]; ok {
+				return []byte(c), nil
+			}
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+		},
+	}
+}
+
+func exampleEnv() declarative.Env {
+	return env(
+		map[string]string{"PROVISIONER_SECRET": secret("p"), "BACKEND_CLIENT_SECRET": secret("b")},
+		map[string]string{"/run/secrets/worker-client-new": secret("new") + "\n", "/run/secrets/worker-client-old": secret("old")},
+	)
+}
+
+func TestTheExampleIsValid(t *testing.T) {
+	data, err := os.ReadFile("../../examples/tugra.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := declarative.Parse(data, exampleEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Revision != 1 || len(f.System.Clients) != 1 || len(f.Tenants) != 1 {
+		t.Fatalf("%+v", f)
+	}
+	acme := f.Tenants[0]
+	if acme.ID != "acme" || acme.Name != "Acme Inc" || acme.Settings.RefreshIdle != 14*24*time.Hour || acme.Settings.RefreshMax != 90*24*time.Hour {
+		t.Errorf("%+v", acme)
+	}
+	if len(acme.Permissions) != 3 || len(acme.Roles) != 3 || len(acme.Clients) != 2 {
+		t.Fatalf("%+v", acme)
+	}
+	if r := acme.Roles[0]; r.ID != "accountant" || !slices.Equal(r.Permissions, []string{"invoice:read", "invoice:write"}) {
+		t.Errorf("%+v", r)
+	}
+	backend, worker := acme.Clients[0], acme.Clients[1]
+	if !backend.ManagementAPI || !slices.Equal(backend.Roles, []string{"user-manager"}) || backend.Secrets[0].Reveal() != secret("b") {
+		t.Errorf("%+v", backend)
+	}
+	// A file ends with a newline that is not part of the secret, and there are two while rotating.
+	if len(worker.Secrets) != 2 || worker.Secrets[0].Reveal() != secret("new") || worker.Secrets[1].Reveal() != secret("old") || worker.Audience != "billing-api" {
+		t.Errorf("%+v", worker)
+	}
+}
+
+func TestSecretsDoNotShowWhenPrinted(t *testing.T) {
+	data, _ := os.ReadFile("../../examples/tugra.yaml")
+	f, err := declarative.Parse(data, exampleEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asJSON, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("file", "file", f, "secret", f.Tenants[0].Clients[0].Secrets[0])
+	for name, out := range map[string]string{
+		"%v": fmt.Sprintf("%v", f), "%+v": fmt.Sprintf("%+v", f), "%#v": fmt.Sprintf("%#v", f), "json": string(asJSON), "slog": logged.String(),
+	} {
+		if strings.Contains(out, "SECRET-") {
+			t.Errorf("%s shows a secret: %.200s", name, out)
+		}
+	}
+}
+
+// valid is a file that the cases below change by one line.
+const header = "version: 1\n"
+
+func parse(t *testing.T, yaml string, e declarative.Env) (declarative.File, error) {
+	t.Helper()
+	return declarative.Parse([]byte(yaml), e)
+}
+
+func TestWrongFiles(t *testing.T) {
+	good := secret("good")
+	vars := map[string]string{"S": good, "EMPTY": ""}
+	client := func(extra string) string {
+		return header + "tenants:\n  - id: acme\n    clients:\n      - id: app\n        secret: ${S}\n        grants: [client_credentials]\n" + extra
+	}
+	tenant := func(body string) string { return header + "tenants:\n  - id: acme\n" + indent(body) }
+	cases := map[string]struct{ yaml, want string }{
+		"no version":                    {"revision: 1\n", "version: is required"},
+		"another version":               {"version: 2\n", "version: 2 is not supported"},
+		"version text":                  {"version: one\n", "cannot unmarshal"},
+		"negative revision":             {header + "revision: -1\n", "revision: must not be negative"},
+		"unknown key":                   {header + "tenant: []\n", "field tenant not found"},
+		"unknown key in tenant":         {tenant("colour: red\n"), "field colour not found"},
+		"unknown key in client":         {client("        scope: x\n"), "field scope not found"},
+		"duplicate key":                 {header + "revision: 1\nrevision: 2\n", "already defined"},
+		"not a mapping":                 {"- a\n- b\n", "must be a YAML mapping"},
+		"not yaml":                      {"version: [1\n", "not valid YAML"},
+		"empty":                         {"", "must be a YAML mapping"},
+		"smtp":                          {header + "system:\n  smtp: {host: x}\n", `"smtp" is not supported by this version`},
+		"system settings":               {header + "system:\n  settings: {mfa: off}\n", `"settings" is not supported`},
+		"tenant smtp":                   {tenant("smtp: {host: x}\n"), `"smtp" is not supported`},
+		"mfa":                           {tenant("settings:\n  mfa: optional\n"), `"mfa" is not supported`},
+		"access token ttl":              {tenant("settings:\n  access_token_ttl: 10m\n"), `"access_token_ttl" is not supported`},
+		"password min length":           {tenant("settings:\n  password_min_length: 12\n"), `"password_min_length" is not supported`},
+		"redirect uris":                 {client("        redirect_uris: [https://a.example/cb]\n"), `"redirect_uris" is not supported`},
+		"scopes":                        {client("        scopes: [openid]\n"), `"scopes" is not supported`},
+		"authorization code":            {strings.Replace(client(""), "[client_credentials]", "[authorization_code]", 1), `"authorization_code" is not supported`},
+		"unknown grant":                 {strings.Replace(client(""), "[client_credentials]", "[password]", 1), "unknown grant"},
+		"tenant id system":              {header + "tenants:\n  - id: system\n", `"system" is reserved`},
+		"tenant id upper case":          {header + "tenants:\n  - id: Acme\n", "invalid tenant id"},
+		"tenant id missing":             {header + "tenants:\n  - name: x\n", "invalid tenant id"},
+		"tenant twice":                  {header + "tenants:\n  - id: acme\n  - id: acme\n", "the id is used twice"},
+		"role id":                       {tenant("roles:\n  - id: Bad Id\n"), "role id"},
+		"role twice":                    {tenant("roles:\n  - id: a\n  - id: a\n"), "the id is used twice"},
+		"unknown tugra permission":      {tenant("roles:\n  - id: a\n    permissions: [tugra:everything]\n"), "is not a Tugra permission"},
+		"bad permission":                {tenant("roles:\n  - id: a\n    permissions: [Bad Name]\n"), "permission"},
+		"permission twice in role":      {tenant("roles:\n  - id: a\n    permissions: [x:y, x:y]\n"), `the permission "x:y" is listed twice`},
+		"permission twice":              {tenant("permissions: [x:y, x:y]\n"), "is listed twice"},
+		"reserved permission":           {tenant("permissions: [tugra:users:read]\n"), "reserved"},
+		"permission typo":               {tenant("permissions:\n  - name: x:y\n    adpot: true\n"), "adpot"},
+		"role name control":             {tenant("roles:\n  - id: a\n    name: \"a\\nb\"\n"), "name"},
+		"no secret":                     {strings.Replace(client(""), "        secret: ${S}\n", "", 1), "a client needs a secret"},
+		"public with secret":            {strings.Replace(client(""), "grants: [client_credentials]", "grants: [refresh_token]\n        public: true", 1), "a public client has no secret"},
+		"secret and secrets":            {client("        secrets:\n          - ${S}\n"), "not both"},
+		"three secrets":                 {strings.Replace(client(""), "secret: ${S}", "secrets:\n          - ${S}\n          - ${S}x\n          - ${S}y", 1), "at most two secrets"},
+		"two equal secrets":             {strings.Replace(client(""), "secret: ${S}", "secrets:\n          - ${S}\n          - ${S}", 1), "the two secrets are the same"},
+		"short secret":                  {strings.Replace(client(""), "${S}", "short", 1), "a client secret needs"},
+		"client id tugra":               {strings.Replace(client(""), "id: app", "id: tugra", 1), "tugra"},
+		"client twice":                  {client("      - id: app\n        secret: ${S}\n        grants: []\n"), "the id is used twice"},
+		"client role bad":               {client("        roles: [Bad Id]\n"), "role id"},
+		"client role twice":             {client("        roles: [a, a]\n"), `the role "a" is listed twice`},
+		"duration":                      {tenant("settings:\n  refresh_token_idle_ttl: soon\n"), "is not a duration"},
+		"duration negative":             {tenant("settings:\n  refresh_token_idle_ttl: -5m\n"), "is not a duration"},
+		"idle too short":                {tenant("settings:\n  refresh_token_idle_ttl: 30s\n"), "at least a minute"},
+		"max too long":                  {tenant("settings:\n  refresh_token_max_ttl: 400d\n"), "at most 365 days"},
+		"idle longer than max":          {tenant("settings:\n  refresh_token_idle_ttl: 30d\n  refresh_token_max_ttl: 20d\n"), "not shorter"},
+		"max shorter than default idle": {tenant("settings:\n  refresh_token_max_ttl: 5d\n"), "not shorter"},
+		"missing variable":              {strings.Replace(client(""), "${S}", "${NOPE}", 1), "the environment variable NOPE is not set or empty"},
+		"empty variable":                {strings.Replace(client(""), "${S}", "${EMPTY}", 1), "the environment variable EMPTY is not set or empty"},
+		"missing file":                  {strings.Replace(client(""), "${S}", "${file:/nope}", 1), `cannot read the file "/nope"`},
+		"unclosed reference":            {strings.Replace(client(""), "${S}", "${S", 1), `a "${" without a closing`},
+		"bad reference":                 {strings.Replace(client(""), "${S}", "${a-b}", 1), "is not a reference"},
+		"empty reference":               {strings.Replace(client(""), "${S}", "${}", 1), "is not a reference"},
+	}
+	for name, c := range cases {
+		_, err := parse(t, c.yaml, env(vars, nil))
+		if err == nil {
+			t.Errorf("%s: no error", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %q does not contain %q", name, err, c.want)
+		}
+		if strings.Contains(err.Error(), good) {
+			t.Errorf("%s: the error shows a secret: %v", name, err)
+		}
+	}
+}
+
+func indent(s string) string {
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(s, "\n") {
+		if line != "" {
+			b.WriteString("    " + line)
+		}
+	}
+	return "  " + strings.TrimPrefix(b.String(), "  ")
+}
+
+func TestEveryProblemIsReportedAtOnce(t *testing.T) {
+	_, err := parse(t, header+"tenants:\n  - id: Bad\n  - id: system\n  - id: acme\n    roles:\n      - id: Bad Id\n    clients:\n      - id: app\n        grants: []\n", env(nil, nil))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"tenants[0] (Bad)", "tenants[1] (system)", "roles[0] (Bad Id)", "a client needs a secret"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q is missing from:\n%v", want, err)
+		}
+	}
+	// A big mess is cut off.
+	var b strings.Builder
+	b.WriteString(header + "tenants:\n")
+	for range 200 {
+		b.WriteString("  - id: Bad\n")
+	}
+	_, err = parse(t, b.String(), env(nil, nil))
+	if err == nil || !strings.Contains(err.Error(), "and ") || strings.Count(err.Error(), "\n") > 60 {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestReferences(t *testing.T) {
+	long := strings.Repeat("v", 40)
+	vars := map[string]string{
+		"A": long, "NUMBER": strings.Repeat("7", 40), "BOOL": "true", "NULL": "null",
+		"TRICKY": "x: y # z\n- {a: [b]} &anchor !!tag", "NEWLINE": "line\nrevision: 99\n", "NESTED": "${A}",
+	}
+	files := map[string]string{"/f": long + "\r\n", "/two": long + "\n\n"}
+	secretOf := func(value string) (string, error) {
+		f, err := parse(t, header+"system:\n  clients:\n    - id: app\n      secret: "+value+"\n      grants: []\n", env(vars, files))
+		if err != nil {
+			return "", err
+		}
+		return f.System.Clients[0].Secrets[0].Reveal(), nil
+	}
+	for ref, want := range map[string]string{
+		"${A}":               long,
+		"prefix-${A}-suffix": "prefix-" + long + "-suffix",
+		"${A}${A}":           long + long,
+		"${file:/f}":         long,
+		"${NUMBER}":          vars["NUMBER"], // text, not a number
+		"${BOOL}${A}":        "true" + long,
+		"${NESTED}${A}":      "${A}" + long, // a value is never read as a reference
+		"$${A}${A}":          "${A}" + long,
+		"'${A}'":             long,
+		`"${A}"`:             long,
+		"${TRICKY}${A}":      vars["TRICKY"] + long,
+		"${NEWLINE}${A}":     vars["NEWLINE"] + long,
+		"${NULL}${A}":        "null" + long,
+	} {
+		got, err := secretOf(ref)
+		if err != nil || got != want {
+			t.Errorf("%s: got %q (%v), want %q", ref, got, err, want)
+		}
+	}
+	// A value can not add keys to the file.
+	f, err := parse(t, header+"system:\n  clients:\n    - id: app\n      secret: ${NEWLINE}${A}\n      grants: []\n", env(vars, nil))
+	if err != nil || f.Revision != 0 {
+		t.Errorf("%+v %v", f, err)
+	}
+	// Only the last newline of a file goes.
+	if got, _ := secretOf("${file:/two}"); got != long+"\n" {
+		t.Errorf("two newlines: %q", got)
+	}
+}
+
+func TestSettingsDefaultsAndUnits(t *testing.T) {
+	for yaml, want := range map[string]directory.Settings{
+		"":               directory.DefaultSettings,
+		"settings: {}\n": directory.DefaultSettings,
+		"settings: {refresh_token_idle_ttl: 1h}\n":                               {RefreshIdle: time.Hour, RefreshMax: directory.DefaultSettings.RefreshMax},
+		"settings: {refresh_token_max_ttl: 30d}\n":                               {RefreshIdle: directory.DefaultSettings.RefreshIdle, RefreshMax: 30 * 24 * time.Hour},
+		"settings: {refresh_token_idle_ttl: 90m, refresh_token_max_ttl: 365d}\n": {RefreshIdle: 90 * time.Minute, RefreshMax: 365 * 24 * time.Hour},
+	} {
+		f, err := parse(t, header+"tenants:\n  - id: acme\n    "+yaml, env(nil, nil))
+		if err != nil || f.Tenants[0].Settings != want {
+			t.Errorf("%q: %+v %v", yaml, f.Tenants, err)
+		}
+	}
+}
+
+func TestPermissionsAsNamesOrMappings(t *testing.T) {
+	f, err := parse(t, header+"tenants:\n  - id: acme\n    adopt: true\n    permissions:\n      - a:b\n      - {name: c:d, adopt: true}\n", env(nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Tenants[0]
+	if !got.Adopt || got.Permissions[0] != (declarative.Permission{Name: "a:b"}) || got.Permissions[1] != (declarative.Permission{Name: "c:d", Adopt: true}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tugra.yaml")
+	if err := os.WriteFile(path, []byte(header+"revision: 7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := declarative.Load(path, declarative.Env{})
+	if err != nil || f.Revision != 7 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	// The real environment and files are used by default.
+	secretFile := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secretFile, []byte(secret("file")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TUGRA_TEST_SECRET", secret("env"))
+	body := header + "system:\n  clients:\n    - id: a\n      secret: ${TUGRA_TEST_SECRET}\n      grants: []\n    - id: b\n      secret: ${file:" + secretFile + "}\n      grants: []\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err = declarative.Load(path, declarative.Env{})
+	if err != nil || f.System.Clients[0].Secrets[0].Reveal() != secret("env") || f.System.Clients[1].Secrets[0].Reveal() != secret("file") {
+		t.Fatalf("%+v %v", f, err)
+	}
+
+	for name, run := range map[string]func() error{
+		"missing file": func() error {
+			_, err := declarative.Load(filepath.Join(dir, "nope.yaml"), declarative.Env{})
+			return err
+		},
+		"directory": func() error { _, err := declarative.Load(dir, declarative.Env{}); return err },
+		"too large": func() error {
+			big := filepath.Join(dir, "big.yaml")
+			if err := os.WriteFile(big, bytes.Repeat([]byte("# x\n"), 400<<10), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := declarative.Load(big, declarative.Env{})
+			return err
+		},
+		"secret file too large": func() error {
+			big := filepath.Join(dir, "bigsecret")
+			if err := os.WriteFile(big, bytes.Repeat([]byte("x"), 100<<10), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := declarative.Parse([]byte(header+"system:\n  clients:\n    - id: a\n      secret: ${file:"+big+"}\n      grants: []\n"), declarative.Env{})
+			return err
+		},
+	} {
+		if err := run(); err == nil {
+			t.Errorf("%s: no error", name)
+		} else if errors.Is(err, os.ErrNotExist) && false {
+			t.Error("unreachable")
+		}
+	}
+}

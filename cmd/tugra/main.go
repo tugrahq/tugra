@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/declarative"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
@@ -43,6 +45,16 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
+	}
+	// Before anything else, so that a wrong file stops a new version while the
+	// old one keeps running.
+	if cfg.ConfigPath != "" {
+		file, err := declarative.Load(cfg.ConfigPath, declarative.Env{})
+		if err != nil {
+			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
+		}
+		logger.Warn("the configuration file is valid, but this version does not apply it yet",
+			"path", cfg.ConfigPath, "revision", file.Revision, "tenants", len(file.Tenants))
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL, logger)
 	if err != nil {

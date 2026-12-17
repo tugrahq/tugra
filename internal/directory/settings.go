@@ -26,6 +26,19 @@ type Settings struct {
 	RefreshMax time.Duration
 }
 
+// DefaultSettings are the settings of a tenant that sets none. They are also
+// the defaults of the database.
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour}
+
+// Validate checks the limits of the settings.
+func (s Settings) Validate() error {
+	if s.RefreshIdle < minRefreshIdle || s.RefreshMax < s.RefreshIdle || s.RefreshMax > maxRefreshMax ||
+		s.RefreshIdle%time.Second != 0 || s.RefreshMax%time.Second != 0 {
+		return fmt.Errorf("%w: the refresh token idle lifetime is at least a minute, the maximum is not shorter and at most 365 days, both in whole seconds", ErrInvalid)
+	}
+	return nil
+}
+
 // GetSettings returns the settings of a tenant.
 func GetSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Settings, error) {
 	row, err := dbgen.New(pool).TenantSettings(ctx, tenantID)
@@ -40,9 +53,8 @@ func GetSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Sett
 
 // UpdateSettings replaces the settings of a tenant.
 func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s Settings) error {
-	if s.RefreshIdle < minRefreshIdle || s.RefreshMax < s.RefreshIdle || s.RefreshMax > maxRefreshMax ||
-		s.RefreshIdle%time.Second != 0 || s.RefreshMax%time.Second != 0 {
-		return fmt.Errorf("%w: the refresh token idle lifetime is at least a minute, the maximum is not shorter and at most 365 days, both in whole seconds", ErrInvalid)
+	if err := s.Validate(); err != nil {
+		return err
 	}
 	return affected(dbgen.New(pool).UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
 		ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
