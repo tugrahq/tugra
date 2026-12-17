@@ -72,6 +72,7 @@ func newFixture(t *testing.T) fixture {
 	must(directory.CreateTenant(ctx, pool, "acme", "Acme"))
 	must(directory.CreateTenant(ctx, pool, "globex", "Globex"))
 	add("acme", directory.Client{ID: "worker", Audience: "billing-api", Grants: grants})
+	add("acme", directory.Client{ID: "ops", Grants: grants, ManagementAPI: true})
 	add("acme", directory.Client{ID: "web", Grants: []string{directory.GrantAuthorizationCode}})
 	add("acme", directory.Client{ID: "spa", Public: true, Grants: []string{directory.GrantAuthorizationCode}})
 	add("acme", directory.Client{ID: "off", Grants: grants, Disabled: true})
@@ -80,6 +81,8 @@ func newFixture(t *testing.T) fixture {
 	must(directory.CreatePermission(ctx, pool, "acme", "invoice:read"))
 	must(directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "accountant", Permissions: []string{"invoice:read"}}))
 	must(directory.AssignClientRole(ctx, pool, "acme", "worker", "accountant"))
+	must(directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "operator", Permissions: []string{"tugra:users:read", "invoice:read"}}))
+	must(directory.AssignClientRole(ctx, pool, "acme", "ops", "operator"))
 
 	box, err := encrypt.New(make([]byte, 32))
 	must(err)
@@ -290,5 +293,47 @@ func TestTokenFailureShowsNoDetails(t *testing.T) {
 	res := f.post(t, "/t/acme/oauth/token", "worker", f.secrets["acme/worker"], machine())
 	if res.status != 500 || res.body["error"] != "server_error" || res.body["error_description"] != nil {
 		t.Errorf("%d %v", res.status, res.body)
+	}
+}
+
+func TestAudienceOfAMachineToken(t *testing.T) {
+	f := newFixture(t)
+	claimsOf := func(res response) map[string]any {
+		t.Helper()
+		token, _ := res.body["access_token"].(string)
+		claims, err := verify(token, f.jwks(t, "/t/acme"), jwt.Expected{})
+		if err != nil {
+			t.Fatalf("%d %v: %v", res.status, res.body, err)
+		}
+		return claims
+	}
+	list := func(c map[string]any) []any { l, _ := c["permissions"].([]any); return l }
+
+	// A client with management_api may ask for the management audience, and only
+	// then does the token carry tugra: permissions.
+	ops := func(extra ...string) response {
+		return f.post(t, "/t/acme/oauth/token", "ops", f.secrets["acme/ops"], machine(extra...))
+	}
+	managed := claimsOf(ops("audience", "tugra"))
+	if managed["aud"] != "tugra" || !slices.Equal(list(managed), []any{"tugra:users:read"}) {
+		t.Errorf("management token: %v", managed)
+	}
+	own := claimsOf(ops())
+	if own["aud"] != "ops" || !slices.Equal(list(own), []any{"invoice:read"}) {
+		t.Errorf("application token: %v", own)
+	}
+	if got := claimsOf(ops("audience", "ops")); got["aud"] != "ops" {
+		t.Errorf("own audience asked for by name: %v", got)
+	}
+
+	// Without management_api the audience is refused, for every spelling.
+	for _, audience := range []string{"tugra", "Tugra", "tugra ", "billing-api-2", "ops"} {
+		res := f.post(t, "/t/acme/oauth/token", "worker", f.secrets["acme/worker"], machine("audience", audience))
+		if res.status != http.StatusBadRequest || res.body["error"] != "invalid_target" || res.body["access_token"] != nil {
+			t.Errorf("audience %q: %d %v", audience, res.status, res.body)
+		}
+	}
+	if res := ops("audience", "something-else"); res.status != http.StatusBadRequest || res.body["error"] != "invalid_target" {
+		t.Errorf("an audience that is not the client's: %d %v", res.status, res.body)
 	}
 }

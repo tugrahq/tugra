@@ -148,6 +148,22 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 	return i, err
 }
 
+const sessionOpen = `-- name: SessionOpen :one
+SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL)
+`
+
+type SessionOpenParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) SessionOpen(ctx context.Context, arg SessionOpenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionOpen, arg.TenantID, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const setUserPasswordHash = `-- name: SetUserPasswordHash :execrows
 UPDATE users SET password_hash = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted'
 `

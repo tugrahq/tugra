@@ -76,3 +76,9 @@ JOIN role_permissions rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role
 WHERE ur.tenant_id = $1 AND ur.user_id = $2
 GROUP BY rp.permission
 ORDER BY rp.permission COLLATE "C";
+
+-- name: GetRole :one
+SELECT id FROM roles WHERE tenant_id = $1 AND id = $2;
+
+-- name: RolePermissions :many
+SELECT permission FROM role_permissions WHERE tenant_id = $1 AND role_id = $2 ORDER BY permission COLLATE "C";

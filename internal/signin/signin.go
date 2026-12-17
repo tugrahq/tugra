@@ -53,6 +53,8 @@ type signInRequest struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
 	IP       string `json:"ip"`
+	// Audience is the audience of the access token. Without it, the client's own.
+	Audience string `json:"audience"`
 }
 
 type signOutRequest struct {
@@ -87,11 +89,18 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		fail(w, http.StatusBadRequest, "invalid_request", "login and password are required; a password has at most 1024 bytes")
 		return
 	}
+	// Before the password is checked, so that a refused audience tells nothing
+	// about the account.
+	audience, err := client.AudienceFor(req.Audience)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid_request", "the client may not request this audience")
+		return
+	}
 	user, ok := e.authenticateUser(w, r, tenant, req.Login, req.Password, req.IP)
 	if !ok {
 		return
 	}
-	tokens, err := e.sessions.Start(r.Context(), tenant, issuerURL, user, client)
+	tokens, err := e.sessions.Start(r.Context(), tenant, issuerURL, user, client, audience)
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
 		return

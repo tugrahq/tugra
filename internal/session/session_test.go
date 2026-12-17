@@ -72,7 +72,7 @@ func newFixture(t *testing.T) fixture {
 
 func (f fixture) start(t *testing.T, client directory.Client) session.Tokens {
 	t.Helper()
-	tokens, err := f.service.Start(ctx, "acme", issuerURL, f.user, client)
+	tokens, err := f.service.Start(ctx, "acme", issuerURL, f.user, client, client.TokenAudience())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,249 @@
+// Package management decides who may call the management API: it accepts only
+// access tokens for the audience tugra, reads the permissions of the caller from
+// the database, and applies the escalation rules.
+package management
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/keys"
+)
+
+var (
+	// ErrUnauthenticated reports a missing or unacceptable token.
+	ErrUnauthenticated = errors.New("no valid management token")
+	// ErrForbidden reports a caller without the permission.
+	ErrForbidden = errors.New("missing permission")
+	// ErrEscalation reports a change that would give a caller more than they hold.
+	ErrEscalation = errors.New("the change involves tugra: permissions the caller does not hold")
+	// ErrSystemOnly reports a change that only a system administrator may make.
+	ErrSystemOnly = errors.New("only a system administrator may change a client with access to the management API")
+)
+
+// Principal is the caller of the management API.
+type Principal struct {
+	// Realm is the tenant that issued the token, or directory.SystemTenant.
+	Realm string
+	// Client is true if the token belongs to a client, false if to a user.
+	Client bool
+	// Subject is the client id or the user id.
+	Subject string
+	// Permissions are those the caller holds now, not those in the token.
+	Permissions []string
+}
+
+// System reports whether the caller is a system administrator or system client.
+func (p Principal) System() bool { return p.Realm == directory.SystemTenant }
+
+// CanAccessTenant reports whether the caller may manage tenant. System callers
+// may manage every tenant, others only their own.
+func (p Principal) CanAccessTenant(tenant string) bool { return p.System() || p.Realm == tenant }
+
+// Has reports whether the caller holds permission. System callers hold all.
+func (p Principal) Has(permission string) bool {
+	return p.System() || slices.Contains(p.Permissions, permission)
+}
+
+// MayHandleRole checks the escalation rule for roles. before and after are the
+// permissions of the role before and after the change; use nil for a role that
+// is created or deleted. It also applies to assigning a role or removing it
+// from a user or client.
+func (p Principal) MayHandleRole(before, after []string) error {
+	return p.mayHold(before, after)
+}
+
+// MayManageSubject checks the escalation rule for users and clients: the
+// permissions the user or client holds now.
+func (p Principal) MayManageSubject(held []string) error {
+	return p.mayHold(held)
+}
+
+// ClientState is what decides whether only a system administrator may change a
+// client.
+type ClientState struct {
+	ManagementAPI bool
+	Permissions   []string
+}
+
+func (s ClientState) managesTugra() bool {
+	return s.ManagementAPI || slices.ContainsFunc(s.Permissions, isManagement)
+}
+
+// MayChangeClient checks the rule for clients with access to the management
+// API, before and after the change; use the zero value for a client that is
+// created or deleted.
+func (p Principal) MayChangeClient(before, after ClientState) error {
+	if !p.System() && (before.managesTugra() || after.managesTugra()) {
+		return ErrSystemOnly
+	}
+	return nil
+}
+
+func (p Principal) mayHold(sets ...[]string) error {
+	if p.System() {
+		return nil
+	}
+	for _, set := range sets {
+		for _, permission := range set {
+			if isManagement(permission) && !slices.Contains(p.Permissions, permission) {
+				return ErrEscalation
+			}
+		}
+	}
+	return nil
+}
+
+func isManagement(permission string) bool {
+	return strings.HasPrefix(permission, directory.ManagementPrefix)
+}
+
+// Authenticator checks management tokens.
+type Authenticator struct {
+	pool   *pgxpool.Pool
+	keys   *keys.Store
+	logger *slog.Logger
+}
+
+// NewAuthenticator returns an Authenticator for the tokens signed with keys.
+func NewAuthenticator(pool *pgxpool.Pool, keys *keys.Store, logger *slog.Logger) *Authenticator {
+	return &Authenticator{pool: pool, keys: keys, logger: logger}
+}
+
+// Authenticate returns the caller of a request to the realm, whose issuer is
+// issuerURL. The token must be a valid access token for the audience tugra. The
+// permissions come from the database, and the client, user and session must
+// still be in good standing.
+func (a *Authenticator) Authenticate(ctx context.Context, realm, issuerURL string, r *http.Request) (Principal, error) {
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || bearer == "" {
+		return Principal{}, ErrUnauthenticated
+	}
+	claims, err := a.verify(ctx, realm, issuerURL, bearer)
+	if err != nil {
+		return Principal{}, err
+	}
+	// Only a sign-in has a session, so a client id that looks like a user id
+	// cannot turn a user token into a client token.
+	p := Principal{Realm: realm, Subject: claims.Subject, Client: claims.SessionID == ""}
+	var access directory.Access
+	if p.Client {
+		if claims.ClientID != claims.Subject {
+			return Principal{}, ErrUnauthenticated
+		}
+		client, err := directory.GetClient(ctx, a.pool, realm, claims.Subject)
+		if errors.Is(err, directory.ErrNotFound) || err == nil && (client.Disabled || !client.ManagementAPI) {
+			return Principal{}, ErrUnauthenticated
+		}
+		if err != nil {
+			return Principal{}, err
+		}
+		access, err = directory.ClientAccess(ctx, a.pool, realm, claims.Subject)
+		if err != nil {
+			return Principal{}, err
+		}
+	} else {
+		access, err = a.userAccess(ctx, realm, claims)
+		if err != nil {
+			return Principal{}, err
+		}
+	}
+	p.Permissions = access.Permissions
+	return p, nil
+}
+
+type tokenClaims struct {
+	jwt.Claims
+	ClientID  string `json:"client_id"`
+	SessionID string `json:"sid"`
+}
+
+func (a *Authenticator) verify(ctx context.Context, realm, issuerURL, bearer string) (tokenClaims, error) {
+	var claims tokenClaims
+	parsed, err := jwt.ParseSigned(bearer, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil || len(parsed.Headers) != 1 || parsed.Headers[0].ExtraHeaders[jose.HeaderType] != "at+jwt" {
+		return claims, ErrUnauthenticated
+	}
+	set, err := a.keys.Public(ctx, realm)
+	if err != nil {
+		return claims, fmt.Errorf("cannot read the signing keys: %w", err)
+	}
+	found := set.Key(parsed.Headers[0].KeyID)
+	if len(found) != 1 {
+		return claims, ErrUnauthenticated
+	}
+	if err := parsed.Claims(found[0].Key, &claims); err != nil {
+		return claims, ErrUnauthenticated
+	}
+	expected := jwt.Expected{Issuer: issuerURL, AnyAudience: jwt.Audience{directory.ManagementAudience}}
+	if err := claims.Validate(expected); err != nil || claims.Subject == "" || claims.Expiry == nil {
+		return claims, ErrUnauthenticated
+	}
+	// The token lists no other audience that could be confused with a client's.
+	if len(claims.Audience) != 1 {
+		return claims, ErrUnauthenticated
+	}
+	return claims, nil
+}
+
+func (a *Authenticator) userAccess(ctx context.Context, realm string, claims tokenClaims) (directory.Access, error) {
+	var id pgtype.UUID
+	if err := id.Scan(claims.Subject); err != nil || claims.SessionID == "" {
+		return directory.Access{}, ErrUnauthenticated
+	}
+	open, err := directory.SessionOpen(ctx, a.pool, realm, claims.SessionID)
+	if err != nil {
+		return directory.Access{}, err
+	}
+	if !open {
+		return directory.Access{}, ErrUnauthenticated
+	}
+	user, err := directory.GetUser(ctx, a.pool, realm, id)
+	if errors.Is(err, directory.ErrNotFound) {
+		return directory.Access{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return directory.Access{}, err
+	}
+	if user.State != "active" {
+		return directory.Access{}, ErrUnauthenticated
+	}
+	return directory.UserAccess(ctx, a.pool, realm, id)
+}
+
+// Authorize authenticates the caller and requires permission. If it returns
+// false it has answered the request: 401 or 403 as {"error": code}.
+func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm, issuerURL, permission string) (Principal, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	p, err := a.Authenticate(r.Context(), realm, issuerURL, r)
+	switch {
+	case errors.Is(err, ErrUnauthenticated):
+		w.Header().Set("WWW-Authenticate", `Bearer realm="tugra"`)
+		reply(w, http.StatusUnauthorized, "invalid_token")
+	case err != nil:
+		a.logger.Error("cannot check the management token", "realm", realm, "error", err.Error())
+		reply(w, http.StatusInternalServerError, "server_error")
+	case !p.Has(permission):
+		reply(w, http.StatusForbidden, "insufficient_permission")
+	default:
+		return p, true
+	}
+	return Principal{}, false
+}
+
+func reply(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `{"error":%q}`+"\n", code)
+}

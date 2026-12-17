@@ -51,9 +51,12 @@ func NewService(pool *pgxpool.Pool, box *encrypt.Box, issuer *token.Issuer) *Ser
 }
 
 // Start opens a session for a user who has signed in through the client. It
-// returns ErrNotFound unless the user is active. A refresh token is issued if
-// the client holds the refresh_token grant.
-func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client) (Tokens, error) {
+// returns ErrNotFound unless the user is active. The access token is for
+// audience, which the client must have been allowed to request. A refresh token
+// is issued if the client holds the refresh_token grant, except for the
+// management audience: a refresh gives the client's own audience, so a
+// management token needs a new sign-in.
+func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string) (Tokens, error) {
 	var sid pgtype.UUID
 	var refresh string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -63,7 +66,7 @@ func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user dire
 		if errors.Is(err, pgx.ErrNoRows) {
 			return directory.ErrNotFound
 		}
-		if err != nil || !slices.Contains(client.Grants, directory.GrantRefreshToken) {
+		if err != nil || audience == directory.ManagementAudience || !slices.Contains(client.Grants, directory.GrantRefreshToken) {
 			return err
 		}
 		refresh = newToken()
@@ -72,7 +75,7 @@ func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user dire
 	if err != nil {
 		return Tokens{}, err
 	}
-	return s.tokens(ctx, tenant, issuerURL, client, sid, user.ID, refresh)
+	return s.tokens(ctx, tenant, issuerURL, client, audience, sid, user.ID, refresh)
 }
 
 // Refresh exchanges a refresh token for new tokens. The old token stops
@@ -128,7 +131,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 	if reuse {
 		return Tokens{}, ErrInvalidGrant
 	}
-	return s.tokens(ctx, tenant, issuerURL, client, row.SessionID, row.UserID, next)
+	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next)
 }
 
 // End ends a session of the client. A session that does not exist, belongs to
@@ -144,7 +147,7 @@ func (s *Service) End(ctx context.Context, tenant string, client directory.Clien
 
 // tokens issues an access token for the session with the current name and
 // roles of the user.
-func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, sid, userID pgtype.UUID, refresh string) (Tokens, error) {
+func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, audience string, sid, userID pgtype.UUID, refresh string) (Tokens, error) {
 	user, err := directory.GetUser(ctx, s.pool, tenant, userID)
 	if err != nil {
 		return Tokens{}, err
@@ -154,7 +157,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 		return Tokens{}, err
 	}
 	accessToken, err := s.issuer.Access(ctx, tenant, issuerURL, token.Access{
-		Subject: user.Subject(), Audience: client.TokenAudience(), ClientID: client.ID, SessionID: directory.UUIDString(sid),
+		Subject: user.Subject(), Audience: audience, ClientID: client.ID, SessionID: directory.UUIDString(sid),
 		Email: user.Email, Username: user.Username, Name: user.Name,
 		Roles: access.Roles, Permissions: access.Permissions,
 	})

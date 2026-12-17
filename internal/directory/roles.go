@@ -19,11 +19,12 @@ import (
 // ErrExists reports a permission or role that the tenant already has.
 var ErrExists = errors.New("already exists")
 
-const managementPrefix = "tugra:"
+// ManagementPrefix starts the names of Tugra's own permissions.
+const ManagementPrefix = "tugra:"
 
-// managementPermissions are Tugra's own permissions, as listed in
+// ManagementPermissions are Tugra's own permissions, as listed in
 // docs/architecture.md.
-var managementPermissions = []string{
+var ManagementPermissions = []string{
 	"tugra:audit:read",
 	"tugra:clients:read", "tugra:clients:write",
 	"tugra:roles:read", "tugra:roles:write",
@@ -47,10 +48,19 @@ type Access struct {
 	Roles, Permissions []string
 }
 
+// RolePermissions returns the permissions of a role.
+func RolePermissions(ctx context.Context, pool *pgxpool.Pool, tenantID, roleID string) ([]string, error) {
+	q := dbgen.New(pool)
+	if _, err := q.GetRole(ctx, dbgen.GetRoleParams{TenantID: tenantID, ID: roleID}); err != nil {
+		return nil, translate(err)
+	}
+	return q.RolePermissions(ctx, dbgen.RolePermissionsParams{TenantID: tenantID, RoleID: roleID})
+}
+
 // CreatePermission adds an application permission.
 func CreatePermission(ctx context.Context, pool *pgxpool.Pool, tenantID, name string) error {
-	if !permission.MatchString(name) || strings.HasPrefix(name, managementPrefix) {
-		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix", ErrInvalid, name, managementPrefix)
+	if !permission.MatchString(name) || strings.HasPrefix(name, ManagementPrefix) {
+		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix", ErrInvalid, name, ManagementPrefix)
 	}
 	return created(dbgen.New(pool).CreatePermission(ctx, dbgen.CreatePermissionParams{TenantID: tenantID, Name: name}))
 }
@@ -91,7 +101,7 @@ func UpdateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role R
 
 func addPermissions(ctx context.Context, q *dbgen.Queries, tenantID string, role Role) error {
 	for _, p := range slices.Compact(slices.Sorted(slices.Values(role.Permissions))) {
-		if strings.HasPrefix(p, managementPrefix) && !slices.Contains(managementPermissions, p) {
+		if strings.HasPrefix(p, ManagementPrefix) && !slices.Contains(ManagementPermissions, p) {
 			return fmt.Errorf("%w: permission %q", ErrNotFound, p)
 		}
 		err := q.AddRolePermission(ctx, dbgen.AddRolePermissionParams{TenantID: tenantID, RoleID: role.ID, Permission: p})
