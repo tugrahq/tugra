@@ -29,6 +29,12 @@ A client has to check `status`. Other values will name a next step, such as `mfa
 
 `POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. Both need the same client authentication.
 
+### Audience
+
+An access token is for the client's own audience (`audience` of the client, or its `client_id`). A client with `management_api: true` may ask for the management audience instead, with `"audience": "tugra"` in the sign-in request, or `audience=tugra` in the `client_credentials` request. Any other client asking for it is refused: `invalid_request` (400) at sign-in, `invalid_target` (400) at the token endpoint. A client may also name its own audience.
+
+Access tokens for the management audience carry only `tugra:` permissions, other tokens never carry them. A sign-in for the management audience returns no refresh token, and refreshing a session always gives the client's own audience.
+
 ### Rate limiting
 
 `sign-in` and `change-password` count every attempt, right or wrong, against the account (the login, in any spelling) and against the end user's IP address. Counters are in PostgreSQL and shared by all replicas.

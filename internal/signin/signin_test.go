@@ -82,6 +82,7 @@ func newFixture(t *testing.T) fixture {
 		}
 	}
 	client(directory.Client{ID: "backend", Audience: "billing-api", Grants: []string{directory.GrantDirectSignIn, directory.GrantRefreshToken}})
+	client(directory.Client{ID: "ops", Grants: []string{directory.GrantDirectSignIn, directory.GrantRefreshToken}, ManagementAPI: true})
 	client(directory.Client{ID: "off", Grants: []string{directory.GrantDirectSignIn}, Disabled: true})
 	client(directory.Client{ID: "worker", Grants: []string{directory.GrantClientCredentials}})
 	client(directory.Client{ID: "spa", Public: true, Grants: []string{directory.GrantAuthorizationCode}})
@@ -98,6 +99,8 @@ func newFixture(t *testing.T) fixture {
 	must(directory.CreatePermission(ctx, pool, "acme", "invoice:read"))
 	must(directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "accountant", Permissions: []string{"invoice:read"}}))
 	must(directory.AssignRole(ctx, pool, "acme", f.ada.ID, "accountant"))
+	must(directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "operator", Permissions: []string{"tugra:users:read"}}))
+	must(directory.AssignRole(ctx, pool, "acme", f.ada.ID, "operator"))
 
 	box, err := encrypt.New(make([]byte, 32))
 	must(err)
@@ -250,7 +253,7 @@ func TestSignIn(t *testing.T) {
 			t.Errorf("%s = %v, want %v", name, claims[name], value)
 		}
 	}
-	if !slices.Equal(list("roles"), []any{"accountant"}) || !slices.Equal(list("permissions"), []any{"invoice:read"}) ||
+	if !slices.Equal(list("roles"), []any{"accountant", "operator"}) || !slices.Equal(list("permissions"), []any{"invoice:read"}) ||
 		claims["jti"] == "" || claims["scope"] != nil || claims["exp"].(float64)-claims["iat"].(float64) != 600 {
 		t.Errorf("claims %v", claims)
 	}
@@ -389,7 +392,7 @@ func TestSuspendingEndsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.sessionService.Start(ctx, "acme", publicURL+"/t/acme", f.ada, backend); err == nil {
+	if _, err := f.sessionService.Start(ctx, "acme", publicURL+"/t/acme", f.ada, backend, backend.TokenAudience()); err == nil {
 		t.Error("a suspended user got a session")
 	}
 }
@@ -684,4 +687,63 @@ func TestChangePasswordIsLimited(t *testing.T) {
 	if res := f.backend(t, loginFrom("", "ada", "correct horse battery")); res.status != 429 {
 		t.Errorf("sign-in after the failed changes: %d", res.status)
 	}
+}
+
+func TestSignInForTheManagementAudience(t *testing.T) {
+	f := newFixture(t)
+	body := func(audience string) string {
+		b, _ := json.Marshal(map[string]string{"login": "ada", "password": "correct horse battery", "audience": audience})
+		return string(b)
+	}
+	send := func(client, audience string) response {
+		return f.send(t, request{path: "/t/acme/sign-in", client: client, secret: f.secrets[client], body: body(audience)})
+	}
+	claims := func(res response) map[string]any {
+		t.Helper()
+		access, _ := res.body["access_token"].(string)
+		parsed, err := jwt.ParseSigned(access, []jose.SignatureAlgorithm{jose.RS256})
+		if err != nil {
+			t.Fatalf("%d %s", res.status, res.raw)
+		}
+		var c map[string]any
+		if err := parsed.UnsafeClaimsWithoutVerification(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	managed := send("ops", "tugra")
+	c := claimsOf(t, managed, claims)
+	if c["aud"] != "tugra" || !slices.Equal(c["permissions"].([]any), []any{"tugra:users:read"}) || c["sid"] == nil {
+		t.Errorf("management token: %v", c)
+	}
+	if managed.body["refresh_token"] != nil {
+		t.Error("a management token comes with a refresh token")
+	}
+	if app := claims(send("ops", "")); app["aud"] != "ops" || !slices.Equal(app["permissions"].([]any), []any{"invoice:read"}) {
+		t.Errorf("application token: %v", app)
+	}
+	if send("ops", "").body["refresh_token"] == nil {
+		t.Error("an application token comes without a refresh token")
+	}
+
+	// A client without management_api is refused before the password is checked,
+	// and the refusal does not count as a failed password.
+	for _, audience := range []string{"tugra", "other"} {
+		res := send("backend", audience)
+		if res.status != 400 || res.body["error"] != "invalid_request" || res.body["access_token"] != nil {
+			t.Errorf("audience %q: %d %s", audience, res.status, res.raw)
+		}
+	}
+	for range 10 {
+		send("backend", "tugra")
+	}
+	if res := send("backend", "billing-api"); res.status != 200 {
+		t.Errorf("own audience after refusals: %d", res.status)
+	}
+}
+
+func claimsOf(t *testing.T, res response, claims func(response) map[string]any) map[string]any {
+	t.Helper()
+	return claims(res)
 }

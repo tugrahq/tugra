@@ -81,3 +81,12 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 func endSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
 	return q.EndUserSessions(ctx, dbgen.EndUserSessionsParams{TenantID: tenantID, UserID: userID})
 }
+
+// SessionOpen reports whether the session exists and has not ended.
+func SessionOpen(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (bool, error) {
+	var id pgtype.UUID
+	if err := id.Scan(sessionID); err != nil {
+		return false, nil
+	}
+	return dbgen.New(pool).SessionOpen(ctx, dbgen.SessionOpenParams{TenantID: tenantID, ID: id})
+}

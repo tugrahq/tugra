@@ -152,12 +152,16 @@ func (s *tokenServer) ClientCredentialsExchange(ctx context.Context, r *op.Clien
 	}
 	iss := ctx.Value(realmKey{}).(realm)
 	c := r.Client.(*confidentialClient).info
+	audience, err := c.AudienceFor(r.PostForm.Get("audience"))
+	if err != nil {
+		return nil, oidc.ErrInvalidTarget().WithDescription("the client may not request this audience")
+	}
 	access, err := directory.ClientAccess(ctx, s.pool, iss.tenant, c.ID)
 	if err != nil {
 		return nil, s.fail("cannot read the client's roles", iss.tenant, err)
 	}
 	accessToken, err := s.issuer.Access(ctx, iss.tenant, iss.url, token.Access{
-		Subject: c.ID, Audience: c.TokenAudience(), ClientID: c.ID, Roles: access.Roles, Permissions: access.Permissions,
+		Subject: c.ID, Audience: audience, ClientID: c.ID, Roles: access.Roles, Permissions: access.Permissions,
 	})
 	if err != nil {
 		return nil, s.fail("cannot sign the access token", iss.tenant, err)

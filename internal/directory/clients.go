@@ -28,11 +28,11 @@ const (
 	GrantDirectSignIn      = "direct_sign_in"
 )
 
-const (
-	// managementAudience is the audience of the management API. Only the
-	// management_api setting leads to it, so no client may claim it otherwise.
-	managementAudience = "tugra"
+// ManagementAudience is the audience of the management API. Only the
+// management_api setting leads to it, so no client may claim it otherwise.
+const ManagementAudience = "tugra"
 
+const (
 	maxAudience = 255
 	// Secrets are stored as a plain SHA-256 hash, which is safe only for long
 	// random values. A password-style hash would cost 19 MiB per token request.
@@ -43,6 +43,8 @@ const (
 var (
 	// ErrTooManySecrets reports a client that already has two secrets.
 	ErrTooManySecrets = errors.New("the client already has two secrets")
+	// ErrAudienceNotAllowed reports an audience that a client may not request.
+	ErrAudienceNotAllowed = errors.New("the client may not request this audience")
 	// ErrBadCredentials covers every reason a client fails to authenticate.
 	ErrBadCredentials = errors.New("invalid client credentials")
 )
@@ -60,6 +62,21 @@ func (c Client) TokenAudience() string {
 		return c.ID
 	}
 	return c.Audience
+}
+
+// AudienceFor returns the audience of a token that the client requests. An empty
+// request means the client's own audience. The management audience needs
+// management_api.
+func (c Client) AudienceFor(requested string) (string, error) {
+	switch {
+	case requested == "":
+		return c.TokenAudience(), nil
+	case requested == ManagementAudience && c.ManagementAPI:
+		return ManagementAudience, nil
+	case requested == c.TokenAudience():
+		return requested, nil
+	}
+	return "", ErrAudienceNotAllowed
 }
 
 // NewSecret returns a random client secret.
@@ -112,14 +129,14 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 }
 
 func (c Client) normalized() (Client, error) {
-	if !roleID.MatchString(c.ID) || c.ID == managementAudience {
-		return c, fmt.Errorf("%w: client id %q: 1 to 64 lower case letters, digits and inner _.-, and not %q", ErrInvalid, c.ID, managementAudience)
+	if !roleID.MatchString(c.ID) || c.ID == ManagementAudience {
+		return c, fmt.Errorf("%w: client id %q: 1 to 64 lower case letters, digits and inner _.-, and not %q", ErrInvalid, c.ID, ManagementAudience)
 	}
 	if utf8.RuneCountInString(c.Name) > maxName || strings.ContainsFunc(c.Name, unicode.IsControl) {
 		return c, fmt.Errorf("%w: the name has more than %d characters or contains control characters", ErrInvalid, maxName)
 	}
 	invalid := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
-	if c.Audience == managementAudience || len(c.Audience) > maxAudience || strings.ContainsFunc(c.Audience, invalid) {
+	if c.Audience == ManagementAudience || len(c.Audience) > maxAudience || strings.ContainsFunc(c.Audience, invalid) {
 		return c, fmt.Errorf("%w: audience %q", ErrInvalid, c.Audience)
 	}
 	c.Grants = slices.Compact(slices.Sorted(slices.Values(c.Grants)))

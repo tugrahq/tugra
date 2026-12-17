@@ -190,6 +190,22 @@ func (q *Queries) DeleteRole(ctx context.Context, arg DeleteRoleParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const getRole = `-- name: GetRole :one
+SELECT id FROM roles WHERE tenant_id = $1 AND id = $2
+`
+
+type GetRoleParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getRole, arg.TenantID, arg.ID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getUser = `-- name: GetUser :one
 SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND id = $2
 `
@@ -308,6 +324,35 @@ func (q *Queries) RemoveRole(ctx context.Context, arg RemoveRoleParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const rolePermissions = `-- name: RolePermissions :many
+SELECT permission FROM role_permissions WHERE tenant_id = $1 AND role_id = $2 ORDER BY permission COLLATE "C"
+`
+
+type RolePermissionsParams struct {
+	TenantID string
+	RoleID   string
+}
+
+func (q *Queries) RolePermissions(ctx context.Context, arg RolePermissionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, rolePermissions, arg.TenantID, arg.RoleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		items = append(items, permission)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setUserState = `-- name: SetUserState :exec

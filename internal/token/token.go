@@ -5,15 +5,30 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
 )
 
 // AccessLifetime is how long an access token is valid.
 const AccessLifetime = 10 * time.Minute
+
+// permissionsFor keeps the permissions that belong in a token for audience:
+// Tugra's own only in tokens for the management API, so an application that
+// receives a token cannot use it to manage Tugra.
+func permissionsFor(audience string, all []string) []string {
+	kept := make([]string, 0, len(all))
+	for _, p := range all {
+		if strings.HasPrefix(p, directory.ManagementPrefix) == (audience == directory.ManagementAudience) {
+			kept = append(kept, p)
+		}
+	}
+	return kept
+}
 
 // Access describes an access token of the JWT profile of RFC 9068. Empty
 // fields are left out of the token, except the roles and permissions.
@@ -49,7 +64,7 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 		"iat":         now.Unix(),
 		"exp":         now.Add(AccessLifetime).Unix(),
 		"roles":       list(a.Roles),
-		"permissions": list(a.Permissions),
+		"permissions": permissionsFor(a.Audience, a.Permissions),
 	}
 	for name, value := range map[string]string{
 		"sid": a.SessionID, "email": a.Email, "preferred_username": a.Username, "name": a.Name,
