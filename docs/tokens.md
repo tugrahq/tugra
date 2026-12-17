@@ -80,18 +80,23 @@ Signing out, suspending or deleting a user and changing or resetting the passwor
 | Stored | no | hashed |
 | Revocation | valid until it expires | immediate |
 
-The lifetimes of refresh tokens are tenant settings: `refresh_token_idle` (14 days by default, at least a minute) and `refresh_token_max` (90 days by default, at most 365 days and not below the idle lifetime). Other lifetimes will follow.
+The lifetimes of refresh tokens are tenant settings: the idle lifetime (14 days by default, at least a minute) and the maximum lifetime (90 days by default, at most 365 days and not below the idle lifetime). Other lifetimes will follow. The same two settings have a name for each surface:
+
+| Surface | Idle | Maximum |
+|---|---|---|
+| Configuration file | `refresh_token_idle_ttl` (`14d`, `2h`) | `refresh_token_max_ttl` |
+| Management API | `refresh_idle_seconds` | `refresh_max_seconds` |
 
 ### Verifying access tokens
 
 Your backend verifies the signature with the tenant's public keys and checks the header `typ` is `at+jwt`, and `iss`, `aud` and `exp`. Checking `typ` stops an ID token from being accepted as an access token. It does not call Tugra for each request.
 
-- Discovery: `<issuer>/.well-known/openid-configuration`
+- Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: it comes with the OpenID Connect sign-in.
 - Keys: `<issuer>/.well-known/jwks.json`
 
 Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A verifier that meets an unknown key ID fetches the keys again.
 
-An introspection endpoint is available for the few operations that need an immediate revocation check.
+There is no introspection endpoint yet. Revoke by ending the session: refresh tokens stop at once, and an access token is valid until it expires, at most 10 minutes.
 
 ### Access token claims
 
@@ -121,8 +126,8 @@ Access tokens follow the JWT profile of RFC 9068.
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys listed in the tenant setting `token_metadata_claims`.
-- Until Tugra can verify email addresses and has the setting `token_metadata_claims`, tokens carry neither `email_verified` nor `metadata`.
-- Tenants with many permissions can include only roles to keep tokens small.
+- This version does not issue `scope`, `email_verified` and `metadata` yet. `scope` comes with OpenID Connect sign-in, `email_verified` with email verification, and `metadata` with the setting `token_metadata_claims`.
+- Planned, not available yet: a tenant setting to include only roles, to keep tokens small for tenants with many permissions.
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
 
 ### ID token and scopes

@@ -77,7 +77,9 @@ Tugra waits for the database, runs its migrations, applies the file, and listens
 curl -s localhost:8080/readyz      # {"status":"ok"}
 ```
 
-A wrong configuration file stops startup with a message that names the line and never shows a secret.
+A wrong configuration file stops startup with a message that names the line or the place in the file, such as `tenants[0] (acme)`, and never shows a secret.
+
+The first start logs "there is no system administrator". That is fine here: this guide creates users with the client `provisioner`. To also have an administrator who can sign in, set `TUGRA_ADMIN_EMAIL` (or `TUGRA_ADMIN_USERNAME`) and `TUGRA_ADMIN_PASSWORD` before the first start; the account is created once and never changed by later starts.
 
 ## 6. Create a user
 
@@ -139,7 +141,7 @@ curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
 |---|---|
 | `tugra_http_requests_total{route,method,code}` | Requests. `route` is the pattern of the router, such as `POST /t/{tenant}/sign-in`, and `unmatched` for paths that do not exist, so the number of series stays small. |
 | `tugra_http_request_duration_seconds{route}` | Histogram of the time to answer. |
-| `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detected` is worth an alert. |
+| `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detect` is worth an alert. |
 | `tugra_db_connections{state}` | Database connections: `in_use`, `idle`, `max`. |
 | `tugra_db_acquires_total`, `tugra_db_acquires_waited_total` | Connections taken, and taken only after a wait. Many waits mean the pool is too small. |
 | `go_*`, `process_*` | The Go runtime and the process. |

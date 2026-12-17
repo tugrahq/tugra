@@ -486,7 +486,7 @@ func TestEventsAreAudited(t *testing.T) {
 		}
 		seen[e.Action+" "+e.Target.Type+" "+e.Target.ID] = true
 	}
-	for _, want := range []string{"config.created role accountant", "config.created client backend", "config.released client backend", "config.released tenant acme"} {
+	for _, want := range []string{"config.create role accountant", "config.create client backend", "config.release client backend", "config.release tenant acme"} {
 		if !seen[want] {
 			t.Errorf("%q is not in %v", want, seen)
 		}

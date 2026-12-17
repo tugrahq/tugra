@@ -66,7 +66,7 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, file File, recorder *audit.R
 		}
 		realm := c.Tenant
 		recorder.Record(ctx, audit.Event{
-			Tenant: realm, Action: "config." + c.Action, Outcome: "success",
+			Tenant: realm, Action: "config." + auditVerb[c.Action], Outcome: "success",
 			Actor:   audit.Actor{Type: audit.Configuration, ID: "file", Realm: systemRealm},
 			Target:  audit.Target{Type: c.Kind, ID: c.ID},
 			Details: map[string]any{"revision": file.Revision},
@@ -75,6 +75,9 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, file File, recorder *audit.R
 	logger.Info("the configuration file is applied", "revision", file.Revision, "changes", len(result.Changes))
 	return result, nil
 }
+
+// auditVerb names a change in the audit log, where actions use the base form of the verb.
+var auditVerb = map[string]string{"created": "create", "updated": "update", "claimed": "claim", "released": "release"}
 
 type object struct{ tenant, kind, id string }
 
