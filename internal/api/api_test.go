@@ -47,7 +47,15 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	discard := slog.New(slog.DiscardHandler)
-	pool, err := db.Open(ctx, dbtest.New(t), discard)
+	// A small pool, as on a small machine: changes that take the management lock
+	// must not use up all connections while they wait for it.
+	databaseURL := dbtest.New(t)
+	if strings.Contains(databaseURL, "?") {
+		databaseURL += "&pool_max_conns=4"
+	} else {
+		databaseURL += "?pool_max_conns=4"
+	}
+	pool, err := db.Open(ctx, databaseURL, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +580,7 @@ func TestEscalationRulesOverHTTP(t *testing.T) {
 func TestManagementChangesTakeTurns(t *testing.T) {
 	f := newFixture(t)
 	var wg sync.WaitGroup
-	statuses := make([]int, 12)
+	statuses := make([]int, 24)
 	for i := range statuses {
 		wg.Go(func() {
 			statuses[i] = f.do(t, f.limited, "POST", "/tenants/acme/roles", map[string]any{"id": fmt.Sprintf("r%d", i), "permissions": []string{}}).status

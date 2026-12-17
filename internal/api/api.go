@@ -26,6 +26,7 @@ const (
 	maxBody      = 64 << 10
 	defaultLimit = 100
 	maxLimit     = 500
+	lockWait     = 15 * time.Second
 )
 
 // API is the management API.
@@ -34,11 +35,16 @@ type API struct {
 	auth      *management.Authenticator
 	publicURL string
 	logger    *slog.Logger
+	// guards limits the changes that hold the management lock. Each pins a
+	// connection while it waits for the lock, and its work needs another one, so
+	// without a limit enough waiting changes would take every connection and
+	// the one that holds the lock could never finish.
+	guards chan struct{}
 }
 
 // New returns the management API of the instance served at publicURL.
 func New(pool *pgxpool.Pool, auth *management.Authenticator, publicURL string, logger *slog.Logger) *API {
-	return &API{pool: pool, auth: auth, publicURL: publicURL, logger: logger}
+	return &API{pool: pool, auth: auth, publicURL: publicURL, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
 }
 
 // Handler serves every route of the table.
@@ -97,7 +103,7 @@ func (a *API) serve(rt route) http.HandlerFunc {
 			}
 		}
 		if rt.guarded {
-			unlock, err := directory.LockManagement(r.Context(), a.pool, tenant)
+			unlock, err := a.lock(r.Context(), tenant)
 			if err != nil {
 				c.fail(err)
 				return
@@ -119,6 +125,23 @@ func (a *API) serve(rt route) http.HandlerFunc {
 			a.logger.Warn("cannot write the response", "error", err.Error())
 		}
 	}
+}
+
+// lock takes the management lock of the tenant, or gives up after lockWait.
+func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error) {
+	ctx, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	select {
+	case a.guards <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("too many management changes at once: %w", ctx.Err())
+	}
+	release, err := directory.LockManagement(ctx, a.pool, tenant)
+	if err != nil {
+		<-a.guards
+		return nil, err
+	}
+	return func() { release(); <-a.guards }, nil
 }
 
 type errorBody struct {
