@@ -10,6 +10,9 @@ permissions:
 jobs:
   dco:
     runs-on: ubuntu-latest
+    # The release pull request is written by release-please, with the token of a
+    # maintainer, and has no sign-off. A skipped job satisfies the required check.
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
