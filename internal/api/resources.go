@@ -125,7 +125,10 @@ func getSettings(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return settingsBody{RefreshIdleSeconds: int64(s.RefreshIdle.Seconds()), RefreshMaxSeconds: int64(s.RefreshMax.Seconds())}, nil
+	return settingsBody{
+		RefreshIdleSeconds: int64(s.RefreshIdle.Seconds()), RefreshMaxSeconds: int64(s.RefreshMax.Seconds()),
+		SSOIdleSeconds: int64(s.SSOIdle.Seconds()), SSOMaxSeconds: int64(s.SSOMax.Seconds()),
+	}, nil
 }
 
 func putSettings(c *call) (any, error) {
@@ -133,9 +136,20 @@ func putSettings(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.details = map[string]any{"refresh_idle_seconds": in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds}
+	// A caller of the previous release sends no single sign-on lifetimes.
+	if in.SSOIdleSeconds == 0 {
+		in.SSOIdleSeconds = int64(directory.DefaultSettings.SSOIdle.Seconds())
+	}
+	if in.SSOMaxSeconds == 0 {
+		in.SSOMaxSeconds = int64(directory.DefaultSettings.SSOMax.Seconds())
+	}
+	c.details = map[string]any{
+		"refresh_idle_seconds": in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds,
+		"sso_idle_seconds": in.SSOIdleSeconds, "sso_max_seconds": in.SSOMaxSeconds,
+	}
 	err = directory.UpdateSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
 		RefreshIdle: secondsToDuration(in.RefreshIdleSeconds), RefreshMax: secondsToDuration(in.RefreshMaxSeconds),
+		SSOIdle: secondsToDuration(in.SSOIdleSeconds), SSOMax: secondsToDuration(in.SSOMaxSeconds),
 	})
 	if err != nil {
 		return nil, err

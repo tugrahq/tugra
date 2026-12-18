@@ -300,13 +300,25 @@ func TestRefreshIsRefused(t *testing.T) {
 	}
 }
 
+func withRefresh(idle, maximum time.Duration) directory.Settings {
+	s := directory.DefaultSettings
+	s.RefreshIdle, s.RefreshMax = idle, maximum
+	return s
+}
+
+func withSSO(idle, maximum time.Duration) directory.Settings {
+	s := directory.DefaultSettings
+	s.SSOIdle, s.SSOMax = idle, maximum
+	return s
+}
+
 func TestLifetimesAreTenantSettings(t *testing.T) {
 	f := newFixture(t)
 	settings, err := directory.GetSettings(ctx, f.pool, "acme")
-	if err != nil || settings.RefreshIdle != 14*24*time.Hour || settings.RefreshMax != 90*24*time.Hour {
+	if err != nil || settings.RefreshIdle != 14*24*time.Hour || settings != directory.DefaultSettings || settings.SSOIdle != 8*time.Hour || settings.SSOMax != 24*time.Hour {
 		t.Fatalf("%+v %v", settings, err)
 	}
-	if err := directory.UpdateSettings(ctx, f.pool, "acme", directory.Settings{RefreshIdle: time.Hour, RefreshMax: 2 * time.Hour}); err != nil {
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", withRefresh(time.Hour, 2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	first := f.start(t, f.backend)
@@ -320,17 +332,28 @@ func TestLifetimesAreTenantSettings(t *testing.T) {
 		t.Errorf("maximum: %v", err)
 	}
 	for name, s := range map[string]directory.Settings{
-		"idle below a minute":  {RefreshIdle: time.Second, RefreshMax: time.Hour},
-		"maximum below idle":   {RefreshIdle: 2 * time.Hour, RefreshMax: time.Hour},
-		"maximum above a year": {RefreshIdle: time.Hour, RefreshMax: 366 * 24 * time.Hour},
-		"fractions":            {RefreshIdle: time.Hour + time.Millisecond, RefreshMax: 2 * time.Hour},
+		"idle below a minute":      withRefresh(time.Second, time.Hour),
+		"maximum below idle":       withRefresh(2*time.Hour, time.Hour),
+		"maximum above a year":     withRefresh(time.Hour, 366*24*time.Hour),
+		"fractions":                withRefresh(time.Hour+time.Millisecond, 2*time.Hour),
+		"sso idle below a minute":  withSSO(time.Second, time.Hour),
+		"sso maximum below idle":   withSSO(2*time.Hour, time.Hour),
+		"sso maximum above a year": withSSO(time.Hour, 366*24*time.Hour),
+		"sso fractions":            withSSO(time.Hour+time.Millisecond, 2*time.Hour),
+		"sso zero":                 withSSO(0, 0),
 	} {
 		if err := directory.UpdateSettings(ctx, f.pool, "acme", s); !errors.Is(err, directory.ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := directory.UpdateSettings(ctx, f.pool, "nobody", directory.Settings{RefreshIdle: time.Hour, RefreshMax: time.Hour}); !errors.Is(err, directory.ErrNotFound) {
+	if err := directory.UpdateSettings(ctx, f.pool, "nobody", withRefresh(time.Hour, time.Hour)); !errors.Is(err, directory.ErrNotFound) {
 		t.Errorf("unknown tenant: %v", err)
+	}
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", withSSO(3*time.Hour, 6*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := directory.GetSettings(ctx, f.pool, "acme"); err != nil || got.SSOIdle != 3*time.Hour || got.SSOMax != 6*time.Hour {
+		t.Errorf("%+v %v", got, err)
 	}
 	if _, err := directory.GetSettings(ctx, f.pool, "nobody"); !errors.Is(err, directory.ErrNotFound) {
 		t.Errorf("unknown tenant: %v", err)

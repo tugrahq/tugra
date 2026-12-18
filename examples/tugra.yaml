@@ -18,6 +18,8 @@ tenants:
     settings:                    # what is left out has its default
       refresh_token_idle_ttl: 14d
       refresh_token_max_ttl: 90d
+      sso_session_idle_ttl: 8h   # browser sign-in: idle time
+      sso_session_max_ttl: 24h   # and longest lifetime
 
     permissions:
       - invoice:read

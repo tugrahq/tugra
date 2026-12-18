@@ -121,12 +121,14 @@ type RolePermission struct {
 }
 
 type Session struct {
-	TenantID  string
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
-	ClientID  string
-	CreatedAt pgtype.Timestamptz
-	EndedAt   pgtype.Timestamptz
+	TenantID     string
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+	ClientID     string
+	CreatedAt    pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	SsoSessionID pgtype.UUID
+	AuthTime     pgtype.Timestamptz
 }
 
 type SigningKey struct {
@@ -138,6 +140,17 @@ type SigningKey struct {
 	RetiredAt  pgtype.Timestamptz
 }
 
+type SsoSession struct {
+	TenantID   string
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	TokenHash  []byte
+	AuthTime   pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	EndedAt    pgtype.Timestamptz
+}
+
 type Tenant struct {
 	ID                 string
 	Name               string
@@ -145,6 +158,8 @@ type Tenant struct {
 	UpdatedAt          pgtype.Timestamptz
 	RefreshIdleSeconds int32
 	RefreshMaxSeconds  int32
+	SsoIdleSeconds     int32
+	SsoMaxSeconds      int32
 }
 
 type User struct {

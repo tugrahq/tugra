@@ -16,6 +16,8 @@ type tenantList struct {
 type settingsBody struct {
 	RefreshIdleSeconds int64 `json:"refresh_idle_seconds" doc:"how long a refresh token stays valid without use; at least 60"`
 	RefreshMaxSeconds  int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days"`
+	SSOIdleSeconds     int64 `json:"sso_idle_seconds,omitempty" doc:"how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out"`
+	SSOMaxSeconds      int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
 }
 
 type userBody struct {

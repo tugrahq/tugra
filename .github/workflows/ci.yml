@@ -70,6 +70,8 @@ jobs:
           ./internal/declarative FuzzParse
           ./internal/declarative FuzzExpandString
           ./internal/signin FuzzReadJSON
+          ./internal/sso FuzzToken
+          ./internal/sso FuzzNewCookies
           ./internal/api FuzzDecode
           ./internal/password FuzzHashAndVerify
           ./internal/password FuzzVerifyStored

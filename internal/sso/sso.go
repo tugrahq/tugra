@@ -1,0 +1,155 @@
+// Package sso keeps the single sign-on sessions of browsers. A user who signs
+// in gets one session and a cookie; the authorization endpoint finds the
+// session through the cookie and starts a session for each client from it. The
+// client sessions belong to the single sign-on session: when it ends, they end
+// and their refresh tokens stop working.
+package sso
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/directory"
+)
+
+var (
+	// ErrNoSession is returned when there is no usable session: no cookie, an
+	// unknown token, a token of another tenant, a session that ended or ran out,
+	// or a user who is not active. The cases are not told apart.
+	ErrNoSession = errors.New("no single sign-on session")
+
+	errBadURL = errors.New("sso: the public URL must be an absolute http or https URL")
+)
+
+// retention is how long a session that ended is kept before it is deleted.
+const retention = 30 * 24 * time.Hour
+
+// Session is a single sign-on session that is valid.
+type Session struct {
+	ID     pgtype.UUID
+	UserID pgtype.UUID
+	// AuthTime is when the user signed in. It is the auth_time of the ID token.
+	AuthTime time.Time
+	// Age is how long ago the user signed in, by the clock of the database. The
+	// authorization endpoint compares it with max_age.
+	Age time.Duration
+}
+
+// Service manages the single sign-on sessions of every tenant.
+type Service struct {
+	pool    *pgxpool.Pool
+	cookies Cookies
+}
+
+// NewService returns a Service whose cookies follow publicURL.
+func NewService(pool *pgxpool.Pool, publicURL string) (*Service, error) {
+	cookies, err := NewCookies(publicURL)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{pool: pool, cookies: cookies}, nil
+}
+
+// Establish records a sign-in of the user and sends the cookie. A new token is
+// made on every sign-in, so a token that was there before is of no use to
+// whoever planted it. Call End for the session that the browser had before, if
+// there was one. It returns directory.ErrNotFound unless the user is active.
+func (s *Service) Establish(ctx context.Context, w http.ResponseWriter, tenant string, userID pgtype.UUID) (Session, error) {
+	settings, err := directory.GetSettings(ctx, s.pool, tenant)
+	if err != nil {
+		return Session{}, err
+	}
+	token := newToken()
+	row, err := dbgen.New(s.pool).EstablishSSOSession(ctx, dbgen.EstablishSSOSessionParams{TenantID: tenant, UserID: userID, TokenHash: hash(token)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Session{}, directory.ErrNotFound
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	s.cookies.Set(w, tenant, token, settings.SSOMax)
+	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time}, nil
+}
+
+// FromRequest returns the session that the cookie of the request names. It
+// changes nothing, so a GET request can use it. It returns ErrNoSession if
+// there is none.
+func (s *Service) FromRequest(ctx context.Context, r *http.Request, tenant string) (Session, error) {
+	token := s.cookies.Token(r)
+	if token == "" {
+		return Session{}, ErrNoSession
+	}
+	row, err := dbgen.New(s.pool).FindSSOSession(ctx, dbgen.FindSSOSessionParams{TenantID: tenant, TokenHash: hash(token)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Session{}, ErrNoSession
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{ID: row.ID, UserID: row.UserID, AuthTime: row.AuthTime.Time, Age: row.Now.Time.Sub(row.AuthTime.Time)}, nil
+}
+
+// Touch records that the session was used, which keeps it from the idle
+// timeout. The longest lifetime does not move.
+func (s *Service) Touch(ctx context.Context, tenant string, id pgtype.UUID) error {
+	_, err := dbgen.New(s.pool).TouchSSOSession(ctx, dbgen.TouchSSOSessionParams{TenantID: tenant, ID: id})
+	return err
+}
+
+// End ends the session and the sessions of the clients that belong to it. A
+// session that is gone or has ended is not an error.
+func (s *Service) End(ctx context.Context, tenant string, id pgtype.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if _, err := q.EndSSOSession(ctx, dbgen.EndSSOSessionParams{TenantID: tenant, ID: id}); err != nil {
+			return err
+		}
+		return q.EndSSOClientSessions(ctx, dbgen.EndSSOClientSessionsParams{TenantID: tenant, SsoSessionID: id})
+	})
+}
+
+// Forget tells the browser to drop the cookie. It does not end the session.
+func (s *Service) Forget(w http.ResponseWriter, tenant string) {
+	s.cookies.Clear(w, tenant)
+}
+
+// Cookies returns the cookie settings, for code that sets the cookie itself.
+func (s *Service) Cookies() Cookies { return s.cookies }
+
+// Purge ends the sessions that ran out, with the sessions of their clients, and
+// deletes the ones that ended long ago. The client sessions stay until their
+// own clean-up and lose the link.
+func Purge(ctx context.Context, pool *pgxpool.Pool) error {
+	q := dbgen.New(pool)
+	if _, err := q.EndExpiredSSOSessions(ctx); err != nil {
+		return fmt.Errorf("sso: end expired sessions: %w", err)
+	}
+	if _, err := q.DeleteOldSSOSessions(ctx, retention.Seconds()); err != nil {
+		return fmt.Errorf("sso: delete old sessions: %w", err)
+	}
+	return nil
+}
+
+// newToken returns a random token. It is long and random, so a plain SHA-256
+// hash is enough to store.
+func newToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b) // never fails since Go 1.24
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func hash(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}

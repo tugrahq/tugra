@@ -205,6 +205,8 @@ type rawTenant struct {
 type rawSettings struct {
 	RefreshIdle *string `yaml:"refresh_token_idle_ttl"`
 	RefreshMax  *string `yaml:"refresh_token_max_ttl"`
+	SSOIdle     *string `yaml:"sso_session_idle_ttl"`
+	SSOMax      *string `yaml:"sso_session_max_ttl"`
 
 	PasswordMinLength   yaml.Node `yaml:"password_min_length"`
 	MFA                 yaml.Node `yaml:"mfa"`
@@ -369,7 +371,8 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 		key string
 		raw *string
 		to  *time.Duration
-	}{{"refresh_token_idle_ttl", s.RefreshIdle, &out.RefreshIdle}, {"refresh_token_max_ttl", s.RefreshMax, &out.RefreshMax}} {
+	}{{"refresh_token_idle_ttl", s.RefreshIdle, &out.RefreshIdle}, {"refresh_token_max_ttl", s.RefreshMax, &out.RefreshMax},
+		{"sso_session_idle_ttl", s.SSOIdle, &out.SSOIdle}, {"sso_session_max_ttl", s.SSOMax, &out.SSOMax}} {
 		if f.raw == nil {
 			continue
 		}
