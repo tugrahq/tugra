@@ -23,6 +23,8 @@ const (
 	maxLoginHint   = 320
 	maxIDTokenHint = 8192
 	maxMaxAge      = 10 // digits
+	// maxMaxAgeSeconds is 100 years.
+	maxMaxAgeSeconds = 100 * 365 * 24 * 3600
 	// challengeLength is the length of an S256 code challenge: a SHA-256 hash
 	// in unpadded base64url.
 	challengeLength = 43
@@ -79,7 +81,7 @@ type authRequest struct {
 	// would need a screen that does not exist.
 	None, Login, Consent, SelectAccount bool
 	// MaxAge is how old the sign-in may be, in seconds, if HasMaxAge.
-	MaxAge    uint64
+	MaxAge    int64
 	HasMaxAge bool
 }
 
@@ -93,8 +95,9 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 	if id, ok := single(values, "client_id"); !ok || id != client.ID || client.Disabled || !slices.Contains(client.Grants, directory.GrantAuthorizationCode) {
 		return req, pageError("the application may not sign users in")
 	}
-	uri, ok := single(values, "redirect_uri")
-	if !ok || uri == "" || !directory.RedirectURIAllowed(client.RedirectURIs, uri) {
+	requested, ok := single(values, "redirect_uri")
+	uri, allowed := registeredRedirect(client.RedirectURIs, requested)
+	if !ok || !allowed {
 		return req, pageError("the redirect address is not registered for the application")
 	}
 	req.ClientID, req.RedirectURI = client.ID, uri
@@ -146,7 +149,8 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 		if !ok {
 			return req, invalid("max_age is not a number of seconds")
 		}
-		req.MaxAge, req.HasMaxAge = n, true
+		// Longer than any session lives, and small enough to be a duration.
+		req.MaxAge, req.HasMaxAge = min(n, maxMaxAgeSeconds), true
 	}
 	if hint := values.Get("login_hint"); hint != "" {
 		if !plainText(hint, maxLoginHint) {
@@ -282,7 +286,7 @@ func tokenText(s string, max int) bool {
 }
 
 // digits parses a decimal number of at most maxDigits digits and nothing else.
-func digits(s string, maxDigits int) (uint64, bool) {
+func digits(s string, maxDigits int) (int64, bool) {
 	if s == "" || len(s) > maxDigits {
 		return 0, false
 	}
@@ -291,6 +295,48 @@ func digits(s string, maxDigits int) (uint64, bool) {
 			return 0, false
 		}
 	}
-	n, err := strconv.ParseUint(s, 10, 64)
+	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil
+}
+
+// registeredRedirect returns the registered URI that requested stands for, and
+// false if there is none. The result is built from the registered URI, never
+// from the request: the only part that comes from the request is the port of a
+// loopback URI, which is a number (RFC 8252, section 7.3). It is the same string
+// as requested, so the token endpoint can compare it later.
+func registeredRedirect(registered []string, requested string) (string, bool) {
+	if !directory.RedirectURIAllowed(registered, requested) {
+		return "", false
+	}
+	if i := slices.Index(registered, requested); i >= 0 {
+		return registered[i], true
+	}
+	want, err := url.Parse(requested)
+	if err != nil {
+		return "", false
+	}
+	port := 0
+	if p := want.Port(); p != "" {
+		if port, err = strconv.Atoi(p); err != nil {
+			return "", false
+		}
+	}
+	for _, r := range registered {
+		have, err := url.Parse(r)
+		if err != nil || have.Scheme != "http" || have.Hostname() != want.Hostname() || have.EscapedPath() != want.EscapedPath() || have.RawQuery != want.RawQuery {
+			continue
+		}
+		host := have.Hostname()
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		if port > 0 {
+			host += ":" + strconv.Itoa(port)
+		}
+		have.Host = host
+		if got := have.String(); got == requested {
+			return got, true
+		}
+	}
+	return "", false
 }

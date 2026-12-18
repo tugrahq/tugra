@@ -110,3 +110,35 @@ func FuzzRequestValues(f *testing.F) {
 		}
 	})
 }
+
+func TestRegisteredRedirect(t *testing.T) {
+	registered := []string{"https://app.example.com/cb", "https://app.example.com/cb?x=1", "http://127.0.0.1/cb", "http://[::1]:8000/cb", "http://localhost:9/a%20b"}
+	tests := []struct {
+		requested string
+		ok        bool
+	}{
+		{"https://app.example.com/cb", true},
+		{"https://app.example.com/cb?x=1", true},
+		{"https://app.example.com/cb?x=2", false},
+		{"https://app.example.com:444/cb", false},
+		{"http://127.0.0.1/cb", true},
+		{"http://127.0.0.1:5123/cb", true},
+		{"http://127.0.0.1:5123/other", false},
+		{"http://127.0.0.1:0/cb", false},
+		{"http://127.0.0.1:99999/cb", false},
+		{"http://[::1]/cb", true},
+		{"http://[::1]:5123/cb", true},
+		{"http://[::2]:5123/cb", false},
+		{"http://localhost:1234/a%20b", true},
+		{"http://localhost:1234/a b", false},
+		{"https://127.0.0.1:5123/cb", false},
+		{"http://evil.example.com/cb", false},
+		{"", false},
+	}
+	for _, tc := range tests {
+		got, ok := registeredRedirect(registered, tc.requested)
+		if ok != tc.ok || (ok && got != tc.requested) {
+			t.Errorf("registeredRedirect(%q) = %q, %v", tc.requested, got, ok)
+		}
+	}
+}

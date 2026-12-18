@@ -350,6 +350,7 @@ func TestRequestValidation(t *testing.T) {
 		{"prompt select_account", valid("prompt", "select_account"), "interaction_required"},
 		{"prompt login consent", valid("prompt", "login consent"), "interaction_required"},
 		{"max_age", valid("max_age", "3600"), ""},
+		{"max_age beyond a duration", valid("max_age", "9999999999"), ""},
 		{"negative max_age", valid("max_age", "-1"), "invalid_request"},
 		{"max_age with a letter", valid("max_age", "12a"), "invalid_request"},
 		{"max_age with a plus", valid("max_age", "+1"), "invalid_request"},
