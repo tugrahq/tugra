@@ -33,23 +33,29 @@ import (
 )
 
 func main() {
-	done, err := handleArgs(os.Args[1:], os.Stdout)
+	os.Exit(execute(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+// execute runs the program and returns its exit code.
+func execute(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	done, err := handleArgs(args, stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "tugra:", err)
-		os.Exit(2)
+		_, _ = fmt.Fprintln(stderr, "tugra:", err)
+		return 2
 	}
 	if done {
-		return
+		return 0
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(stdout, nil))
 	slog.SetDefault(logger) // libraries log through the default logger
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Getenv, logger); err != nil {
+	if err := run(ctx, getenv, logger); err != nil {
 		logger.Error("tugra stopped", "error", err.Error())
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // handleArgs answers the command line. Tugra is configured through the

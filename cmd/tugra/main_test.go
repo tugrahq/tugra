@@ -226,3 +226,20 @@ func TestRunLogsVersion(t *testing.T) {
 		t.Errorf("startup log has no version: %s", buf.String())
 	}
 }
+
+func TestExecute(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) }) // execute replaces the default logger
+	var out, errOut strings.Builder
+	if code := execute([]string{"--version"}, func(string) string { return "" }, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "tugra ") {
+		t.Errorf("--version: code=%d out=%q", code, out.String())
+	}
+	out.Reset()
+	if code := execute([]string{"--bogus"}, func(string) string { return "" }, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "--bogus") {
+		t.Errorf("unknown argument: code=%d err=%q", code, errOut.String())
+	}
+	out.Reset()
+	if code := execute(nil, func(string) string { return "" }, &out, &errOut); code != 1 || !strings.Contains(out.String(), "TUGRA_DATABASE_URL") {
+		t.Errorf("missing settings: code=%d out=%q", code, out.String())
+	}
+}
