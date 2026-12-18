@@ -18,7 +18,9 @@ const (
 	header  = 1 + idSize
 )
 
-// Box encrypts with one encryption key.
+// Box encrypts with one encryption key. The key id in a ciphertext only detects
+// a wrong or changed key: a Box cannot read values of another key, so the key
+// cannot be rotated.
 type Box struct {
 	key  []byte
 	id   []byte
