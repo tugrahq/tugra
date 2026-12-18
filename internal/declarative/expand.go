@@ -124,5 +124,5 @@ func reason(err error) string {
 
 // validText rejects binary content, which would be a wrong file.
 func validText(s string) bool {
-	return !strings.ContainsRune(s, 0) && bytes.Equal([]byte(s), []byte(strings.ToValidUTF8(s, "�")))
+	return !strings.ContainsRune(s, 0) && bytes.Equal([]byte(s), []byte(strings.ToValidUTF8(s, "\ufffd")))
 }

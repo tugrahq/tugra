@@ -222,6 +222,8 @@ func TestLogoutRefusesAnUnregisteredRedirect(t *testing.T) {
 		"other host":       "https://evil.example.com/signed-out",
 		"redirect uri":     callback, // registered for sign-in, not for sign-out
 		"other path":       signedOut + "/x",
+		"other port":       "https://app.example.com:8443/signed-out",
+		"trailing slash":   signedOut + "/",
 		"other query":      signedOut + "?from=other",
 		"fragment":         signedOut + "#x",
 		"other scheme":     "http://app.example.com/signed-out",
