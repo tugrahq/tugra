@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -718,4 +719,33 @@ func TestSigningKeysAreRotatedBySystemCallersOnly(t *testing.T) {
 			t.Errorf("an audit event mentions %q", marker)
 		}
 	}
+}
+
+func TestManagementLockTimeoutAnswersBusy(t *testing.T) {
+	f := newFixture(t)
+	defer api.SetLockWait(200 * time.Millisecond)()
+	user := f.expect(t, 201, f.root, "POST", "/tenants/acme/users", map[string]any{"email": "slow@acme.com"}).body["id"].(string)
+
+	// Someone else holds the lock. The pool is small, so there are two places
+	// to wait: for a guard, and for the lock itself. Send more changes than
+	// there are guards, to run into both.
+	unlock, err := directory.LockManagement(ctx, f.pool, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	replies := make(chan reply)
+	for range 5 {
+		go func() {
+			replies <- f.do(t, f.root, "PUT", "/tenants/acme/users/"+user+"/state", map[string]any{"state": "suspended"})
+		}()
+	}
+	for range 5 {
+		r := <-replies
+		if r.status != 503 || r.body["error"] != "busy" || r.header.Get("Retry-After") == "" {
+			t.Errorf("%d %s, Retry-After %q", r.status, r.raw, r.header.Get("Retry-After"))
+		}
+	}
+	unlock()
+	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+user+"/state", map[string]any{"state": "suspended"})
 }

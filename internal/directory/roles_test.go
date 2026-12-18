@@ -183,7 +183,7 @@ func TestEveryQueryIsScopedToATenant(t *testing.T) {
 	}
 	// These read the tenants table, where id is the tenant, or purge every tenant on purpose.
 	unscoped := []string{"CreateTenant", "LockInitialAdmin", "LockTenant", "TenantExists", "TenantSettings", "UpdateTenantSettings",
-		"ForgetSealedSuccessors", "DeleteExpiredRefreshTokens", "PurgeRateLimits", "PurgeExpiredSigningKeys", "GetTenant", "ListTenants", "LockConfig", "LockConfigShared", "RenameTenant", "GetConfigRevision", "SetConfigRevision", "OwnedConfigObjects"}
+		"ForgetSealedSuccessors", "DeleteExpiredRefreshTokens", "DeleteOldSessions", "PurgeRateLimits", "PurgeExpiredSigningKeys", "GetTenant", "ListTenants", "LockConfig", "LockConfigShared", "RenameTenant", "GetConfigRevision", "SetConfigRevision", "OwnedConfigObjects"}
 	for _, query := range strings.Split(string(raw), "-- name: ")[1:] {
 		name, body, _ := strings.Cut(query, " ")
 		if !slices.Contains(unscoped, name) && !strings.Contains(body, "tenant_id") {

@@ -61,3 +61,12 @@ UPDATE users SET password_hash = $3, updated_at = now() WHERE tenant_id = $1 AND
 
 -- name: SessionOpen :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL);
+
+-- name: DeleteOldSessions :execrows
+-- Runs over all tenants. A session is gone for good once it has ended, or once
+-- it is past the longest lifetime of its tenant, for the retention. Its refresh
+-- tokens go with it. A session that can still be refreshed is never touched.
+DELETE FROM sessions s USING tenants t
+WHERE t.id = s.tenant_id
+  AND (s.ended_at < now() - make_interval(secs => @retention_seconds::float8)
+    OR s.created_at + make_interval(secs => t.refresh_max_seconds) < now() - make_interval(secs => @retention_seconds::float8));

@@ -68,7 +68,7 @@ A client can instead set `login_url` and `login_client`:
 
 A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a session cookie, which gives single sign-on across the tenant's applications.
 
-Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported; back-channel logout comes later.
+Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported; back-channel logout comes later. The maintenance task deletes a session, with its refresh tokens, 30 days after it ended or passed the longest lifetime of its tenant.
 
 ## Tokens
 

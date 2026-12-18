@@ -41,6 +41,24 @@ func (q *Queries) DeleteExpiredRefreshTokens(ctx context.Context) (int64, error)
 	return result.RowsAffected(), nil
 }
 
+const deleteOldSessions = `-- name: DeleteOldSessions :execrows
+DELETE FROM sessions s USING tenants t
+WHERE t.id = s.tenant_id
+  AND (s.ended_at < now() - make_interval(secs => $1::float8)
+    OR s.created_at + make_interval(secs => t.refresh_max_seconds) < now() - make_interval(secs => $1::float8))
+`
+
+// Runs over all tenants. A session is gone for good once it has ended, or once
+// it is past the longest lifetime of its tenant, for the retention. Its refresh
+// tokens go with it. A session that can still be refreshed is never touched.
+func (q *Queries) DeleteOldSessions(ctx context.Context, retentionSeconds float64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldSessions, retentionSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endSession = `-- name: EndSession :execrows
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND client_id = $3 AND ended_at IS NULL
 `

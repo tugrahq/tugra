@@ -29,8 +29,17 @@ const (
 	maxBody      = 64 << 10
 	defaultLimit = 100
 	maxLimit     = 500
-	lockWait     = 15 * time.Second
 )
+
+// lockWait is how long a change waits for the management lock.
+var lockWait = 15 * time.Second
+
+// errBusy means that the change could not take the management lock in time. The
+// caller may try again.
+var errBusy = errors.New("too many management changes at once")
+
+// retryAfter is the number of seconds that a busy answer asks the caller to wait.
+const retryAfter = "5"
 
 // API is the management API.
 type API struct {
@@ -169,11 +178,14 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 	select {
 	case a.guards <- struct{}{}:
 	case <-ctx.Done():
-		return nil, fmt.Errorf("too many management changes at once: %w", ctx.Err())
+		return nil, errBusy
 	}
 	release, err := directory.LockManagement(ctx, a.pool, tenant)
 	if err != nil {
 		<-a.guards
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
+			return nil, errBusy
+		}
 		return nil, err
 	}
 	return func() { release(); <-a.guards }, nil
@@ -238,6 +250,9 @@ func (c *call) fail(err error) {
 		status, body = http.StatusConflict, errorBody{"managed_by_configuration", "managed by configuration"}
 	case errors.Is(err, management.ErrEscalation):
 		status, body = http.StatusForbidden, errorBody{"escalation", err.Error()}
+	case errors.Is(err, errBusy):
+		status, body = http.StatusServiceUnavailable, errorBody{Error: "busy"}
+		c.w.Header().Set("Retry-After", retryAfter)
 	case errors.Is(err, management.ErrSystemOnly):
 		status, body = http.StatusForbidden, errorBody{"system_only", err.Error()}
 	default:
