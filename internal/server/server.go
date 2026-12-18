@@ -27,6 +27,12 @@ type Options struct {
 	// LoginPage and LoginSubmit are the built-in sign-in page of tenants. Both
 	// are needed, or neither is served.
 	LoginPage, LoginSubmit IssuerHandler
+	// Authorize is the authorization endpoint of tenants. It may be nil.
+	Authorize IssuerHandler
+	// AdvertiseCodeFlow adds the authorization code flow to the discovery
+	// documents of tenants. Set it only when the token endpoint can finish the
+	// flow. Authorize has to be set as well.
+	AdvertiseCodeFlow bool
 	// API serves the management API below /api/v1/. It may be nil.
 	API http.Handler
 	// Metrics serves /metrics. It may be nil.

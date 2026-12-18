@@ -39,6 +39,18 @@ type discoveryDocument struct {
 	AuthMethods       []string `json:"token_endpoint_auth_methods_supported"`
 	SubjectTypes      []string `json:"subject_types_supported"`
 	SigningAlgorithms []string `json:"id_token_signing_alg_values_supported"`
+
+	// The authorization code flow. It is left out until the token endpoint can
+	// finish the flow, so that a release never advertises what does not work.
+	AuthorizationEndpoint string   `json:"authorization_endpoint,omitempty"`
+	ResponseTypes         []string `json:"response_types_supported,omitempty"`
+	ResponseModes         []string `json:"response_modes_supported,omitempty"`
+	CodeChallengeMethods  []string `json:"code_challenge_methods_supported,omitempty"`
+	PromptValues          []string `json:"prompt_values_supported,omitempty"`
+	ClaimTypes            []string `json:"claim_types_supported,omitempty"`
+	RequestParameter      *bool    `json:"request_parameter_supported,omitempty"`
+	RequestURIParameter   *bool    `json:"request_uri_parameter_supported,omitempty"`
+	ClaimsParameter       *bool    `json:"claims_parameter_supported,omitempty"`
 }
 
 // issuers adds the routes of every issuer: one per tenant under /t/, and one for
@@ -64,7 +76,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		})
 	}
 	// document serves a public JSON document of an issuer that exists.
-	document := func(path string, build func(issuerURL string, set jose.JSONWebKeySet) any) {
+	document := func(path string, build func(realm, issuerURL string, set jose.JSONWebKeySet) any) {
 		handle(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request, realm, issuerURL string) {
 			set, err := publicKeys(r.Context(), realm)
 			if errors.Is(err, keys.ErrNotFound) {
@@ -78,14 +90,14 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", cacheControl)
-			if err := json.NewEncoder(w).Encode(build(issuerURL, set)); err != nil {
+			if err := json.NewEncoder(w).Encode(build(realm, issuerURL, set)); err != nil {
 				logger.Debug("cannot write response", "error", err.Error())
 			}
 		})
 	}
-	document(jwksPath, func(_ string, set jose.JSONWebKeySet) any { return set })
-	document(discoveryPath, func(issuerURL string, _ jose.JSONWebKeySet) any {
-		return discoveryDocument{
+	document(jwksPath, func(_, _ string, set jose.JSONWebKeySet) any { return set })
+	document(discoveryPath, func(realm, issuerURL string, _ jose.JSONWebKeySet) any {
+		doc := discoveryDocument{
 			Issuer:            issuerURL,
 			JWKSURI:           issuerURL + jwksPath,
 			TokenEndpoint:     issuerURL + oauth.TokenPath,
@@ -94,11 +106,28 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			SubjectTypes:      []string{"public"},
 			SigningAlgorithms: []string{string(jose.RS256)},
 		}
+		// Only tenants have an authorization endpoint.
+		if o.AdvertiseCodeFlow && realm != directory.SystemTenant {
+			no := false
+			doc.GrantTypes = append([]string{directory.GrantAuthorizationCode}, doc.GrantTypes...)
+			doc.AuthorizationEndpoint = issuerURL + oauth.AuthorizePath
+			doc.ResponseTypes = []string{"code"}
+			doc.ResponseModes = []string{"query"}
+			doc.CodeChallengeMethods = []string{"S256"}
+			doc.PromptValues = []string{"none", "login"}
+			doc.ClaimTypes = []string{"normal"}
+			doc.RequestParameter, doc.RequestURIParameter, doc.ClaimsParameter = &no, &no, &no
+		}
+		return doc
 	})
 	handle(http.MethodPost, oauth.TokenPath, o.Token)
 	handle(http.MethodPost, signin.Path, o.SignIn)
 	handle(http.MethodPost, signin.SignOutPath, o.SignOut)
 	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
+	if o.Authorize != nil {
+		tenantOnly(http.MethodGet, oauth.AuthorizePath, o.Authorize)
+		tenantOnly(http.MethodPost, oauth.AuthorizePath, o.Authorize)
+	}
 	// The pages of the browser flow belong to tenants. The system realm has none.
 	if o.LoginPage != nil && o.LoginSubmit != nil {
 		tenantOnly(http.MethodGet, login.Path, o.LoginPage)

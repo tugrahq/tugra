@@ -128,11 +128,16 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	// The sign-in page has no authorization endpoint to continue with yet, so it
-	// answers "not available" until one is set as Continue.
+	logins := login.NewStore(pool)
+	resolver := clientip.New(cfg.TrustedProxies)
+	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
+		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: oauth.NewCodes(pool), Audit: recorder, Limiter: limiter,
+		ClientIP: resolver, Keys: signingKeys.Public, Logger: logger,
+	})
 	pages := login.NewPages(login.Options{
-		Store: login.NewStore(pool), Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
-		ClientIP: clientip.New(cfg.TrustedProxies), PublicURL: cfg.PublicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger,
+		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
+		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger,
+		Continue: authorize.Continue,
 	})
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
@@ -142,6 +147,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "refresh tokens", Run: func(ctx context.Context) error { return session.Purge(ctx, pool) }},
 			maintenance.Task{Name: "single sign-on sessions", Run: func(ctx context.Context) error { return sso.Purge(ctx, pool) }},
 			maintenance.Task{Name: "sign-in requests", Run: func(ctx context.Context) error { return login.Purge(ctx, pool) }},
+			maintenance.Task{Name: "authorization codes", Run: func(ctx context.Context) error { return oauth.PurgeCodes(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
@@ -156,6 +162,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
+	// AdvertiseCodeFlow stays off until the token endpoint can finish the
+	// authorization code flow.
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
 		Ready:      pool.Ping,
 		Metrics:    meter.Handler(),
@@ -163,6 +171,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicKeys: signingKeys.Public,
 		API:        api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys, cfg.PublicURL, recorder, logger).Handler(),
 		Token:      oauth.NewTokenEndpoint(pool, issuer, sessions, recorder, logger).Serve,
+		Authorize:  authorize.Serve,
 		SignIn:     direct.Serve,
 		SignOut:    direct.SignOut,
 
