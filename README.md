@@ -4,7 +4,9 @@ A lightweight, self-hosted identity and access management service.
 
 A *tuğra* was the official signature of an Ottoman sultan: the mark that showed a document was genuine and carried authority.
 
-> **Status: early development.** Nothing is usable yet. The documents in this repository describe what we are building. Feedback is welcome.
+> **Status: early release, version 0.x.** The core works: tenants, users, roles, sign-in through the HTTP API, tokens, the management API and the YAML configuration. You can try it out and build against it. It is not stable yet. Between 0.x versions the API, the token claims and the configuration format may change, and every such change is announced in the release notes. We stay on 0.x until OpenID Connect and a security review are done. Feedback is welcome.
+>
+> To try it, follow the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`.
 
 ## What it is for
 
@@ -47,8 +49,8 @@ tenants:
 
 | Phase | Contents |
 |---|---|
-| 1. Core | users, roles, tokens, HTTP API, YAML configuration, Docker |
-| 2. OpenID Connect | sign-in pages, single sign-on, email flows |
+| 1. Core (released as 0.x) | users, roles, tokens, HTTP API, YAML configuration, Docker |
+| 2. OpenID Connect (next) | sign-in pages, single sign-on, email flows, admin panel |
 | 3. `v1.0` | admin panel, MFA, audit log viewer, Helm chart |
 | Later | SAML, external identity providers, passkeys, SCIM, SDKs |
 
