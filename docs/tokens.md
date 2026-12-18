@@ -187,6 +187,8 @@ The lifetimes of refresh tokens are tenant settings: the idle lifetime (14 days 
 | Configuration file | `refresh_token_idle_ttl` (`14d`, `2h`) | `refresh_token_max_ttl` | `sso_session_idle_ttl` | `sso_session_max_ttl` |
 | Management API | `refresh_idle_seconds` | `refresh_max_seconds` | `sso_idle_seconds` | `sso_max_seconds` |
 
+The tenant setting `token_metadata_claims` (a list of keys, the same name in the configuration file and the management API) names the metadata keys that go into tokens, see [Access token claims](#access-token-claims). `PUT` on the settings replaces all of them, so a request that leaves it out removes the list.
+
 A caller of the management API that does not send the single sign-on settings gets the defaults.
 
 ### Verifying access tokens
@@ -229,8 +231,8 @@ Access tokens follow the JWT profile of RFC 9068.
 
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
-- `metadata` contains only the keys listed in the tenant setting `token_metadata_claims`.
-- `scope` is in tokens of the authorization code flow only, and lists the granted scopes. This version does not issue `email_verified` and `metadata` yet: `email_verified` comes with email verification, and `metadata` with the setting `token_metadata_claims`.
+- `metadata` contains only the keys of the user's metadata that the tenant setting `token_metadata_claims` lists, and it is left out if none of them is set. A tenant that lists no keys puts no metadata into tokens. The setting is a list of at most 50 keys of at most 128 characters. A key holds its whole value, so keep values small. Changes apply to the next token, also on a refresh.
+- `scope` is in tokens of the authorization code flow only, and lists the granted scopes. This version does not issue `email_verified` yet: it comes with email verification.
 - Planned, not available yet: a tenant setting to include only roles, to keep tokens small for tenants with many permissions.
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
 

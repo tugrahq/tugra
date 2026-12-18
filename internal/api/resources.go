@@ -128,6 +128,7 @@ func getSettings(c *call) (any, error) {
 	return settingsBody{
 		RefreshIdleSeconds: int64(s.RefreshIdle.Seconds()), RefreshMaxSeconds: int64(s.RefreshMax.Seconds()),
 		SSOIdleSeconds: int64(s.SSOIdle.Seconds()), SSOMaxSeconds: int64(s.SSOMax.Seconds()),
+		TokenMetadataClaims: list(s.TokenMetadataClaims),
 	}, nil
 }
 
@@ -146,15 +147,26 @@ func putSettings(c *call) (any, error) {
 	c.details = map[string]any{
 		"refresh_idle_seconds": in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds,
 		"sso_idle_seconds": in.SSOIdleSeconds, "sso_max_seconds": in.SSOMaxSeconds,
+		"token_metadata_claims": list(in.TokenMetadataClaims),
 	}
 	err = directory.UpdateSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
 		RefreshIdle: secondsToDuration(in.RefreshIdleSeconds), RefreshMax: secondsToDuration(in.RefreshMaxSeconds),
 		SSOIdle: secondsToDuration(in.SSOIdleSeconds), SSOMax: secondsToDuration(in.SSOMaxSeconds),
+		TokenMetadataClaims: in.TokenMetadataClaims,
 	})
 	if err != nil {
 		return nil, err
 	}
+	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
 	return in, nil
+}
+
+// list turns no entries into an empty JSON array instead of null.
+func list(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 // Users

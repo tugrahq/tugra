@@ -200,10 +200,14 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	if err != nil {
 		return Tokens{}, err
 	}
+	settings, err := directory.GetSettings(ctx, s.pool, tenant)
+	if err != nil {
+		return Tokens{}, err
+	}
 	accessToken, err := s.issuer.Access(ctx, tenant, issuerURL, token.Access{
 		Subject: user.Subject(), Audience: audience, ClientID: client.ID, SessionID: directory.UUIDString(sid),
 		Email: user.Email, Username: user.Username, Name: user.Name,
-		Roles: access.Roles, Permissions: access.Permissions, Scope: strings.Join(scopes, " "),
+		Roles: access.Roles, Permissions: access.Permissions, Scope: strings.Join(scopes, " "), Metadata: settings.SelectMetadata(user.Metadata),
 	})
 	return Tokens{Access: accessToken, Refresh: refresh}, err
 }
