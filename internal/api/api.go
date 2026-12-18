@@ -21,6 +21,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/management"
 )
 
@@ -256,7 +257,7 @@ func (c *call) fail(err error) {
 	case errors.Is(err, management.ErrSystemOnly):
 		status, body = http.StatusForbidden, errorBody{"system_only", err.Error()}
 	default:
-		c.logger.Error("management request failed", "method", c.r.Method, "path", c.r.URL.Path, "tenant", c.tenant, "error", err.Error())
+		c.logger.Error("management request failed", "method", c.r.Method, "path", logsafe.Clean(c.r.URL.Path), "tenant", logsafe.Clean(c.tenant), "error", err.Error())
 	}
 	c.w.Header().Set("Content-Type", "application/json")
 	c.w.WriteHeader(status)
