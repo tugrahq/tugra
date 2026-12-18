@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/tugrahq/tugra/compare/v0.1.0...v0.1.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* write out line breaks in request values before logging them ([#77](https://github.com/tugrahq/tugra/issues/77)) ([208f6c9](https://github.com/tugrahq/tugra/commit/208f6c9b30f8f779f47a5cbf435acaf50cbc50c0))
+
 ## 0.1.0 (2026-12-18)
 
 
