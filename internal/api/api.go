@@ -20,6 +20,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/management"
 )
 
@@ -35,6 +36,7 @@ const (
 type API struct {
 	pool      *pgxpool.Pool
 	auth      *management.Authenticator
+	keys      *keys.Store
 	publicURL string
 	audit     *audit.Recorder
 	logger    *slog.Logger
@@ -46,8 +48,8 @@ type API struct {
 }
 
 // New returns the management API of the instance served at publicURL.
-func New(pool *pgxpool.Pool, auth *management.Authenticator, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
-	return &API{pool: pool, auth: auth, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
+func New(pool *pgxpool.Pool, auth *management.Authenticator, signingKeys *keys.Store, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
+	return &API{pool: pool, auth: auth, keys: signingKeys, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
 }
 
 // Handler serves every route of the table.
@@ -72,6 +74,9 @@ type route struct {
 	status            int
 	// paged adds the query parameters limit and after.
 	paged bool
+	// systemOnly refuses callers that were not issued by the system realm, even
+	// if they hold the permission.
+	systemOnly bool
 	// guarded takes the tenant's management lock first, for changes that check
 	// the escalation rules.
 	guarded bool
@@ -120,7 +125,15 @@ func (a *API) serve(rt route) http.HandlerFunc {
 			}
 			defer unlock()
 		}
-		body, err := rt.handle(c)
+		var (
+			body any
+			err  error
+		)
+		if rt.systemOnly && !p.System() {
+			err = errSystemRealm
+		} else {
+			body, err = rt.handle(c)
+		}
 		if err != nil {
 			c.recordDenied(rt, err)
 			c.fail(err)
@@ -138,6 +151,16 @@ func (a *API) serve(rt route) http.HandlerFunc {
 		}
 	}
 }
+
+// errSystemRealm is the refusal of a system-only endpoint. It is a system_only
+// error like the one of the escalation rules.
+var errSystemRealm error = systemRealmError{}
+
+type systemRealmError struct{}
+
+func (systemRealmError) Error() string { return "only a system administrator may do this" }
+
+func (systemRealmError) Is(target error) bool { return target == management.ErrSystemOnly }
 
 // lock takes the management lock of the tenant, or gives up after lockWait.
 func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error) {
@@ -158,7 +181,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant",
 }
 
 // record stores the audit event of a change. Reads have none.

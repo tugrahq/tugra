@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -88,8 +89,8 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	f := fixture{pool: pool, issuer: token.NewIssuer(store)}
-	handler := api.New(pool, management.NewAuthenticator(pool, store, discard), publicURL, audit.NewRecorder(pool, discard), discard).Handler()
-	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, API: handler}, discard))
+	handler := api.New(pool, management.NewAuthenticator(pool, store, discard), store, publicURL, audit.NewRecorder(pool, discard), discard).Handler()
+	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public, API: handler}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	f.system = f.token(t, directory.SystemTenant, "automation")
@@ -613,4 +614,108 @@ func TestTheLastSystemAdministratorStays(t *testing.T) {
 	// With another administrator the first may go.
 	f.expect(t, 201, f.system, "POST", "/tenants/system/users", map[string]any{"email": "second@example.com", "password": "correct horse battery"})
 	f.expect(t, 204, f.system, "PUT", path+"/state", map[string]any{"state": "suspended"})
+}
+
+func TestSigningKeysAreRotatedBySystemCallersOnly(t *testing.T) {
+	f := newFixture(t)
+	rotate := "/tenants/acme/signing-keys/rotate"
+	jwks := func(path string) []string {
+		t.Helper()
+		res, err := http.Get(f.url + path + "/.well-known/jwks.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var set struct {
+			Keys []struct {
+				Kid string `json:"kid"`
+			} `json:"keys"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&set); err != nil {
+			t.Fatal(err)
+		}
+		var kids []string
+		for _, k := range set.Keys {
+			kids = append(kids, k.Kid)
+		}
+		return kids
+	}
+	kidOf := func(bearer string) string {
+		t.Helper()
+		header, _, _ := strings.Cut(bearer, ".")
+		raw, err := base64.RawURLEncoding.DecodeString(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h struct{ Kid string }
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+		return h.Kid
+	}
+	before := jwks("/t/acme")
+	if len(before) != 1 || before[0] != kidOf(f.root) {
+		t.Fatalf("keys before the rotation: %v", before)
+	}
+
+	// Tenant administrators, even with every permission, may not rotate.
+	f.expectError(t, 403, "system_only", f.root, "POST", rotate, nil)
+	f.expectError(t, 401, "invalid_token", f.root, "POST", "/tenants/globex/signing-keys/rotate", nil)
+	f.expectError(t, 401, "invalid_token", "", "POST", rotate, nil)
+	if got := jwks("/t/acme"); len(got) != 1 {
+		t.Fatalf("a refused rotation changed the keys: %v", got)
+	}
+
+	r := f.expect(t, 204, f.system, "POST", rotate, nil)
+	if r.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control %q", r.header.Get("Cache-Control"))
+	}
+	after := jwks("/t/acme")
+	if len(after) != 2 || !slices.Contains(after, before[0]) {
+		t.Fatalf("keys after the rotation: %v, want the old key and a new one", after)
+	}
+	// A token signed before the rotation still works, and new tokens use the new key.
+	f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil)
+	fresh := f.token(t, "acme", "root")
+	if kidOf(fresh) == before[0] || !slices.Contains(after, kidOf(fresh)) {
+		t.Errorf("a new token is signed with %s, published %v", kidOf(fresh), after)
+	}
+	f.expect(t, 200, fresh, "GET", "/tenants/acme/settings", nil)
+
+	// The system realm rotates the same way, and a key past its retention no longer verifies.
+	f.expect(t, 204, f.system, "POST", "/tenants/system/signing-keys/rotate", nil)
+	f.expect(t, 200, f.system, "GET", "/tenants", nil)
+	if _, err := f.pool.Exec(ctx, "UPDATE signing_keys SET retired_at = now() - interval '25 hours' WHERE retired_at IS NOT NULL"); err != nil {
+		t.Fatal(err)
+	}
+	f.expectError(t, 401, "invalid_token", f.system, "GET", "/tenants", nil)
+	f.expectError(t, 401, "invalid_token", f.root, "GET", "/tenants/acme/settings", nil)
+	f.expect(t, 200, fresh, "GET", "/tenants/acme/settings", nil)
+
+	f.expectError(t, 401, "invalid_token", f.system, "POST", "/tenants/nobody/signing-keys/rotate", nil)
+	f.expect(t, 405, f.system, "GET", rotate, nil)
+
+	// The events say who did it, and hold no key material.
+	var outcomes []string
+	for _, e := range f.events(t, "acme") {
+		if e.Action != "key.rotate" {
+			continue
+		}
+		outcomes = append(outcomes, e.Outcome)
+		if e.Target.Type != "key" || e.Target.ID != "acme" || e.Actor.Realm == "" {
+			t.Errorf("%+v", e)
+		}
+	}
+	if !slices.Equal(outcomes, []string{"denied", "success"}) {
+		t.Errorf("key.rotate outcomes %v", outcomes)
+	}
+	var dump string
+	if err := f.pool.QueryRow(ctx, "SELECT coalesce(string_agg(row_to_json(a)::text, ' '), '') FROM audit_events a").Scan(&dump); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"PRIVATE", "BEGIN", "private_key", "public_key"} {
+		if strings.Contains(dump, marker) {
+			t.Errorf("an audit event mentions %q", marker)
+		}
+	}
 }

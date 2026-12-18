@@ -35,6 +35,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: tenants, permission: settingsRead, tag: "Tenants", summary: "List tenants (system only)", response: tenantList{}, status: ok, paged: true, handle: listTenants},
 		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantBody{}, response: tenantBody{}, status: created, audit: "tenant.create", handle: createTenant},
 		{method: "GET", path: tenant, permission: settingsRead, tag: "Tenants", summary: "Read a tenant", response: tenantBody{}, status: ok, handle: getTenant},
+		{method: "POST", path: tenant + "/signing-keys/rotate", permission: settingsWrite, tag: "Tenants", summary: "Rotate the signing key of a tenant or of the system realm (system only)", status: 204, systemOnly: true, audit: "key.rotate", handle: rotateSigningKey},
 
 		{method: "GET", path: tenant + "/settings", permission: settingsRead, tag: "Settings", summary: "Read the settings of a tenant", response: settingsBody{}, status: ok, handle: getSettings},
 		{method: "PUT", path: tenant + "/settings", permission: settingsWrite, tag: "Settings", summary: "Replace the settings of a tenant", request: settingsBody{}, response: settingsBody{}, status: ok, audit: "settings.update", handle: putSettings},
@@ -108,6 +109,13 @@ func createTenant(c *call) (any, error) {
 func getTenant(c *call) (any, error) {
 	t, err := directory.GetTenant(c.ctx(), c.pool, c.tenant)
 	return tenantBody{ID: t.ID, Name: t.Name}, err
+}
+
+func rotateSigningKey(c *call) (any, error) {
+	if err := c.keys.Rotate(c.ctx(), c.tenant); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 // Settings

@@ -94,7 +94,9 @@ Your backend verifies the signature with the tenant's public keys and checks the
 - Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: it comes with the OpenID Connect sign-in.
 - Keys: `<issuer>/.well-known/jwks.json`
 
-Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A verifier that meets an unknown key ID fetches the keys again.
+Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A key that was replaced more than 24 hours ago is deleted by the maintenance task, which runs every minute on every replica. A verifier that meets an unknown key ID fetches the keys again.
+
+A system administrator rotates the key of a tenant, or of the system realm, with `POST /api/v1/tenants/{tenant}/signing-keys/rotate` (`system` for the system realm). The call returns `204`, and the new key signs from then on. Tokens that the old key signed stay valid until they expire, because the old key stays published. Rotation is not scheduled: rotate when a key may be exposed, or on your own schedule from a job that calls the endpoint.
 
 There is no introspection endpoint yet. Revoke by ending the session: refresh tokens stop at once, and an access token is valid until it expires, at most 10 minutes.
 

@@ -92,6 +92,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
 			maintenance.Task{Name: "refresh tokens", Run: func(ctx context.Context) error { return session.Purge(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
+			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
 		)
 	}()
 	defer func() {
@@ -108,7 +109,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Metrics:    meter.Handler(),
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
-		API:        api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), cfg.PublicURL, recorder, logger).Handler(),
+		API:        api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys, cfg.PublicURL, recorder, logger).Handler(),
 		Token:      oauth.NewTokenEndpoint(pool, issuer, sessions, recorder, logger).Serve,
 		SignIn:     direct.Serve,
 		SignOut:    direct.SignOut,
