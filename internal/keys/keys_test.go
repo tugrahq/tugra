@@ -3,8 +3,10 @@ package keys_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -287,5 +289,24 @@ func TestDatabaseFailureIsNotAnUnknownTenant(t *testing.T) {
 		if err == nil || errors.Is(err, keys.ErrNotFound) {
 			t.Errorf("%s = %v", name, err)
 		}
+	}
+}
+
+func TestWrongEncryptionKeyIsReportedWithoutKeyMaterial(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	sign(t, s, "acme")
+	_, err := store(t, pool, 2).Signing(ctx, "acme")
+	if err == nil || !strings.Contains(err.Error(), "another TUGRA_ENCRYPTION_KEY") {
+		t.Fatalf("err = %v, want a message about another TUGRA_ENCRYPTION_KEY", err)
+	}
+	for _, secret := range []string{string(bytes.Repeat([]byte{2}, 32)), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))} {
+		if strings.Contains(err.Error(), secret) {
+			t.Error("the error holds key material")
+		}
+	}
+	// Public keys need no encryption key, so tokens stay verifiable.
+	if _, err := store(t, pool, 2).Public(ctx, "acme"); err != nil {
+		t.Errorf("Public with another key: %v", err)
 	}
 }

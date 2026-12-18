@@ -101,7 +101,7 @@ Your application can build its own user and role screens in two ways:
 
 - Passwords are hashed with argon2id.
 - Client secrets are stored hashed. A client can have two active secrets, so they can be rotated without downtime. A secret has at least 32 characters and must be random, for example from `openssl rand -base64 32`.
-- Secrets that must be read back, such as SMTP passwords and signing keys, are encrypted with `TUGRA_ENCRYPTION_KEY`. Each ciphertext records which key encrypted it, so the key can be rotated.
+- Secrets that must be read back, such as SMTP passwords and signing keys, are encrypted with `TUGRA_ENCRYPTION_KEY`. Each ciphertext records an id of the key that encrypted it, so a wrong or changed key is detected. Rotating `TUGRA_ENCRYPTION_KEY` is not supported yet: the key must be kept and backed up, see [Operating it](installation.md#operating-it).
 - Signing keys are per tenant. A system administrator rotates them through the management API, and a replaced key is deleted after 24 hours. See [tokens.md](tokens.md#verifying-access-tokens).
 - Rate limiting and temporary lockout protect sign-in. Their state is kept in PostgreSQL and shared by all replicas.
 - Multi-factor authentication (TOTP) applies to the whole system. Each tenant, and the system realm, sets it to off, optional or required.

@@ -28,7 +28,7 @@ export TUGRA_PUBLIC_URL="http://localhost:8080"   # the URL that your users and 
 export TUGRA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ```
 
-Keep `TUGRA_ENCRYPTION_KEY`: without it the stored secrets cannot be read. `TUGRA_PUBLIC_URL` becomes part of every token issuer, so choose it once. Use `https` outside of a test.
+Keep `TUGRA_ENCRYPTION_KEY` and back it up: without it the stored secrets cannot be read. `TUGRA_PUBLIC_URL` becomes part of every token issuer, so choose it once. Use `https` outside of a test.
 
 ## 4. Describe tenants and clients
 
@@ -131,6 +131,7 @@ curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it, terminate TLS there, and do not publish `/metrics` to the internet.
 - **Replicas:** run as many as you need against the same database. Migrations and the configuration file are applied by one replica at a time.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` with it, separately.
+- **Encryption key:** `TUGRA_ENCRYPTION_KEY` must stay the same for the life of the database. Rotating it is not supported yet, and there is no step that re-encrypts stored data. Store it in a secret manager and in your backups. Every replica must use the same value. If you lose it or change it, the stored signing keys and the sealed refresh token successors cannot be read. Tugra still starts, because it checks the key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with another TUGRA_ENCRYPTION_KEY`. The rate limit counters no longer match and are dropped within 15 minutes. Put the old value back to recover.
 - **Logs:** structured JSON on standard output.
 
 ## Metrics
