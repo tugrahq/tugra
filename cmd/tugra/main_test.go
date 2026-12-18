@@ -16,6 +16,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/version"
 )
 
 var discard = slog.New(slog.DiscardHandler)
@@ -187,5 +188,58 @@ func TestRunAppliesTheConfigurationFile(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("run: %v", err)
+	}
+}
+
+func TestHandleArgs(t *testing.T) {
+	old := version.Version
+	t.Cleanup(func() { version.Version = old })
+	version.Version = "1.2.3"
+
+	var out strings.Builder
+	if done, err := handleArgs([]string{"--version"}, &out); !done || err != nil || out.String() != "tugra 1.2.3\n" {
+		t.Errorf("--version: done=%v err=%v out=%q", done, err, out.String())
+	}
+	out.Reset()
+	if done, err := handleArgs([]string{"-version"}, &out); !done || err != nil || out.String() != "tugra 1.2.3\n" {
+		t.Errorf("-version: done=%v err=%v out=%q", done, err, out.String())
+	}
+	out.Reset()
+	if done, err := handleArgs(nil, &out); done || err != nil || out.Len() != 0 {
+		t.Errorf("no arguments: done=%v err=%v out=%q", done, err, out.String())
+	}
+	if done, err := handleArgs([]string{"--bogus"}, &out); done || err == nil || !strings.Contains(err.Error(), "--bogus") {
+		t.Errorf("unknown argument: done=%v err=%v", done, err)
+	}
+}
+
+func TestRunLogsVersion(t *testing.T) {
+	old := version.Version
+	t.Cleanup(func() { version.Version = old })
+	version.Version = "9.9.9"
+
+	var buf strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	// The settings are missing, so run stops, but only after it logged the version.
+	_ = run(context.Background(), func(string) string { return "" }, logger)
+	if !strings.Contains(buf.String(), `"version":"9.9.9"`) {
+		t.Errorf("startup log has no version: %s", buf.String())
+	}
+}
+
+func TestExecute(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) }) // execute replaces the default logger
+	var out, errOut strings.Builder
+	if code := execute([]string{"--version"}, func(string) string { return "" }, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "tugra ") {
+		t.Errorf("--version: code=%d out=%q", code, out.String())
+	}
+	out.Reset()
+	if code := execute([]string{"--bogus"}, func(string) string { return "" }, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "--bogus") {
+		t.Errorf("unknown argument: code=%d err=%q", code, errOut.String())
+	}
+	out.Reset()
+	if code := execute(nil, func(string) string { return "" }, &out, &errOut); code != 1 || !strings.Contains(out.String(), "TUGRA_DATABASE_URL") {
+		t.Errorf("missing settings: code=%d out=%q", code, out.String())
 	}
 }
