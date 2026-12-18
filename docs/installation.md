@@ -175,6 +175,8 @@ server {
     location / {
         proxy_pass http://tugra:8080;
         proxy_set_header Host $host;
+        # Replaces anything the client sent. Use $proxy_add_x_forwarded_for to
+        # keep a chain, when another trusted proxy stands in front of this one.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
@@ -182,6 +184,20 @@ server {
 ```
 
 The probes `/healthz` and `/readyz` show no data, so they may stay reachable.
+
+## Client IP address
+
+The sign-in pages use the IP address of the browser for rate limiting and for the [audit log](audit.md). Tugra takes it from the connection. Behind a reverse proxy that is the address of the proxy, so every user would share one counter.
+
+Set `TUGRA_TRUSTED_PROXIES` to the addresses of your reverse proxies: a comma separated list of CIDR ranges or single addresses, such as `10.0.0.0/8,2001:db8::1`. It is empty by default. Then, for a request from one of them, Tugra reads `X-Forwarded-For` from the right and uses the first address that is not a trusted proxy. Everything left of it was written by the client and is ignored. A request from any other address is never read for the header. A range that covers every address (`/0`) is refused.
+
+Trust only what you run:
+
+- Every address in the list can choose the client IP of any request. It can dodge the rate limit and write a false address into the audit log. Do not trust a whole network that other machines or tenants share.
+- The proxy must set the header. A trusted proxy that does not set it makes every request look like it came from the proxy.
+- Keep Tugra off the public network, so that only the proxy can reach it.
+
+Whether a cookie is `Secure`, and every link in redirects and emails, come from `TUGRA_PUBLIC_URL`. The request, the `Host` header and `X-Forwarded-Proto` are never used for them. Set `TUGRA_PUBLIC_URL` to the address that users see.
 
 ## Metrics
 

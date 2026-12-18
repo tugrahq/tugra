@@ -96,3 +96,18 @@ func TestLoadConfigPath(t *testing.T) {
 		t.Errorf("%q %v", c.ConfigPath, err)
 	}
 }
+
+func TestLoadTrustedProxies(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || len(c.TrustedProxies) != 0 {
+		t.Fatalf("default: %v, %v", c.TrustedProxies, err)
+	}
+	c, err = Load(env(map[string]string{"TUGRA_TRUSTED_PROXIES": "10.0.0.0/8, 2001:db8::1"}))
+	if err != nil || len(c.TrustedProxies) != 2 {
+		t.Fatalf("list: %v, %v", c.TrustedProxies, err)
+	}
+	_, err = Load(env(map[string]string{"TUGRA_TRUSTED_PROXIES": "0.0.0.0/0"}))
+	if err == nil || !strings.Contains(err.Error(), "TUGRA_TRUSTED_PROXIES") {
+		t.Fatalf("want an error that names the setting, got %v", err)
+	}
+}

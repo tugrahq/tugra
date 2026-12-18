@@ -119,7 +119,8 @@ Your application can build its own user and role screens in two ways:
 | Variable | Purpose |
 |---|---|
 | `TUGRA_DATABASE_URL` | PostgreSQL connection |
-| `TUGRA_PUBLIC_URL` | External URL, used in token issuers |
+| `TUGRA_PUBLIC_URL` | External URL, used in token issuers, and for the `Secure` flag of cookies and every link that Tugra sends. Never taken from the request or the `Host` header |
+| `TUGRA_TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` header is believed: comma separated CIDR ranges or addresses. Empty by default, see [Client IP address](installation.md#client-ip-address) |
 | `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets: 32 random bytes in base64 (`openssl rand -base64 32`) |
 | `TUGRA_LISTEN_ADDR` | Address to listen on, `:8080` by default |
 | `TUGRA_CONFIG` | Path to the YAML file (optional) |
