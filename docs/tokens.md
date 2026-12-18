@@ -68,9 +68,20 @@ A client can instead set `login_url` and `login_client`:
 
 ## Sessions and sign-out
 
-A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a session cookie, which gives single sign-on across the tenant's applications.
+A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a single sign-on session, which gives single sign-on across the tenant's applications.
 
-Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported; back-channel logout comes later. The maintenance task deletes a session, with its refresh tokens, 30 days after it ended or passed the longest lifetime of its tenant.
+The single sign-on session is one row per sign-in in a browser. The sessions of the clients that were started from it point to it and keep its `auth_time`. A session of the direct API has no single sign-on session. `sid` is always the id of the client session, never of the single sign-on session.
+
+The browser holds a random token in a cookie. Only its hash is stored. The cookie is `HttpOnly` and `SameSite=Lax`, it is limited to the issuer path of the tenant (`/t/<tenant>`), and it lasts as long as the longest lifetime of the session. It is `Secure` and named `__Secure-tugra_sso`, except when `TUGRA_PUBLIC_URL` is plain `http` at a loopback address (`localhost`, `127.0.0.1`, `::1`, for development): then it is not `Secure` and has the name `tugra_sso`, because browsers refuse a `__Secure-` cookie that is not `Secure`. The attributes come from `TUGRA_PUBLIC_URL`, never from the request. A cookie of one tenant is not accepted by another.
+
+A single sign-on session ends, with the sessions of its clients, when:
+
+- the user signs out,
+- the user is suspended or deleted,
+- the password of the user is changed or reset,
+- it is idle for longer than the idle time, or lives longer than the longest lifetime (see below).
+
+Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported; back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and deletes a session, with its refresh tokens, 30 days after it ended or passed the longest lifetime of its tenant.
 
 ## Tokens
 
@@ -82,12 +93,14 @@ Signing out, suspending or deleting a user and changing or resetting the passwor
 | Stored | no | hashed |
 | Revocation | valid until it expires | immediate |
 
-The lifetimes of refresh tokens are tenant settings: the idle lifetime (14 days by default, at least a minute) and the maximum lifetime (90 days by default, at most 365 days and not below the idle lifetime). Other lifetimes will follow. The same two settings have a name for each surface:
+The lifetimes of refresh tokens are tenant settings: the idle lifetime (14 days by default, at least a minute) and the maximum lifetime (90 days by default, at most 365 days and not below the idle lifetime). The single sign-on session has two lifetimes of the same kind: the idle time (8 hours by default, at least a minute) and the longest lifetime after sign-in (24 hours by default, at most 365 days and not below the idle time). A use of the session renews the idle time, never the longest lifetime. Each setting has a name for each surface:
 
-| Surface | Idle | Maximum |
-|---|---|---|
-| Configuration file | `refresh_token_idle_ttl` (`14d`, `2h`) | `refresh_token_max_ttl` |
-| Management API | `refresh_idle_seconds` | `refresh_max_seconds` |
+| Surface | Refresh idle | Refresh maximum | Single sign-on idle | Single sign-on maximum |
+|---|---|---|---|---|
+| Configuration file | `refresh_token_idle_ttl` (`14d`, `2h`) | `refresh_token_max_ttl` | `sso_session_idle_ttl` | `sso_session_max_ttl` |
+| Management API | `refresh_idle_seconds` | `refresh_max_seconds` | `sso_idle_seconds` | `sso_max_seconds` |
+
+A caller of the management API that does not send the single sign-on settings gets the defaults.
 
 ### Verifying access tokens
 

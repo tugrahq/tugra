@@ -392,6 +392,14 @@
           "refresh_max_seconds": {
             "description": "how long a session can be refreshed after sign-in; at most 365 days",
             "type": "integer"
+          },
+          "sso_idle_seconds": {
+            "description": "how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out",
+            "type": "integer"
+          },
+          "sso_max_seconds": {
+            "description": "how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out",
+            "type": "integer"
           }
         },
         "required": [

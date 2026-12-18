@@ -66,12 +66,31 @@ func NewService(pool *pgxpool.Pool, box *encrypt.Box, issuer *token.Issuer) *Ser
 // management audience: a refresh gives the client's own audience, so a
 // management token needs a new sign-in.
 func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string) (Tokens, error) {
+	return s.start(ctx, tenant, issuerURL, user, client, audience, pgtype.UUID{})
+}
+
+// StartInSSO is Start for a sign-in in a browser: the session belongs to the
+// single sign-on session and ends with it. It returns directory.ErrNotFound if
+// the user is not active, or the single sign-on session has ended or belongs to
+// another user.
+func (s *Service) StartInSSO(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID) (Tokens, error) {
+	if !ssoSessionID.Valid {
+		return Tokens{}, directory.ErrNotFound
+	}
+	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID)
+}
+
+func (s *Service) start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID) (Tokens, error) {
 	var sid pgtype.UUID
 	var refresh string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		var err error
-		sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID})
+		if ssoSessionID.Valid {
+			sid, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID})
+		} else {
+			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID})
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return directory.ErrNotFound
 		}

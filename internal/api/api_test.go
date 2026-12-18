@@ -259,8 +259,16 @@ func TestSettings(t *testing.T) {
 	if r.body["refresh_idle_seconds"] != float64(14*24*3600) || r.body["refresh_max_seconds"] != float64(90*24*3600) {
 		t.Errorf("defaults %v", r.body)
 	}
+	if r.body["sso_idle_seconds"] != float64(8*3600) || r.body["sso_max_seconds"] != float64(24*3600) {
+		t.Errorf("single sign-on defaults %v", r.body)
+	}
+	// A caller of the previous release sends no single sign-on lifetimes.
 	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400})
-	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["refresh_idle_seconds"] != float64(3600) {
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["refresh_idle_seconds"] != float64(3600) || r.body["sso_idle_seconds"] != float64(8*3600) {
+		t.Errorf("%v", r.body)
+	}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400, "sso_idle_seconds": 1800, "sso_max_seconds": 7200})
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["sso_idle_seconds"] != float64(1800) || r.body["sso_max_seconds"] != float64(7200) {
 		t.Errorf("%v", r.body)
 	}
 	for _, bad := range []map[string]any{
@@ -268,6 +276,8 @@ func TestSettings(t *testing.T) {
 		{"refresh_idle_seconds": 3600, "refresh_max_seconds": 400 * 24 * 3600},
 		{"refresh_idle_seconds": -5, "refresh_max_seconds": 86400},
 		{"refresh_idle_seconds": 9223372036854775807, "refresh_max_seconds": 86400},
+		{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400, "sso_idle_seconds": 30},
+		{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400, "sso_idle_seconds": 7200, "sso_max_seconds": 3600},
 	} {
 		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/settings", bad)
 	}

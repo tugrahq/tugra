@@ -119,7 +119,7 @@ func TestChangesInTheFileUpdate(t *testing.T) {
 	pool := newPool(t)
 	mustApply(t, pool, base)
 	changed := strings.NewReplacer(
-		"name: Acme\n", "name: Acme Inc\n    settings: {refresh_token_idle_ttl: 2h}\n",
+		"name: Acme\n", "name: Acme Inc\n    settings: {refresh_token_idle_ttl: 2h, sso_session_idle_ttl: 1h, sso_session_max_ttl: 3h}\n",
 		"name: Accountant", "name: Bookkeeper",
 		"permissions: [invoice:read, invoice:write]\n    clients", "permissions: [invoice:read, invoice:write]\n    clients",
 		"secret: ${S1}", "secret: ${S2}",
@@ -133,7 +133,7 @@ func TestChangesInTheFileUpdate(t *testing.T) {
 	}
 	tenants, _ := directory.GetTenant(ctx, pool, "acme")
 	settings, _ := directory.GetSettings(ctx, pool, "acme")
-	if tenants.Name != "Acme Inc" || settings.RefreshIdle.Hours() != 2 {
+	if tenants.Name != "Acme Inc" || settings.RefreshIdle.Hours() != 2 || settings.SSOIdle.Hours() != 1 || settings.SSOMax.Hours() != 3 {
 		t.Errorf("%+v %+v", tenants, settings)
 	}
 	c, err := directory.GetClient(ctx, pool, "acme", "backend")

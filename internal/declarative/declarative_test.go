@@ -172,6 +172,9 @@ func TestWrongFiles(t *testing.T) {
 		"idle too short":                {tenant("settings:\n  refresh_token_idle_ttl: 30s\n"), "at least a minute"},
 		"max too long":                  {tenant("settings:\n  refresh_token_max_ttl: 400d\n"), "at most 365 days"},
 		"idle longer than max":          {tenant("settings:\n  refresh_token_idle_ttl: 30d\n  refresh_token_max_ttl: 20d\n"), "not shorter"},
+		"sso idle too short":            {tenant("settings:\n  sso_session_idle_ttl: 30s\n"), "single sign-on idle lifetime is at least a minute"},
+		"sso max shorter than idle":     {tenant("settings:\n  sso_session_idle_ttl: 9h\n  sso_session_max_ttl: 2h\n"), "single sign-on idle lifetime"},
+		"sso duration":                  {tenant("settings:\n  sso_session_max_ttl: soon\n"), "is not a duration"},
 		"max shorter than default idle": {tenant("settings:\n  refresh_token_max_ttl: 5d\n"), "not shorter"},
 		"missing variable":              {strings.Replace(client(""), "${S}", "${NOPE}", 1), "the environment variable NOPE is not set or empty"},
 		"empty variable":                {strings.Replace(client(""), "${S}", "${EMPTY}", 1), "the environment variable EMPTY is not set or empty"},
@@ -273,12 +276,23 @@ func TestReferences(t *testing.T) {
 }
 
 func TestSettingsDefaultsAndUnits(t *testing.T) {
+	with := func(change func(*directory.Settings)) directory.Settings {
+		s := directory.DefaultSettings
+		change(&s)
+		return s
+	}
 	for yaml, want := range map[string]directory.Settings{
 		"":               directory.DefaultSettings,
 		"settings: {}\n": directory.DefaultSettings,
-		"settings: {refresh_token_idle_ttl: 1h}\n":                               {RefreshIdle: time.Hour, RefreshMax: directory.DefaultSettings.RefreshMax},
-		"settings: {refresh_token_max_ttl: 30d}\n":                               {RefreshIdle: directory.DefaultSettings.RefreshIdle, RefreshMax: 30 * 24 * time.Hour},
-		"settings: {refresh_token_idle_ttl: 90m, refresh_token_max_ttl: 365d}\n": {RefreshIdle: 90 * time.Minute, RefreshMax: 365 * 24 * time.Hour},
+		"settings: {refresh_token_idle_ttl: 1h}\n": with(func(s *directory.Settings) { s.RefreshIdle = time.Hour }),
+		"settings: {refresh_token_max_ttl: 30d}\n": with(func(s *directory.Settings) { s.RefreshMax = 30 * 24 * time.Hour }),
+		"settings: {refresh_token_idle_ttl: 90m, refresh_token_max_ttl: 365d}\n": with(func(s *directory.Settings) {
+			s.RefreshIdle, s.RefreshMax = 90*time.Minute, 365*24*time.Hour
+		}),
+		"settings: {sso_session_idle_ttl: 30m, sso_session_max_ttl: 12h}\n": with(func(s *directory.Settings) {
+			s.SSOIdle, s.SSOMax = 30*time.Minute, 12*time.Hour
+		}),
+		"settings: {sso_session_max_ttl: 48h}\n": with(func(s *directory.Settings) { s.SSOMax = 48 * time.Hour }),
 	} {
 		f, err := parse(t, header+"tenants:\n  - id: acme\n    "+yaml, env(nil, nil))
 		if err != nil || f.Tenants[0].Settings != want {

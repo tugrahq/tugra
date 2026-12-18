@@ -225,33 +225,48 @@ func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgt
 }
 
 const tenantSettings = `-- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds FROM tenants WHERE id = $1
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds FROM tenants WHERE id = $1
 `
 
 type TenantSettingsRow struct {
 	RefreshIdleSeconds int32
 	RefreshMaxSeconds  int32
+	SsoIdleSeconds     int32
+	SsoMaxSeconds      int32
 }
 
 func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettingsRow, error) {
 	row := q.db.QueryRow(ctx, tenantSettings, id)
 	var i TenantSettingsRow
-	err := row.Scan(&i.RefreshIdleSeconds, &i.RefreshMaxSeconds)
+	err := row.Scan(
+		&i.RefreshIdleSeconds,
+		&i.RefreshMaxSeconds,
+		&i.SsoIdleSeconds,
+		&i.SsoMaxSeconds,
+	)
 	return i, err
 }
 
 const updateTenantSettings = `-- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, updated_at = now() WHERE id = $1
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, updated_at = now() WHERE id = $1
 `
 
 type UpdateTenantSettingsParams struct {
 	ID                 string
 	RefreshIdleSeconds int32
 	RefreshMaxSeconds  int32
+	SsoIdleSeconds     int32
+	SsoMaxSeconds      int32
 }
 
 func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateTenantSettings, arg.ID, arg.RefreshIdleSeconds, arg.RefreshMaxSeconds)
+	result, err := q.db.Exec(ctx, updateTenantSettings,
+		arg.ID,
+		arg.RefreshIdleSeconds,
+		arg.RefreshMaxSeconds,
+		arg.SsoIdleSeconds,
+		arg.SsoMaxSeconds,
+	)
 	if err != nil {
 		return 0, err
 	}

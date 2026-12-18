@@ -29,6 +29,7 @@ import (
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
+	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/version"
 )
@@ -125,6 +126,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		defer close(maintained)
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
 			maintenance.Task{Name: "refresh tokens", Run: func(ctx context.Context) error { return session.Purge(ctx, pool) }},
+			maintenance.Task{Name: "single sign-on sessions", Run: func(ctx context.Context) error { return sso.Purge(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},

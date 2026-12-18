@@ -77,8 +77,12 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 	return row, translate(err)
 }
 
-// endSessions ends every open session of the user.
+// endSessions ends every open session of the user, in the browser and of the
+// clients.
 func endSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
+	if err := q.EndUserSSOSessions(ctx, dbgen.EndUserSSOSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {
+		return err
+	}
 	return q.EndUserSessions(ctx, dbgen.EndUserSessionsParams{TenantID: tenantID, UserID: userID})
 }
 
