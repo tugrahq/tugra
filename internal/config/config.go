@@ -5,8 +5,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
+
+	"github.com/tugrahq/tugra/internal/clientip"
 )
 
 const keySize = 32
@@ -17,6 +20,9 @@ type Config struct {
 	DatabaseURL   string
 	PublicURL     string // without a trailing slash
 	EncryptionKey []byte
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is
+	// believed. It is empty by default.
+	TrustedProxies []netip.Prefix
 	// ConfigPath is the declarative configuration file, empty if there is none.
 	ConfigPath string
 
@@ -55,6 +61,12 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		c.PublicURL = strings.TrimRight(v, "/")
 	}
+
+	proxies, err := clientip.ParseList(getenv("TUGRA_TRUSTED_PROXIES"))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.TrustedProxies = proxies
 
 	if v := required("TUGRA_ENCRYPTION_KEY"); v != "" {
 		key, err := base64.StdEncoding.DecodeString(v)

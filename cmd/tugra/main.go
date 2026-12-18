@@ -82,6 +82,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
+	logger.Info("trusted proxies", "count", len(cfg.TrustedProxies))
 	// Before anything else, so that a wrong file stops a new version while the
 	// old one keeps running.
 	var file *declarative.File
