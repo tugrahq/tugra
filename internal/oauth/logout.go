@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/go-jose/go-jose/v4"
@@ -225,12 +226,14 @@ func (e *LogoutEndpoint) application(w http.ResponseWriter, r *http.Request, ten
 	if client.ID == "" || req.RedirectURI == "" {
 		return client, "", true
 	}
-	redirect, ok := registeredRedirect(client.PostLogoutRedirectURIs, req.RedirectURI)
-	if !ok {
+	// The match is exact, and the address that goes back is the registered
+	// one, never the string of the request.
+	i := slices.Index(client.PostLogoutRedirectURIs, req.RedirectURI)
+	if i < 0 {
 		badLogout(w, "the post_logout_redirect_uri is not registered for the application")
 		return client, "", false
 	}
-	return client, redirect, true
+	return client, client.PostLogoutRedirectURIs[i], true
 }
 
 // hint is a valid id_token_hint.
