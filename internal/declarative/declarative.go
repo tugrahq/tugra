@@ -94,6 +94,45 @@ func Load(path string, env Env) (File, error) {
 
 // Parse validates the content of a configuration file.
 func Parse(data []byte, env Env) (File, error) {
+	file, resolved, err := parse(data, env)
+	if err != nil {
+		// A reference can sit in a field that is not a secret, and the
+		// validation then quotes the value. No error shows what a reference
+		// resolved to.
+		msg := err.Error()
+		slices.SortFunc(resolved, func(a, b string) int { return len(b) - len(a) })
+		for _, value := range resolved {
+			msg = strings.ReplaceAll(msg, value, "[redacted]")
+		}
+		if msg != err.Error() {
+			err = errors.New(msg)
+		}
+	}
+	return file, err
+}
+
+// parse is Parse. It also returns the values that references resolved to.
+func parse(data []byte, env Env) (File, []string, error) {
+	var resolved []string
+	lookup, read := env.lookup, env.read
+	env = Env{
+		Lookup: func(name string) (string, bool) {
+			value, ok := lookup(name)
+			resolved = append(resolved, value)
+			return value, ok
+		},
+		ReadFile: func(path string) ([]byte, error) {
+			data, err := read(path)
+			resolved = append(resolved, strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"))
+			return data, err
+		},
+	}
+	file, err := parseFile(data, env)
+	resolved = slices.DeleteFunc(resolved, func(v string) bool { return v == "" })
+	return file, resolved, err
+}
+
+func parseFile(data []byte, env Env) (File, error) {
 	if len(data) > maxFileSize {
 		return File{}, fmt.Errorf("the configuration file is larger than %d bytes", maxFileSize)
 	}
