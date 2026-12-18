@@ -24,8 +24,9 @@ Status: design stage. Last updated 2026-12-17.
 | Repository | single repository, Helm chart published as OCI | UI and API change together |
 | CI | GitHub Actions, SonarCloud | public contributions, no private infrastructure |
 | License | AGPL-3.0-or-later; `examples/` and future SDKs Apache-2.0 | changes stay open; users' applications stay unaffected |
-| Contributions | DCO sign-off, no CLA | trust over relicensing rights |
+| Contributions | DCO sign-off, no CLA; the `dco` CI job checks every commit of a pull request | trust over relicensing rights |
 | Dependency updates | Renovate (Mend hosted), all updates merge automatically when checks pass, after three days | stay current without manual work; the delay guards against bad releases |
+| PostgreSQL version | the major in the CI service images and in the docs (18) is raised by hand, together; Renovate bumps only minor and patch | a major needs a migration test and a docs change |
 
 ## Further decisions
 

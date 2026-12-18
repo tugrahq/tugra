@@ -128,11 +128,38 @@ curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
 
 - **Probes:** `/healthz` says the process runs, `/readyz` that the database answers.
 - **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
-- **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it, terminate TLS there, and do not publish `/metrics` to the internet.
+- **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
 - **Replicas:** run as many as you need against the same database. Migrations and the configuration file are applied by one replica at a time.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` with it, separately.
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` must stay the same for the life of the database. Rotating it is not supported yet, and there is no step that re-encrypts stored data. Store it in a secret manager and in your backups. Every replica must use the same value. If you lose it or change it, the stored signing keys and the sealed refresh token successors cannot be read. Tugra still starts, because it checks the key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with another TUGRA_ENCRYPTION_KEY`. The rate limit counters no longer match and are dropped within 15 minutes. Put the old value back to recover.
 - **Logs:** structured JSON on standard output.
+
+## Exposure
+
+`/healthz`, `/readyz` and `/metrics` are served on the same port as the sign-in and token endpoints. There is no second listener. `/metrics` has no authentication, so **do not publish it to the internet**: block it in the reverse proxy and let only your monitoring reach it, on the internal network.
+
+An example for nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name id.example.com;
+
+    # Not for the public. Prometheus scrapes the replicas directly.
+    location = /metrics {
+        return 404;
+    }
+
+    location / {
+        proxy_pass http://tugra:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+The probes `/healthz` and `/readyz` show no data, so they may stay reachable.
 
 ## Metrics
 
