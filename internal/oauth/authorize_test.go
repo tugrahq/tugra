@@ -36,6 +36,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
@@ -75,6 +76,9 @@ type authFixture struct {
 	ada    directory.User
 	bob    directory.User
 	issuer string
+	// secrets are the client secrets by tenant and client id.
+	secrets  map[string]string
+	sessions *session.Service
 	// keysDown makes the public keys unreadable.
 	keysDown atomic.Bool
 }
@@ -98,7 +102,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	must(db.Migrate(ctx, pool))
 	must(directory.CreateTenant(ctx, pool, "acme", "Acme"))
 	must(directory.CreateTenant(ctx, pool, "globex", "Globex"))
-	f := &authFixture{pool: pool, logs: logs, issuer: publicURL + "/t/acme"}
+	f := &authFixture{pool: pool, logs: logs, issuer: publicURL + "/t/acme", secrets: map[string]string{}}
 	user := func(tenant string, p directory.Profile) directory.User {
 		u, err := directory.CreateUser(ctx, pool, tenant, directory.NewUser{Profile: p, Password: password})
 		must(err)
@@ -116,13 +120,23 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		{ID: "cli", Public: true, Grants: code, RedirectURIs: []string{"http://127.0.0.1/cb"}, Scopes: []string{"openid"}},
 		{ID: "bare", Grants: code, RedirectURIs: []string{callback}},
 		{ID: "off", Grants: code, RedirectURIs: []string{callback}, Scopes: []string{"openid"}, Disabled: true},
+		{ID: "app", Public: true, Grants: code, RedirectURIs: []string{"https://app2.example.com/cb"}, Scopes: []string{"openid", "profile", "offline_access"}},
 		{ID: "worker", Grants: []string{directory.GrantClientCredentials}},
 		{ID: "custom", Grants: code, RedirectURIs: []string{callback}, Scopes: []string{"openid"}, LoginURL: "https://login.example.com/start", LoginClient: "web"},
 	} {
 		must(directory.CreateClient(ctx, pool, "acme", c))
+		if !c.Public {
+			secret := directory.NewSecret()
+			_, err := directory.AddClientSecret(ctx, pool, "acme", c.ID, secret)
+			must(err)
+			f.secrets["acme/"+c.ID] = secret
+		}
 	}
 	// globex has a client of the same id with another redirect URI.
 	must(directory.CreateClient(ctx, pool, "globex", directory.Client{ID: "web", Grants: code, RedirectURIs: []string{"https://globex.example.com/cb"}, Scopes: scopes}))
+	f.secrets["globex/web"] = directory.NewSecret()
+	_, err = directory.AddClientSecret(ctx, pool, "globex", "web", f.secrets["globex/web"])
+	must(err)
 
 	box, err := encrypt.New(make([]byte, 32))
 	must(err)
@@ -147,9 +161,17 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: f.sso, Audit: recorder,
 		ClientIP: resolver, PublicURL: publicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger, Continue: authorize.Continue,
 	})
+	issuer := token.NewIssuer(f.keys)
+	f.sessions = session.NewService(pool, box, issuer)
+	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
+		Pool: pool, Issuer: issuer, Sessions: f.sessions, Codes: f.codes, Limiter: limiter, ClientIP: resolver, Audit: recorder, Logger: logger,
+	})
 	opts := server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
-		LoginPage: pages.Show, LoginSubmit: pages.Submit,
+		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve, TokenPreflight: tokens.Preflight,
+		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
+			return directory.HasPublicCodeClients(ctx, pool, tenant)
+		},
 	}
 	for _, m := range mods {
 		m(&opts)
@@ -917,7 +939,7 @@ func TestDiscovery(t *testing.T) {
 		"claims_parameter_supported":            false,
 		"grant_types_supported":                 []any{"authorization_code", "client_credentials", "refresh_token"},
 		"token_endpoint":                        publicURL + "/t/acme/oauth/token",
-		"token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post"},
+		"token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post", "none"},
 	}
 	for k, v := range want {
 		if got, _ := json.Marshal(doc[k]); string(got) != mustJSON(v) {

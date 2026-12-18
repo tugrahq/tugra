@@ -38,6 +38,9 @@ type Access struct {
 	ClientID  string
 	SessionID string // empty for machine tokens
 
+	// Scope is the granted scopes, separated by spaces. It is left out if empty.
+	Scope string
+
 	Email, Username, Name string
 	Roles, Permissions    []string
 }
@@ -67,7 +70,7 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 		"permissions": permissionsFor(a.Audience, a.Permissions),
 	}
 	for name, value := range map[string]string{
-		"sid": a.SessionID, "email": a.Email, "preferred_username": a.Username, "name": a.Name,
+		"sid": a.SessionID, "scope": a.Scope, "email": a.Email, "preferred_username": a.Username, "name": a.Name,
 	} {
 		if value != "" {
 			claims[name] = value

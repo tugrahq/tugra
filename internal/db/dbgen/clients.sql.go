@@ -111,6 +111,33 @@ func (q *Queries) ClientPermissions(ctx context.Context, arg ClientPermissionsPa
 	return items, nil
 }
 
+const clientRedirectURIs = `-- name: ClientRedirectURIs :many
+SELECT redirect_uris FROM clients
+WHERE tenant_id = $1 AND NOT disabled AND 'authorization_code' = ANY(grants) AND cardinality(redirect_uris) > 0
+`
+
+// The redirect URIs of every client that can be signed in to, for the CORS
+// check of a preflight request, which does not say which client it is for.
+func (q *Queries) ClientRedirectURIs(ctx context.Context, tenantID string) ([][]string, error) {
+	rows, err := q.db.Query(ctx, clientRedirectURIs, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]string
+	for rows.Next() {
+		var redirect_uris []string
+		if err := rows.Scan(&redirect_uris); err != nil {
+			return nil, err
+		}
+		items = append(items, redirect_uris)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clientRoles = `-- name: ClientRoles :many
 SELECT role_id FROM client_roles WHERE tenant_id = $1 AND client_id = $2 ORDER BY role_id COLLATE "C"
 `
@@ -262,6 +289,19 @@ func (q *Queries) GetClient(ctx context.Context, arg GetClientParams) (Client, e
 		&i.LoginClient,
 	)
 	return i, err
+}
+
+const hasPublicCodeClients = `-- name: HasPublicCodeClients :one
+SELECT EXISTS (
+    SELECT 1 FROM clients WHERE tenant_id = $1 AND public AND NOT disabled AND 'authorization_code' = ANY(grants)
+)
+`
+
+func (q *Queries) HasPublicCodeClients(ctx context.Context, tenantID string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPublicCodeClients, tenantID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const lockClient = `-- name: LockClient :one

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,6 +40,9 @@ func (e *ReuseError) Error() string { return ErrInvalidGrant.Error() + " (reused
 // Unwrap makes errors.Is(err, ErrInvalidGrant) true.
 func (e *ReuseError) Unwrap() error { return ErrInvalidGrant }
 
+// OfflineAccess is the scope that asks for a refresh token in the browser flow.
+const OfflineAccess = "offline_access"
+
 // Tokens are what a client receives for a session.
 type Tokens struct {
 	Access string
@@ -66,44 +70,56 @@ func NewService(pool *pgxpool.Pool, box *encrypt.Box, issuer *token.Issuer) *Ser
 // management audience: a refresh gives the client's own audience, so a
 // management token needs a new sign-in.
 func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string) (Tokens, error) {
-	return s.start(ctx, tenant, issuerURL, user, client, audience, pgtype.UUID{})
+	tokens, _, err := s.start(ctx, tenant, issuerURL, user, client, audience, pgtype.UUID{}, nil)
+	return tokens, err
 }
 
 // StartInSSO is Start for a sign-in in a browser: the session belongs to the
-// single sign-on session and ends with it. It returns directory.ErrNotFound if
-// the user is not active, or the single sign-on session has ended or belongs to
-// another user.
-func (s *Service) StartInSSO(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID) (Tokens, error) {
+// single sign-on session and ends with it, and it keeps the granted scopes. A
+// refresh token is issued only if the client holds the refresh_token grant and
+// the scopes include offline_access. It returns the id of the new session, and
+// directory.ErrNotFound if the user is not active, or the single sign-on
+// session has ended or belongs to another user.
+func (s *Service) StartInSSO(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID, scopes []string) (Tokens, pgtype.UUID, error) {
 	if !ssoSessionID.Valid {
-		return Tokens{}, directory.ErrNotFound
+		return Tokens{}, pgtype.UUID{}, directory.ErrNotFound
 	}
-	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID)
+	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID, scopes)
 }
 
-func (s *Service) start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID) (Tokens, error) {
+// Revoke ends a session of any client, and so stops its refresh tokens. A
+// session that has ended already is not an error.
+func (s *Service) Revoke(ctx context.Context, tenant string, sessionID pgtype.UUID) error {
+	return dbgen.New(s.pool).ForceEndSession(ctx, dbgen.ForceEndSessionParams{TenantID: tenant, ID: sessionID})
+}
+
+func (s *Service) start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID, scopes []string) (Tokens, pgtype.UUID, error) {
 	var sid pgtype.UUID
 	var refresh string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		var err error
 		if ssoSessionID.Valid {
-			sid, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID})
+			sid, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID, Scopes: slices.Concat([]string{}, scopes)})
 		} else {
 			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID})
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return directory.ErrNotFound
 		}
-		if err != nil || audience == directory.ManagementAudience || !slices.Contains(client.Grants, directory.GrantRefreshToken) {
+		// A session of the browser flow gets a refresh token only on request.
+		if err != nil || audience == directory.ManagementAudience || !slices.Contains(client.Grants, directory.GrantRefreshToken) ||
+			(ssoSessionID.Valid && !slices.Contains(scopes, OfflineAccess)) {
 			return err
 		}
 		refresh = newToken()
 		return q.AddRefreshToken(ctx, dbgen.AddRefreshTokenParams{TenantID: tenant, Hash: hash(refresh), SessionID: sid})
 	})
 	if err != nil {
-		return Tokens{}, err
+		return Tokens{}, pgtype.UUID{}, err
 	}
-	return s.tokens(ctx, tenant, issuerURL, client, audience, sid, user.ID, refresh)
+	tokens, err := s.tokens(ctx, tenant, issuerURL, client, audience, sid, user.ID, refresh, scopes)
+	return tokens, sid, err
 }
 
 // Refresh exchanges a refresh token for new tokens. The old token stops
@@ -159,7 +175,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 	if reuse {
 		return Tokens{}, &ReuseError{SessionID: directory.UUIDString(row.SessionID), UserID: directory.UUIDString(row.UserID)}
 	}
-	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next)
+	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next, row.Scopes)
 }
 
 // End ends a session of the client. A session that does not exist, belongs to
@@ -175,7 +191,7 @@ func (s *Service) End(ctx context.Context, tenant string, client directory.Clien
 
 // tokens issues an access token for the session with the current name and
 // roles of the user.
-func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, audience string, sid, userID pgtype.UUID, refresh string) (Tokens, error) {
+func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, audience string, sid, userID pgtype.UUID, refresh string, scopes []string) (Tokens, error) {
 	user, err := directory.GetUser(ctx, s.pool, tenant, userID)
 	if err != nil {
 		return Tokens{}, err
@@ -187,7 +203,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	accessToken, err := s.issuer.Access(ctx, tenant, issuerURL, token.Access{
 		Subject: user.Subject(), Audience: audience, ClientID: client.ID, SessionID: directory.UUIDString(sid),
 		Email: user.Email, Username: user.Username, Name: user.Name,
-		Roles: access.Roles, Permissions: access.Permissions,
+		Roles: access.Roles, Permissions: access.Permissions, Scope: strings.Join(scopes, " "),
 	})
 	return Tokens{Access: accessToken, Refresh: refresh}, err
 }

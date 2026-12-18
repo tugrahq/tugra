@@ -163,19 +163,20 @@ func (q *Queries) FindSSOSession(ctx context.Context, arg FindSSOSessionParams) 
 
 const startSSOClientSession = `-- name: StartSSOClientSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $3 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $4 AND u.state = 'active' FOR SHARE
 ), sso AS (
     SELECT s.id, s.auth_time FROM sso_sessions s
-    WHERE s.tenant_id = $1 AND s.id = $4 AND s.user_id = $3 AND s.ended_at IS NULL FOR SHARE
+    WHERE s.tenant_id = $1 AND s.id = $5 AND s.user_id = $4 AND s.ended_at IS NULL FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time)
-SELECT $1, active.id, $2, sso.id, sso.auth_time FROM active, sso
+INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes)
+SELECT $1, active.id, $2, sso.id, sso.auth_time, $3 FROM active, sso
 RETURNING id
 `
 
 type StartSSOClientSessionParams struct {
 	TenantID     string
 	ClientID     string
+	Scopes       []string
 	UserID       pgtype.UUID
 	SsoSessionID pgtype.UUID
 }
@@ -187,6 +188,7 @@ func (q *Queries) StartSSOClientSession(ctx context.Context, arg StartSSOClientS
 	row := q.db.QueryRow(ctx, startSSOClientSession,
 		arg.TenantID,
 		arg.ClientID,
+		arg.Scopes,
 		arg.UserID,
 		arg.SsoSessionID,
 	)

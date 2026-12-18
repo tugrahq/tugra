@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -128,11 +129,15 @@ func newFixture(t *testing.T) fixture {
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool, box.Derive("ratelimit")), audit.NewRecorder(pool, logger), logger)
+	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
+	direct := signin.NewEndpoint(pool, sessions, limiter, audit.NewRecorder(pool, logger), logger)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
-		Token:  oauth.NewTokenEndpoint(pool, issuer, sessions, audit.NewRecorder(pool, logger), logger).Serve,
+		Token: oauth.NewTokenEndpoint(oauth.TokenOptions{
+			Pool: pool, Issuer: issuer, Sessions: sessions, Codes: oauth.NewCodes(pool), Limiter: limiter, ClientIP: clientip.New(nil),
+			Audit: audit.NewRecorder(pool, logger), Logger: logger,
+		}).Serve,
 		SignIn: direct.Serve, SignOut: direct.SignOut, ChangePassword: direct.ChangePassword,
 	}, logger))
 	t.Cleanup(srv.Close)

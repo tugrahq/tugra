@@ -79,7 +79,7 @@ When the browser has no single sign-on session, the authorization endpoint store
 
 #### Authorization endpoint
 
-`GET` or `POST <issuer>/authorize`. The system realm has none. A `POST` sends the parameters as `application/x-www-form-urlencoded`; the query string of a `POST` is ignored. This version answers with a code, and the `authorization_code` grant of the token endpoint, which redeems it, comes next. Discovery does not advertise the flow before that.
+`GET` or `POST <issuer>/authorize`. The system realm has none. A `POST` sends the parameters as `application/x-www-form-urlencoded`; the query string of a `POST` is ignored. The answer is a code, which the `authorization_code` grant of the token endpoint redeems, see [Authorization code grant](#authorization-code-grant).
 
 | Parameter | Rule |
 |---|---|
@@ -108,6 +108,50 @@ What happens:
 An authorization code is random (256 bits), lives for one minute and works once, also across replicas. Only its hash is stored. It is bound to the client, the redirect URI, the scopes, the `nonce`, the PKCE challenge, the user, the single sign-on session and the time of the sign-in (`auth_time`). A code that is used a second time is not forgotten: the row stays for a day, so that the token endpoint can tell a reuse from a code that never existed, and end the session it started. Responses carry `Cache-Control: no-store`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Hidden-frame `prompt=none` does not work, because the pages cannot be framed.
 
 Failed requests that came back to a trusted redirect URI are in the audit log as `authorization.code_issue` with outcome `failure`. At most 30 per IP address in 5 minutes are recorded, so that nobody can fill the log.
+
+#### Authorization code grant
+
+`POST <issuer>/oauth/token` with `grant_type=authorization_code`, `code`, `redirect_uri` and, for a request that had a PKCE challenge, `code_verifier`. The body is `application/x-www-form-urlencoded`.
+
+```bash
+curl -d grant_type=authorization_code -d code="$CODE" -d redirect_uri="$REDIRECT_URI" \
+  -d code_verifier="$VERIFIER" -d client_id=spa https://auth.example.com/t/acme/oauth/token
+```
+
+The client authenticates by its kind:
+
+- A **confidential** client sends its secret with HTTP Basic, or `client_id` and `client_secret` in the body.
+- A **public** client sends only `client_id`. It cannot send a secret, an `Authorization` header or a client assertion, and it is refused if it does. A public client may use this grant and `refresh_token`, nothing else.
+
+The answer has `access_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. It does not carry an ID token yet. A refresh keeps the scope of the session and the `scope` claim.
+
+The code is used up before anything else is checked, so every failure leaves it used up. `invalid_grant` (400) answers all of these, and says nothing about which one it was:
+
+- the code is unknown, expired, of another tenant or of another client,
+- the `redirect_uri` is not exactly the one of the authorization request,
+- the request had a PKCE challenge and the `code_verifier` is missing, malformed (RFC 7636: 43 to 128 characters of `A-Z a-z 0-9 - . _ ~`) or does not match. This holds for every client, also a confidential one. A request that had no challenge needs no verifier, and a verifier sent then is refused,
+- the user is no longer active, or the single sign-on session of the sign-in has ended.
+
+A missing `code` or `redirect_uri` is `invalid_request`, a client that fails to authenticate or is disabled is `invalid_client` (401), and a client that lacks the grant is `unauthorized_client`.
+
+**Reuse.** A code that is presented a second time gets `invalid_grant`, and Tugra ends the client session that the first use started. Its refresh tokens stop at once, and access tokens already issued live until they expire. The event `authorization.code_reuse_detect` is recorded, see [audit.md](audit.md). A code whose first use failed started no session, so nothing ends, but the event is recorded all the same. Of any number of requests that present one code at the same moment, also on different replicas, one gets tokens.
+
+**The session.** A successful exchange creates the client session in the tenant, linked to the single sign-on session of the sign-in. It keeps the `auth_time` of that sign-in and the granted scopes. It ends when the single sign-on session ends.
+
+**Limits.** Counters are in PostgreSQL, so replicas share them. A request over a limit gets `429` with `{"error": "too_many_attempts"}` and `Retry-After`.
+
+| | Counted | Per client | Per IP address |
+|---|---|---|---|
+| Client authentication (confidential clients, every grant) | every attempt; a right secret clears the client and gives the attempt back to the address | 100 in 5 minutes, lockout 1 minute | 30 in 5 minutes, lockout 5 minutes |
+| Code exchange | every attempt; a success gives the attempt back to the address | 300 in 5 minutes, lockout 1 minute | 30 in 5 minutes, lockout 5 minutes |
+
+The limit per client is high on purpose: every user of the application shares it, so a low one would let anybody lock them all out. Secrets and codes are long and random, so the limits bound the load, they are not what protects them. The IP address is the one of the request, see [Client IP address](installation.md#client-ip-address).
+
+**Browsers.** A single-page application calls the token endpoint from the browser. Tugra answers a cross-origin request only for the origins of the redirect URIs of the client that is calling: the answer has `Access-Control-Allow-Origin` with that origin, and `Vary: Origin`. For any other origin the answer has no CORS headers, so the browser does not let the page read it. A preflight request is allowed if a client of the tenant has a redirect URI at the origin, for `POST` and the `Content-Type` header, and is cached for 10 minutes. An origin is `scheme://host[:port]` and is compared exactly, so a loopback redirect URI with another port is another origin. Credentials such as cookies are never allowed. A request that does not authenticate a known client gets no CORS headers.
+
+Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Options: DENY`. A single-page application uses the code flow and refresh tokens.
+
+**What this version supports.** The grant works end to end, but it issues no ID token yet: that comes with the ID token and UserInfo (the next issue of the phase). Discovery therefore does not list the authorization endpoint or the code flow yet, so that Tugra does not present itself as an OpenID Connect provider that issues no ID token. Once it does, tenants with a public client also list `none` in `token_endpoint_auth_methods_supported`. Do not point an application that needs an ID token at Tugra before that.
 
 ## Sessions and sign-out
 
@@ -149,7 +193,7 @@ A caller of the management API that does not send the single sign-on settings ge
 
 Your backend verifies the signature with the tenant's public keys and checks the header `typ` is `at+jwt`, and `iss`, `aud` and `exp`. Checking `typ` stops an ID token from being accepted as an access token. It does not call Tugra for each request.
 
-- Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: the authorization code flow is added when the token endpoint can finish it.
+- Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: the authorization code flow is added when it issues an ID token (see [Authorization code grant](#authorization-code-grant)).
 - Keys: `<issuer>/.well-known/jwks.json`
 
 Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A key that was replaced more than 24 hours ago is deleted by the maintenance task, which runs every minute on every replica. A verifier that meets an unknown key ID fetches the keys again.
@@ -186,7 +230,7 @@ Access tokens follow the JWT profile of RFC 9068.
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys listed in the tenant setting `token_metadata_claims`.
-- This version does not issue `scope`, `email_verified` and `metadata` yet. `scope` comes with OpenID Connect sign-in, `email_verified` with email verification, and `metadata` with the setting `token_metadata_claims`.
+- `scope` is in tokens of the authorization code flow only, and lists the granted scopes. This version does not issue `email_verified` and `metadata` yet: `email_verified` comes with email verification, and `metadata` with the setting `token_metadata_claims`.
 - Planned, not available yet: a tenant setting to include only roles, to keep tokens small for tenants with many permissions.
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
 
@@ -214,7 +258,7 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=refresh_token -d refresh_token
   https://auth.example.com/t/acme/oauth/token
 ```
 
-The client needs the `refresh_token` grant. The answer has a new `access_token` and `refresh_token`. A `scope` is refused. A token that is unknown, expired, replaced, issued to another client or part of an ended session gets `invalid_grant`.
+The client needs the `refresh_token` grant. A public client sends `client_id` in the body and no secret. The answer has a new `access_token` and `refresh_token`. A `scope` is refused. A token that is unknown, expired, replaced, issued to another client or part of an ended session gets `invalid_grant`.
 - Roles and permissions are read again on every refresh, so changes apply within one access token lifetime.
 
 ## Machine access
@@ -229,7 +273,7 @@ Applications use the `client_credentials` grant. The token carries the roles ass
 curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials https://auth.example.com/t/acme/oauth/token
 ```
 
-The token endpoint is `<issuer>/oauth/token`. The client authenticates with HTTP Basic or with `client_id` and `client_secret` in the request body, never in the URL. A request with a `scope` is refused: a machine token takes its permissions from the client's roles. Cross-origin browser requests are not allowed.
+The token endpoint is `<issuer>/oauth/token`. The client authenticates with HTTP Basic or with `client_id` and `client_secret` in the request body, never in the URL. A request with a `scope` is refused: a machine token takes its permissions from the client's roles. A browser may call the endpoint from another origin only as described under [Authorization code grant](#authorization-code-grant).
 
 Personal access tokens, which end users would create for their own scripts, are not part of the first releases.
 

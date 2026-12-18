@@ -66,6 +66,24 @@ var (
 		Name:   "authorization_failure",
 		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
 	}
+	// TokenClient limits the authentication of confidential clients at the token
+	// endpoint, per client and per IP address. A client allows many attempts,
+	// because it is used by many users and a lockout stops all of them, and a
+	// short lockout. The secret is long and random, so guessing it is no
+	// realistic danger, and the limit mainly bounds the load.
+	TokenClient = Purpose{
+		Name:   "token_client",
+		User:   Rule{Max: 100, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
+	// TokenCode limits the exchange of authorization codes, per client and per IP
+	// address. Right and wrong requests count, and a right one gives its attempt
+	// back to the address.
+	TokenCode = Purpose{
+		Name:   "token_code",
+		User:   Rule{Max: 300, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
 	// PasswordReset limits requests for a reset email. It is slower than sign-in,
 	// because every request sends an email.
 	PasswordReset = Purpose{

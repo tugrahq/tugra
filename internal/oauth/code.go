@@ -52,6 +52,10 @@ type Code struct {
 	SSOSessionID pgtype.UUID
 	// AuthTime is when the user signed in, for the auth_time of the ID token.
 	AuthTime time.Time
+	// SessionID is the client session that the use of the code started. It is set
+	// only in the Code of a *ReuseError, and is invalid if the first use started
+	// none (it failed, or has not got so far).
+	SessionID pgtype.UUID
 }
 
 // ReuseError says that a code was used a second time. Code is what the first
@@ -117,8 +121,25 @@ func (c *Codes) Redeem(ctx context.Context, tenant, value string) (Code, error) 
 	}
 	return Code{}, &ReuseError{Code: Code{
 		ClientID: used.ClientID, UserID: used.UserID, SSOSessionID: used.SsoSessionID, RedirectURI: used.RedirectUri,
-		Scopes: used.Scopes, Nonce: used.Nonce, CodeChallenge: used.CodeChallenge, AuthTime: used.AuthTime.Time,
+		Scopes: used.Scopes, Nonce: used.Nonce, CodeChallenge: used.CodeChallenge, AuthTime: used.AuthTime.Time, SessionID: used.SessionID,
 	}}
+}
+
+// Link records the client session that the use of a code started, so that a
+// second use of the code can end it. The code has to be used already.
+func (c *Codes) Link(ctx context.Context, tenant, value string, sessionID pgtype.UUID) error {
+	h, ok := parseCode(value)
+	if !ok || !sessionID.Valid {
+		return ErrInvalidCode
+	}
+	n, err := dbgen.New(c.pool).LinkAuthorizationCode(ctx, dbgen.LinkAuthorizationCodeParams{TenantID: tenant, Hash: h, SessionID: sessionID})
+	if err != nil {
+		return fmt.Errorf("oauth: link the code: %w", err)
+	}
+	if n == 0 {
+		return ErrInvalidCode
+	}
+	return nil
 }
 
 // PurgeCodes deletes the codes that expired. A code that was used stays for a

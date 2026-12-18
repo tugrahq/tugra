@@ -49,3 +49,14 @@ JOIN role_permissions rp ON rp.tenant_id = cr.tenant_id AND rp.role_id = cr.role
 WHERE cr.tenant_id = $1 AND cr.client_id = $2
 GROUP BY rp.permission
 ORDER BY rp.permission COLLATE "C";
+
+-- name: ClientRedirectURIs :many
+-- The redirect URIs of every client that can be signed in to, for the CORS
+-- check of a preflight request, which does not say which client it is for.
+SELECT redirect_uris FROM clients
+WHERE tenant_id = @tenant_id AND NOT disabled AND 'authorization_code' = ANY(grants) AND cardinality(redirect_uris) > 0;
+
+-- name: HasPublicCodeClients :one
+SELECT EXISTS (
+    SELECT 1 FROM clients WHERE tenant_id = @tenant_id AND public AND NOT disabled AND 'authorization_code' = ANY(grants)
+);

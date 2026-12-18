@@ -187,7 +187,7 @@ The probes `/healthz` and `/readyz` show no data, so they may stay reachable.
 
 ## Client IP address
 
-The sign-in pages use the IP address of the browser for rate limiting and for the [audit log](audit.md). Tugra takes it from the connection. Behind a reverse proxy that is the address of the proxy, so every user would share one counter.
+The sign-in pages and the token endpoint use the IP address of the caller for rate limiting, and the sign-in pages also for the [audit log](audit.md). Tugra takes it from the connection. Behind a reverse proxy that is the address of the proxy, so every user would share one counter.
 
 Set `TUGRA_TRUSTED_PROXIES` to the addresses of your reverse proxies: a comma separated list of CIDR ranges or single addresses, such as `10.0.0.0/8,2001:db8::1`. It is empty by default. Then, for a request from one of them, Tugra reads `X-Forwarded-For` from the right and uses the first address that is not a trusted proxy. Everything left of it was written by the client and is ignored. A request from any other address is never read for the header. A range that covers every address (`/0`) is refused.
 

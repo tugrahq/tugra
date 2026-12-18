@@ -130,8 +130,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	logins := login.NewStore(pool)
 	resolver := clientip.New(cfg.TrustedProxies)
+	codes := oauth.NewCodes(pool)
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
-		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: oauth.NewCodes(pool), Audit: recorder, Limiter: limiter,
+		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter,
 		ClientIP: resolver, Keys: signingKeys.Public, Logger: logger,
 	})
 	pages := login.NewPages(login.Options{
@@ -162,18 +163,26 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	logger.Info("listening", "address", l.Addr().String())
-	// AdvertiseCodeFlow stays off until the token endpoint can finish the
-	// authorization code flow.
+	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
+		Pool: pool, Issuer: issuer, Sessions: sessions, Codes: codes, Limiter: limiter, ClientIP: resolver, Audit: recorder, Logger: logger,
+	})
+	// AdvertiseCodeFlow stays off until the ID token exists (the next issue of
+	// the phase): the code flow works at the token endpoint, but discovery would
+	// present an OpenID Connect provider that issues no ID token.
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
-		Ready:      pool.Ping,
-		Metrics:    meter.Handler(),
-		PublicURL:  cfg.PublicURL,
-		PublicKeys: signingKeys.Public,
-		API:        api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys, cfg.PublicURL, recorder, logger).Handler(),
-		Token:      oauth.NewTokenEndpoint(pool, issuer, sessions, recorder, logger).Serve,
-		Authorize:  authorize.Serve,
-		SignIn:     direct.Serve,
-		SignOut:    direct.SignOut,
+		Ready:          pool.Ping,
+		Metrics:        meter.Handler(),
+		PublicURL:      cfg.PublicURL,
+		PublicKeys:     signingKeys.Public,
+		API:            api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys, cfg.PublicURL, recorder, logger).Handler(),
+		Token:          tokens.Serve,
+		TokenPreflight: tokens.Preflight,
+		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
+			return directory.HasPublicCodeClients(ctx, pool, tenant)
+		},
+		Authorize: authorize.Serve,
+		SignIn:    direct.Serve,
+		SignOut:   direct.SignOut,
 
 		ChangePassword: direct.ChangePassword,
 		LoginPage:      pages.Show,

@@ -4,16 +4,29 @@ package oauth
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
 )
@@ -25,23 +38,53 @@ const (
 	maxRequest = 64 << 10
 )
 
+// TokenOptions are what the token endpoint needs. All of them are required.
+type TokenOptions struct {
+	Pool     *pgxpool.Pool
+	Issuer   *token.Issuer
+	Sessions *session.Service
+	Codes    *Codes
+	Limiter  *ratelimit.Limiter
+	ClientIP *clientip.Resolver
+	Audit    *audit.Recorder
+	Logger   *slog.Logger
+}
+
 // TokenEndpoint issues tokens for every issuer.
 type TokenEndpoint struct {
 	handler http.Handler
+	server  *tokenServer
 }
 
 // NewTokenEndpoint returns the token endpoint.
-func NewTokenEndpoint(pool *pgxpool.Pool, issuer *token.Issuer, sessions *session.Service, recorder *audit.Recorder, logger *slog.Logger) *TokenEndpoint {
-	s := &tokenServer{pool: pool, issuer: issuer, sessions: sessions, audit: recorder, logger: logger}
+func NewTokenEndpoint(o TokenOptions) *TokenEndpoint {
+	s := &tokenServer{
+		pool: o.Pool, issuer: o.Issuer, sessions: o.Sessions, codes: o.Codes, limiter: o.Limiter, clientIP: o.ClientIP,
+		audit: o.Audit, logger: o.Logger,
+	}
 	endpoints := op.Endpoints{Token: op.NewEndpoint(TokenPath)}
-	// Browsers have no business here: no client that may call it is public, so
-	// cross-origin requests are not allowed.
-	return &TokenEndpoint{handler: op.RegisterServer(s, endpoints, op.WithServerCORSOptions(nil))}
+	// The library does no CORS. Tugra answers a cross-origin request itself, and
+	// only for the origins of the client's redirect URIs (see requestState).
+	return &TokenEndpoint{handler: op.RegisterServer(s, endpoints, op.WithServerCORSOptions(nil)), server: s}
 }
 
 type realm struct{ tenant, url string }
 
 type realmKey struct{}
+
+type stateKey struct{}
+
+// requestState is what the parts of one token request tell each other, and the
+// response writer: the address of the caller, and what has to be added to the
+// answer once the client is known.
+type requestState struct {
+	origin     string
+	source     netip.Addr
+	client     *directory.Client
+	retryAfter int
+}
+
+func stateOf(ctx context.Context) *requestState { return ctx.Value(stateKey{}).(*requestState) }
 
 // Serve answers a token request for the issuer of tenant at issuerURL. The
 // request path has to end in TokenPath.
@@ -53,24 +96,96 @@ func (e *TokenEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, is
 		op.WriteError(w, r, oidc.ErrInvalidRequest().WithDescription("parameters belong in the request body"), nil)
 		return
 	}
-	if _, _, ok := r.BasicAuth(); ok {
-		w = &challenge{w}
-	}
-	r = r.Clone(context.WithValue(r.Context(), realmKey{}, realm{tenant, issuerURL}))
+	st := &requestState{origin: r.Header.Get("Origin"), source: e.server.clientIP.Addr(r)}
+	_, _, basic := r.BasicAuth()
+	w = &answer{ResponseWriter: w, st: st, basic: basic}
+	ctx := context.WithValue(context.WithValue(r.Context(), realmKey{}, realm{tenant, issuerURL}), stateKey{}, st)
+	r = r.Clone(ctx)
 	r.URL.Path, r.URL.RawPath = TokenPath, ""
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
 	e.handler.ServeHTTP(w, r)
 }
 
-// challenge names the authentication scheme when a client that used the
-// Authorization header is refused (RFC 6749 section 5.2).
-type challenge struct{ http.ResponseWriter }
-
-func (c *challenge) WriteHeader(status int) {
-	if status == http.StatusUnauthorized {
-		c.Header().Set("WWW-Authenticate", `Basic realm="tugra"`)
+// Preflight answers the preflight request of a browser that wants to call the
+// token endpoint from another origin. It does not say which client the call is
+// for, so it allows the origin if a client of the tenant has a redirect URI at
+// it. The answer to the call itself is checked against the client.
+func (e *TokenEndpoint) Preflight(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	h := w.Header()
+	h.Add("Vary", "Origin")
+	h.Add("Vary", "Access-Control-Request-Method")
+	h.Add("Vary", "Access-Control-Request-Headers")
+	origin := r.Header.Get("Origin")
+	if origin == "" || r.Header.Get("Access-Control-Request-Method") != http.MethodPost {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
-	c.ResponseWriter.WriteHeader(status)
+	rows, err := dbgen.New(e.server.pool).ClientRedirectURIs(r.Context(), tenant)
+	if err != nil {
+		e.server.logger.Error("cannot read the redirect URIs", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if slices.ContainsFunc(rows, func(uris []string) bool { return originAllowed(uris, origin) }) {
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Allow-Methods", http.MethodPost)
+		h.Set("Access-Control-Allow-Headers", "Content-Type")
+		h.Set("Access-Control-Max-Age", "600")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// originOf returns the origin of an absolute URI, as a browser sends it in the
+// Origin header, or "" if the URI has none.
+func originOf(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+// originAllowed reports whether origin is the origin of one of the URIs.
+func originAllowed(uris []string, origin string) bool {
+	return origin != "" && slices.ContainsFunc(uris, func(u string) bool { return originOf(u) == origin })
+}
+
+// answer completes the headers of the answer when they are written: the
+// authentication scheme when a client that used the Authorization header is
+// refused (RFC 6749 section 5.2), how long to wait when a limit is reached, and
+// the CORS headers when the caller is a browser at an origin of the client.
+type answer struct {
+	http.ResponseWriter
+	st    *requestState
+	basic bool
+	wrote bool
+}
+
+func (a *answer) WriteHeader(status int) {
+	if !a.wrote {
+		a.wrote = true
+		h := a.Header()
+		if status == http.StatusUnauthorized && a.basic {
+			h.Set("WWW-Authenticate", `Basic realm="tugra"`)
+		}
+		if a.st.retryAfter > 0 {
+			h.Set("Retry-After", strconv.Itoa(a.st.retryAfter))
+		}
+		if a.st.origin != "" {
+			h.Add("Vary", "Origin")
+			if a.st.client != nil && originAllowed(a.st.client.RedirectURIs, a.st.origin) {
+				h.Set("Access-Control-Allow-Origin", a.st.origin)
+			}
+		}
+	}
+	a.ResponseWriter.WriteHeader(status)
+}
+
+func (a *answer) Write(b []byte) (int, error) {
+	if !a.wrote {
+		a.WriteHeader(http.StatusOK)
+	}
+	return a.ResponseWriter.Write(b)
 }
 
 type tokenServer struct {
@@ -78,23 +193,32 @@ type tokenServer struct {
 	pool     *pgxpool.Pool
 	issuer   *token.Issuer
 	sessions *session.Service
+	codes    *Codes
+	limiter  *ratelimit.Limiter
+	clientIP *clientip.Resolver
 	audit    *audit.Recorder
 	logger   *slog.Logger
 }
 
-// confidentialClient is what the library sees of a client. The client_credentials
-// route calls only the methods below; the rest of op.Client is not there.
-type confidentialClient struct {
+// tokenClient is what the library sees of a client. The routes call only the
+// methods below; the rest of op.Client is not there.
+type tokenClient struct {
 	op.Client // nil
 	info      directory.Client
 }
 
-func (c *confidentialClient) GetID() string { return c.info.ID }
+func (c *tokenClient) GetID() string { return c.info.ID }
 
-// AuthMethod only has to be other than none: the secret is already verified.
-func (*confidentialClient) AuthMethod() oidc.AuthMethod { return oidc.AuthMethodBasic }
+// AuthMethod only has to be other than none for a confidential client: the
+// secret is already verified.
+func (c *tokenClient) AuthMethod() oidc.AuthMethod {
+	if c.info.Public {
+		return oidc.AuthMethodNone
+	}
+	return oidc.AuthMethodBasic
+}
 
-func (c *confidentialClient) GrantTypes() []oidc.GrantType {
+func (c *tokenClient) GrantTypes() []oidc.GrantType {
 	grants := make([]oidc.GrantType, len(c.info.Grants))
 	for i, g := range c.info.Grants {
 		grants[i] = oidc.GrantType(g)
@@ -102,20 +226,175 @@ func (c *confidentialClient) GrantTypes() []oidc.GrantType {
 	return grants
 }
 
-// VerifyClient authenticates the client of a token request.
+// VerifyClient authenticates the client of a token request. A confidential
+// client sends its secret, a public client only its id.
 func (s *tokenServer) VerifyClient(ctx context.Context, r *op.Request[op.ClientCredentials]) (op.Client, error) {
-	if grant := oidc.GrantType(r.Form.Get("grant_type")); grant != oidc.GrantTypeClientCredentials && grant != oidc.GrantTypeRefreshToken {
+	switch oidc.GrantType(r.Form.Get("grant_type")) {
+	case oidc.GrantTypeClientCredentials, oidc.GrantTypeRefreshToken, oidc.GrantTypeCode:
+	default:
 		return nil, oidc.ErrUnsupportedGrantType()
 	}
-	iss := ctx.Value(realmKey{}).(realm)
-	found, err := directory.AuthenticateClient(ctx, s.pool, iss.tenant, r.Data.ClientID, r.Data.ClientSecret)
+	rl, st := ctx.Value(realmKey{}).(realm), stateOf(ctx)
+	id, secret := r.Data.ClientID, r.Data.ClientSecret
+	if r.Data.ClientAssertion != "" || r.Data.ClientAssertionType != "" {
+		return nil, op.NewStatusError(oidc.ErrInvalidClient().WithDescription("client assertions are not supported"), http.StatusUnauthorized)
+	}
+	if secret == "" {
+		return s.publicClient(ctx, rl, st, id, r.Header.Get("Authorization") != "")
+	}
+	attempt, err := s.limiter.Allow(ctx, ratelimit.TokenClient, rl.tenant, ratelimit.Subjects{User: id, Source: st.source})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: there is no such tenant
+		return nil, op.NewStatusError(oidc.ErrInvalidClient(), http.StatusUnauthorized)
+	}
+	if err != nil {
+		return nil, s.refuse(st, rl.tenant, "cannot count the client authentication", err)
+	}
+	found, err := directory.AuthenticateClient(ctx, s.pool, rl.tenant, id, secret)
 	if errors.Is(err, directory.ErrBadCredentials) {
 		return nil, op.NewStatusError(oidc.ErrInvalidClient(), http.StatusUnauthorized)
 	}
 	if err != nil {
-		return nil, s.fail("cannot authenticate the client", iss.tenant, err)
+		return nil, s.fail("cannot authenticate the client", rl.tenant, err)
 	}
-	return &confidentialClient{info: found}, nil
+	if err := attempt.Succeeded(ctx); err != nil {
+		return nil, s.fail("cannot count the client authentication", rl.tenant, err)
+	}
+	st.client = &found
+	return &tokenClient{info: found}, nil
+}
+
+// publicClient returns the client if it is public and enabled. A public client
+// has no secret, so it cannot be authenticated, and nothing is counted: it is
+// the code or the refresh token that proves the request.
+func (s *tokenServer) publicClient(ctx context.Context, rl realm, st *requestState, id string, withHeader bool) (op.Client, error) {
+	refused := op.NewStatusError(oidc.ErrInvalidClient(), http.StatusUnauthorized)
+	if withHeader {
+		return nil, refused
+	}
+	found, err := directory.GetClient(ctx, s.pool, rl.tenant, id)
+	if errors.Is(err, directory.ErrNotFound) {
+		return nil, refused
+	}
+	if err != nil {
+		return nil, s.fail("cannot read the client", rl.tenant, err)
+	}
+	if !found.Public || found.Disabled {
+		return nil, refused
+	}
+	st.client = &found
+	return &tokenClient{info: found}, nil
+}
+
+// refuse turns the error of the limiter into the answer. A limit that is
+// reached is 429 with the time to wait, and any other error is a server error.
+func (s *tokenServer) refuse(st *requestState, tenant, message string, err error) error {
+	var limited *ratelimit.LimitedError
+	if !errors.As(err, &limited) {
+		return s.fail(message, tenant, err)
+	}
+	st.retryAfter = limited.Seconds()
+	return op.NewStatusError(&oidc.Error{ErrorType: "too_many_attempts", Description: "too many attempts, try again later"}, http.StatusTooManyRequests)
+}
+
+// CodeExchange exchanges an authorization code for tokens. Everything that goes
+// wrong after the code was used up leaves it used up, so a wrong verifier burns
+// the code.
+func (s *tokenServer) CodeExchange(ctx context.Context, r *op.ClientRequest[oidc.AccessTokenRequest]) (*op.Response, error) {
+	rl, st := ctx.Value(realmKey{}).(realm), stateOf(ctx)
+	client := r.Client.(*tokenClient).info
+	attempt, err := s.limiter.Allow(ctx, ratelimit.TokenCode, rl.tenant, ratelimit.Subjects{User: client.ID, Source: st.source})
+	if err != nil {
+		return nil, s.refuse(st, rl.tenant, "cannot count the code exchange", err)
+	}
+	code, err := s.codes.Redeem(ctx, rl.tenant, r.Data.Code)
+	var reuse *ReuseError
+	switch {
+	case errors.As(err, &reuse):
+		s.reused(ctx, rl.tenant, client, reuse.Code)
+		return nil, oidc.ErrInvalidGrant()
+	case errors.Is(err, ErrInvalidCode):
+		return nil, oidc.ErrInvalidGrant()
+	case err != nil:
+		return nil, s.fail("cannot use the authorization code", rl.tenant, err)
+	}
+	if code.ClientID != client.ID || code.RedirectURI != r.Data.RedirectURI || !pkceOK(code.CodeChallenge, r.Data.CodeVerifier, client.RequiresPKCE()) {
+		return nil, oidc.ErrInvalidGrant()
+	}
+	tokens, sid, err := s.sessions.StartInSSO(ctx, rl.tenant, rl.url, directory.User{ID: code.UserID}, client, client.TokenAudience(), code.SSOSessionID, code.Scopes)
+	if errors.Is(err, directory.ErrNotFound) { // the user or the sign-in session is gone
+		return nil, oidc.ErrInvalidGrant()
+	}
+	if err != nil {
+		return nil, s.fail("cannot start the session", rl.tenant, err)
+	}
+	if err := s.codes.Link(ctx, rl.tenant, r.Data.Code, sid); err != nil {
+		// Without the link a replay of the code could not end the session.
+		if rerr := s.sessions.Revoke(ctx, rl.tenant, sid); rerr != nil {
+			s.logger.Error("cannot end the session", "tenant", logsafe.Clean(rl.tenant), "error", rerr.Error())
+		}
+		return nil, s.fail("cannot link the code to its session", rl.tenant, err)
+	}
+	if err := attempt.Succeeded(ctx); err != nil {
+		s.logger.Error("cannot count the code exchange", "tenant", logsafe.Clean(rl.tenant), "error", err.Error())
+	}
+	return op.NewResponse(&oidc.AccessTokenResponse{
+		AccessToken:  tokens.Access,
+		RefreshToken: tokens.Refresh,
+		TokenType:    oidc.BearerToken,
+		ExpiresIn:    uint64(token.AccessLifetime.Seconds()),
+		Scope:        code.Scopes,
+	}), nil
+}
+
+// reused ends the session that the first use of the code started, which stops
+// its refresh tokens, and records the event. An access token that was issued
+// stays valid until it expires.
+func (s *tokenServer) reused(ctx context.Context, tenant string, client directory.Client, first Code) {
+	target := audit.Target{Type: "client", ID: first.ClientID}
+	if first.SessionID.Valid {
+		target = audit.Target{Type: "session", ID: directory.UUIDString(first.SessionID)}
+		if err := s.sessions.Revoke(ctx, tenant, first.SessionID); err != nil {
+			s.logger.Error("cannot end the session of a reused code", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		}
+	}
+	s.audit.Record(ctx, audit.Event{
+		Tenant: tenant, Action: "authorization.code_reuse_detect", Outcome: audit.Failure,
+		Actor:   audit.Actor{Type: audit.Client, ID: client.ID, Realm: tenant},
+		Target:  target,
+		Details: map[string]any{"user": directory.UUIDString(first.UserID), "client": first.ClientID},
+	})
+}
+
+// pkceOK checks the code verifier against the challenge of the authorization
+// request. A request that had a challenge needs the verifier, whatever the
+// client. A request without a challenge must come without a verifier, and a
+// client that always needs PKCE cannot have one without a challenge.
+func pkceOK(challenge, verifier string, required bool) bool {
+	if challenge == "" {
+		return verifier == "" && !required
+	}
+	if len(verifier) < minVerifier || len(verifier) > maxVerifier || !verifierChars(verifier) {
+		return false
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
+}
+
+// RFC 7636 section 4.1: 43 to 128 characters of the unreserved set.
+const (
+	minVerifier = 43
+	maxVerifier = 128
+)
+
+func verifierChars(v string) bool {
+	for _, c := range []byte(v) {
+		letter, digit := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z', c >= '0' && c <= '9'
+		if !letter && !digit && c != '-' && c != '.' && c != '_' && c != '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // RefreshToken exchanges a refresh token for new tokens.
@@ -127,7 +406,7 @@ func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc
 		return nil, oidc.ErrInvalidRequest().WithDescription("refresh_token missing")
 	}
 	rl := ctx.Value(realmKey{}).(realm)
-	client := r.Client.(*confidentialClient).info
+	client := r.Client.(*tokenClient).info
 	tokens, err := s.sessions.Refresh(ctx, rl.tenant, rl.url, client, r.Data.RefreshToken)
 	var reuse *session.ReuseError
 	if errors.As(err, &reuse) {
@@ -164,7 +443,7 @@ func (s *tokenServer) ClientCredentialsExchange(ctx context.Context, r *op.Clien
 		return nil, oidc.ErrInvalidScope().WithDescription("a machine token takes its permissions from the client's roles")
 	}
 	iss := ctx.Value(realmKey{}).(realm)
-	c := r.Client.(*confidentialClient).info
+	c := r.Client.(*tokenClient).info
 	audience, err := c.AudienceFor(r.PostForm.Get("audience"))
 	if err != nil {
 		return nil, oidc.ErrInvalidTarget().WithDescription("the client may not request this audience")
