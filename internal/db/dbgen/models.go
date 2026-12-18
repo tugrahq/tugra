@@ -65,6 +65,17 @@ type ConfigState struct {
 	AppliedAt pgtype.Timestamptz
 }
 
+type OneTimeToken struct {
+	TenantID   string
+	Hash       []byte
+	Purpose    string
+	Subject    string
+	Data       []byte
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	ConsumedAt pgtype.Timestamptz
+}
+
 type Permission struct {
 	TenantID  string
 	Name      string
@@ -72,11 +83,12 @@ type Permission struct {
 }
 
 type RateLimit struct {
-	TenantID    string
-	Key         []byte
-	Attempts    int32
-	WindowStart pgtype.Timestamptz
-	LockedUntil pgtype.Timestamptz
+	TenantID      string
+	Key           []byte
+	Attempts      int32
+	WindowStart   pgtype.Timestamptz
+	LockedUntil   pgtype.Timestamptz
+	WindowSeconds int32
 }
 
 type RefreshToken struct {

@@ -1,4 +1,5 @@
-// Package ratelimit limits sign-in attempts per account and per IP address.
+// Package ratelimit limits attempts such as sign-ins and requests for emails,
+// per account, email address, IP address and tenant, with limits per purpose.
 // The counters are in PostgreSQL, so all replicas share them.
 package ratelimit
 
@@ -17,15 +18,61 @@ import (
 	"github.com/tugrahq/tugra/internal/identity"
 )
 
-const (
-	// window is how long attempts are counted together.
-	window = 15 * time.Minute
-	// lockout is how long a key is refused after it went over its limit.
-	lockout = 15 * time.Minute
-	// An account allows this many attempts in a window, and an IP address more,
-	// because many users can share one.
-	maxPerAccount = 5
-	maxPerIP      = 20
+// Rule is the limit of one counter.
+type Rule struct {
+	// Max is how many attempts are allowed in a window. Zero means that the
+	// counter is not used.
+	Max int
+	// Window is how long attempts are counted together.
+	Window time.Duration
+	// Lockout is how long the counter refuses attempts after it went over.
+	Lockout time.Duration
+}
+
+// Purpose is a kind of attempt with its own limits. Its counters are separate
+// from those of every other purpose, so a flood of reset requests cannot lock
+// anybody out of signing in.
+type Purpose struct {
+	// Name goes into the key of every counter, so it must be unique.
+	Name string
+	// User counts per account, the login or the id of the user.
+	User Rule
+	// Address counts per email address that a message would go to.
+	Address Rule
+	// Source counts per IP address of the end user.
+	Source Rule
+	// Tenant counts all attempts of the purpose in a tenant. It bounds what a
+	// tenant can send, at the price that an attacker who reaches it can refuse
+	// the flow for everybody in the tenant.
+	Tenant Rule
+}
+
+// maxWindow is the longest window a rule may have.
+const maxWindow = 24 * time.Hour
+
+var (
+	// SignIn limits sign-in and change-password: an account allows 5 attempts in
+	// 15 minutes, and an IP address more, because many users can share one.
+	SignIn = Purpose{
+		Name:   "sign_in",
+		User:   Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+		Source: Rule{Max: 20, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+	}
+	// PasswordReset limits requests for a reset email. It is slower than sign-in,
+	// because every request sends an email.
+	PasswordReset = Purpose{
+		Name:    "password_reset",
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Source:  Rule{Max: 10, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
+	// EmailVerification limits requests for a new verification email.
+	EmailVerification = Purpose{
+		Name:    "email_verification",
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Source:  Rule{Max: 10, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
 )
 
 // LimitedError reports that a limit is reached.
@@ -36,6 +83,12 @@ type LimitedError struct {
 
 func (e *LimitedError) Error() string {
 	return fmt.Sprintf("too many attempts, retry in %s", e.RetryAfter)
+}
+
+// Seconds is RetryAfter in whole seconds, rounded up and at least 1, for the
+// Retry-After header.
+func (e *LimitedError) Seconds() int {
+	return max(1, int((e.RetryAfter+time.Second-1)/time.Second))
 }
 
 // Limiter counts attempts.
@@ -51,36 +104,69 @@ func New(pool *pgxpool.Pool, secret []byte) *Limiter {
 	return &Limiter{pool: pool, secret: secret}
 }
 
+// Subjects say what an attempt is about. A counter is used only if its rule is
+// set in the purpose and its subject is known.
+type Subjects struct {
+	User    string
+	Address string
+	// Source may be invalid if it is not known.
+	Source netip.Addr
+}
+
+// counter is one counter of an attempt.
+type counter struct {
+	key  []byte
+	rule Rule
+	// clear says that a success clears the counter, and otherwise gives its
+	// attempt back.
+	clear bool
+}
+
 // Attempt is one counted attempt that was allowed.
 type Attempt struct {
-	limiter *Limiter
-	tenant  string
-	account []byte
-	ip      []byte // nil without an address
+	limiter  *Limiter
+	tenant   string
+	counters []counter
 }
 
 // Begin counts an attempt to sign in as login in tenant from ip, which may be
 // invalid if it is not known. It returns a *LimitedError if the account or the
-// address is over its limit. The attempt is counted before it is checked, so
-// attempts made at the same moment cannot all pass.
+// address is over its limit.
 func (l *Limiter) Begin(ctx context.Context, tenant, login string, ip netip.Addr) (*Attempt, error) {
-	a := &Attempt{limiter: l, tenant: tenant, account: l.key("account", identity.Normalize(login))}
-	if ip.IsValid() {
-		a.ip = l.key("ip", prefix(ip))
+	return l.Allow(ctx, SignIn, tenant, Subjects{User: login, Source: ip})
+}
+
+// Allow counts an attempt of purpose in tenant. It returns a *LimitedError if
+// any of the counters is over its limit. The attempt is counted before it is
+// checked, so attempts made at the same moment cannot all pass.
+func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, subjects Subjects) (*Attempt, error) {
+	a := &Attempt{limiter: l, tenant: tenant}
+	// One order everywhere, so that concurrent attempts cannot deadlock.
+	for _, c := range []struct {
+		kind, value string
+		rule        Rule
+		known       bool
+		clear       bool
+	}{
+		{"account", identity.Normalize(subjects.User), purpose.User, subjects.User != "", true},
+		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
+		{"ip", prefix(subjects.Source), purpose.Source, subjects.Source.IsValid(), false},
+		{"tenant", "", purpose.Tenant, true, false},
+	} {
+		if c.rule.Max <= 0 || !c.known {
+			continue
+		}
+		if c.rule.Window <= 0 || c.rule.Window > maxWindow || c.rule.Lockout <= 0 {
+			return nil, fmt.Errorf("ratelimit: the %s rule of %q is not valid", c.kind, purpose.Name)
+		}
+		a.counters = append(a.counters, counter{key: l.key(purpose.Name, c.kind, c.value), rule: c.rule, clear: c.clear})
 	}
 	var retry int32
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
-		// One order everywhere, so that concurrent attempts cannot deadlock.
-		for _, c := range []struct {
-			key []byte
-			max int32
-		}{{a.account, maxPerAccount}, {a.ip, maxPerIP}} {
-			if c.key == nil {
-				continue
-			}
+		for _, c := range a.counters {
 			seconds, err := q.RegisterAttempt(ctx, dbgen.RegisterAttemptParams{
-				TenantID: tenant, Key: c.key, WindowSeconds: window.Seconds(), MaxAttempts: c.max, LockoutSeconds: lockout.Seconds(),
+				TenantID: tenant, Key: c.key, WindowSeconds: c.rule.Window.Seconds(), MaxAttempts: int32(c.rule.Max), LockoutSeconds: c.rule.Lockout.Seconds(),
 			})
 			if err != nil {
 				return err
@@ -98,25 +184,29 @@ func (l *Limiter) Begin(ctx context.Context, tenant, login string, ip netip.Addr
 	return a, nil
 }
 
-// Succeeded tells that the attempt used the right password. The account starts
-// over, and the address gets its attempt back, so that many users behind one
-// address do not use up its limit.
+// Succeeded tells that the attempt used the right password, or its token. The
+// counters of the account and of the address start over, and the counters of
+// the IP address and of the tenant get their attempt back, so that many users
+// behind one address do not use up its limit.
 func (a *Attempt) Succeeded(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, a.limiter.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
-		if err := q.ClearAttempts(ctx, dbgen.ClearAttemptsParams{TenantID: a.tenant, Key: a.account}); err != nil {
-			return err
+		for _, c := range a.counters {
+			if c.clear {
+				if err := q.ClearAttempts(ctx, dbgen.ClearAttemptsParams{TenantID: a.tenant, Key: c.key}); err != nil {
+					return err
+				}
+			} else if err := q.RefundAttempt(ctx, dbgen.RefundAttemptParams{TenantID: a.tenant, Key: c.key}); err != nil {
+				return err
+			}
 		}
-		if a.ip == nil {
-			return nil
-		}
-		return q.RefundAttempt(ctx, dbgen.RefundAttemptParams{TenantID: a.tenant, Key: a.ip})
+		return nil
 	})
 }
 
 // Purge deletes counters that no longer count.
 func Purge(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := dbgen.New(pool).PurgeRateLimits(ctx, window.Seconds())
+	_, err := dbgen.New(pool).PurgeRateLimits(ctx)
 	return err
 }
 
@@ -132,8 +222,8 @@ func prefix(ip netip.Addr) string {
 
 // key maps what is counted to a keyed hash, so that the table holds no personal
 // data and no unsalted hash of it.
-func (l *Limiter) key(kind, value string) []byte {
+func (l *Limiter) key(purpose, kind, value string) []byte {
 	mac := hmac.New(sha256.New, l.secret)
-	mac.Write([]byte(kind + "\x00" + value))
+	mac.Write([]byte(purpose + "\x00" + kind + "\x00" + value))
 	return mac.Sum(nil)
 }

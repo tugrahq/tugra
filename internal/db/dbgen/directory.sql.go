@@ -254,6 +254,33 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 	return i, err
 }
 
+const getUserForUpdate = `-- name: GetUserForUpdate :one
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetUserForUpdateParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) GetUserForUpdate(ctx context.Context, arg GetUserForUpdateParams) (User, error) {
+	row := q.db.QueryRow(ctx, getUserForUpdate, arg.TenantID, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+	)
+	return i, err
+}
+
 const hasUsers = `-- name: HasUsers :one
 SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1)
 `

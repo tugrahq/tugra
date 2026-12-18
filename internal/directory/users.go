@@ -16,6 +16,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/password"
 )
 
@@ -130,15 +131,31 @@ func GetUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype
 	return toUser(row)
 }
 
-// UpdateUser replaces the profile of a user.
+// UpdateUser replaces the profile of a user. A new email address ends the
+// unused one-time tokens of the user, such as a verification or a reset link,
+// because they were sent to the old one.
 func UpdateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype.UUID, profile Profile) (User, error) {
 	fields, err := profile.fields()
 	if err != nil {
 		return User{}, err
 	}
-	row, err := dbgen.New(pool).UpdateUser(ctx, dbgen.UpdateUserParams{
-		TenantID: tenantID, ID: id,
-		Email: fields.email, Username: fields.username, Name: fields.name, Metadata: fields.metadata,
+	var row dbgen.User
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		before, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenantID, ID: id})
+		if err != nil {
+			return err
+		}
+		if row, err = q.UpdateUser(ctx, dbgen.UpdateUserParams{
+			TenantID: tenantID, ID: id,
+			Email: fields.email, Username: fields.username, Name: fields.name, Metadata: fields.metadata,
+		}); err != nil {
+			return err
+		}
+		if before.Email != row.Email {
+			return onetime.Invalidate(ctx, q, tenantID, UUIDString(id))
+		}
+		return nil
 	})
 	if err != nil {
 		return User{}, translate(err)

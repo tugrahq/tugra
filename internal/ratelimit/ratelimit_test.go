@@ -330,3 +330,194 @@ func TestKeysAreKeyedAndHoldNoPlainHash(t *testing.T) {
 		}
 	}
 }
+
+func (f fixture) allow(t *testing.T, p ratelimit.Purpose, tenant string, s ratelimit.Subjects) (*ratelimit.Attempt, *ratelimit.LimitedError) {
+	t.Helper()
+	attempt, err := f.limiter.Allow(ctx, p, tenant, s)
+	var limited *ratelimit.LimitedError
+	if errors.As(err, &limited) {
+		return nil, limited
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return attempt, nil
+}
+
+func TestPurposesAreIndependent(t *testing.T) {
+	f := newFixture(t)
+	ip := netip.MustParseAddr("203.0.113.7")
+	// Reset requests for one address and from one source, until they are refused.
+	reset := ratelimit.Subjects{User: "ada@acme.com", Address: "ada@acme.com", Source: ip}
+	for range 10 {
+		_, _ = f.allow(t, ratelimit.PasswordReset, "acme", reset)
+	}
+	if _, limited := f.allow(t, ratelimit.PasswordReset, "acme", reset); limited == nil {
+		t.Fatal("reset requests are not limited")
+	}
+	// Signing in as the same account from the same address is not affected.
+	for i := 1; i <= 5; i++ {
+		if _, ok := f.try(t, "acme", "ada@acme.com", ip); !ok {
+			t.Fatalf("sign-in %d was refused after reset requests", i)
+		}
+	}
+	// And the other way round: a locked account can still ask for a reset.
+	if _, ok := f.try(t, "acme", "ada@acme.com", ip); ok {
+		t.Fatal("sign-in is not limited")
+	}
+	other := ratelimit.Subjects{Address: "grace@acme.com", Source: netip.MustParseAddr("203.0.113.8")}
+	if _, limited := f.allow(t, ratelimit.PasswordReset, "acme", other); limited != nil {
+		t.Error("a locked sign-in account blocks reset requests")
+	}
+	// Two purposes with the same limits do not share counters either.
+	for range 3 {
+		_, _ = f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: "x@acme.com"})
+	}
+	if _, limited := f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: "x@acme.com"}); limited == nil {
+		t.Error("the address is not limited")
+	}
+	if _, limited := f.allow(t, ratelimit.EmailVerification, "acme", ratelimit.Subjects{Address: "x@acme.com"}); limited != nil {
+		t.Error("verification shares counters with reset")
+	}
+}
+
+func TestAddressAndSourceCountersAreSeparate(t *testing.T) {
+	f := newFixture(t)
+	for range 3 {
+		_, _ = f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: " Ada@Acme.com "})
+	}
+	limited := func(address string, ip netip.Addr) bool {
+		_, l := f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: address, Source: ip})
+		return l != nil
+	}
+	if !limited("ada@acme.com", none) {
+		t.Error("another spelling of the address is not limited")
+	}
+	if limited("grace@acme.com", none) {
+		t.Error("another address is limited")
+	}
+	if limited("", none) {
+		t.Error("a request without an address or source is limited")
+	}
+	ip := netip.MustParseAddr("203.0.113.7")
+	for i := range 10 {
+		if limited("user"+string(rune('a'+i))+"@acme.com", ip) {
+			t.Fatalf("request %d from one source was refused", i+1)
+		}
+	}
+	if !limited("new@acme.com", ip) {
+		t.Error("the eleventh request from one source was allowed")
+	}
+	if limited("new@acme.com", netip.MustParseAddr("203.0.113.8")) {
+		t.Error("another source is limited")
+	}
+}
+
+func TestTenantCounter(t *testing.T) {
+	f := newFixture(t)
+	small := ratelimit.Purpose{Name: "small", Tenant: ratelimit.Rule{Max: 4, Window: time.Hour, Lockout: 10 * time.Minute}}
+	for i := 1; i <= 4; i++ {
+		if _, limited := f.allow(t, small, "acme", ratelimit.Subjects{User: "user" + string(rune('a'+i))}); limited != nil {
+			t.Fatalf("attempt %d was refused", i)
+		}
+	}
+	_, limited := f.allow(t, small, "acme", ratelimit.Subjects{User: "someone-new"})
+	if limited == nil || limited.RetryAfter < 9*time.Minute || limited.RetryAfter > 10*time.Minute {
+		t.Fatalf("the fifth attempt in the tenant: %v", limited)
+	}
+	if _, limited := f.allow(t, small, "globex", ratelimit.Subjects{}); limited != nil {
+		t.Error("another tenant is limited")
+	}
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", ratelimit.Subjects{User: "ada"}); limited != nil {
+		t.Error("another purpose in the tenant is limited")
+	}
+}
+
+func TestSuccessOfAPurposeWithAddressAndTenant(t *testing.T) {
+	f := newFixture(t)
+	p := ratelimit.Purpose{
+		Name:    "code",
+		Address: ratelimit.Rule{Max: 2, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  ratelimit.Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+	}
+	subjects := ratelimit.Subjects{Address: "ada@acme.com"}
+	for i := range 20 {
+		attempt, limited := f.allow(t, p, "acme", subjects)
+		if limited != nil {
+			t.Fatalf("attempt %d after successes was refused", i+1)
+		}
+		if err := attempt.Succeeded(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLimitedErrorSeconds(t *testing.T) {
+	for in, want := range map[time.Duration]int{0: 1, time.Millisecond: 1, time.Second: 1, 1001 * time.Millisecond: 2, 15 * time.Minute: 900} {
+		if got := (&ratelimit.LimitedError{RetryAfter: in}).Seconds(); got != want {
+			t.Errorf("%v: %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestInvalidRulesAreRefused(t *testing.T) {
+	f := newFixture(t)
+	for name, rule := range map[string]ratelimit.Rule{
+		"no window":   {Max: 1, Lockout: time.Minute},
+		"no lockout":  {Max: 1, Window: time.Minute},
+		"long window": {Max: 1, Window: 25 * time.Hour, Lockout: time.Minute},
+	} {
+		_, err := f.limiter.Allow(ctx, ratelimit.Purpose{Name: "bad", Tenant: rule}, "acme", ratelimit.Subjects{})
+		var limited *ratelimit.LimitedError
+		if err == nil || errors.As(err, &limited) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := f.limiter.Allow(ctx, ratelimit.Purpose{Name: "none"}, "acme", ratelimit.Subjects{}); err != nil {
+		t.Errorf("a purpose without rules: %v", err)
+	}
+}
+
+func TestPurgeUsesTheWindowOfTheCounter(t *testing.T) {
+	f := newFixture(t)
+	_, _ = f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: "a@acme.com"}) // one hour
+	f.try(t, "acme", "ada", none)                                                                 // 15 minutes
+	f.exec(t, "UPDATE rate_limits SET window_start = now() - interval '20 minutes'")
+	if err := ratelimit.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	var windows []int
+	rows, err := f.pool.Query(ctx, "SELECT window_seconds FROM rate_limits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var w int
+		if err := rows.Scan(&w); err != nil {
+			t.Fatal(err)
+		}
+		windows = append(windows, w)
+	}
+	// The counters of the address and of the tenant, both of an hour.
+	if len(windows) != 2 || windows[0] != 3600 || windows[1] != 3600 {
+		t.Errorf("windows left: %v, want only those of an hour", windows)
+	}
+}
+
+func TestRowOfThePreviousReleaseCounts(t *testing.T) {
+	f := newFixture(t)
+	// The previous release does not write window_seconds, so the default applies.
+	f.exec(t, "INSERT INTO rate_limits (tenant_id, key, attempts, window_start) VALUES ('acme', '\\x00', 1, now() - interval '16 minutes')")
+	var seconds int
+	if err := f.pool.QueryRow(ctx, "SELECT window_seconds FROM rate_limits").Scan(&seconds); err != nil || seconds != 900 {
+		t.Fatalf("window_seconds = %d, %v", seconds, err)
+	}
+	if err := ratelimit.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM rate_limits").Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows, %v", n, err)
+	}
+}
