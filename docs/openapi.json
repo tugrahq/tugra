@@ -1924,6 +1924,56 @@
         "x-tugra-system-only": false
       }
     },
+    "/tenants/{tenant}/signing-keys/rotate": {
+      "post": {
+        "operationId": "rotateSigningKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rotate the signing key of a tenant or of the system realm (system only)",
+        "tags": [
+          "Tenants"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
     "/tenants/{tenant}/users": {
       "get": {
         "operationId": "listUsers",

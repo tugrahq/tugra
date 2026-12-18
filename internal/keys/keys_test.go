@@ -184,6 +184,41 @@ func TestRotationKeepsOldTokensVerifiable(t *testing.T) {
 	}
 }
 
+func TestDeleteExpiredRemovesKeysPastRetention(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	old := sign(t, s, "acme")
+	sign(t, s, "globex")
+	for _, tenant := range []string{"acme", "globex"} {
+		if err := s.Rotate(ctx, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the key of acme has been retired for more than a day.
+	if _, err := pool.Exec(ctx, "UPDATE signing_keys SET retired_at = now() - interval '25 hours' WHERE tenant_id = 'acme' AND retired_at IS NOT NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	count := func(tenant string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM signing_keys WHERE tenant_id = $1", tenant).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count("acme"); n != 1 {
+		t.Errorf("acme keeps %d keys, want only the active one", n)
+	}
+	if n := count("globex"); n != 2 {
+		t.Errorf("globex keeps %d keys, want the retired one during retention", n)
+	}
+	if verifies(t, s, "acme", old) {
+		t.Error("a deleted key must not verify")
+	}
+}
+
 func TestConcurrentUseKeepsOneSigningKey(t *testing.T) {
 	s, pool := setup(t)
 	ctx := context.Background()
@@ -248,7 +283,7 @@ func TestDatabaseFailureIsNotAnUnknownTenant(t *testing.T) {
 	pool.Close()
 	_, signing := s.Signing(ctx, "acme")
 	_, public := s.Public(ctx, "acme")
-	for name, err := range map[string]error{"Signing": signing, "Public": public, "Rotate": s.Rotate(ctx, "acme")} {
+	for name, err := range map[string]error{"Signing": signing, "Public": public, "Rotate": s.Rotate(ctx, "acme"), "DeleteExpired": s.DeleteExpired(ctx)} {
 		if err == nil || errors.Is(err, keys.ErrNotFound) {
 			t.Errorf("%s = %v", name, err)
 		}

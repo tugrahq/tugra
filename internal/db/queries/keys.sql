@@ -23,3 +23,7 @@ ORDER BY created_at DESC, kid;
 -- name: DeleteExpiredSigningKeys :exec
 DELETE FROM signing_keys
 WHERE tenant_id = @tenant_id AND retired_at <= now() - make_interval(secs => @retention_seconds::float8);
+
+-- name: PurgeExpiredSigningKeys :execrows
+-- Maintenance across all tenants: a retired key that is no longer published has no use.
+DELETE FROM signing_keys WHERE retired_at <= now() - make_interval(secs => @retention_seconds::float8);

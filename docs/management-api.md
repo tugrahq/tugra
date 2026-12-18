@@ -7,7 +7,7 @@ The management API manages tenants, settings, users, roles, permissions and clie
 Send an access token for the audience `tugra` in the `Authorization: Bearer` header. How to get one, and what the permissions mean, is in [architecture.md](architecture.md#management-api) and [tokens.md](tokens.md#audience).
 
 - A token issued by a tenant manages that tenant: `/api/v1/tenants/{tenant}/...`. Using it for another tenant is `401`.
-- A token issued by the system realm manages every tenant, `/api/v1/tenants/system/...` (the system administrators), and the instance: `GET` and `POST /api/v1/tenants`.
+- A token issued by the system realm manages every tenant, `/api/v1/tenants/system/...` (the system administrators), and the instance: `GET` and `POST /api/v1/tenants`. Rotating a signing key is system-only: a tenant token gets `403` with `system_only` for it, even with every permission.
 - Each endpoint needs one permission, listed in the document as `x-tugra-permission`. Reading needs a `:read` permission, changing needs the `:write` one.
 
 ## Conventions

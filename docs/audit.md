@@ -22,6 +22,7 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
 | `config.create`, `config.update`, `config.claim`, `config.release` | The configuration file, at startup. The target is the tenant, permission, role or client. A change that leaves an object as it was is not recorded. |
+| `key.rotate` | Management API, system callers only. The target is the tenant whose signing key was rotated, or `system`. The event holds no key material. |
 | `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. |
 
 Actions are named `<object>.<verb>`, with the verb in its base form (`create`, `state_set`, `reuse_detect`), or `<object>.<thing>_<verb>` for something that belongs to the object (`client.secret_add`). The names are stored in events and are the `action` label of `tugra_audit_events_total`, so they do not change without a note in the release notes.

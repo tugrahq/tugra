@@ -123,6 +123,13 @@ func (s *Store) Rotate(ctx context.Context, tenant string) error {
 	})
 }
 
+// DeleteExpired deletes the keys of every tenant that were retired longer ago
+// than the retention. They are not published any more, so no token needs them.
+func (s *Store) DeleteExpired(ctx context.Context) error {
+	_, err := dbgen.New(s.pool).PurgeExpiredSigningKeys(ctx, retention.Seconds())
+	return err
+}
+
 // create adds a signing key, unless the tenant already has one.
 func (s *Store) create(ctx context.Context, q *dbgen.Queries, tenant string) error {
 	exists, err := q.TenantExists(ctx, tenant)

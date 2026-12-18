@@ -110,6 +110,19 @@ func (q *Queries) PublishedSigningKeys(ctx context.Context, arg PublishedSigning
 	return items, nil
 }
 
+const purgeExpiredSigningKeys = `-- name: PurgeExpiredSigningKeys :execrows
+DELETE FROM signing_keys WHERE retired_at <= now() - make_interval(secs => $1::float8)
+`
+
+// Maintenance across all tenants: a retired key that is no longer published has no use.
+func (q *Queries) PurgeExpiredSigningKeys(ctx context.Context, retentionSeconds float64) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeExpiredSigningKeys, retentionSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const retireSigningKey = `-- name: RetireSigningKey :exec
 UPDATE signing_keys SET retired_at = now() WHERE tenant_id = $1 AND retired_at IS NULL
 `
