@@ -77,7 +77,7 @@ The library does not guarantee these. Each one needs a test that runs in CI, add
 - Token responses carry `Cache-Control: no-store`.
 - Nothing issued by one tenant is accepted by another.
 
-In addition: CodeQL in CI, fuzz tests where Tugra parses untrusted input, the OpenID conformance tests in Phase 2, and a security review before `v1.0`.
+In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz tests cover the parsers of untrusted input (the configuration file and its references, the JSON bodies of the sign-in and management APIs, password input, and token verification in the example backend), and run for 20 seconds each on every pull request. Still to come: the OpenID conformance tests in Phase 2, and a security review before `v1.0`.
 
 ### Trial results
 

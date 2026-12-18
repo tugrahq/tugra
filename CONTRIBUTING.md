@@ -25,6 +25,14 @@ TUGRA_TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=di
 go build ./cmd/tugra
 ```
 
+Fuzz tests (`Fuzz*` functions) run as plain tests with their seeds in `go test`. To fuzz one target for a while, name the package and the target; Go runs one target at a time:
+
+```bash
+go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/declarative
+```
+
+If the fuzzer finds an input, it saves it under `testdata/fuzz` next to the test. Fix the bug and commit that file as a regression test.
+
 SQL lives in `internal/db/queries` and the Go code in `internal/db/dbgen` is generated from it; do not edit it. After changing a query or a migration, regenerate and commit the result:
 
 ```bash
@@ -36,6 +44,8 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.31.1 g
 A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, images and actions current. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
+
+The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
 
 The checks also run every week, and a failure opens an issue.
 
