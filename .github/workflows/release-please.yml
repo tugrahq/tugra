@@ -41,6 +41,9 @@ jobs:
             echo "::warning::The secret RELEASE_PLEASE_TOKEN is not set. The release pull request is opened with GITHUB_TOKEN, so its checks do not run and it cannot be merged until a maintainer pushes to its branch or sets the secret. See CONTRIBUTING.md."
           fi
       - id: release
+        # Without the secret, a refusal of GITHUB_TOKEN to open the pull request
+        # is a warning, not a red run on every push to main.
+        continue-on-error: ${{ secrets.RELEASE_PLEASE_TOKEN == '' }}
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
