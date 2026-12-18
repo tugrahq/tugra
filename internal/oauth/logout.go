@@ -385,15 +385,18 @@ func finishLogout(w http.ResponseWriter, r *http.Request, redirect, state string
 		signedOutPage.Render(w, http.StatusOK, "Signed out", nil)
 		return
 	}
+	// The location is the registered address, then the state: a value of the
+	// request never comes first.
+	query := ""
 	if state != "" {
 		sep := "?"
 		if strings.Contains(redirect, "?") {
 			sep = "&"
 		}
-		redirect += sep + url.Values{"state": {state}}.Encode()
+		query = sep + url.Values{"state": {state}}.Encode()
 	}
 	page.Headers(w)
-	w.Header().Set("Location", redirect)
+	w.Header().Set("Location", redirect+query)
 	w.WriteHeader(redirectStatus(r))
 }
 
