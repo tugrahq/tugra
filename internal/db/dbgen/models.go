@@ -70,6 +70,16 @@ type ConfigState struct {
 	AppliedAt pgtype.Timestamptz
 }
 
+type LoginRequest struct {
+	TenantID  string
+	IDHash    []byte
+	ClientID  string
+	LoginHint string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
 type OneTimeToken struct {
 	TenantID   string
 	Hash       []byte

@@ -13,7 +13,7 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 
 | Action | When |
 |---|---|
-| `user.sign_in` | A direct sign-in. Failures say `reason`: `invalid_credentials` or `rate_limited`. The login that was typed is not stored, because it may be a password in the wrong field, and the reason is the same for accounts that exist and that do not. |
+| `user.sign_in` | A sign-in through the direct API or the built-in sign-in page. A sign-in on the page has `via: browser` in its details. Failures say `reason`: `invalid_credentials` or `rate_limited`. The login that was typed is not stored, because it may be a password in the wrong field, and the reason is the same for accounts that exist and that do not. |
 | `user.password_change` | A user changes their own password. Failures as for sign-in. |
 | `session.end` | A sign-out. |
 | `session.reuse_detect` | A refresh token that was already used is presented again. The session ends. |

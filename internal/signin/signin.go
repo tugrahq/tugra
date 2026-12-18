@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -38,16 +37,16 @@ const (
 
 // Endpoint serves the direct API for every issuer.
 type Endpoint struct {
-	pool     *pgxpool.Pool
-	sessions *session.Service
-	limiter  *ratelimit.Limiter
-	audit    *audit.Recorder
-	logger   *slog.Logger
+	pool          *pgxpool.Pool
+	sessions      *session.Service
+	authenticator *Authenticator
+	audit         *audit.Recorder
+	logger        *slog.Logger
 }
 
 // NewEndpoint returns the direct API.
 func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, recorder *audit.Recorder, logger *slog.Logger) *Endpoint {
-	return &Endpoint{pool: pool, sessions: sessions, limiter: limiter, audit: recorder, logger: logger}
+	return &Endpoint{pool: pool, sessions: sessions, authenticator: NewAuthenticator(pool, limiter, logger), audit: recorder, logger: logger}
 }
 
 type signInRequest struct {
@@ -193,32 +192,22 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, clie
 			return directory.User{}, false
 		}
 	}
-	attempt, err := e.limiter.Begin(r.Context(), tenant, login, address)
+	user, err := e.authenticator.Authenticate(r.Context(), tenant, login, secret, address)
 	var limited *ratelimit.LimitedError
-	if errors.As(err, &limited) {
+	switch {
+	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		e.recordFailure(r, tenant, action, client, "rate_limited")
 		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
-		return directory.User{}, false
-	}
-	if err != nil {
-		e.serverError(w, "cannot count the attempt", tenant, err)
-		return directory.User{}, false
-	}
-	user, err := directory.AuthenticateUser(r.Context(), e.pool, tenant, login, secret)
-	if errors.Is(err, directory.ErrBadLogin) {
+	case errors.Is(err, ErrBadCredentials):
 		e.recordFailure(r, tenant, action, client, "invalid_credentials")
 		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
-		return user, false
-	}
-	if err != nil {
+	case err != nil:
 		e.serverError(w, "cannot check the credentials", tenant, err)
-		return user, false
+	default:
+		return user, true
 	}
-	if err := attempt.Succeeded(r.Context()); err != nil {
-		e.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
-	}
-	return user, true
+	return directory.User{}, false
 }
 
 // record stores an audit event of the request.
@@ -282,7 +271,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
-func validPassword(s string) bool { return s != "" && len(s) <= maxPassword && utf8.ValidString(s) }
+func validPassword(s string) bool { return ValidPassword(s) }
 
 func (e *Endpoint) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	e.logger.Error(message, "tenant", tenant, "error", err.Error())

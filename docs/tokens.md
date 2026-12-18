@@ -66,6 +66,17 @@ A client can instead set `login_url` and `login_client`:
 2. Your application authenticates the user and completes the challenge through the API, using the confidential client named in `login_client`.
 3. Tugra returns a redirect URL. The browser follows it, and Tugra checks a cookie set in step 1, so a challenge cannot be completed in someone else's browser.
 
+#### Sign-in page
+
+When the browser has no single sign-on session, the authorization endpoint stores the request for 15 minutes and sends the browser to `<issuer>/login?request=<id>`. The id is random, 256 bits, and only its hash is stored. The authorization endpoint comes later: until it exists, the page answers "not available".
+
+- The page asks for an email address or a username, and a password. It has no self-registration and no "forgot password" link yet.
+- It uses the same check as the direct API: the same limits per account and per IP address, the same lockout (one counter for both, so a lockout holds on both), and the same answer for an unknown account, a wrong password and a user who may not sign in. The IP address is the one of the browser: see [Client IP address](installation.md#client-ip-address).
+- A failed sign-in keeps the request, so the user can try again until it expires. A request works once.
+- A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before, and continues the authorization request.
+- A request that is unknown, expired or used shows an error page. The page never redirects to a URL of the request, because that URL is not trusted yet.
+- The sign-in is in the audit log as `user.sign_in` with `via: browser`. The page is the same for every tenant and has no branding yet.
+
 ## Sessions and sign-out
 
 A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a single sign-on session, which gives single sign-on across the tenant's applications.

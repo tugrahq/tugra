@@ -24,6 +24,9 @@ type Options struct {
 	PublicKeys PublicKeys
 	// These answer requests below an issuer.
 	Token, SignIn, SignOut, ChangePassword IssuerHandler
+	// LoginPage and LoginSubmit are the built-in sign-in page of tenants. Both
+	// are needed, or neither is served.
+	LoginPage, LoginSubmit IssuerHandler
 	// API serves the management API below /api/v1/. It may be nil.
 	API http.Handler
 	// Metrics serves /metrics. It may be nil.

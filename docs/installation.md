@@ -197,6 +197,8 @@ Trust only what you run:
 - The proxy must set the header. A trusted proxy that does not set it makes every request look like it came from the proxy.
 - Keep Tugra off the public network, so that only the proxy can reach it.
 
+The sign-in page refuses a form that does not come from the origin of `TUGRA_PUBLIC_URL`. The reverse proxy must pass the `Sec-Fetch-Site` and `Origin` headers of the browser on, which is the default, and users must reach Tugra at the address in `TUGRA_PUBLIC_URL`.
+
 Whether a cookie is `Secure`, and every link in redirects and emails, come from `TUGRA_PUBLIC_URL`. The request, the `Host` header and `X-Forwarded-Proto` are never used for them. Set `TUGRA_PUBLIC_URL` to the address that users see.
 
 ## Metrics

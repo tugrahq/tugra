@@ -1,0 +1,174 @@
+package page_test
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/tugrahq/tugra/internal/page"
+)
+
+func TestRenderSendsTheSecurityHeaders(t *testing.T) {
+	tmpl, err := page.Parse(`{{define "content"}}<p>{{.}}</p>{{end}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	tmpl.Render(w, http.StatusTeapot, "A title", "<script>alert(1)</script>")
+	res := w.Result()
+	if res.StatusCode != http.StatusTeapot {
+		t.Errorf("status %d", res.StatusCode)
+	}
+	for name, want := range map[string]string{
+		"X-Frame-Options":        "DENY",
+		"Referrer-Policy":        "no-referrer",
+		"Cache-Control":          "no-store",
+		"Pragma":                 "no-cache",
+		"X-Content-Type-Options": "nosniff",
+		"Content-Type":           "text/html; charset=utf-8",
+	} {
+		if got := res.Header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	body := w.Body.String()
+	if strings.Contains(body, "<script>") || !strings.Contains(body, "&lt;script&gt;") {
+		t.Errorf("the content is not escaped: %s", body)
+	}
+	if !strings.Contains(body, "<title>A title</title>") || !strings.Contains(body, `lang="en"`) {
+		t.Errorf("title or language missing: %s", body)
+	}
+}
+
+func TestContentSecurityPolicyAllowsOnlyItsOwnStyle(t *testing.T) {
+	tmpl, err := page.Parse(`{{define "content"}}x{{end}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	tmpl.Render(w, http.StatusOK, "t", nil)
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("policy %q lacks %q", csp, want)
+		}
+	}
+	for _, bad := range []string{"unsafe-inline", "unsafe-eval", "http:", "https:", "*"} {
+		if strings.Contains(csp, bad) {
+			t.Errorf("policy %q contains %q", csp, bad)
+		}
+	}
+	m := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(w.Body.String())
+	if m == nil {
+		t.Fatal("the page has no style element")
+	}
+	sum := sha256.Sum256([]byte(m[1]))
+	if want := "style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"; !strings.Contains(csp, want) {
+		t.Errorf("policy %q does not name the hash of the style (%s)", csp, want)
+	}
+	// Nothing is loaded from elsewhere, and no script runs.
+	body := w.Body.String()
+	for _, bad := range []string{"<script", "<link", "<img", "<iframe", "http://", "https://", " onclick", "javascript:"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page contains %q", bad)
+		}
+	}
+}
+
+func TestErrorPageSaysWhatWentWrongAndNeverRedirects(t *testing.T) {
+	w := httptest.NewRecorder()
+	page.Error(w, http.StatusBadRequest, "Cannot continue", "The request <b>expired</b>.")
+	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+		t.Fatalf("status %d, location %q", w.Code, w.Header().Get("Location"))
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "<h1>Cannot continue</h1>") || !strings.Contains(body, "&lt;b&gt;expired&lt;/b&gt;") {
+		t.Errorf("body %s", body)
+	}
+	if w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Error("the error page can be framed")
+	}
+}
+
+func TestParseRejectsATemplateWithoutContent(t *testing.T) {
+	if _, err := page.Parse(`{{define "other"}}x{{end}}`); err == nil {
+		t.Error("a template without content was accepted")
+	}
+	if _, err := page.Parse(`{{define "content"}}{{end`); err == nil {
+		t.Error("a broken template was accepted")
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	const public = "https://id.example.com/some/prefix"
+	for name, c := range map[string]struct {
+		origin, site string
+		want         bool
+	}{
+		"same origin by the fetch metadata": {"", "same-origin", true},
+		"same origin by both":               {"https://id.example.com", "same-origin", true},
+		"same origin by Origin only":        {"https://id.example.com", "", true},
+		"other site":                        {"https://evil.example", "cross-site", false},
+		"same site is not enough":           {"https://evil.id.example.com", "same-site", false},
+		"user typed":                        {"", "none", false},
+		"other origin, fetch says same":     {"https://evil.example", "same-origin", false},
+		"fetch metadata cross-site":         {"https://id.example.com", "cross-site", false},
+		"opaque origin":                     {"null", "", false},
+		"opaque origin of a same-site form": {"null", "same-origin", true},
+		"opaque origin of a cross-site one": {"null", "cross-site", false},
+		"other scheme":                      {"http://id.example.com", "", false},
+		"other port":                        {"https://id.example.com:8443", "", false},
+		"no evidence":                       {"", "", false},
+		"garbage":                           {"%%%", "", false},
+		"origin with a path":                {"https://id.example.com/x", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", nil)
+			if c.origin != "" {
+				r.Header.Set("Origin", c.origin)
+			}
+			if c.site != "" {
+				r.Header.Set("Sec-Fetch-Site", c.site)
+			}
+			if got := page.SameOrigin(r, public); got != c.want {
+				t.Errorf("SameOrigin = %v, want %v", got, c.want)
+			}
+		})
+	}
+	// A bad public URL trusts nobody.
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Set("Origin", "https://id.example.com")
+	if page.SameOrigin(r, "not a url") {
+		t.Error("an unusable public URL accepted a request")
+	}
+}
+
+func TestCSRFTokensAreBoundToTheRequest(t *testing.T) {
+	c := page.NewCSRF([]byte("0123456789abcdef0123456789abcdef"))
+	token := c.Token("acme", "request-1")
+	if token == "" || !c.Valid("acme", "request-1", token) {
+		t.Fatal("a token is not valid for its own request")
+	}
+	if token != c.Token("acme", "request-1") {
+		t.Error("the token changes between renders")
+	}
+	for name, bad := range map[string]bool{
+		"other request": c.Valid("acme", "request-2", token),
+		"other tenant":  c.Valid("globex", "request-1", token),
+		"empty":         c.Valid("acme", "request-1", ""),
+		"truncated":     c.Valid("acme", "request-1", token[:len(token)-1]),
+		"other key":     page.NewCSRF([]byte("another key another key another k")).Valid("acme", "request-1", token),
+	} {
+		if bad {
+			t.Errorf("%s: the token was accepted", name)
+		}
+	}
+	// The same pair of strings cannot be read as another pair.
+	if c.Token("a", "bc") == c.Token("ab", "c") {
+		t.Error("tenant and request run together")
+	}
+}
