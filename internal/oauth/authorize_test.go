@@ -191,7 +191,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
 		},
-		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve, TokenPreflight: tokens.Preflight,
+		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve, TokenPreflight: tokens.Preflight, Revoke: tokens.Revoke,
 		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
 		},

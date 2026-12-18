@@ -40,13 +40,16 @@ var claimsSupported = []string{
 }
 
 type discoveryDocument struct {
-	Issuer            string   `json:"issuer"`
-	JWKSURI           string   `json:"jwks_uri"`
-	TokenEndpoint     string   `json:"token_endpoint"`
-	GrantTypes        []string `json:"grant_types_supported"`
-	AuthMethods       []string `json:"token_endpoint_auth_methods_supported"`
-	SubjectTypes      []string `json:"subject_types_supported"`
-	SigningAlgorithms []string `json:"id_token_signing_alg_values_supported"`
+	Issuer        string `json:"issuer"`
+	JWKSURI       string `json:"jwks_uri"`
+	TokenEndpoint string `json:"token_endpoint"`
+	// RevocationEndpoint is left out when the server has none.
+	RevocationEndpoint            string   `json:"revocation_endpoint,omitempty"`
+	RevocationEndpointAuthMethods []string `json:"revocation_endpoint_auth_methods_supported,omitempty"`
+	GrantTypes                    []string `json:"grant_types_supported"`
+	AuthMethods                   []string `json:"token_endpoint_auth_methods_supported"`
+	SubjectTypes                  []string `json:"subject_types_supported"`
+	SigningAlgorithms             []string `json:"id_token_signing_alg_values_supported"`
 
 	// The authorization code flow. It is left out until the token endpoint can
 	// finish the flow, so that a release never advertises what does not work.
@@ -177,9 +180,16 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			}
 			doc.RequestParameter, doc.RequestURIParameter, doc.ClaimsParameter = &no, &no, &no
 		}
+		if o.Revoke != nil {
+			doc.RevocationEndpoint = issuerURL + oauth.RevokePath
+			doc.RevocationEndpointAuthMethods = slices.Clone(doc.AuthMethods)
+		}
 		return doc, nil
 	})
 	handle(http.MethodPost, oauth.TokenPath, o.Token)
+	if o.Revoke != nil {
+		handle(http.MethodPost, oauth.RevokePath, o.Revoke)
+	}
 	handle(http.MethodPost, signin.Path, o.SignIn)
 	handle(http.MethodPost, signin.SignOutPath, o.SignOut)
 	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
@@ -201,6 +211,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	// Browsers ask before they call the token endpoint from another origin.
 	if o.TokenPreflight != nil {
 		tenantOnly(http.MethodOptions, oauth.TokenPath, o.TokenPreflight)
+		if o.Revoke != nil {
+			tenantOnly(http.MethodOptions, oauth.RevokePath, o.TokenPreflight)
+		}
 	}
 	// The pages of the browser flow belong to tenants. The system realm has none.
 	if o.LoginPage != nil && o.LoginSubmit != nil {

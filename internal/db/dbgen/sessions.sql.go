@@ -218,6 +218,39 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 	return i, err
 }
 
+const refreshTokenSession = `-- name: RefreshTokenSession :one
+SELECT rt.session_id, s.client_id, s.user_id, (s.ended_at IS NULL)::boolean AS open
+FROM refresh_tokens rt
+JOIN sessions s ON s.tenant_id = rt.tenant_id AND s.id = rt.session_id
+WHERE rt.tenant_id = $1 AND rt.hash = $2
+`
+
+type RefreshTokenSessionParams struct {
+	TenantID string
+	Hash     []byte
+}
+
+type RefreshTokenSessionRow struct {
+	SessionID pgtype.UUID
+	ClientID  string
+	UserID    pgtype.UUID
+	Open      bool
+}
+
+// The session of a refresh token, also one that was replaced already, and
+// whether it is still open.
+func (q *Queries) RefreshTokenSession(ctx context.Context, arg RefreshTokenSessionParams) (RefreshTokenSessionRow, error) {
+	row := q.db.QueryRow(ctx, refreshTokenSession, arg.TenantID, arg.Hash)
+	var i RefreshTokenSessionRow
+	err := row.Scan(
+		&i.SessionID,
+		&i.ClientID,
+		&i.UserID,
+		&i.Open,
+	)
+	return i, err
+}
+
 const sessionOpen = `-- name: SessionOpen :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL)
 `

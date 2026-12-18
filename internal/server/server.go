@@ -24,6 +24,10 @@ type Options struct {
 	PublicKeys PublicKeys
 	// These answer requests below an issuer.
 	Token, SignIn, SignOut, ChangePassword IssuerHandler
+	// Revoke is the revocation endpoint of every issuer. It may be nil, and then
+	// discovery does not name the endpoint. TokenPreflight answers its preflight
+	// requests too.
+	Revoke IssuerHandler
 	// TokenPreflight answers the preflight requests of browsers for the token
 	// endpoint of tenants. It may be nil.
 	TokenPreflight IssuerHandler

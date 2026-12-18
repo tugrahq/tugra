@@ -84,6 +84,14 @@ var (
 		User:   Rule{Max: 300, Window: 5 * time.Minute, Lockout: time.Minute},
 		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
 	}
+	// TokenRevoke limits requests to the revocation endpoint, per client and per
+	// IP address. Every request counts, also for public clients, which are not
+	// authenticated.
+	TokenRevoke = Purpose{
+		Name:   "token_revoke",
+		User:   Rule{Max: 300, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 60, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
 	// PasswordReset limits requests for a reset email. It is slower than sign-in,
 	// because every request sends an email.
 	PasswordReset = Purpose{
