@@ -88,10 +88,7 @@ func ListClients(ctx context.Context, pool *pgxpool.Pool, tenantID, after string
 	}
 	out := make([]Client, len(rows))
 	for i, row := range rows {
-		out[i] = Client{
-			ID: row.ID, Name: row.Name, Audience: row.Audience, Grants: row.Grants,
-			Public: row.Public, ManagementAPI: row.ManagementApi, Disabled: row.Disabled,
-		}
+		out[i] = clientOf(row)
 	}
 	return out, nil
 }

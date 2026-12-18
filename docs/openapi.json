@@ -83,6 +83,14 @@
           "id": {
             "type": "string"
           },
+          "login_client": {
+            "description": "the confidential client of the tenant that completes a sign-in started at login_url",
+            "type": "string"
+          },
+          "login_url": {
+            "description": "sends the browser to this application to sign in instead of the built-in page; needs login_client; only a system administrator can change it",
+            "type": "string"
+          },
           "management_api": {
             "description": "may request tokens for the management API; only a system administrator can change it",
             "type": "boolean"
@@ -90,11 +98,36 @@
           "name": {
             "type": "string"
           },
+          "pkce_required": {
+            "description": "true for a public client: its authorization code needs a PKCE code challenge",
+            "type": "boolean"
+          },
+          "post_logout_redirect_uris": {
+            "description": "where the end session endpoint may send the browser; same rules as redirect_uris",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "public": {
             "type": "boolean"
           },
+          "redirect_uris": {
+            "description": "where the authorization endpoint may send the browser back; https, or http for a loopback host; compared exactly, a loopback URI with any port",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "roles": {
             "description": "only when a single client is read",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scopes": {
+            "description": "scopes the client may request: openid, profile, email, offline_access; openid is required, offline_access needs the refresh_token grant",
             "items": {
               "type": "string"
             },
@@ -106,7 +139,11 @@
           "grants",
           "public",
           "management_api",
-          "disabled"
+          "disabled",
+          "redirect_uris",
+          "post_logout_redirect_uris",
+          "scopes",
+          "pkce_required"
         ],
         "type": "object"
       },
@@ -146,14 +183,38 @@
           "id": {
             "type": "string"
           },
+          "login_client": {
+            "type": "string"
+          },
+          "login_url": {
+            "type": "string"
+          },
           "management_api": {
             "type": "boolean"
           },
           "name": {
             "type": "string"
           },
+          "post_logout_redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "public": {
             "type": "boolean"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -406,21 +467,50 @@
             },
             "type": "array"
           },
+          "login_client": {
+            "type": "string"
+          },
+          "login_url": {
+            "type": "string"
+          },
           "management_api": {
             "type": "boolean"
           },
           "name": {
             "type": "string"
           },
+          "post_logout_redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "public": {
             "type": "boolean"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "grants",
           "public",
           "management_api",
-          "disabled"
+          "disabled",
+          "redirect_uris",
+          "post_logout_redirect_uris",
+          "scopes",
+          "login_url",
+          "login_client"
         ],
         "type": "object"
       },

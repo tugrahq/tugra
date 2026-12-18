@@ -23,16 +23,21 @@ type AuditEvent struct {
 }
 
 type Client struct {
-	TenantID      string
-	ID            string
-	Name          string
-	Public        bool
-	Grants        []string
-	ManagementApi bool
-	Audience      string
-	Disabled      bool
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	TenantID               string
+	ID                     string
+	Name                   string
+	Public                 bool
+	Grants                 []string
+	ManagementApi          bool
+	Audience               string
+	Disabled               bool
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	RedirectUris           []string
+	PostLogoutRedirectUris []string
+	Scopes                 []string
+	LoginUrl               string
+	LoginClient            string
 }
 
 type ClientRole struct {

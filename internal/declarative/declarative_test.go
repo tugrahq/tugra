@@ -34,7 +34,7 @@ func env(vars map[string]string, files map[string]string) declarative.Env {
 
 func exampleEnv() declarative.Env {
 	return env(
-		map[string]string{"PROVISIONER_SECRET": secret("p"), "BACKEND_CLIENT_SECRET": secret("b")},
+		map[string]string{"PROVISIONER_SECRET": secret("p"), "BACKEND_CLIENT_SECRET": secret("b"), "GRAFANA_CLIENT_SECRET": secret("g")},
 		map[string]string{"/run/secrets/worker-client-new": secret("new") + "\n", "/run/secrets/worker-client-old": secret("old")},
 	)
 }
@@ -55,7 +55,7 @@ func TestTheExampleIsValid(t *testing.T) {
 	if acme.ID != "acme" || acme.Name != "Acme Inc" || acme.Settings.RefreshIdle != 14*24*time.Hour || acme.Settings.RefreshMax != 90*24*time.Hour {
 		t.Errorf("%+v", acme)
 	}
-	if len(acme.Permissions) != 3 || len(acme.Roles) != 3 || len(acme.Clients) != 2 {
+	if len(acme.Permissions) != 3 || len(acme.Roles) != 3 || len(acme.Clients) != 4 {
 		t.Fatalf("%+v", acme)
 	}
 	if r := acme.Roles[0]; r.ID != "accountant" || !slices.Equal(r.Permissions, []string{"invoice:read", "invoice:write"}) {
@@ -64,6 +64,11 @@ func TestTheExampleIsValid(t *testing.T) {
 	backend, worker := acme.Clients[0], acme.Clients[1]
 	if !backend.ManagementAPI || !slices.Equal(backend.Roles, []string{"user-manager"}) || backend.Secrets[0].Reveal() != secret("b") {
 		t.Errorf("%+v", backend)
+	}
+	grafana, mobile := acme.Clients[2], acme.Clients[3]
+	if len(grafana.Scopes) != 4 || len(grafana.RedirectURIs) != 1 ||
+		!mobile.Public || !mobile.RequiresPKCE() || len(mobile.Secrets) != 0 {
+		t.Errorf("%+v %+v", grafana, mobile)
 	}
 	// A file ends with a newline that is not part of the secret, and there are two while rotating.
 	if len(worker.Secrets) != 2 || worker.Secrets[0].Reveal() != secret("new") || worker.Secrets[1].Reveal() != secret("old") || worker.Audience != "billing-api" {
@@ -106,6 +111,11 @@ func TestWrongFiles(t *testing.T) {
 	client := func(extra string) string {
 		return header + "tenants:\n  - id: acme\n    clients:\n      - id: app\n        secret: ${S}\n        grants: [client_credentials]\n" + extra
 	}
+	// oidcClient is a public client with the authorization code grant, which sits after
+	// the confidential one that client() starts with.
+	oidcClient := func(extra string) string {
+		return client("      - id: spa\n        public: true\n        grants: [authorization_code]\n") + extra
+	}
 	tenant := func(body string) string { return header + "tenants:\n  - id: acme\n" + indent(body) }
 	cases := map[string]struct{ yaml, want string }{
 		"no version":                    {"revision: 1\n", "version: is required"},
@@ -125,9 +135,14 @@ func TestWrongFiles(t *testing.T) {
 		"mfa":                           {tenant("settings:\n  mfa: optional\n"), `"mfa" is not supported`},
 		"access token ttl":              {tenant("settings:\n  access_token_ttl: 10m\n"), `"access_token_ttl" is not supported`},
 		"password min length":           {tenant("settings:\n  password_min_length: 12\n"), `"password_min_length" is not supported`},
-		"redirect uris":                 {client("        redirect_uris: [https://a.example/cb]\n"), `"redirect_uris" is not supported`},
-		"scopes":                        {client("        scopes: [openid]\n"), `"scopes" is not supported`},
-		"authorization code":            {strings.Replace(client(""), "[client_credentials]", "[authorization_code]", 1), `"authorization_code" is not supported`},
+		"redirect uri http":             {oidcClient("        redirect_uris: [http://a.example/cb]\n"), "uses http"},
+		"redirect uris not a list":      {oidcClient("        redirect_uris: https://a.example/cb\n"), "cannot construct"},
+		"scope unknown":                 {oidcClient("        scopes: [openid, admin]\n"), `unknown scope "admin"`},
+		"settings without grant":        {client("        scopes: [openid]\n"), "need the authorization_code grant"},
+		"login url alone":               {oidcClient("        login_url: https://l.example/\n"), "set together"},
+		"login client public":           {oidcClient("") + "      - id: portal\n        secret: ${S}\n        grants: [authorization_code]\n        login_url: https://l.example/\n        login_client: spa\n", "must be confidential"},
+		"login client itself":           {oidcClient("        login_url: https://l.example/\n        login_client: spa\n"), "not the id of another client"},
+		"system client with settings":   {header + "system:\n  clients:\n    - id: a\n      secret: ${S}\n      grants: [authorization_code]\n      redirect_uris: [https://a.example/cb]\n", "no settings for OpenID Connect"},
 		"unknown grant":                 {strings.Replace(client(""), "[client_credentials]", "[password]", 1), "unknown grant"},
 		"tenant id system":              {header + "tenants:\n  - id: system\n", `"system" is reserved`},
 		"tenant id upper case":          {header + "tenants:\n  - id: Acme\n", "invalid tenant id"},
@@ -335,6 +350,65 @@ func TestLoad(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		} else if errors.Is(err, os.ErrNotExist) && false {
 			t.Error("unreachable")
+		}
+	}
+}
+
+const openidFile = header + `tenants:
+  - id: acme
+    clients:
+      - id: backend
+        secret: ${S}
+        grants: [client_credentials]
+      - id: spa
+        public: true
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [https://b.example/cb, http://127.0.0.1/cb, https://b.example/cb]
+        post_logout_redirect_uris: [https://b.example/]
+        scopes: [profile, openid, offline_access]
+      - id: portal
+        secret: ${S}x
+        grants: [authorization_code]
+        login_url: https://login.example/start
+        login_client: backend
+`
+
+func TestOpenIDSettings(t *testing.T) {
+	f, err := parse(t, openidFile, env(map[string]string{"S": secret("s")}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := f.Tenants[0].Clients
+	spa := clients[1]
+	if len(clients) != 3 || !spa.Public || len(spa.RedirectURIs) != 3 || spa.PostLogoutRedirectURIs[0] != "https://b.example/" ||
+		len(spa.Scopes) != 3 || clients[2].LoginURL != "https://login.example/start" || clients[2].LoginClient != "backend" {
+		t.Errorf("%+v", clients)
+	}
+}
+
+// The file and the API follow the same rules, because both call the same check.
+func TestFileAndAPIAgreeOnOpenIDSettings(t *testing.T) {
+	for name, c := range map[string]struct {
+		yaml   string
+		client directory.Client
+		ok     bool
+	}{
+		"valid": {"redirect_uris: [https://a.example/cb]\n        scopes: [openid]",
+			directory.Client{RedirectURIs: []string{"https://a.example/cb"}, Scopes: []string{"openid"}}, true},
+		"loopback with a port": {"redirect_uris: [http://127.0.0.1:8080/cb]", directory.Client{RedirectURIs: []string{"http://127.0.0.1:8080/cb"}}, true},
+		"plain http":           {"redirect_uris: [http://a.example/cb]", directory.Client{RedirectURIs: []string{"http://a.example/cb"}}, false},
+		"fragment":             {"post_logout_redirect_uris: ['https://a.example/#x']", directory.Client{PostLogoutRedirectURIs: []string{"https://a.example/#x"}}, false},
+		"wildcard":             {"redirect_uris: ['https://*.a.example/']", directory.Client{RedirectURIs: []string{"https://*.a.example/"}}, false},
+		"scope without openid": {"scopes: [email]", directory.Client{Scopes: []string{"email"}}, false},
+		"offline_access":       {"scopes: [openid, offline_access]", directory.Client{Scopes: []string{"openid", "offline_access"}}, false},
+		"login_url alone":      {"login_url: https://l.example/", directory.Client{LoginURL: "https://l.example/"}, false},
+	} {
+		yaml := header + "tenants:\n  - id: acme\n    clients:\n      - id: spa\n        public: true\n        grants: [authorization_code]\n        " + c.yaml + "\n"
+		_, err := parse(t, yaml, env(nil, nil))
+		c.client.ID, c.client.Public, c.client.Grants = "spa", true, []string{directory.GrantAuthorizationCode}
+		apiErr := c.client.ValidateIn("acme")
+		if (err == nil) != c.ok || (apiErr == nil) != c.ok {
+			t.Errorf("%s: file %v, API %v, want ok=%v", name, err, apiErr, c.ok)
 		}
 	}
 }

@@ -53,6 +53,22 @@ tenants:
         grants: [client_credentials]
         audience: billing-api
         roles: [accountant]
+      - id: grafana              # an application that signs users in with OpenID Connect
+        name: Grafana
+        secret: ${GRAFANA_CLIENT_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [https://grafana.example.com/login/generic_oauth]
+        post_logout_redirect_uris: [https://grafana.example.com/login]
+        scopes: [openid, profile, email, offline_access]
+      - id: mobile
+        name: Mobile app
+        public: true             # no secret; a code challenge (PKCE) is always required
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://127.0.0.1/callback]   # a loopback address may use any port
+        scopes: [openid, profile, offline_access]
+      # - id: portal             # sign in at your own application instead of the built-in page
+      #   login_url: https://login.example.com/start
+      #   login_client: backend  # a confidential client of this tenant
 
 # Not supported yet. Using any of these is an error until a later version.
 #
@@ -65,8 +81,3 @@ tenants:
 #   access_token_ttl: 10m
 #   token_metadata_claims: [department]
 # tenants[].smtp: ...
-# tenants[].clients[]:
-#   grants: [authorization_code, ...]           # OpenID Connect sign-in
-#   redirect_uris: [https://app.example.com/callback]
-#   scopes: [openid, profile, email, offline_access]
-#   public: true                                # public clients use PKCE

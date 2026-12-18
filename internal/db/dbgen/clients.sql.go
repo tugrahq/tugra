@@ -45,6 +45,38 @@ func (q *Queries) AssignClientRole(ctx context.Context, arg AssignClientRolePara
 	return err
 }
 
+const clientIsLoginClient = `-- name: ClientIsLoginClient :one
+SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = $1 AND login_client = $2)
+`
+
+type ClientIsLoginClientParams struct {
+	TenantID    string
+	LoginClient string
+}
+
+func (q *Queries) ClientIsLoginClient(ctx context.Context, arg ClientIsLoginClientParams) (bool, error) {
+	row := q.db.QueryRow(ctx, clientIsLoginClient, arg.TenantID, arg.LoginClient)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const clientIsPublic = `-- name: ClientIsPublic :one
+SELECT public FROM clients WHERE tenant_id = $1 AND id = $2
+`
+
+type ClientIsPublicParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) ClientIsPublic(ctx context.Context, arg ClientIsPublicParams) (bool, error) {
+	row := q.db.QueryRow(ctx, clientIsPublic, arg.TenantID, arg.ID)
+	var public bool
+	err := row.Scan(&public)
+	return public, err
+}
+
 const clientPermissions = `-- name: ClientPermissions :many
 SELECT rp.permission
 FROM client_roles cr
@@ -143,19 +175,25 @@ func (q *Queries) ClientSecrets(ctx context.Context, arg ClientSecretsParams) ([
 }
 
 const createClient = `-- name: CreateClient :exec
-INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audience, disabled)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audience, disabled,
+    redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 type CreateClientParams struct {
-	TenantID      string
-	ID            string
-	Name          string
-	Public        bool
-	Grants        []string
-	ManagementApi bool
-	Audience      string
-	Disabled      bool
+	TenantID               string
+	ID                     string
+	Name                   string
+	Public                 bool
+	Grants                 []string
+	ManagementApi          bool
+	Audience               string
+	Disabled               bool
+	RedirectUris           []string
+	PostLogoutRedirectUris []string
+	Scopes                 []string
+	LoginUrl               string
+	LoginClient            string
 }
 
 func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) error {
@@ -168,6 +206,11 @@ func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) erro
 		arg.ManagementApi,
 		arg.Audience,
 		arg.Disabled,
+		arg.RedirectUris,
+		arg.PostLogoutRedirectUris,
+		arg.Scopes,
+		arg.LoginUrl,
+		arg.LoginClient,
 	)
 	return err
 }
@@ -190,7 +233,7 @@ func (q *Queries) DeleteClient(ctx context.Context, arg DeleteClientParams) (int
 }
 
 const getClient = `-- name: GetClient :one
-SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at FROM clients WHERE tenant_id = $1 AND id = $2
+SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client FROM clients WHERE tenant_id = $1 AND id = $2
 `
 
 type GetClientParams struct {
@@ -212,6 +255,11 @@ func (q *Queries) GetClient(ctx context.Context, arg GetClientParams) (Client, e
 		&i.Disabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RedirectUris,
+		&i.PostLogoutRedirectUris,
+		&i.Scopes,
+		&i.LoginUrl,
+		&i.LoginClient,
 	)
 	return i, err
 }
@@ -270,19 +318,25 @@ func (q *Queries) RemoveClientSecret(ctx context.Context, arg RemoveClientSecret
 
 const updateClient = `-- name: UpdateClient :execrows
 UPDATE clients SET name = $3, public = $4, grants = $5, management_api = $6, audience = $7,
-    disabled = $8, updated_at = now()
+    disabled = $8, redirect_uris = $9, post_logout_redirect_uris = $10, scopes = $11,
+    login_url = $12, login_client = $13, updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 `
 
 type UpdateClientParams struct {
-	TenantID      string
-	ID            string
-	Name          string
-	Public        bool
-	Grants        []string
-	ManagementApi bool
-	Audience      string
-	Disabled      bool
+	TenantID               string
+	ID                     string
+	Name                   string
+	Public                 bool
+	Grants                 []string
+	ManagementApi          bool
+	Audience               string
+	Disabled               bool
+	RedirectUris           []string
+	PostLogoutRedirectUris []string
+	Scopes                 []string
+	LoginUrl               string
+	LoginClient            string
 }
 
 func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int64, error) {
@@ -295,6 +349,11 @@ func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int
 		arg.ManagementApi,
 		arg.Audience,
 		arg.Disabled,
+		arg.RedirectUris,
+		arg.PostLogoutRedirectUris,
+		arg.Scopes,
+		arg.LoginUrl,
+		arg.LoginClient,
 	)
 	if err != nil {
 		return 0, err

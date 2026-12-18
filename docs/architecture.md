@@ -77,7 +77,7 @@ Escalation rules:
 
 - A role that holds a `tugra:` permission you do not hold, before or after the change, cannot be created, changed, deleted, assigned or removed by you.
 - You cannot manage a user or client that holds a `tugra:` permission you do not hold.
-- A client that has access to the management API, or a role that holds a `tugra:` permission, can be changed only by a system administrator or the configuration file. The same will hold for a client with `login_url`, which comes with the OpenID Connect sign-in.
+- A client that has access to the management API, or a role that holds a `tugra:` permission, can be changed only by a system administrator or the configuration file. The same holds for a client with `login_url` (see [tokens.md](tokens.md#openid-connect)): it hands the sign-in of its users to another application. Only the configuration file or a system administrator can set, change or remove a `login_url`, and delete or change the secrets of a client that has one. A tenant administrator can still read it.
 - Application permissions (without the prefix) can be assigned freely by anyone allowed to manage roles.
 
 ## Management API

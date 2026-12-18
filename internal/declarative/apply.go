@@ -265,9 +265,14 @@ func (a *applier) client(tenant string, c Client) error {
 			return err
 		}
 	}
-	grants := slices.Compact(slices.Sorted(slices.Values(c.Grants)))
-	if grants == nil {
-		grants = []string{}
+	normal, err := c.Normalized()
+	if err != nil {
+		return err
+	}
+	c.Client = normal
+	grants := c.Grants
+	if err := a.loginClient(tenant, c); err != nil {
+		return err
 	}
 	return a.object(object{tenant, directory.KindClient, c.ID}, c.Adopt, func(exists bool) error {
 		// A public client can have no secrets and roles, so they go before it becomes public.
@@ -280,6 +285,8 @@ func (a *applier) client(tenant string, c Client) error {
 			_, err := a.q.UpdateClient(a.ctx, dbgen.UpdateClientParams{
 				TenantID: tenant, ID: c.ID, Name: c.Name, Public: c.Public, Grants: grants,
 				ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
+				RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
+				LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 			})
 			if err != nil {
 				return err
@@ -288,6 +295,8 @@ func (a *applier) client(tenant string, c Client) error {
 			err := a.q.CreateClient(a.ctx, dbgen.CreateClientParams{
 				TenantID: tenant, ID: c.ID, Name: c.Name, Public: c.Public, Grants: grants,
 				ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
+				RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
+				LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 			})
 			if err != nil {
 				return err
@@ -298,6 +307,40 @@ func (a *applier) client(tenant string, c Client) error {
 		}
 		return a.clientAccess(tenant, c)
 	})
+}
+
+// loginClient checks that the login client of c is a confidential client of the
+// tenant: one that the file defines, or one that exists already.
+func (a *applier) loginClient(tenant string, c Client) error {
+	if c.LoginClient == "" {
+		return nil
+	}
+	if i := slices.IndexFunc(a.fileClients(tenant), func(o Client) bool { return o.ID == c.LoginClient }); i >= 0 {
+		return nil // the file defines it, and parsing checked that it is confidential
+	}
+	public, err := a.q.ClientIsPublic(a.ctx, dbgen.ClientIsPublicParams{TenantID: tenant, ID: c.LoginClient})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		a.problem("client %s in %s: the login client %q does not exist", c.ID, tenant, c.LoginClient)
+	case err != nil:
+		return err
+	case public:
+		a.problem("client %s in %s: the login client %q is a public client", c.ID, tenant, c.LoginClient)
+	}
+	return nil
+}
+
+// fileClients returns the clients that the file defines in the tenant.
+func (a *applier) fileClients(tenant string) []Client {
+	if tenant == systemRealm {
+		return a.file.System.Clients
+	}
+	for _, t := range a.file.Tenants {
+		if t.ID == tenant {
+			return t.Clients
+		}
+	}
+	return nil
 }
 
 // clearClient removes the secrets and roles of a client.
@@ -456,7 +499,9 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 			return nil, false, err
 		}
 		grants := slices.Sorted(slices.Values(c.Grants))
-		field(c.Name, c.Public, grants, c.ManagementApi, c.Audience, c.Disabled, hashes, roles)
+		field(c.Name, c.Public, grants, c.ManagementApi, c.Audience, c.Disabled, hashes, roles,
+			slices.Sorted(slices.Values(c.RedirectUris)), slices.Sorted(slices.Values(c.PostLogoutRedirectUris)),
+			slices.Sorted(slices.Values(c.Scopes)), c.LoginUrl, c.LoginClient)
 	}
 	return h.Sum(nil), true, nil
 }

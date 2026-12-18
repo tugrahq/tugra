@@ -24,6 +24,10 @@ Send an access token for the audience `tugra` in the `Authorization: Bearer` hea
 
 The rules of [architecture.md](architecture.md#authorization) apply to every endpoint. A refused change is `403` with `escalation`, or with `system_only` when only a system administrator may make it. Changes that depend on what they read, such as assigning a role, take turns per tenant across all replicas, so two administrators cannot together do what neither may do alone.
 
+## Clients and OpenID Connect
+
+A client has `redirect_uris`, `post_logout_redirect_uris`, `scopes`, `login_url` and `login_client`. The rules are in [tokens.md](tokens.md#client-capabilities). `pkce_required` is read-only. Because `PUT` replaces the client, omitting a list empties it. Setting, changing or removing `login_url` is `403` with `system_only` for a tenant token, and so is any change of a client that has one, such as deleting it or adding a secret.
+
 ## Not yet in the API
 
 Tenant deletion, user sessions, MFA reset, the audit log and SMTP settings come with the features they belong to.

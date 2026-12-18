@@ -232,8 +232,11 @@ type rawClient struct {
 	Roles         []string `yaml:"roles"`
 	Adopt         bool     `yaml:"adopt"`
 
-	RedirectURIs yaml.Node `yaml:"redirect_uris"`
-	Scopes       yaml.Node `yaml:"scopes"`
+	RedirectURIs           []string `yaml:"redirect_uris"`
+	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
+	Scopes                 []string `yaml:"scopes"`
+	LoginURL               string   `yaml:"login_url"`
+	LoginClient            string   `yaml:"login_client"`
 }
 
 // rawPermission is a name, or a mapping with a name and adopt.
@@ -300,7 +303,7 @@ func (v *validator) file(raw rawFile) File {
 	if raw.System != nil {
 		v.unsupported("system", "settings", raw.System.Settings)
 		v.unsupported("system", "smtp", raw.System.SMTP)
-		out.System.Clients = v.clients("system.clients", raw.System.Clients)
+		out.System.Clients = v.clients("system.clients", directory.SystemTenant, raw.System.Clients)
 	}
 	seen := map[string]bool{}
 	for i, t := range raw.Tenants {
@@ -352,7 +355,7 @@ func (v *validator) tenant(path string, t rawTenant) Tenant {
 		}
 		out.Roles = append(out.Roles, Role{ID: r.ID, Name: r.Name, Permissions: slices.Clone(r.Permissions), Adopt: r.Adopt})
 	}
-	out.Clients = v.clients(path+".clients", t.Clients)
+	out.Clients = v.clients(path+".clients", t.ID, t.Clients)
 	return out
 }
 
@@ -381,22 +384,26 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	return out
 }
 
-func (v *validator) clients(path string, raws []rawClient) []Client {
+func (v *validator) clients(path, tenant string, raws []rawClient) []Client {
 	var out []Client
 	ids := map[string]bool{}
+	public := map[string]bool{}
+	for _, c := range raws {
+		public[c.ID] = c.Public
+	}
 	for i, c := range raws {
 		cpath := fmt.Sprintf("%s[%d] (%s)", path, i, c.ID)
-		v.unsupported(cpath, "redirect_uris", c.RedirectURIs)
-		v.unsupported(cpath, "scopes", c.Scopes)
 		client := directory.Client{
 			ID: c.ID, Name: c.Name, Audience: c.Audience, Grants: c.Grants,
 			Public: c.Public, ManagementAPI: c.ManagementAPI, Disabled: c.Disabled,
+			RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
+			LoginURL: c.LoginURL, LoginClient: c.LoginClient,
 		}
-		v.check(cpath, client.Validate())
-		for _, g := range c.Grants {
-			if g == directory.GrantAuthorizationCode {
-				v.add(cpath+".grants", `"%s" is not supported by this version`, g)
-			}
+		if err := client.ValidateIn(tenant); err != nil {
+			v.check(cpath, err)
+		} else if isPublic, inFile := public[c.LoginClient]; inFile && isPublic {
+			// A login client that the file does not define is checked when it is applied.
+			v.add(cpath+".login_client", "%q is a public client: a login client must be confidential", c.LoginClient)
 		}
 		if ids[c.ID] {
 			v.add(cpath, "the id is used twice")

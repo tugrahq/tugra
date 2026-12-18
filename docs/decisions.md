@@ -41,6 +41,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - Access tokens follow RFC 9068.
 - Each client lists its grants. `direct_sign_in` is off unless enabled.
 - Only a system administrator or the configuration file can change a client that has `login_url` or management access.
+- Redirect URIs are `https`, or `http` for a loopback host (any port), without fragment or wildcard, and compared exactly. Custom schemes are not supported.
 - Taking over an existing object from the file needs `adopt: true`.
 - Released clients keep working; `disabled: true` cuts access.
 - License identifier: `AGPL-3.0-or-later`.

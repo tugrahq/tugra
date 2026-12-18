@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -517,6 +518,84 @@ func TestClients(t *testing.T) {
 	}
 	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/clients/worker", nil)
 	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/clients/worker", nil)
+}
+
+func TestClientSettingsForOpenIDConnect(t *testing.T) {
+	f := newFixture(t)
+	acme := "/tenants/acme"
+	spa := map[string]any{
+		"id": "spa", "public": true, "grants": []string{"authorization_code", "refresh_token"},
+		"redirect_uris":             []string{"https://app.example.com/cb", "http://127.0.0.1/cb"},
+		"post_logout_redirect_uris": []string{"https://app.example.com/"},
+		"scopes":                    []string{"openid", "profile", "offline_access"},
+	}
+	made := f.expect(t, 201, f.limited, "POST", acme+"/clients", spa)
+	if made.body["pkce_required"] != true || len(made.body["redirect_uris"].([]any)) != 2 || len(made.body["scopes"].([]any)) != 3 || made.body["login_url"] != nil {
+		t.Errorf("%s", made.raw)
+	}
+	plain := f.expect(t, 201, f.limited, "POST", acme+"/clients", map[string]any{"id": "svc", "grants": []string{"client_credentials"}})
+	if plain.body["pkce_required"] != false || plain.body["redirect_uris"] == nil || plain.body["scopes"] == nil {
+		t.Errorf("an old style client lists empty settings: %s", plain.raw)
+	}
+	if r := f.expect(t, 200, f.limited, "GET", acme+"/clients", nil); len(items(r)) < 3 {
+		t.Errorf("%s", r.raw)
+	}
+
+	// Every rule over HTTP.
+	for name, change := range map[string]map[string]any{
+		"http redirect":     {"redirect_uris": []string{"http://app.example.com/cb"}},
+		"fragment":          {"redirect_uris": []string{"https://app.example.com/cb#x"}},
+		"wildcard":          {"redirect_uris": []string{"https://*.example.com/cb"}},
+		"logout http":       {"post_logout_redirect_uris": []string{"http://app.example.com/"}},
+		"unknown scope":     {"scopes": []string{"openid", "admin"}},
+		"no openid":         {"scopes": []string{"profile"}},
+		"no grant":          {"grants": []string{"refresh_token"}, "redirect_uris": []string{"https://app.example.com/cb"}},
+		"login url alone":   {"login_url": "https://login.example.com/"},
+		"login client only": {"login_client": "svc"},
+	} {
+		body := map[string]any{"id": "bad", "grants": []string{"authorization_code", "refresh_token"}}
+		maps.Copy(body, change)
+		if r := f.do(t, f.system, "POST", acme+"/clients", body); r.status != 400 {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	f.expectError(t, 400, "invalid_request", f.system, "POST", acme+"/clients", map[string]any{
+		"id": "bad", "grants": []string{"authorization_code"}, "login_url": "https://login.example.com/", "login_client": "ghost"})
+	f.expectError(t, 400, "invalid_request", f.system, "POST", acme+"/clients", map[string]any{
+		"id": "bad", "grants": []string{"authorization_code"}, "login_url": "https://login.example.com/", "login_client": "spa"})
+	f.expectError(t, 400, "invalid_request", f.limited, "PUT", acme+"/clients/spa", map[string]any{
+		"grants": []string{"authorization_code"}, "public": true, "management_api": false, "disabled": false, "scopes": []string{"openid", "offline_access"}})
+
+	// Only a system administrator sets, changes or removes a login_url.
+	login := map[string]any{
+		"id": "portal", "grants": []string{"authorization_code"}, "redirect_uris": []string{"https://portal.example.com/cb"},
+		"login_url": "https://login.example.com/start", "login_client": "svc",
+	}
+	f.expectError(t, 403, "system_only", f.limited, "POST", acme+"/clients", login)
+	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients", login)
+	if r := f.expect(t, 201, f.system, "POST", acme+"/clients", login); r.body["login_url"] != "https://login.example.com/start" || r.body["login_client"] != "svc" {
+		t.Errorf("%s", r.raw)
+	}
+	update := func(extra map[string]any) map[string]any {
+		body := map[string]any{"grants": []string{"authorization_code"}, "public": false, "management_api": false, "disabled": false}
+		maps.Copy(body, extra)
+		return body
+	}
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/portal", update(nil))
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/portal", update(map[string]any{"login_url": "https://other.example.com/", "login_client": "svc"}))
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/portal", nil)
+	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients/portal/secrets", nil)
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/spa", update(map[string]any{
+		"public": true, "login_url": "https://login.example.com/start", "login_client": "svc"}))
+	// A tenant administrator can still read it, and cannot remove the login client from under it.
+	if r := f.expect(t, 200, f.root, "GET", acme+"/clients/portal", nil); r.body["login_client"] != "svc" {
+		t.Errorf("%s", r.raw)
+	}
+	f.expectError(t, 400, "invalid_request", f.root, "DELETE", acme+"/clients/svc", nil)
+	f.expect(t, 200, f.system, "PUT", acme+"/clients/portal", update(map[string]any{"login_url": "https://other.example.com/", "login_client": "svc"}))
+	f.expect(t, 200, f.system, "PUT", acme+"/clients/portal", update(nil))
+	f.expect(t, 200, f.root, "PUT", acme+"/clients/portal", update(map[string]any{"redirect_uris": []string{"https://portal.example.com/cb"}}))
+	f.expect(t, 204, f.root, "DELETE", acme+"/clients/portal", nil)
 }
 
 func TestEscalationRulesOverHTTP(t *testing.T) {
