@@ -128,7 +128,7 @@ func newFixture(t *testing.T) fixture {
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), audit.NewRecorder(pool, logger), logger)
+	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool, box.Derive("ratelimit")), audit.NewRecorder(pool, logger), logger)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,

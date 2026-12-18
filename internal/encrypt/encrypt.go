@@ -4,6 +4,7 @@ package encrypt
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ const (
 
 // Box encrypts with one encryption key.
 type Box struct {
+	key  []byte
 	id   []byte
 	aead cipher.AEAD
 }
@@ -37,7 +39,16 @@ func New(key []byte) (*Box, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(key)
-	return &Box{id: sum[:idSize], aead: aead}, nil
+	return &Box{key: slices.Clone(key), id: sum[:idSize], aead: aead}, nil
+}
+
+// Derive returns a 32 byte key for purpose, so that a part of Tugra that needs
+// a secret of its own does not use the encryption key itself. Another purpose
+// gives an unrelated key.
+func (b *Box) Derive(purpose string) []byte {
+	mac := hmac.New(sha256.New, b.key)
+	mac.Write([]byte("tugra/derive/" + purpose))
+	return mac.Sum(nil)
 }
 
 // Seal encrypts plaintext. use names what the value belongs to; Open needs the
