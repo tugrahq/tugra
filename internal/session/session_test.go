@@ -378,3 +378,45 @@ func TestPurgeDeletesOldRefreshTokens(t *testing.T) {
 		t.Error("purging ended a session")
 	}
 }
+
+func TestPurgeDeletesOldSessions(t *testing.T) {
+	f := newFixture(t)
+	// The default lifetime of a session is 90 days. Every session gets a refresh
+	// token, which goes with it.
+	ids := map[string]string{}
+	for _, name := range []string{"ended long ago", "ended recently", "open", "expired long ago", "expired recently"} {
+		f.start(t, f.backend)
+		var id string
+		if err := f.pool.QueryRow(ctx, "SELECT id::text FROM sessions WHERE NOT (id::text = ANY($1)) LIMIT 1", idList(ids)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+	}
+	f.exec(t, "UPDATE sessions SET ended_at = now() - interval '31 days' WHERE id = $1", ids["ended long ago"])
+	f.exec(t, "UPDATE sessions SET ended_at = now() - interval '29 days' WHERE id = $1", ids["ended recently"])
+	f.exec(t, "UPDATE sessions SET created_at = now() - interval '121 days' WHERE id = $1", ids["expired long ago"])
+	f.exec(t, "UPDATE sessions SET created_at = now() - interval '100 days' WHERE id = $1", ids["expired recently"])
+	if err := session.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range ids {
+		want := 1
+		if name == "ended long ago" || name == "expired long ago" {
+			want = 0
+		}
+		if n := f.count(t, "SELECT count(*) FROM sessions WHERE id = $1", id); n != want {
+			t.Errorf("session %q: %d rows, want %d", name, n, want)
+		}
+		if n := f.count(t, "SELECT count(*) FROM refresh_tokens WHERE session_id = $1", id); n > want {
+			t.Errorf("session %q: %d refresh tokens left", name, n)
+		}
+	}
+}
+
+func idList(ids map[string]string) []string {
+	out := []string{}
+	for _, id := range ids {
+		out = append(out, id)
+	}
+	return out
+}

@@ -173,14 +173,22 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	return Tokens{Access: accessToken, Refresh: refresh}, err
 }
 
-// Purge forgets the successors of used refresh tokens after the grace period and
-// deletes the refresh tokens that are too old to be used.
+// retention is how long a session that ended or expired is kept before it is
+// deleted.
+const retention = 30 * 24 * time.Hour
+
+// Purge forgets the successors of used refresh tokens after the grace period,
+// deletes the refresh tokens that are too old to be used and deletes the
+// sessions that ended or expired long ago.
 func Purge(ctx context.Context, pool *pgxpool.Pool) error {
 	q := dbgen.New(pool)
 	if _, err := q.ForgetSealedSuccessors(ctx, grace.Seconds()); err != nil {
 		return err
 	}
-	_, err := q.DeleteExpiredRefreshTokens(ctx)
+	if _, err := q.DeleteExpiredRefreshTokens(ctx); err != nil {
+		return err
+	}
+	_, err := q.DeleteOldSessions(ctx, retention.Seconds())
 	return err
 }
 
