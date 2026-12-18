@@ -43,8 +43,9 @@ import (
 )
 
 const (
-	password = "correct horse battery"
-	callback = "https://app.example.com/callback"
+	password  = "correct horse battery"
+	callback  = "https://app.example.com/callback"
+	signedOut = "https://app.example.com/signed-out"
 )
 
 type syncBuffer struct {
@@ -115,9 +116,10 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	code := []string{directory.GrantAuthorizationCode, directory.GrantRefreshToken}
 	scopes := []string{"openid", "profile", "email", "offline_access"}
 	for _, c := range []directory.Client{
-		{ID: "web", Grants: code, RedirectURIs: []string{callback, callback + "?tab=1"}, Scopes: scopes},
+		{ID: "web", Grants: code, RedirectURIs: []string{callback, callback + "?tab=1"}, PostLogoutRedirectURIs: []string{signedOut, signedOut + "?from=idp"}, Scopes: scopes},
 		{ID: "spa", Public: true, Grants: code, RedirectURIs: []string{"https://spa.example.com/cb"}, Scopes: []string{"openid", "profile"}},
 		{ID: "cli", Public: true, Grants: code, RedirectURIs: []string{"http://127.0.0.1/cb"}, Scopes: []string{"openid"}},
+		{ID: "web2", Grants: code, RedirectURIs: []string{callback}, PostLogoutRedirectURIs: []string{"https://app.example.com/bye"}, Scopes: scopes},
 		{ID: "bare", Grants: code, RedirectURIs: []string{callback}},
 		{ID: "off", Grants: code, RedirectURIs: []string{callback}, Scopes: []string{"openid"}, Disabled: true},
 		{ID: "app", Public: true, Grants: code, RedirectURIs: []string{"https://app2.example.com/cb"}, Scopes: []string{"openid", "profile", "offline_access"}},
@@ -173,8 +175,18 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		}
 		return f.keys.Public(ctx, tenant)
 	}})
+	logout := oauth.NewLogoutEndpoint(oauth.LogoutOptions{
+		Pool: pool, SSO: f.sso, Sessions: f.sessions, Audit: recorder, PublicURL: publicURL, CSRFKey: box.Derive("logout-csrf"), Logger: logger,
+		Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
+			if f.keysDown.Load() {
+				return jose.JSONWebKeySet{}, errors.New("keys are down")
+			}
+			return f.keys.Public(ctx, tenant)
+		},
+	})
 	opts := server.Options{
-		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
+		Logout: logout.Serve,
+		Ready:  pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
 		UserInfo: userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)

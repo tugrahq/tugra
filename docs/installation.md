@@ -209,7 +209,7 @@ Whether a cookie is `Secure`, and every link in redirects and emails, come from 
 |---|---|
 | `tugra_http_requests_total{route,method,code}` | Requests. `route` is the pattern of the router, such as `POST /t/{tenant}/sign-in`, and `unmatched` for paths that do not exist, so the number of series stays small. |
 | `tugra_http_request_duration_seconds{route}` | Histogram of the time to answer. |
-| `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, authorization codes, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detect` is worth an alert. |
+| `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, sign-outs, authorization codes, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detect` is worth an alert. |
 | `tugra_db_connections{state}` | Database connections: `in_use`, `idle`, `max`. |
 | `tugra_db_acquires_total`, `tugra_db_acquires_waited_total` | Connections taken, and taken only after a wait. Many waits mean the pool is too small. |
 | `go_*`, `process_*` | The Go runtime and the process. |

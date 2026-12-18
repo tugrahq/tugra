@@ -38,6 +38,9 @@ type Options struct {
 	// UserInfo and UserInfoPreflight are the UserInfo endpoint of tenants. UserInfo
 	// may be nil, and then discovery does not name the endpoint.
 	UserInfo, UserInfoPreflight IssuerHandler
+	// Logout is the end session endpoint of tenants. It may be nil, and then
+	// discovery does not name the endpoint.
+	Logout IssuerHandler
 	// AllowOrigin tells whether a page at origin may read the public documents
 	// of a tenant, which are the discovery document and the keys. It may be nil:
 	// then browsers may not.

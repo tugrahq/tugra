@@ -116,3 +116,26 @@ func GetOpenSession(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID
 	}
 	return OpenSession{UserID: row.UserID, ClientID: row.ClientID, Scopes: row.Scopes}, nil
 }
+
+// SessionLink says who a session belongs to and which sign-in in a browser it
+// came from, whether or not it has ended.
+type SessionLink struct {
+	UserID   pgtype.UUID
+	ClientID string
+	// SSOSessionID is invalid for a session of the direct API.
+	SSOSessionID pgtype.UUID
+}
+
+// GetSessionLink returns the session in any state, or ErrNotFound if there is
+// none, which includes a session that was deleted after it ended.
+func GetSessionLink(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (SessionLink, error) {
+	var id pgtype.UUID
+	if err := id.Scan(sessionID); err != nil {
+		return SessionLink{}, ErrNotFound
+	}
+	row, err := dbgen.New(pool).GetSessionLink(ctx, dbgen.GetSessionLinkParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		return SessionLink{}, translate(err)
+	}
+	return SessionLink{UserID: row.UserID, ClientID: row.ClientID, SSOSessionID: row.SsoSessionID}, nil
+}

@@ -108,7 +108,7 @@ func FuzzRequestValues(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		r.Header.Set("Content-Type", contentType)
 		w := httptest.NewRecorder()
-		values, ok := requestValues(w, r)
+		values, ok := requestValues(w, r, "Cannot sign in")
 		switch {
 		case ok && values == nil:
 			t.Fatal("no values for an accepted form")
@@ -217,6 +217,36 @@ func FuzzUserInfoToken(f *testing.F) {
 		}
 		if _, err := verifyAccessToken(set, "https://id.example.com/t/acme", raw, time.Now()); err == nil {
 			t.Fatalf("accepted %q", raw)
+		}
+	})
+}
+
+func FuzzParseLogout(f *testing.F) {
+	for _, seed := range []string{
+		"", "%", "id_token_hint=a.b.c&client_id=web&post_logout_redirect_uri=https%3A%2F%2Fapp.example.com%2Fbye&state=xyz",
+		"state=%00", "state=a%0Ab", "client_id=web&client_id=web", "id_token_hint=" + strings.Repeat("a", 9000),
+		"post_logout_redirect_uri=" + strings.Repeat("a", 3000), "id_token_hint=a+b", "id_token_hint=%C3%A9", "state=%FF",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, query string) {
+		values, err := url.ParseQuery(query)
+		if err != nil {
+			return
+		}
+		req, problem := parseLogout(values)
+		if problem != "" {
+			return
+		}
+		// What is accepted is short, printable and used once.
+		if !plainText(req.ClientID, maxClientID) || !plainText(req.RedirectURI, maxLogoutURI) || !plainText(req.State, maxState) ||
+			req.IDTokenHint != "" && !tokenText(req.IDTokenHint, maxIDTokenHint) {
+			t.Fatalf("accepted %+v", req)
+		}
+		for _, name := range []string{"id_token_hint", "client_id", "post_logout_redirect_uri", "state"} {
+			if len(values[name]) > 1 {
+				t.Fatalf("accepted the repeated %s", name)
+			}
 		}
 	})
 }

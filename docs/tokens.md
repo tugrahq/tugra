@@ -151,7 +151,7 @@ The limit per client is high on purpose: every user of the application shares it
 
 Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Options: DENY`. A single-page application uses the code flow and refresh tokens.
 
-**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout, token revocation and the email flows come with later issues of the phase. The system realm has no code flow.
+**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation and the email flows come with later issues of the phase. The system realm has no code flow.
 
 ## Sessions and sign-out
 
@@ -168,7 +168,7 @@ A single sign-on session ends, with the sessions of its clients, when:
 - the password of the user is changed or reset,
 - it is idle for longer than the idle time, or lives longer than the longest lifetime (see below).
 
-Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported; back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and deletes a session, with its refresh tokens, 30 days after it ended or passed the longest lifetime of its tenant.
+Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported (see [End session endpoint](#end-session-endpoint)); back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and deletes a session, with its refresh tokens, 30 days after it ended or passed the longest lifetime of its tenant.
 
 ## Tokens
 
@@ -287,6 +287,31 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" https://auth.example.com/t/acme/us
 The token has to be an access token of this tenant for the audience of the client (its `audience` setting, or its `client_id`), signed with the keys of the issuer and not expired. The session it belongs to has to be open, its user active and its client enabled. The scopes of the session have to include `openid`. The answer carries the data of the user as it is now, not as it was when the token was issued.
 
 Everything else is `401` with `{"error": "invalid_token"}` and a `WWW-Authenticate: Bearer` challenge, without telling why: a token that is missing, malformed, expired or of another tenant, a token of the `client_credentials` grant (it has no user), a token for the management audience, an ID token, a token of a session that ended, and a token of a user or client that is gone or disabled. A session without `openid` (a sign-in of the direct API) gets `403` with `insufficient_scope`. A request with the token twice is `400` with `invalid_request`. Answers carry `Cache-Control: no-store`. Browsers may call the endpoint from the origins of the client's redirect URIs, see [Authorization code grant](#authorization-code-grant).
+
+### End session endpoint
+
+`GET` or `POST <issuer>/logout` is RP-initiated logout of OpenID Connect. Discovery names it as `end_session_endpoint`. The system realm has none. It takes these parameters, in the query of a `GET` or in a URL-encoded form of a `POST`. Each may appear once.
+
+| Parameter | |
+|---|---|
+| `id_token_hint` | An ID token that Tugra issued to the client. It may have expired. |
+| `client_id` | The client. Optional; if it comes with a hint, it has to be the client of the hint. |
+| `post_logout_redirect_uri` | Where to send the browser afterwards. It has to be one of the client's `post_logout_redirect_uris` (exact match, as for redirect URIs). |
+| `state` | Sent back as `state` in the redirect. Up to 512 printable characters. |
+
+Other parameters (such as `ui_locales`) are ignored.
+
+**With a valid hint** the sign-in ends at once: the single sign-on session that the hint's `sid` names, the sessions of all clients under it, and so their refresh tokens. If the browser holds the cookie of the same user's sign-in, it ends too and the cookie is cleared. Access tokens that were issued stay valid until they expire, but UserInfo refuses them. A hint is valid if it is an ID token of this issuer, signed with one of its keys, for an enabled client, and its `sid` and `sub` name a session of that client and user. The session may have ended already: ending it again is not an error.
+
+**Without a valid hint** (no hint, or one that is not valid) nothing ends until the user agrees. The user gets a page with one button; the form is a `POST` protected by a CSRF token that is bound to the sign-in of the browser and to the fields of the form, and it is accepted only from pages of Tugra. If the browser holds no sign-in, there is nothing to end and the user is sent on without the page.
+
+**Where the browser goes.** Only to an address that the client registered, and only if the request names the client: by a valid hint or by `client_id`. The address is checked before anything ends. An address that is not registered is `400` with a page, and nothing ends. An address without a client is ignored. After the sign-out the browser is sent to the address with `state` added (`302`, or `303` after a `POST`), or sees a page that says it is signed out if there is no address. `Referrer-Policy: no-referrer` and `Cache-Control: no-store` are set.
+
+Every sign-out through the endpoint is recorded as `session.end` with `via: logout` (see [audit.md](audit.md)). The endpoint writes no other state and needs no client secret.
+
+```
+https://auth.example.com/t/acme/logout?id_token_hint=$ID_TOKEN&post_logout_redirect_uri=https%3A%2F%2Fgrafana.example.com%2Flogin&state=abc
+```
 
 ### Refresh rules
 
