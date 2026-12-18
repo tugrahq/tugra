@@ -161,6 +161,7 @@ func TestCSRFTokensAreBoundToTheRequest(t *testing.T) {
 		"other tenant":  c.Valid("globex", "request-1", token),
 		"empty":         c.Valid("acme", "request-1", ""),
 		"truncated":     c.Valid("acme", "request-1", token[:len(token)-1]),
+		"line break":    c.Valid("acme", "request-1", token[:10]+"\n"+token[10:]),
 		"other key":     page.NewCSRF([]byte("another key another key another k")).Valid("acme", "request-1", token),
 	} {
 		if bad {
