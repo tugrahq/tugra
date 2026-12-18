@@ -46,8 +46,19 @@ const OfflineAccess = "offline_access"
 // Tokens are what a client receives for a session.
 type Tokens struct {
 	Access string
+	// ID is the ID token. It is issued when a browser sign-in is granted the
+	// openid scope, and is empty otherwise: a refresh issues none.
+	ID string
 	// Refresh is empty if the client may not refresh.
 	Refresh string
+}
+
+// Login says what the ID token of a browser sign-in holds.
+type Login struct {
+	// Nonce is the nonce of the authorization request, empty if there was none.
+	Nonce string
+	// AuthTime is when the user signed in.
+	AuthTime time.Time
 }
 
 // Service manages the sessions of every tenant.
@@ -70,7 +81,7 @@ func NewService(pool *pgxpool.Pool, box *encrypt.Box, issuer *token.Issuer) *Ser
 // management audience: a refresh gives the client's own audience, so a
 // management token needs a new sign-in.
 func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string) (Tokens, error) {
-	tokens, _, err := s.start(ctx, tenant, issuerURL, user, client, audience, pgtype.UUID{}, nil)
+	tokens, _, err := s.start(ctx, tenant, issuerURL, user, client, audience, pgtype.UUID{}, nil, Login{})
 	return tokens, err
 }
 
@@ -79,12 +90,13 @@ func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user dire
 // refresh token is issued only if the client holds the refresh_token grant and
 // the scopes include offline_access. It returns the id of the new session, and
 // directory.ErrNotFound if the user is not active, or the single sign-on
-// session has ended or belongs to another user.
-func (s *Service) StartInSSO(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID, scopes []string) (Tokens, pgtype.UUID, error) {
+// session has ended or belongs to another user. With the openid scope it also
+// issues an ID token, which login describes.
+func (s *Service) StartInSSO(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID, scopes []string, login Login) (Tokens, pgtype.UUID, error) {
 	if !ssoSessionID.Valid {
 		return Tokens{}, pgtype.UUID{}, directory.ErrNotFound
 	}
-	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID, scopes)
+	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID, scopes, login)
 }
 
 // Revoke ends a session of any client, and so stops its refresh tokens. A
@@ -93,7 +105,7 @@ func (s *Service) Revoke(ctx context.Context, tenant string, sessionID pgtype.UU
 	return dbgen.New(s.pool).ForceEndSession(ctx, dbgen.ForceEndSessionParams{TenantID: tenant, ID: sessionID})
 }
 
-func (s *Service) start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID, scopes []string) (Tokens, pgtype.UUID, error) {
+func (s *Service) start(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, ssoSessionID pgtype.UUID, scopes []string, login Login) (Tokens, pgtype.UUID, error) {
 	var sid pgtype.UUID
 	var refresh string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -118,7 +130,7 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 	if err != nil {
 		return Tokens{}, pgtype.UUID{}, err
 	}
-	tokens, err := s.tokens(ctx, tenant, issuerURL, client, audience, sid, user.ID, refresh, scopes)
+	tokens, err := s.tokens(ctx, tenant, issuerURL, client, audience, sid, user.ID, refresh, scopes, &login)
 	return tokens, sid, err
 }
 
@@ -175,7 +187,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 	if reuse {
 		return Tokens{}, &ReuseError{SessionID: directory.UUIDString(row.SessionID), UserID: directory.UUIDString(row.UserID)}
 	}
-	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next, row.Scopes)
+	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next, row.Scopes, nil)
 }
 
 // End ends a session of the client. A session that does not exist, belongs to
@@ -190,8 +202,9 @@ func (s *Service) End(ctx context.Context, tenant string, client directory.Clien
 }
 
 // tokens issues an access token for the session with the current name and
-// roles of the user.
-func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, audience string, sid, userID pgtype.UUID, refresh string, scopes []string) (Tokens, error) {
+// roles of the user, and an ID token if login is set and the scopes include
+// openid.
+func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client directory.Client, audience string, sid, userID pgtype.UUID, refresh string, scopes []string, login *Login) (Tokens, error) {
 	user, err := directory.GetUser(ctx, s.pool, tenant, userID)
 	if err != nil {
 		return Tokens{}, err
@@ -209,7 +222,27 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 		Email: user.Email, Username: user.Username, Name: user.Name,
 		Roles: access.Roles, Permissions: access.Permissions, Scope: strings.Join(scopes, " "), Metadata: settings.SelectMetadata(user.Metadata),
 	})
-	return Tokens{Access: accessToken, Refresh: refresh}, err
+	if err != nil {
+		return Tokens{}, err
+	}
+	out := Tokens{Access: accessToken, Refresh: refresh}
+	if login == nil || !slices.Contains(scopes, directory.ScopeOpenID) {
+		return out, nil
+	}
+	out.ID, err = s.issuer.ID(ctx, tenant, issuerURL, token.ID{
+		ClientID: client.ID, SessionID: directory.UUIDString(sid), Nonce: login.Nonce, AuthTime: login.AuthTime,
+		AccessToken: accessToken, Scopes: scopes,
+		Profile: Profile(user, access, settings),
+	})
+	return out, err
+}
+
+// Profile returns what the ID token and UserInfo say about the user.
+func Profile(user directory.User, access directory.Access, settings directory.Settings) token.Profile {
+	return token.Profile{
+		Subject: user.Subject(), Email: user.Email, Username: user.Username, Name: user.Name,
+		Roles: access.Roles, Permissions: access.Permissions, Metadata: settings.SelectMetadata(user.Metadata),
+	}
 }
 
 // retention is how long a session that ended or expired is kept before it is

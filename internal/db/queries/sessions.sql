@@ -62,6 +62,13 @@ UPDATE users SET password_hash = $3, updated_at = now() WHERE tenant_id = $1 AND
 -- name: SessionOpen :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL);
 
+-- name: GetOpenSession :one
+-- A session that was started from a sign-in in a browser is open only while that
+-- sign-in is.
+SELECT s.user_id, s.client_id, s.scopes FROM sessions s
+LEFT JOIN sso_sessions ss ON ss.tenant_id = s.tenant_id AND ss.id = s.sso_session_id
+WHERE s.tenant_id = $1 AND s.id = $2 AND s.ended_at IS NULL AND ss.ended_at IS NULL;
+
 -- name: DeleteOldSessions :execrows
 -- Runs over all tenants. A session is gone for good once it has ended, or once
 -- it is past the longest lifetime of its tenant, for the retention. Its refresh

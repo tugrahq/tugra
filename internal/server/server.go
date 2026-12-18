@@ -35,6 +35,13 @@ type Options struct {
 	LoginPage, LoginSubmit IssuerHandler
 	// Authorize is the authorization endpoint of tenants. It may be nil.
 	Authorize IssuerHandler
+	// UserInfo and UserInfoPreflight are the UserInfo endpoint of tenants. UserInfo
+	// may be nil, and then discovery does not name the endpoint.
+	UserInfo, UserInfoPreflight IssuerHandler
+	// AllowOrigin tells whether a page at origin may read the public documents
+	// of a tenant, which are the discovery document and the keys. It may be nil:
+	// then browsers may not.
+	AllowOrigin func(ctx context.Context, tenant, origin string) (bool, error)
 	// AdvertiseCodeFlow adds the authorization code flow to the discovery
 	// documents of tenants. Set it only when the token endpoint can finish the
 	// flow. Authorize has to be set as well.

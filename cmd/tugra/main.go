@@ -166,9 +166,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
 		Pool: pool, Issuer: issuer, Sessions: sessions, Codes: codes, Limiter: limiter, ClientIP: resolver, Audit: recorder, Logger: logger,
 	})
-	// AdvertiseCodeFlow stays off until the ID token exists (the next issue of
-	// the phase): the code flow works at the token endpoint, but discovery would
-	// present an OpenID Connect provider that issues no ID token.
+	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
 		Ready:          pool.Ping,
 		Metrics:        meter.Handler(),
@@ -181,8 +179,14 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
 		},
 		Authorize: authorize.Serve,
-		SignIn:    direct.Serve,
-		SignOut:   direct.SignOut,
+		UserInfo:  userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
+		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
+			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
+		},
+		// The code flow works end to end: the token endpoint issues an ID token.
+		AdvertiseCodeFlow: true,
+		SignIn:            direct.Serve,
+		SignOut:           direct.SignOut,
 
 		ChangePassword: direct.ChangePassword,
 		LoginPage:      pages.Show,

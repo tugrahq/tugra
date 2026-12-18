@@ -114,7 +114,7 @@ func (f fixture) count(t *testing.T, query string, args ...any) int {
 // returns its tokens.
 func (f fixture) clientSession(t *testing.T, id pgtype.UUID) session.Tokens {
 	t.Helper()
-	tokens, _, err := f.sessions.StartInSSO(ctx, "acme", issuerURL, f.user, f.client, f.client.TokenAudience(), id, []string{"openid", session.OfflineAccess})
+	tokens, _, err := f.sessions.StartInSSO(ctx, "acme", issuerURL, f.user, f.client, f.client.TokenAudience(), id, []string{"openid", session.OfflineAccess}, session.Login{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestClientSessionNeedsOpenSessionOfTheUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := func(user directory.User, id pgtype.UUID) error {
-		_, _, err := f.sessions.StartInSSO(ctx, "acme", issuerURL, user, f.client, f.client.TokenAudience(), id, []string{"openid"})
+		_, _, err := f.sessions.StartInSSO(ctx, "acme", issuerURL, user, f.client, f.client.TokenAudience(), id, []string{"openid"}, session.Login{})
 		return err
 	}
 	if err := start(grace, s.ID); !errors.Is(err, directory.ErrNotFound) {

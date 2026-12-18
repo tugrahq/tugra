@@ -23,7 +23,6 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
-	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -111,28 +110,7 @@ func (e *TokenEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, is
 // for, so it allows the origin if a client of the tenant has a redirect URI at
 // it. The answer to the call itself is checked against the client.
 func (e *TokenEndpoint) Preflight(w http.ResponseWriter, r *http.Request, tenant, _ string) {
-	h := w.Header()
-	h.Add("Vary", "Origin")
-	h.Add("Vary", "Access-Control-Request-Method")
-	h.Add("Vary", "Access-Control-Request-Headers")
-	origin := r.Header.Get("Origin")
-	if origin == "" || r.Header.Get("Access-Control-Request-Method") != http.MethodPost {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	rows, err := dbgen.New(e.server.pool).ClientRedirectURIs(r.Context(), tenant)
-	if err != nil {
-		e.server.logger.Error("cannot read the redirect URIs", "tenant", logsafe.Clean(tenant), "error", err.Error())
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
-	}
-	if slices.ContainsFunc(rows, func(uris []string) bool { return originAllowed(uris, origin) }) {
-		h.Set("Access-Control-Allow-Origin", origin)
-		h.Set("Access-Control-Allow-Methods", http.MethodPost)
-		h.Set("Access-Control-Allow-Headers", "Content-Type")
-		h.Set("Access-Control-Max-Age", "600")
-	}
-	w.WriteHeader(http.StatusNoContent)
+	preflight(w, r, e.server.pool, e.server.logger, tenant, []string{http.MethodPost}, "Content-Type")
 }
 
 // originOf returns the origin of an absolute URI, as a browser sends it in the
@@ -321,7 +299,7 @@ func (s *tokenServer) CodeExchange(ctx context.Context, r *op.ClientRequest[oidc
 	if code.ClientID != client.ID || code.RedirectURI != r.Data.RedirectURI || !pkceOK(code.CodeChallenge, r.Data.CodeVerifier, client.RequiresPKCE()) {
 		return nil, oidc.ErrInvalidGrant()
 	}
-	tokens, sid, err := s.sessions.StartInSSO(ctx, rl.tenant, rl.url, directory.User{ID: code.UserID}, client, client.TokenAudience(), code.SSOSessionID, code.Scopes)
+	tokens, sid, err := s.sessions.StartInSSO(ctx, rl.tenant, rl.url, directory.User{ID: code.UserID}, client, client.TokenAudience(), code.SSOSessionID, code.Scopes, session.Login{Nonce: code.Nonce, AuthTime: code.AuthTime})
 	if errors.Is(err, directory.ErrNotFound) { // the user or the sign-in session is gone
 		return nil, oidc.ErrInvalidGrant()
 	}
@@ -340,6 +318,7 @@ func (s *tokenServer) CodeExchange(ctx context.Context, r *op.ClientRequest[oidc
 	}
 	return op.NewResponse(&oidc.AccessTokenResponse{
 		AccessToken:  tokens.Access,
+		IDToken:      tokens.ID,
 		RefreshToken: tokens.Refresh,
 		TokenType:    oidc.BearerToken,
 		ExpiresIn:    uint64(token.AccessLifetime.Seconds()),

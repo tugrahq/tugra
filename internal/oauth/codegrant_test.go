@@ -160,7 +160,7 @@ func TestCodeGrantFullFlow(t *testing.T) {
 	if res.header.Get("Cache-Control") != "no-store" || res.header.Get("Pragma") != "no-cache" {
 		t.Errorf("headers %v", res.header)
 	}
-	if res.body["scope"] != "openid profile offline_access" || res.body["refresh_token"] == nil || res.body["id_token"] != nil {
+	if res.body["scope"] != "openid profile offline_access" || res.body["refresh_token"] == nil || res.body["id_token"] == nil {
 		t.Errorf("body %v", res.body)
 	}
 	claims := f.claims(t, "acme", res.body["access_token"].(string))
