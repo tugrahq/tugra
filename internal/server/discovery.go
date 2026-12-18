@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/go-jose/go-jose/v4"
 
@@ -32,6 +33,12 @@ type PublicKeys func(ctx context.Context, tenant string) (jose.JSONWebKeySet, er
 // IssuerHandler answers a request to one issuer.
 type IssuerHandler func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string)
 
+// claimsSupported are the claims that the ID token and UserInfo can hold.
+var claimsSupported = []string{
+	"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "at_hash",
+	"name", "preferred_username", "roles", "permissions", "metadata", "email", "email_verified",
+}
+
 type discoveryDocument struct {
 	Issuer            string   `json:"issuer"`
 	JWKSURI           string   `json:"jwks_uri"`
@@ -44,6 +51,9 @@ type discoveryDocument struct {
 	// The authorization code flow. It is left out until the token endpoint can
 	// finish the flow, so that a release never advertises what does not work.
 	AuthorizationEndpoint string   `json:"authorization_endpoint,omitempty"`
+	UserInfoEndpoint      string   `json:"userinfo_endpoint,omitempty"`
+	ScopesSupported       []string `json:"scopes_supported,omitempty"`
+	ClaimsSupported       []string `json:"claims_supported,omitempty"`
 	ResponseTypes         []string `json:"response_types_supported,omitempty"`
 	ResponseModes         []string `json:"response_modes_supported,omitempty"`
 	CodeChallengeMethods  []string `json:"code_challenge_methods_supported,omitempty"`
@@ -52,6 +62,28 @@ type discoveryDocument struct {
 	RequestParameter      *bool    `json:"request_parameter_supported,omitempty"`
 	RequestURIParameter   *bool    `json:"request_uri_parameter_supported,omitempty"`
 	ClaimsParameter       *bool    `json:"claims_parameter_supported,omitempty"`
+}
+
+// allowOrigin lets a page read the public documents of a tenant if it is at the
+// origin of a redirect URI of one of the tenant's clients. The answers differ by
+// origin, so they say so. The system realm has no such clients.
+func allowOrigin(w http.ResponseWriter, r *http.Request, o Options, logger *slog.Logger, realm string) {
+	if o.AllowOrigin == nil || realm == directory.SystemTenant {
+		return
+	}
+	w.Header().Add("Vary", "Origin")
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return
+	}
+	allowed, err := o.AllowOrigin(r.Context(), realm, origin)
+	if err != nil {
+		logger.Error("cannot check the origin", "tenant", logsafe.Clean(realm), "error", err.Error())
+		return
+	}
+	if allowed {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+	}
 }
 
 // issuers adds the routes of every issuer: one per tenant under /t/, and one for
@@ -97,6 +129,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", cacheControl)
+			allowOrigin(w, r, o, logger, realm)
 			if err := json.NewEncoder(w).Encode(body); err != nil {
 				logger.Debug("cannot write response", "error", err.Error())
 			}
@@ -133,6 +166,11 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			doc.CodeChallengeMethods = []string{"S256"}
 			doc.PromptValues = []string{"none", "login"}
 			doc.ClaimTypes = []string{"normal"}
+			doc.ScopesSupported = slices.Clone(directory.Scopes)
+			doc.ClaimsSupported = claimsSupported
+			if o.UserInfo != nil {
+				doc.UserInfoEndpoint = issuerURL + oauth.UserInfoPath
+			}
 			doc.RequestParameter, doc.RequestURIParameter, doc.ClaimsParameter = &no, &no, &no
 		}
 		return doc, nil
@@ -144,6 +182,13 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.Authorize != nil {
 		tenantOnly(http.MethodGet, oauth.AuthorizePath, o.Authorize)
 		tenantOnly(http.MethodPost, oauth.AuthorizePath, o.Authorize)
+	}
+	if o.UserInfo != nil {
+		tenantOnly(http.MethodGet, oauth.UserInfoPath, o.UserInfo)
+		tenantOnly(http.MethodPost, oauth.UserInfoPath, o.UserInfo)
+		if o.UserInfoPreflight != nil {
+			tenantOnly(http.MethodOptions, oauth.UserInfoPath, o.UserInfoPreflight)
+		}
 	}
 	// Browsers ask before they call the token endpoint from another origin.
 	if o.TokenPreflight != nil {

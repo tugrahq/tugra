@@ -122,6 +122,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		{ID: "off", Grants: code, RedirectURIs: []string{callback}, Scopes: []string{"openid"}, Disabled: true},
 		{ID: "app", Public: true, Grants: code, RedirectURIs: []string{"https://app2.example.com/cb"}, Scopes: []string{"openid", "profile", "offline_access"}},
 		{ID: "worker", Grants: []string{directory.GrantClientCredentials}},
+		{ID: "api", Audience: "https://api.example.com", Grants: code, RedirectURIs: []string{"https://api.example.com/cb"}, Scopes: scopes},
 		{ID: "custom", Grants: code, RedirectURIs: []string{callback}, Scopes: []string{"openid"}, LoginURL: "https://login.example.com/start", LoginClient: "web"},
 	} {
 		must(directory.CreateClient(ctx, pool, "acme", c))
@@ -166,8 +167,18 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
 		Pool: pool, Issuer: issuer, Sessions: f.sessions, Codes: f.codes, Limiter: limiter, ClientIP: resolver, Audit: recorder, Logger: logger,
 	})
+	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Logger: logger, Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
+		if f.keysDown.Load() {
+			return jose.JSONWebKeySet{}, errors.New("keys are down")
+		}
+		return f.keys.Public(ctx, tenant)
+	}})
 	opts := server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
+		UserInfo: userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
+		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
+			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
+		},
 		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve, TokenPreflight: tokens.Preflight,
 		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
@@ -934,6 +945,10 @@ func TestDiscovery(t *testing.T) {
 		"code_challenge_methods_supported":      []any{"S256"},
 		"prompt_values_supported":               []any{"none", "login"},
 		"claim_types_supported":                 []any{"normal"},
+		"userinfo_endpoint":                     publicURL + "/t/acme/userinfo",
+		"scopes_supported":                      []any{"email", "offline_access", "openid", "profile"},
+		"subject_types_supported":               []any{"public"},
+		"id_token_signing_alg_values_supported": []any{"RS256"},
 		"request_parameter_supported":           false,
 		"request_uri_parameter_supported":       false,
 		"claims_parameter_supported":            false,
@@ -948,7 +963,7 @@ func TestDiscovery(t *testing.T) {
 	}
 	// The system realm has no authorization endpoint, and says nothing of one.
 	sys := get(on, "/system/.well-known/openid-configuration")
-	for _, k := range []string{"authorization_endpoint", "response_types_supported", "code_challenge_methods_supported", "prompt_values_supported", "request_uri_parameter_supported"} {
+	for _, k := range []string{"authorization_endpoint", "response_types_supported", "code_challenge_methods_supported", "prompt_values_supported", "request_uri_parameter_supported", "userinfo_endpoint", "claims_supported", "scopes_supported"} {
 		if _, ok := sys[k]; ok {
 			t.Errorf("the system realm advertises %s", k)
 		}
@@ -956,7 +971,7 @@ func TestDiscovery(t *testing.T) {
 	// Without the flag the document is what it was.
 	off := newAuthFixture(t, func(o *server.Options) { o.AdvertiseCodeFlow = false })
 	doc = get(off, "/t/acme/.well-known/openid-configuration")
-	for _, k := range []string{"authorization_endpoint", "response_types_supported", "response_modes_supported", "code_challenge_methods_supported", "prompt_values_supported", "claim_types_supported", "request_parameter_supported", "claims_parameter_supported"} {
+	for _, k := range []string{"authorization_endpoint", "response_types_supported", "response_modes_supported", "code_challenge_methods_supported", "prompt_values_supported", "claim_types_supported", "request_parameter_supported", "claims_parameter_supported", "userinfo_endpoint", "claims_supported", "scopes_supported"} {
 		if _, ok := doc[k]; ok {
 			t.Errorf("discovery advertises %s without the flag", k)
 		}

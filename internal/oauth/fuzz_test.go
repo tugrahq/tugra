@@ -1,6 +1,8 @@
 package oauth
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -9,6 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/tugrahq/tugra/internal/directory"
 )
@@ -185,6 +190,33 @@ func FuzzOriginAllowed(f *testing.F) {
 		// An allowed origin is exactly an origin that a redirect URI has.
 		if origin == "" || origin != originOf(origin) || !slices.ContainsFunc(registered, func(u string) bool { return originOf(u) == origin }) {
 			t.Fatalf("allowed %q", origin)
+		}
+	})
+}
+
+// FuzzUserInfoToken feeds the Authorization header and the token to the checks
+// of the UserInfo endpoint. Nothing that is not signed with the key of the
+// issuer is accepted, and nothing panics.
+func FuzzUserInfoToken(f *testing.F) {
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		f.Fatal(err)
+	}
+	key := jose.JSONWebKey{Key: &private.PublicKey, KeyID: "k", Algorithm: "RS256", Use: "sig"}
+	set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key}}
+	for _, seed := range []string{
+		"", "Bearer", "Bearer ", "Bearer a.b.c", "bearer x", "Bearer  x", "Bearer x y", "Basic x", "Bearer \x00", "Bearer ..",
+		"Bearer eyJhbGciOiJub25lIiwidHlwIjoiYXQrand0In0.e30.", "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6ImF0K2p3dCIsImtpZCI6ImsifQ.e30.AAAA",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, header string) {
+		raw, ok := bearerOf(header)
+		if ok && (raw == "" || strings.ContainsAny(raw, " \t")) {
+			t.Fatalf("token %q from %q", raw, header)
+		}
+		if _, err := verifyAccessToken(set, "https://id.example.com/t/acme", raw, time.Now()); err == nil {
+			t.Fatalf("accepted %q", raw)
 		}
 	})
 }

@@ -107,3 +107,39 @@ func TestDiscoveryHidesFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryNamesUserInfoOnlyWhenServed(t *testing.T) {
+	handler := func(w http.ResponseWriter, _ *http.Request, _, _ string) { w.WriteHeader(http.StatusNoContent) }
+	for name, userInfo := range map[string]IssuerHandler{"served": handler, "not served": nil} {
+		w := httptest.NewRecorder()
+		Handler(Options{PublicURL: publicURL, PublicKeys: fakeKeys(t), AdvertiseCodeFlow: true, UserInfo: userInfo, Authorize: handler}, slog.New(slog.DiscardHandler)).
+			ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/t/acme/.well-known/openid-configuration", nil))
+		var doc map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		_, has := doc["userinfo_endpoint"]
+		if has != (userInfo != nil) {
+			t.Errorf("%s: userinfo_endpoint present = %v", name, has)
+		}
+	}
+}
+
+func TestADocumentIsServedWhenTheOriginCannotBeChecked(t *testing.T) {
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	h := Handler(Options{
+		PublicURL: publicURL, PublicKeys: fakeKeys(t),
+		AllowOrigin: func(context.Context, string, string) (bool, error) { return false, errors.New("database down") },
+	}, logger)
+	req := httptest.NewRequest(http.MethodGet, "/t/acme/.well-known/jwks.json", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Vary") != "Origin" {
+		t.Errorf("%d %v", w.Code, w.Header())
+	}
+	if !strings.Contains(logs.String(), "database down") {
+		t.Errorf("not logged: %s", logs.String())
+	}
+}

@@ -123,7 +123,7 @@ The client authenticates by its kind:
 - A **confidential** client sends its secret with HTTP Basic, or `client_id` and `client_secret` in the body.
 - A **public** client sends only `client_id`. It cannot send a secret, an `Authorization` header or a client assertion, and it is refused if it does. A public client may use this grant and `refresh_token`, nothing else.
 
-The answer has `access_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. It does not carry an ID token yet. A refresh keeps the scope of the session and the `scope` claim.
+The answer has `access_token`, `id_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. The ID token is described under [ID token and scopes](#id-token-and-scopes). A refresh keeps the scope of the session and the `scope` claim, and issues no ID token.
 
 The code is used up before anything else is checked, so every failure leaves it used up. `invalid_grant` (400) answers all of these, and says nothing about which one it was:
 
@@ -147,11 +147,11 @@ A missing `code` or `redirect_uri` is `invalid_request`, a client that fails to 
 
 The limit per client is high on purpose: every user of the application shares it, so a low one would let anybody lock them all out. Secrets and codes are long and random, so the limits bound the load, they are not what protects them. The IP address is the one of the request, see [Client IP address](installation.md#client-ip-address).
 
-**Browsers.** A single-page application calls the token endpoint from the browser. Tugra answers a cross-origin request only for the origins of the redirect URIs of the client that is calling: the answer has `Access-Control-Allow-Origin` with that origin, and `Vary: Origin`. For any other origin the answer has no CORS headers, so the browser does not let the page read it. A preflight request is allowed if a client of the tenant has a redirect URI at the origin, for `POST` and the `Content-Type` header, and is cached for 10 minutes. An origin is `scheme://host[:port]` and is compared exactly, so a loopback redirect URI with another port is another origin. Credentials such as cookies are never allowed. A request that does not authenticate a known client gets no CORS headers.
+**Browsers.** A single-page application calls the token endpoint and UserInfo from the browser. Tugra answers a cross-origin request only for the origins of the redirect URIs of the client that is calling: the answer has `Access-Control-Allow-Origin` with that origin, and `Vary: Origin`. For any other origin the answer has no CORS headers, so the browser does not let the page read it. A preflight request is allowed if a client of the tenant has a redirect URI at the origin: for `POST` and the `Content-Type` header at the token endpoint, for `GET`, `POST` and the `Authorization` and `Content-Type` headers at UserInfo. It is cached for 10 minutes. The discovery document and the keys do not say which client asks, so they are readable by the pages at the origin of any redirect URI of a client of the tenant that can sign users in. An origin is `scheme://host[:port]` and is compared exactly, so a loopback redirect URI with another port is another origin. Credentials such as cookies are never allowed. A request that does not authenticate a known client, or does not carry a valid access token, gets no CORS headers. The system realm has no CORS headers.
 
 Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Options: DENY`. A single-page application uses the code flow and refresh tokens.
 
-**What this version supports.** The grant works end to end, but it issues no ID token yet: that comes with the ID token and UserInfo (the next issue of the phase). Discovery therefore does not list the authorization endpoint or the code flow yet, so that Tugra does not present itself as an OpenID Connect provider that issues no ID token. Once it does, tenants with a public client also list `none` in `token_endpoint_auth_methods_supported`. Do not point an application that needs an ID token at Tugra before that.
+**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout, token revocation and the email flows come with later issues of the phase. The system realm has no code flow.
 
 ## Sessions and sign-out
 
@@ -195,7 +195,7 @@ A caller of the management API that does not send the single sign-on settings ge
 
 Your backend verifies the signature with the tenant's public keys and checks the header `typ` is `at+jwt`, and `iss`, `aud` and `exp`. Checking `typ` stops an ID token from being accepted as an access token. It does not call Tugra for each request.
 
-- Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: the authorization code flow is added when it issues an ID token (see [Authorization code grant](#authorization-code-grant)).
+- Discovery: `<issuer>/.well-known/openid-configuration`. It lists what the issuer supports. The system realm lists the token endpoint, the keys and the `client_credentials` and `refresh_token` grants. A tenant also lists the authorization code flow, UserInfo, the scopes and the claims (see [Authorization code grant](#authorization-code-grant)).
 - Keys: `<issuer>/.well-known/jwks.json`
 
 Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A key that was replaced more than 24 hours ago is deleted by the maintenance task, which runs every minute on every replica. A verifier that meets an unknown key ID fetches the keys again.
@@ -232,7 +232,8 @@ Access tokens follow the JWT profile of RFC 9068.
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys of the user's metadata that the tenant setting `token_metadata_claims` lists, and it is left out if none of them is set. A tenant that lists no keys puts no metadata into tokens. The setting is a list of at most 50 keys of at most 128 characters. A key holds its whole value, so keep values small. Changes apply to the next token, also on a refresh.
-- `scope` is in tokens of the authorization code flow only, and lists the granted scopes. This version does not issue `email_verified` yet: it comes with email verification.
+- `scope` is in tokens of the authorization code flow only, and lists the granted scopes.
+- `email_verified` is not in access tokens. The ID token and UserInfo carry it, and it is always `false` until Tugra verifies email addresses (a later issue of the phase). Do not treat an email address of Tugra as verified before that.
 - Planned, not available yet: a tenant setting to include only roles, to keep tokens small for tenants with many permissions.
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
 
@@ -245,7 +246,47 @@ Access tokens follow the JWT profile of RFC 9068.
 | `email` | `email`, `email_verified` |
 | `offline_access` | none; required to receive a refresh token through OpenID Connect |
 
-The direct API returns a refresh token if the client holds the `refresh_token` grant.
+The direct API returns a refresh token if the client holds the `refresh_token` grant and issues no ID token.
+
+The ID token comes with the access token of the authorization code grant. It is a signed JWT (RS256, `typ: JWT`, same keys as the access token), it lives as long as the access token, and its audience is the client only:
+
+```json
+{
+  "iss": "https://auth.example.com/t/acme",
+  "sub": "8f1c...",
+  "aud": "web",
+  "exp": 1800000600,
+  "iat": 1800000000,
+  "auth_time": 1799999900,
+  "nonce": "n-0S6_WzA2Mj",
+  "sid": "5b2e...",
+  "at_hash": "77QmUPtjPfzWtF2AnpK9RQ",
+  "name": "Ada",
+  "preferred_username": "ada",
+  "roles": ["accountant"],
+  "permissions": ["invoice:read"],
+  "metadata": { "department": "finance" },
+  "email": "ada@acme.com",
+  "email_verified": false
+}
+```
+
+- `auth_time` is when the user signed in, as the single sign-on session has it. `nonce` is the one of the authorization request and is left out if there was none. `sid` is the client session, the same as in the access token. `at_hash` is the left half of the SHA-256 hash of the access token.
+- `acr`, `amr` and `azp` are left out. Tugra does not use authentication context classes.
+- The claims below `at_hash` follow the scopes, as in the table. A claim that has no value is left out: a user without a name has no `name`, and one without an email address has neither `email` nor `email_verified`. `roles` and `permissions` are read when the token is issued. They never carry a permission of Tugra (`tugra:`), and `metadata` holds only the keys of the tenant setting `token_metadata_claims`.
+- A refresh issues no ID token. An application that needs a new one signs the user in again, which is silent as long as the single sign-on session lives.
+
+### UserInfo
+
+`GET` or `POST <issuer>/userinfo` returns the claims of the table for the scopes of the sign-in, as JSON, and always `sub`. Send the access token of the sign-in as `Authorization: Bearer ...`. A `POST` may send it as the form field `access_token` instead (RFC 6750). A token in the URL is never read.
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" https://auth.example.com/t/acme/userinfo
+```
+
+The token has to be an access token of this tenant for the audience of the client (its `audience` setting, or its `client_id`), signed with the keys of the issuer and not expired. The session it belongs to has to be open, its user active and its client enabled. The scopes of the session have to include `openid`. The answer carries the data of the user as it is now, not as it was when the token was issued.
+
+Everything else is `401` with `{"error": "invalid_token"}` and a `WWW-Authenticate: Bearer` challenge, without telling why: a token that is missing, malformed, expired or of another tenant, a token of the `client_credentials` grant (it has no user), a token for the management audience, an ID token, a token of a session that ended, and a token of a user or client that is gone or disabled. A session without `openid` (a sign-in of the direct API) gets `403` with `insufficient_scope`. A request with the token twice is `400` with `invalid_request`. Answers carry `Cache-Control: no-store`. Browsers may call the endpoint from the origins of the client's redirect URIs, see [Authorization code grant](#authorization-code-grant).
 
 ### Refresh rules
 

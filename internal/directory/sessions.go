@@ -94,3 +94,25 @@ func SessionOpen(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID st
 	}
 	return dbgen.New(pool).SessionOpen(ctx, dbgen.SessionOpenParams{TenantID: tenantID, ID: id})
 }
+
+// OpenSession is a session that has not ended.
+type OpenSession struct {
+	UserID   pgtype.UUID
+	ClientID string
+	// Scopes are the scopes of the sign-in; empty for a session of the direct API.
+	Scopes []string
+}
+
+// GetOpenSession returns the session, or ErrNotFound if there is none, it has
+// ended, or the sign-in in the browser that it belongs to has ended.
+func GetOpenSession(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (OpenSession, error) {
+	var id pgtype.UUID
+	if err := id.Scan(sessionID); err != nil {
+		return OpenSession{}, ErrNotFound
+	}
+	row, err := dbgen.New(pool).GetOpenSession(ctx, dbgen.GetOpenSessionParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		return OpenSession{}, translate(err)
+	}
+	return OpenSession{UserID: row.UserID, ClientID: row.ClientID, Scopes: row.Scopes}, nil
+}

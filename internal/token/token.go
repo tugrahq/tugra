@@ -4,7 +4,10 @@ package token
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,6 +86,90 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 	if len(a.Metadata) > 0 {
 		claims["metadata"] = a.Metadata
 	}
+	return i.sign(ctx, tenant, "at+jwt", claims)
+}
+
+// Profile is what the claims of an ID token and of UserInfo say about a user.
+type Profile struct {
+	Subject, Email, Username, Name string
+	// EmailVerified is false until Tugra verifies email addresses.
+	EmailVerified      bool
+	Roles, Permissions []string
+	// Metadata is the part of the user's metadata that the tenant puts into
+	// tokens.
+	Metadata map[string]any
+}
+
+// Claims returns the claims that the granted scopes give: sub for openid, the
+// profile claims for profile and the email claims for email. It never holds a
+// permission of Tugra itself, because these tokens are for applications.
+func (p Profile) Claims(scopes []string) map[string]any {
+	claims := map[string]any{"sub": p.Subject}
+	if slices.Contains(scopes, "profile") {
+		claims["roles"] = list(p.Roles)
+		claims["permissions"] = permissionsFor("", p.Permissions)
+		if p.Name != "" {
+			claims["name"] = p.Name
+		}
+		if p.Username != "" {
+			claims["preferred_username"] = p.Username
+		}
+		if len(p.Metadata) > 0 {
+			claims["metadata"] = p.Metadata
+		}
+	}
+	if slices.Contains(scopes, "email") && p.Email != "" {
+		claims["email"] = p.Email
+		claims["email_verified"] = p.EmailVerified
+	}
+	return claims
+}
+
+// ID describes an ID token of OpenID Connect Core. Its audience is the client
+// only.
+type ID struct {
+	ClientID  string
+	SessionID string
+	// Nonce is the nonce of the authorization request, left out if empty.
+	Nonce string
+	// AuthTime is when the user signed in.
+	AuthTime time.Time
+	// AccessToken is the access token that is issued with the ID token, for
+	// at_hash.
+	AccessToken string
+	Scopes      []string
+	Profile     Profile
+}
+
+// ID returns a signed ID token for tenant, issued by issuerURL. It lives as
+// long as an access token.
+func (i *Issuer) ID(ctx context.Context, tenant, issuerURL string, id ID) (string, error) {
+	now := time.Now()
+	claims := id.Profile.Claims(id.Scopes)
+	claims["iss"] = issuerURL
+	claims["aud"] = id.ClientID
+	claims["iat"] = now.Unix()
+	claims["exp"] = now.Add(AccessLifetime).Unix()
+	claims["auth_time"] = id.AuthTime.Unix()
+	claims["at_hash"] = AccessTokenHash(id.AccessToken)
+	if id.SessionID != "" {
+		claims["sid"] = id.SessionID
+	}
+	if id.Nonce != "" {
+		claims["nonce"] = id.Nonce
+	}
+	return i.sign(ctx, tenant, "JWT", claims)
+}
+
+// AccessTokenHash returns at_hash of OpenID Connect Core section 3.1.3.6: the
+// left half of the SHA-256 hash of the access token, which is what an RS256
+// ID token uses, as base64url.
+func AccessTokenHash(accessToken string) string {
+	sum := sha256.Sum256([]byte(accessToken))
+	return base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2])
+}
+
+func (i *Issuer) sign(ctx context.Context, tenant, typ string, claims map[string]any) (string, error) {
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
@@ -93,7 +180,7 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 	}
 	signer, err := jose.NewSigner(
 		jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key.Private, KeyID: key.ID}},
-		(&jose.SignerOptions{}).WithType("at+jwt"))
+		(&jose.SignerOptions{}).WithType(jose.ContentType(typ)))
 	if err != nil {
 		return "", err
 	}

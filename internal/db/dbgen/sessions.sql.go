@@ -119,6 +119,32 @@ func (q *Queries) ForgetSealedSuccessors(ctx context.Context, graceSeconds float
 	return result.RowsAffected(), nil
 }
 
+const getOpenSession = `-- name: GetOpenSession :one
+SELECT s.user_id, s.client_id, s.scopes FROM sessions s
+LEFT JOIN sso_sessions ss ON ss.tenant_id = s.tenant_id AND ss.id = s.sso_session_id
+WHERE s.tenant_id = $1 AND s.id = $2 AND s.ended_at IS NULL AND ss.ended_at IS NULL
+`
+
+type GetOpenSessionParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+type GetOpenSessionRow struct {
+	UserID   pgtype.UUID
+	ClientID string
+	Scopes   []string
+}
+
+// A session that was started from a sign-in in a browser is open only while that
+// sign-in is.
+func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) (GetOpenSessionRow, error) {
+	row := q.db.QueryRow(ctx, getOpenSession, arg.TenantID, arg.ID)
+	var i GetOpenSessionRow
+	err := row.Scan(&i.UserID, &i.ClientID, &i.Scopes)
+	return i, err
+}
+
 const lockRefreshToken = `-- name: LockRefreshToken :one
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
        s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now
