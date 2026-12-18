@@ -72,4 +72,10 @@ We use the [Developer Certificate of Origin](https://developercertificate.org/):
 git commit -s
 ```
 
+The `dco` job of CI fails a pull request if a commit lacks a `Signed-off-by:` line with the email of its author. Commits of bots (authors ending in `[bot]`, such as Renovate) are exempt. To fix a commit, run `git commit --amend -s`, or `git rebase --signoff main` for several.
+
 Contributions are accepted under the license of the file they change: AGPL-3.0-or-later, or Apache-2.0 for `examples/`.
+
+## PostgreSQL version
+
+The CI service images and the [installation guide](docs/installation.md) name PostgreSQL 18. Renovate is told not to raise the major version of the `postgres` image. Raise it by hand in one pull request: the images in `.github/workflows/ci.yml`, the guide, and the test database commands here.
