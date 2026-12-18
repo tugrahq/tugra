@@ -562,3 +562,100 @@ func TestAFailingDatabaseFailsTheApply(t *testing.T) {
 		})
 	}
 }
+
+const openidBase = `version: 1
+tenants:
+  - id: acme
+    clients:
+      - id: backend
+        secret: ${S1}
+        grants: [client_credentials]
+      - id: spa
+        public: true
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [https://b.example/cb]
+        scopes: [openid, offline_access]
+      - id: portal
+        secret: ${S2}
+        grants: [authorization_code]
+        redirect_uris: [https://portal.example/cb]
+        login_url: https://login.example/start
+        login_client: backend
+`
+
+func TestOpenIDSettingsAreApplied(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	r := mustApply(t, pool, openidBase)
+	if !has(r, "created client spa") || !has(r, "created client portal") {
+		t.Fatalf("%v", actions(r))
+	}
+	spa, err := directory.GetClient(ctx, pool, "acme", "spa")
+	if err != nil || len(spa.RedirectURIs) != 1 || len(spa.Scopes) != 2 || !spa.RequiresPKCE() {
+		t.Errorf("%+v %v", spa, err)
+	}
+	portal, err := directory.GetClient(ctx, pool, "acme", "portal")
+	if err != nil || portal.LoginURL != "https://login.example/start" || portal.LoginClient != "backend" {
+		t.Errorf("%+v %v", portal, err)
+	}
+	if r := mustApply(t, pool, openidBase); len(r.Changes) != 0 {
+		t.Errorf("applying the same file again changed %v", actions(r))
+	}
+	// Each setting is part of what the file owns: a change is an update, and so is removing one.
+	for name, edit := range map[string][2]string{
+		"redirect uri":    {"redirect_uris: [https://b.example/cb]", "redirect_uris: [https://b.example/other]"},
+		"scopes":          {"scopes: [openid, offline_access]", "scopes: [openid]"},
+		"login url":       {"login_url: https://login.example/start", "login_url: https://login.example/other"},
+		"login url gone":  {"        login_url: https://login.example/start\n        login_client: backend\n", ""},
+		"post logout add": {"scopes: [openid, offline_access]", "scopes: [openid, offline_access]\n        post_logout_redirect_uris: [https://b.example/]"},
+	} {
+		changed := strings.Replace(openidBase, edit[0], edit[1], 1)
+		if r := mustApply(t, pool, changed); !has(r, "updated client spa") && !has(r, "updated client portal") {
+			t.Errorf("%s: %v", name, actions(r))
+		}
+		mustApply(t, pool, openidBase)
+	}
+	// The API cannot change a client of the file.
+	if err := directory.UpdateClient(ctx, pool, "acme", spa); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestLoginClientOfTheFile(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	onlyPortal := `version: 1
+tenants:
+  - id: acme
+    clients:
+      - id: portal
+        secret: ${S2}
+        grants: [authorization_code]
+        login_url: https://login.example/start
+        login_client: backend
+`
+	if _, err := apply(t, pool, onlyPortal); err == nil || !strings.Contains(err.Error(), `the login client "backend" does not exist`) {
+		t.Fatalf("a missing login client: %v", err)
+	}
+	if _, err := directory.GetClient(ctx, pool, "acme", "portal"); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("a file that cannot be applied changed something: %v", err)
+	}
+	// A login client that exists, made through the API, is fine; a public one is not.
+	if err := directory.CreateTenant(ctx, pool, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateClient(ctx, pool, "acme", directory.Client{ID: "backend", Public: true, Grants: []string{directory.GrantAuthorizationCode}}); err != nil {
+		t.Fatal(err)
+	}
+	onlyPortal = strings.Replace(onlyPortal, "  - id: acme\n", "  - id: acme\n    adopt: true\n", 1)
+	if _, err := apply(t, pool, onlyPortal); err == nil || !strings.Contains(err.Error(), "is a public client") {
+		t.Fatalf("a public login client: %v", err)
+	}
+	if err := directory.DeleteClient(ctx, pool, "acme", "backend"); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateClient(ctx, pool, "acme", directory.Client{ID: "backend", Grants: []string{directory.GrantClientCredentials}}); err != nil {
+		t.Fatal(err)
+	}
+	mustApply(t, pool, onlyPortal)
+}

@@ -6,7 +6,18 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`), permissions, roles, and clients that use `client_credentials`, `direct_sign_in` and `refresh_token`. The other keys of the format are errors until a version supports them: `smtp`, `mfa`, `password_min_length`, `access_token_ttl`, `token_metadata_claims`, `redirect_uris`, `scopes` and the `authorization_code` grant.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `smtp`, `mfa`, `password_min_length`, `access_token_ttl` and `token_metadata_claims`.
+
+A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The grant itself works only once the authorization endpoint is released.
+
+| Key | Meaning |
+|---|---|
+| `redirect_uris` | where the browser may be sent back after sign-in |
+| `post_logout_redirect_uris` | where the browser may be sent after sign-out |
+| `scopes` | `openid`, `profile`, `email`, `offline_access` |
+| `login_url`, `login_client` | sign in at your own application; both or neither. `login_client` is a confidential client of the same tenant, defined in the file or existing already |
+
+The file may set `login_url`. A tenant administrator cannot do that through the API. Clients of the `system` section have none of these settings.
 
 The API answers `409 managed_by_configuration` to a change of a config-owned object. Every change that applying makes, including releasing, is written to the audit log with the actor type `configuration`, as `config.create`, `config.update`, `config.claim` and `config.release`.
 

@@ -439,6 +439,8 @@ func toClientBody(cl directory.Client) clientBody {
 	return clientBody{
 		ID: cl.ID, Name: cl.Name, Audience: cl.Audience, Grants: nonNil(cl.Grants),
 		Public: cl.Public, ManagementAPI: cl.ManagementAPI, Disabled: cl.Disabled,
+		RedirectURIs: nonNil(cl.RedirectURIs), PostLogoutRedirectURIs: nonNil(cl.PostLogoutRedirectURIs), Scopes: nonNil(cl.Scopes),
+		LoginURL: cl.LoginURL, LoginClient: cl.LoginClient, PKCERequired: cl.RequiresPKCE(),
 	}
 }
 
@@ -478,11 +480,14 @@ func createClient(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.target, c.details = in.ID, clientDetails(in.Grants, in.Public, in.ManagementAPI, in.Disabled)
-	if err := c.p.MayChangeClient(management.ClientState{}, management.ClientState{ManagementAPI: in.ManagementAPI}); err != nil {
+	cl := directory.Client{
+		ID: in.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled,
+		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
+	}
+	c.target, c.details = in.ID, clientDetails(cl)
+	if err := c.p.MayChangeClient(management.ClientState{}, management.ClientState{ManagementAPI: in.ManagementAPI, LoginURL: in.LoginURL != ""}); err != nil {
 		return nil, err
 	}
-	cl := directory.Client{ID: in.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled}
 	if err := directory.CreateClient(c.ctx(), c.pool, c.tenant, cl); err != nil {
 		return nil, err
 	}
@@ -506,7 +511,7 @@ func (c *call) clientState() (directory.Client, management.ClientState, error) {
 	if err != nil {
 		return cl, management.ClientState{}, err
 	}
-	return cl, management.ClientState{ManagementAPI: cl.ManagementAPI, Permissions: access.Permissions}, c.p.MayManageSubject(access.Permissions)
+	return cl, management.ClientState{ManagementAPI: cl.ManagementAPI, LoginURL: cl.LoginURL != "", Permissions: access.Permissions}, c.p.MayManageSubject(access.Permissions)
 }
 
 func putClient(c *call) (any, error) {
@@ -518,12 +523,15 @@ func putClient(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.details = clientDetails(in.Grants, in.Public, in.ManagementAPI, in.Disabled)
-	after := management.ClientState{ManagementAPI: in.ManagementAPI, Permissions: before.Permissions}
+	update := directory.Client{
+		ID: cl.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled,
+		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
+	}
+	c.details = clientDetails(update)
+	after := management.ClientState{ManagementAPI: in.ManagementAPI, LoginURL: in.LoginURL != "", Permissions: before.Permissions}
 	if err := c.p.MayChangeClient(before, after); err != nil {
 		return nil, err
 	}
-	update := directory.Client{ID: cl.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled}
 	if err := directory.UpdateClient(c.ctx(), c.pool, c.tenant, update); err != nil {
 		return nil, err
 	}
@@ -603,6 +611,10 @@ func removeClientRole(c *call) (any, error) {
 	return nil, directory.RemoveClientRole(c.ctx(), c.pool, c.tenant, cl.ID, c.param("role"))
 }
 
-func clientDetails(grants []string, public, managementAPI, disabled bool) map[string]any {
-	return map[string]any{"grants": nonNil(grants), "public": public, "management_api": managementAPI, "disabled": disabled}
+func clientDetails(cl directory.Client) map[string]any {
+	return map[string]any{
+		"grants": nonNil(cl.Grants), "public": cl.Public, "management_api": cl.ManagementAPI, "disabled": cl.Disabled,
+		"redirect_uris": len(cl.RedirectURIs), "post_logout_redirect_uris": len(cl.PostLogoutRedirectURIs),
+		"scopes": nonNil(cl.Scopes), "login_url": cl.LoginURL != "",
+	}
 }

@@ -90,6 +90,13 @@ type clientBody struct {
 	ManagementAPI bool     `json:"management_api" doc:"may request tokens for the management API; only a system administrator can change it"`
 	Disabled      bool     `json:"disabled"`
 	Roles         []string `json:"roles,omitempty" doc:"only when a single client is read"`
+
+	RedirectURIs           []string `json:"redirect_uris" doc:"where the authorization endpoint may send the browser back; https, or http for a loopback host; compared exactly, a loopback URI with any port"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris" doc:"where the end session endpoint may send the browser; same rules as redirect_uris"`
+	Scopes                 []string `json:"scopes" doc:"scopes the client may request: openid, profile, email, offline_access; openid is required, offline_access needs the refresh_token grant"`
+	LoginURL               string   `json:"login_url,omitempty" doc:"sends the browser to this application to sign in instead of the built-in page; needs login_client; only a system administrator can change it"`
+	LoginClient            string   `json:"login_client,omitempty" doc:"the confidential client of the tenant that completes a sign-in started at login_url"`
+	PKCERequired           bool     `json:"pkce_required" doc:"true for a public client: its authorization code needs a PKCE code challenge"`
 }
 
 type clientList struct {
@@ -105,6 +112,12 @@ type createClientBody struct {
 	Public        bool     `json:"public,omitempty"`
 	ManagementAPI bool     `json:"management_api,omitempty"`
 	Disabled      bool     `json:"disabled,omitempty"`
+
+	RedirectURIs           []string `json:"redirect_uris,omitempty"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
+	Scopes                 []string `json:"scopes,omitempty"`
+	LoginURL               string   `json:"login_url,omitempty"`
+	LoginClient            string   `json:"login_client,omitempty"`
 }
 
 type updateClientBody struct {
@@ -114,6 +127,12 @@ type updateClientBody struct {
 	Public        bool     `json:"public"`
 	ManagementAPI bool     `json:"management_api"`
 	Disabled      bool     `json:"disabled"`
+
+	RedirectURIs           []string `json:"redirect_uris"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
+	Scopes                 []string `json:"scopes"`
+	LoginURL               string   `json:"login_url"`
+	LoginClient            string   `json:"login_client"`
 }
 
 type secretBody struct {

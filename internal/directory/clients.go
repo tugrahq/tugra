@@ -54,6 +54,21 @@ type Client struct {
 	ID, Name, Audience              string
 	Grants                          []string
 	Public, ManagementAPI, Disabled bool
+	// The settings for OpenID Connect. Redirect URIs are compared exactly (see
+	// RedirectURIAllowed). Scopes are the ones the client may request. A client
+	// with LoginURL sends the browser there to sign in, and LoginClient is the
+	// confidential client of the same tenant that completes the sign-in.
+	RedirectURIs, PostLogoutRedirectURIs, Scopes []string
+	LoginURL, LoginClient                        string
+}
+
+func clientOf(row dbgen.Client) Client {
+	return Client{
+		ID: row.ID, Name: row.Name, Audience: row.Audience, Grants: row.Grants,
+		Public: row.Public, ManagementAPI: row.ManagementApi, Disabled: row.Disabled,
+		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris, Scopes: row.Scopes,
+		LoginURL: row.LoginUrl, LoginClient: row.LoginClient,
+	}
 }
 
 // TokenAudience is the aud claim of the client's access tokens.
@@ -88,14 +103,45 @@ func NewSecret() string {
 
 // CreateClient registers a client in a tenant.
 func CreateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, client Client) error {
-	c, err := client.normalized()
+	c, err := client.normalizedIn(tenantID)
 	if err != nil {
 		return err
 	}
-	return created(dbgen.New(pool).CreateClient(ctx, dbgen.CreateClientParams{
+	return created(pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if err := checkLoginClient(ctx, q, tenantID, c); err != nil {
+			return err
+		}
+		return q.CreateClient(ctx, createParams(tenantID, c))
+	}))
+}
+
+func createParams(tenantID string, c Client) dbgen.CreateClientParams {
+	return dbgen.CreateClientParams{
 		TenantID: tenantID, ID: c.ID, Name: c.Name, Public: c.Public, Grants: c.Grants,
 		ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
-	}))
+		RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
+		LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
+	}
+}
+
+// checkLoginClient requires that the login client of c is a confidential
+// client of the tenant.
+func checkLoginClient(ctx context.Context, q *dbgen.Queries, tenantID string, c Client) error {
+	if c.LoginClient == "" {
+		return nil
+	}
+	public, err := q.ClientIsPublic(ctx, dbgen.ClientIsPublicParams{TenantID: tenantID, ID: c.LoginClient})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: login_client %q is not a client of this tenant", ErrInvalid, c.LoginClient)
+	}
+	if err != nil {
+		return err
+	}
+	if public {
+		return fmt.Errorf("%w: login_client %q must be a confidential client", ErrInvalid, c.LoginClient)
+	}
+	return nil
 }
 
 // GetClient returns a client of the tenant.
@@ -104,23 +150,30 @@ func GetClient(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) (Cl
 	if err != nil {
 		return Client{}, translate(err)
 	}
-	return Client{
-		ID: row.ID, Name: row.Name, Audience: row.Audience, Grants: row.Grants,
-		Public: row.Public, ManagementAPI: row.ManagementApi, Disabled: row.Disabled,
-	}, nil
+	return clientOf(row), nil
 }
 
 // UpdateClient replaces the settings of a client. A client that has secrets or
 // roles cannot become public.
 func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, client Client) error {
-	c, err := client.normalized()
+	c, err := client.normalizedIn(tenantID)
 	if err != nil {
 		return err
 	}
 	err = mutate(ctx, pool, tenantID, KindClient, c.ID, func(q *dbgen.Queries) error {
+		if err := checkLoginClient(ctx, q, tenantID, c); err != nil {
+			return err
+		}
+		if c.Public {
+			if err := notLoginClient(ctx, q, tenantID, c.ID); err != nil {
+				return err
+			}
+		}
 		return affected(q.UpdateClient(ctx, dbgen.UpdateClientParams{
 			TenantID: tenantID, ID: c.ID, Name: c.Name, Public: c.Public, Grants: c.Grants,
 			ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
+			RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
+			LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 		}))
 	})
 	var pgErr *pgconn.PgError
@@ -128,6 +181,19 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 		return fmt.Errorf("%w: remove the secrets and roles before making the client public", ErrInvalid)
 	}
 	return err
+}
+
+// notLoginClient refuses a change that would leave another client without its
+// login client.
+func notLoginClient(ctx context.Context, q *dbgen.Queries, tenantID, id string) error {
+	used, err := q.ClientIsLoginClient(ctx, dbgen.ClientIsLoginClientParams{TenantID: tenantID, LoginClient: id})
+	if err != nil {
+		return err
+	}
+	if used {
+		return fmt.Errorf("%w: another client has %q as its login_client", ErrInvalid, id)
+	}
+	return nil
 }
 
 // ValidateSecret checks the length of a client secret.
@@ -138,10 +204,30 @@ func ValidateSecret(secret string) error {
 	return nil
 }
 
-// Validate checks the id, name, audience and grants of a client.
+// Validate checks the id, name, audience, grants and the settings for OpenID
+// Connect of a client.
 func (c Client) Validate() error {
 	_, err := c.normalized()
 	return err
+}
+
+// Normalized returns the client as it is stored: lists sorted and without
+// duplicates. It fails for a client that is not valid.
+func (c Client) Normalized() (Client, error) { return c.normalized() }
+
+// ValidateIn is Validate for a client of the tenant.
+func (c Client) ValidateIn(tenantID string) error {
+	_, err := c.normalizedIn(tenantID)
+	return err
+}
+
+// normalizedIn is normalized for a client of the tenant. The system realm has
+// no sign-in pages, so its clients have no settings for OpenID Connect.
+func (c Client) normalizedIn(tenantID string) (Client, error) {
+	if tenantID == SystemTenant && (c.HasOpenIDSettings() || c.LoginClient != "") {
+		return c, fmt.Errorf("%w: a client of the system realm has no settings for OpenID Connect", ErrInvalid)
+	}
+	return c.normalized()
 }
 
 func (c Client) normalized() (Client, error) {
@@ -170,12 +256,15 @@ func (c Client) normalized() (Client, error) {
 			return c, fmt.Errorf("%w: unknown grant %q", ErrInvalid, grant)
 		}
 	}
-	return c, nil
+	return c.normalizeOpenID()
 }
 
 // DeleteClient removes a client with its secrets and roles.
 func DeleteClient(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) error {
 	return mutate(ctx, pool, tenantID, KindClient, id, func(q *dbgen.Queries) error {
+		if err := notLoginClient(ctx, q, tenantID, id); err != nil {
+			return err
+		}
 		return affected(q.DeleteClient(ctx, dbgen.DeleteClientParams{TenantID: tenantID, ID: id}))
 	})
 }

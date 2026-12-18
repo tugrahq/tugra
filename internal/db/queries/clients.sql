@@ -1,16 +1,24 @@
 -- name: CreateClient :exec
-INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audience, disabled)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audience, disabled,
+    redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
 
 -- name: GetClient :one
 SELECT * FROM clients WHERE tenant_id = $1 AND id = $2;
+
+-- name: ClientIsPublic :one
+SELECT public FROM clients WHERE tenant_id = $1 AND id = $2;
+
+-- name: ClientIsLoginClient :one
+SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = $1 AND login_client = $2);
 
 -- name: LockClient :one
 SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: UpdateClient :execrows
 UPDATE clients SET name = $3, public = $4, grants = $5, management_api = $6, audience = $7,
-    disabled = $8, updated_at = now()
+    disabled = $8, redirect_uris = $9, post_logout_redirect_uris = $10, scopes = $11,
+    login_url = $12, login_client = $13, updated_at = now()
 WHERE tenant_id = $1 AND id = $2;
 
 -- name: DeleteClient :execrows

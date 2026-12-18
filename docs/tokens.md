@@ -187,5 +187,18 @@ Each client lists what it may do. These are protocol capabilities, not an author
 | `public` | no secret; only `authorization_code` with PKCE and `refresh_token` |
 | `management_api` | may request tokens for the `tugra` audience |
 | `audience` | `aud` of its access tokens |
+| `redirect_uris` | where the authorization endpoint may send the browser back |
+| `post_logout_redirect_uris` | where the end session endpoint may send the browser |
+| `scopes` | the scopes the client may request |
+| `login_url`, `login_client` | sign in at your own application, see [OpenID Connect](#openid-connect) |
+
+The settings for OpenID Connect need the `authorization_code` grant. Their rules:
+
+- A redirect URI is `https`, or `http` for `localhost`, `127.0.0.1` and `[::1]`. It has no fragment, user information or wildcard, and only printable ASCII. Custom schemes are not supported. A client has at most 20 URIs of each kind, 2048 characters each.
+- The comparison is exact. Only a loopback URI may differ in its port, as RFC 8252 says, because a native app picks a free port.
+- Scopes are `openid`, `profile`, `email` and `offline_access`. A list needs `openid`, and `offline_access` needs the `refresh_token` grant. A client with no scopes can request none.
+- A public client always needs PKCE. The management API shows it as `pkce_required`.
+- `login_url` is checked like a redirect URI. It comes with `login_client`, a confidential client of the same tenant that is not the client itself. A client that is some other client's `login_client` cannot be deleted or made public.
+- Only a system administrator or the configuration file can set, change or remove `login_url`. A client of the system realm has none of these settings.
 
 `direct_sign_in` enables Tugra's own sign-in API for a trusted backend. It is not the deprecated OAuth 2.0 password grant, and it is off unless a confidential client enables it.

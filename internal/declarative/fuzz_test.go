@@ -34,6 +34,7 @@ func FuzzParse(f *testing.F) {
 		"version: 1\ntenants:\n  - id: ${A}\n    name: $${A}\n",
 		"version: 1\ntenants:\n  - id: acme\n    settings:\n      refresh_token_idle_ttl: ${A}\n",
 		"version: 1\ntenants:\n  - id: x\n    permissions: [${A}]\n    roles:\n      - id: r\n        permissions: [${A}]\n",
+		"version: 1\ntenants:\n  - id: a\n    clients:\n      - id: c\n        public: true\n        grants: [authorization_code]\n        redirect_uris: [${A}, http://127.0.0.1/cb]\n        scopes: [openid]\n        login_url: ${A}\n        login_client: ${A}\n",
 		"version: 1\ntenants: &a\n  - *a\n",
 		"version: 1\n---\nversion: 1\n",
 		"${\n", "${}", "${file:}", "$${", "{{{{", "\x00", "version: !!binary AAAA\n",
