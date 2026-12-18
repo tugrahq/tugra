@@ -69,6 +69,11 @@ SELECT s.user_id, s.client_id, s.scopes FROM sessions s
 LEFT JOIN sso_sessions ss ON ss.tenant_id = s.tenant_id AND ss.id = s.sso_session_id
 WHERE s.tenant_id = $1 AND s.id = $2 AND s.ended_at IS NULL AND ss.ended_at IS NULL;
 
+-- name: GetSessionLink :one
+-- A session in any state, for the end session endpoint: a sign-out that was
+-- done already is not an error.
+SELECT user_id, client_id, sso_session_id FROM sessions WHERE tenant_id = $1 AND id = $2;
+
 -- name: DeleteOldSessions :execrows
 -- Runs over all tenants. A session is gone for good once it has ended, or once
 -- it is past the longest lifetime of its tenant, for the retention. Its refresh

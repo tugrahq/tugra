@@ -145,6 +145,30 @@ func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) 
 	return i, err
 }
 
+const getSessionLink = `-- name: GetSessionLink :one
+SELECT user_id, client_id, sso_session_id FROM sessions WHERE tenant_id = $1 AND id = $2
+`
+
+type GetSessionLinkParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+type GetSessionLinkRow struct {
+	UserID       pgtype.UUID
+	ClientID     string
+	SsoSessionID pgtype.UUID
+}
+
+// A session in any state, for the end session endpoint: a sign-out that was
+// done already is not an error.
+func (q *Queries) GetSessionLink(ctx context.Context, arg GetSessionLinkParams) (GetSessionLinkRow, error) {
+	row := q.db.QueryRow(ctx, getSessionLink, arg.TenantID, arg.ID)
+	var i GetSessionLinkRow
+	err := row.Scan(&i.UserID, &i.ClientID, &i.SsoSessionID)
+	return i, err
+}
+
 const lockRefreshToken = `-- name: LockRefreshToken :one
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
        s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now

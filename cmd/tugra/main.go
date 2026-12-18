@@ -166,6 +166,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
 		Pool: pool, Issuer: issuer, Sessions: sessions, Codes: codes, Limiter: limiter, ClientIP: resolver, Audit: recorder, Logger: logger,
 	})
+	logout := oauth.NewLogoutEndpoint(oauth.LogoutOptions{
+		Pool: pool, SSO: ssoSessions, Sessions: sessions, Audit: recorder, Keys: signingKeys.Public,
+		PublicURL: cfg.PublicURL, CSRFKey: box.Derive("logout-csrf"), Logger: logger,
+	})
 	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
 		Ready:          pool.Ping,
@@ -179,6 +183,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
 		},
 		Authorize: authorize.Serve,
+		Logout:    logout.Serve,
 		UserInfo:  userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)

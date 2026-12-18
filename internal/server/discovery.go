@@ -52,6 +52,7 @@ type discoveryDocument struct {
 	// finish the flow, so that a release never advertises what does not work.
 	AuthorizationEndpoint string   `json:"authorization_endpoint,omitempty"`
 	UserInfoEndpoint      string   `json:"userinfo_endpoint,omitempty"`
+	EndSessionEndpoint    string   `json:"end_session_endpoint,omitempty"`
 	ScopesSupported       []string `json:"scopes_supported,omitempty"`
 	ClaimsSupported       []string `json:"claims_supported,omitempty"`
 	ResponseTypes         []string `json:"response_types_supported,omitempty"`
@@ -171,6 +172,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			if o.UserInfo != nil {
 				doc.UserInfoEndpoint = issuerURL + oauth.UserInfoPath
 			}
+			if o.Logout != nil {
+				doc.EndSessionEndpoint = issuerURL + oauth.LogoutPath
+			}
 			doc.RequestParameter, doc.RequestURIParameter, doc.ClaimsParameter = &no, &no, &no
 		}
 		return doc, nil
@@ -182,6 +186,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.Authorize != nil {
 		tenantOnly(http.MethodGet, oauth.AuthorizePath, o.Authorize)
 		tenantOnly(http.MethodPost, oauth.AuthorizePath, o.Authorize)
+	}
+	if o.Logout != nil {
+		tenantOnly(http.MethodGet, oauth.LogoutPath, o.Logout)
+		tenantOnly(http.MethodPost, oauth.LogoutPath, o.Logout)
 	}
 	if o.UserInfo != nil {
 		tenantOnly(http.MethodGet, oauth.UserInfoPath, o.UserInfo)

@@ -143,3 +143,41 @@ func TestADocumentIsServedWhenTheOriginCannotBeChecked(t *testing.T) {
 		t.Errorf("not logged: %s", logs.String())
 	}
 }
+
+func TestDiscoveryNamesTheEndSessionEndpoint(t *testing.T) {
+	handler := func(w http.ResponseWriter, _ *http.Request, _, _ string) { w.WriteHeader(http.StatusNoContent) }
+	tests := []struct {
+		name, path string
+		flow       bool
+		logout     IssuerHandler
+		want       string
+	}{
+		{"served", "/t/acme", true, handler, publicURL + "/t/acme/logout"},
+		{"not served", "/t/acme", true, nil, ""},
+		{"no code flow", "/t/acme", false, handler, ""},
+		{"system realm", "/system", true, handler, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Handler(Options{PublicURL: publicURL, PublicKeys: fakeKeys(t), AdvertiseCodeFlow: tc.flow, Authorize: handler, Logout: tc.logout}, slog.New(slog.DiscardHandler))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path+"/.well-known/openid-configuration", nil))
+			var doc map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := doc["end_session_endpoint"].(string)
+			if got != tc.want {
+				t.Errorf("end_session_endpoint %q, want %q", got, tc.want)
+			}
+			// The endpoint exists for tenants only, and only if it is served.
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(method, tc.path+"/logout", nil))
+				if served := w.Code == http.StatusNoContent; served != (tc.logout != nil && tc.path != "/system") {
+					t.Errorf("%s: served = %v (%d)", method, served, w.Code)
+				}
+			}
+		})
+	}
+}

@@ -67,7 +67,7 @@ func NewAuthorizeEndpoint(o AuthorizeOptions) *AuthorizeEndpoint {
 // every error is a page and nothing is redirected. After that, errors go back
 // to the application.
 func (e *AuthorizeEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
-	values, ok := requestValues(w, r)
+	values, ok := requestValues(w, r, "Cannot sign in")
 	if !ok {
 		return
 	}
@@ -313,9 +313,9 @@ func redirectStatus(r *http.Request) int {
 // requestValues returns the parameters of the request: the query of a GET, and
 // the body of a POST, which is a small URL-encoded form (OpenID Connect Core,
 // section 3.1.2.1). It answers with a page and returns false for anything else.
-func requestValues(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+func requestValues(w http.ResponseWriter, r *http.Request, title string) (url.Values, bool) {
 	bad := func(status int, message string) (url.Values, bool) {
-		page.Error(w, status, "Cannot sign in", message)
+		page.Error(w, status, title, message)
 		return nil, false
 	}
 	if r.Method != http.MethodPost {
