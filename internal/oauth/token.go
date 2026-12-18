@@ -33,6 +33,8 @@ import (
 const (
 	// TokenPath is the token endpoint below an issuer.
 	TokenPath = "/oauth/token"
+	// RevokePath is the revocation endpoint below an issuer.
+	RevokePath = "/revoke"
 
 	maxRequest = 64 << 10
 )
@@ -51,8 +53,8 @@ type TokenOptions struct {
 
 // TokenEndpoint issues tokens for every issuer.
 type TokenEndpoint struct {
-	handler http.Handler
-	server  *tokenServer
+	handler, revoke http.Handler
+	server          *tokenServer
 }
 
 // NewTokenEndpoint returns the token endpoint.
@@ -64,7 +66,12 @@ func NewTokenEndpoint(o TokenOptions) *TokenEndpoint {
 	endpoints := op.Endpoints{Token: op.NewEndpoint(TokenPath)}
 	// The library does no CORS. Tugra answers a cross-origin request itself, and
 	// only for the origins of the client's redirect URIs (see requestState).
-	return &TokenEndpoint{handler: op.RegisterServer(s, endpoints, op.WithServerCORSOptions(nil)), server: s}
+	revocation := op.Endpoints{Revocation: op.NewEndpoint(RevokePath)}
+	return &TokenEndpoint{
+		handler: op.RegisterServer(s, endpoints, op.WithServerCORSOptions(nil)),
+		revoke:  op.RegisterServer(s, revocation, op.WithServerCORSOptions(nil)),
+		server:  s,
+	}
 }
 
 type realm struct{ tenant, url string }
@@ -88,6 +95,16 @@ func stateOf(ctx context.Context) *requestState { return ctx.Value(stateKey{}).(
 // Serve answers a token request for the issuer of tenant at issuerURL. The
 // request path has to end in TokenPath.
 func (e *TokenEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	e.serve(w, r, tenant, issuerURL, TokenPath, e.handler)
+}
+
+// Revoke answers a revocation request (RFC 7009) for the issuer of tenant at
+// issuerURL. The client authenticates as at the token endpoint.
+func (e *TokenEndpoint) Revoke(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	e.serve(w, r, tenant, issuerURL, RevokePath, e.revoke)
+}
+
+func (e *TokenEndpoint) serve(w http.ResponseWriter, r *http.Request, tenant, issuerURL, path string, handler http.Handler) {
 	// RFC 6749 section 5.1.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
@@ -100,9 +117,9 @@ func (e *TokenEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, is
 	w = &answer{ResponseWriter: w, st: st, basic: basic}
 	ctx := context.WithValue(context.WithValue(r.Context(), realmKey{}, realm{tenant, issuerURL}), stateKey{}, st)
 	r = r.Clone(ctx)
-	r.URL.Path, r.URL.RawPath = TokenPath, ""
+	r.URL.Path, r.URL.RawPath = path, ""
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
-	e.handler.ServeHTTP(w, r)
+	handler.ServeHTTP(w, r)
 }
 
 // Preflight answers the preflight request of a browser that wants to call the
@@ -207,10 +224,13 @@ func (c *tokenClient) GrantTypes() []oidc.GrantType {
 // VerifyClient authenticates the client of a token request. A confidential
 // client sends its secret, a public client only its id.
 func (s *tokenServer) VerifyClient(ctx context.Context, r *op.Request[op.ClientCredentials]) (op.Client, error) {
-	switch oidc.GrantType(r.Form.Get("grant_type")) {
-	case oidc.GrantTypeClientCredentials, oidc.GrantTypeRefreshToken, oidc.GrantTypeCode:
-	default:
-		return nil, oidc.ErrUnsupportedGrantType()
+	// A revocation has no grant, and its clients are the ones of the token endpoint.
+	if r.URL.Path != RevokePath {
+		switch oidc.GrantType(r.Form.Get("grant_type")) {
+		case oidc.GrantTypeClientCredentials, oidc.GrantTypeRefreshToken, oidc.GrantTypeCode:
+		default:
+			return nil, oidc.ErrUnsupportedGrantType()
+		}
 	}
 	rl, st := ctx.Value(realmKey{}).(realm), stateOf(ctx)
 	id, secret := r.Data.ClientID, r.Data.ClientSecret
@@ -409,6 +429,45 @@ func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc
 		TokenType:    oidc.BearerToken,
 		ExpiresIn:    uint64(token.AccessLifetime.Seconds()),
 	}), nil
+}
+
+// Revocation ends the session of a refresh token of the client. Everything the
+// client cannot revoke is answered like success, so that it learns nothing about
+// tokens of others: a token that does not exist, one that has ended, and one of
+// another client or tenant. An access token cannot be revoked, and the answer
+// says so (RFC 7009 section 2.2.1).
+func (s *tokenServer) Revocation(ctx context.Context, r *op.ClientRequest[oidc.RevocationRequest]) (*op.Response, error) {
+	rl, st := ctx.Value(realmKey{}).(realm), stateOf(ctx)
+	client := r.Client.(*tokenClient).info
+	if _, err := s.limiter.Allow(ctx, ratelimit.TokenRevoke, rl.tenant, ratelimit.Subjects{User: client.ID, Source: st.source}); err != nil {
+		return nil, s.refuse(st, rl.tenant, "cannot count the revocation", err)
+	}
+	// Refresh tokens are random strings without dots, access and ID tokens are
+	// JWTs. The shape says nothing about whether a token is valid.
+	if r.Data.TokenTypeHint == "access_token" || strings.Contains(r.Data.Token, ".") {
+		return nil, &oidc.Error{ErrorType: "unsupported_token_type", Description: "access tokens cannot be revoked, they expire on their own"}
+	}
+	revoked, err := s.sessions.RevokeRefreshToken(ctx, rl.tenant, client, r.Data.Token)
+	if err != nil {
+		return nil, s.fail("cannot revoke the refresh token", rl.tenant, err)
+	}
+	switch {
+	case revoked.Ended:
+		s.audit.Record(ctx, revokeEvent(rl.tenant, client, revoked, audit.Success))
+	case revoked.SessionID != "" && !revoked.Owned:
+		// Someone presents a token of another client: worth a record.
+		s.audit.Record(ctx, revokeEvent(rl.tenant, client, revoked, audit.Failure))
+	}
+	return op.NewResponse(nil), nil
+}
+
+func revokeEvent(tenant string, client directory.Client, revoked session.Revoked, outcome string) audit.Event {
+	return audit.Event{
+		Tenant: tenant, Action: "token.revoke", Outcome: outcome,
+		Actor:   audit.Actor{Type: audit.Client, ID: client.ID, Realm: tenant},
+		Target:  audit.Target{Type: "session", ID: revoked.SessionID},
+		Details: map[string]any{"user": revoked.UserID, "kind": "refresh_token"},
+	}
 }
 
 // JWTProfile refuses the one grant that skips VerifyClient.

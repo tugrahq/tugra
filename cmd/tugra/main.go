@@ -178,6 +178,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicKeys:     signingKeys.Public,
 		API:            api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
+		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
 		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
 			return directory.HasPublicCodeClients(ctx, pool, tenant)

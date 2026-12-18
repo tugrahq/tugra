@@ -147,11 +147,11 @@ A missing `code` or `redirect_uri` is `invalid_request`, a client that fails to 
 
 The limit per client is high on purpose: every user of the application shares it, so a low one would let anybody lock them all out. Secrets and codes are long and random, so the limits bound the load, they are not what protects them. The IP address is the one of the request, see [Client IP address](installation.md#client-ip-address).
 
-**Browsers.** A single-page application calls the token endpoint and UserInfo from the browser. Tugra answers a cross-origin request only for the origins of the redirect URIs of the client that is calling: the answer has `Access-Control-Allow-Origin` with that origin, and `Vary: Origin`. For any other origin the answer has no CORS headers, so the browser does not let the page read it. A preflight request is allowed if a client of the tenant has a redirect URI at the origin: for `POST` and the `Content-Type` header at the token endpoint, for `GET`, `POST` and the `Authorization` and `Content-Type` headers at UserInfo. It is cached for 10 minutes. The discovery document and the keys do not say which client asks, so they are readable by the pages at the origin of any redirect URI of a client of the tenant that can sign users in. An origin is `scheme://host[:port]` and is compared exactly, so a loopback redirect URI with another port is another origin. Credentials such as cookies are never allowed. A request that does not authenticate a known client, or does not carry a valid access token, gets no CORS headers. The system realm has no CORS headers.
+**Browsers.** A single-page application calls the token endpoint and UserInfo from the browser. Tugra answers a cross-origin request only for the origins of the redirect URIs of the client that is calling: the answer has `Access-Control-Allow-Origin` with that origin, and `Vary: Origin`. For any other origin the answer has no CORS headers, so the browser does not let the page read it. A preflight request is allowed if a client of the tenant has a redirect URI at the origin: for `POST` and the `Content-Type` header at the token and revocation endpoints, for `GET`, `POST` and the `Authorization` and `Content-Type` headers at UserInfo. It is cached for 10 minutes. The discovery document and the keys do not say which client asks, so they are readable by the pages at the origin of any redirect URI of a client of the tenant that can sign users in. An origin is `scheme://host[:port]` and is compared exactly, so a loopback redirect URI with another port is another origin. Credentials such as cookies are never allowed. A request that does not authenticate a known client, or does not carry a valid access token, gets no CORS headers. The system realm has no CORS headers.
 
 Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Options: DENY`. A single-page application uses the code flow and refresh tokens.
 
-**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation and the email flows come with later issues of the phase. The system realm has no code flow.
+**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation (see [Revocation endpoint](#revocation-endpoint)) is supported. The email flows come with later issues of the phase. The system realm has no code flow.
 
 ## Sessions and sign-out
 
@@ -202,7 +202,7 @@ Each issuer signs with its own RS256 key. After a rotation the replaced key stay
 
 A system administrator rotates the key of a tenant, or of the system realm, with `POST /api/v1/tenants/{tenant}/signing-keys/rotate` (`system` for the system realm). The call returns `204`, and the new key signs from then on. Tokens that the old key signed stay valid until they expire, because the old key stays published. Rotation is not scheduled: rotate when a key may be exposed, or on your own schedule from a job that calls the endpoint.
 
-There is no introspection endpoint yet. Revoke by ending the session: refresh tokens stop at once, and an access token is valid until it expires, at most 10 minutes.
+There is no introspection endpoint. A client revokes a refresh token at the [revocation endpoint](#revocation-endpoint), and an administrator ends a session. Refresh tokens stop at once. An access token cannot be revoked and is valid until it expires, at most 10 minutes.
 
 ### Access token claims
 
@@ -312,6 +312,21 @@ Every sign-out through the endpoint is recorded as `session.end` with `via: logo
 ```
 https://auth.example.com/t/acme/logout?id_token_hint=$ID_TOKEN&post_logout_redirect_uri=https%3A%2F%2Fgrafana.example.com%2Flogin&state=abc
 ```
+
+### Revocation endpoint
+
+`POST <issuer>/revoke` is token revocation (RFC 7009). Discovery names it as `revocation_endpoint`, with `revocation_endpoint_auth_methods_supported`. The system realm has one too. The body is `application/x-www-form-urlencoded` with `token` and, optionally, `token_type_hint`. The client authenticates as at the token endpoint: a confidential client with HTTP Basic or `client_secret` in the body, a public client with `client_id` only. Parameters in the URL are refused.
+
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -d token="$REFRESH_TOKEN" -d token_type_hint=refresh_token \
+  https://auth.example.com/t/acme/revoke
+```
+
+- **Refresh token:** the session of the token ends, so no refresh token of the session works again, a token that was replaced already included, and UserInfo stops for its access tokens. Other sessions of the user, and the single sign-on session, stay. The answer is `200` with an empty body.
+- **Access token:** it cannot be revoked, because it is verified from its signature without a call to Tugra. It stops working when it expires, at most 10 minutes, and UserInfo stops as soon as its session ends. A token with `token_type_hint=access_token`, or one that looks like a JWT (it has dots), gets `400` `unsupported_token_type`, so a client does not believe it is revoked. Only the shape is checked, so this tells nothing about whether the token is valid.
+- **Everything else is `200`:** a token that does not exist, has ended, belongs to another client or to another tenant. Only the client a token was issued to can revoke it, and the answer gives no one else a hint that the token exists. An attempt with the token of another client is recorded in the audit log as a failure of the caller.
+- Answers carry `Cache-Control: no-store`. Each client is allowed 300 requests in 5 minutes and each IP address 60, then `429` `too_many_attempts` with `Retry-After`. A request that cannot be authenticated gets `401` `invalid_client`.
+- A browser may call the endpoint from an origin of the client's redirect URIs, as at the token endpoint.
 
 ### Refresh rules
 

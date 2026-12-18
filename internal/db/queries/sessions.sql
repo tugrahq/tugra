@@ -42,6 +42,14 @@ JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
 WHERE rt.tenant_id = $1 AND rt.hash = $2
 FOR UPDATE OF rt;
 
+-- name: RefreshTokenSession :one
+-- The session of a refresh token, also one that was replaced already, and
+-- whether it is still open.
+SELECT rt.session_id, s.client_id, s.user_id, (s.ended_at IS NULL)::boolean AS open
+FROM refresh_tokens rt
+JOIN sessions s ON s.tenant_id = rt.tenant_id AND s.id = rt.session_id
+WHERE rt.tenant_id = $1 AND rt.hash = $2;
+
 -- name: UseRefreshToken :exec
 UPDATE refresh_tokens SET used_at = now(), successor_sealed = $3 WHERE tenant_id = $1 AND hash = $2;
 

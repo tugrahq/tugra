@@ -177,8 +177,9 @@ func (c CSRF) Token(tenant, bound string) string {
 
 // Valid reports whether token is the token of Token(tenant, bound).
 func (c CSRF) Valid(tenant, bound, token string) bool {
-	got, err := base64.RawURLEncoding.Strict().DecodeString(token)
-	return err == nil && hmac.Equal(got, c.mac(tenant, bound))
+	// Compare the text, not the decoded bytes: the base64 decoder skips line
+	// breaks, so a token with one in it would decode to the same bytes.
+	return hmac.Equal([]byte(token), []byte(c.Token(tenant, bound)))
 }
 
 func (c CSRF) mac(tenant, bound string) []byte {

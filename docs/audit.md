@@ -20,6 +20,7 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `session.end` | A sign-out: the direct API (the client signs the session out), or the end session endpoint, which has `via: logout` and `confirmed` (`true` if the user agreed on the page) in its details, and the client if the request named one. At the end session endpoint the actor is the user and the target is the `session` of the hint, or the `sso_session` of the browser if the user agreed on the page. |
 | `session.reuse_detect` | A refresh token that was already used is presented again. The session ends. |
 | `token.issue` | A client gets a token for the management API. |
+| `token.revoke` | A client revokes a refresh token at the revocation endpoint. `success`: the session of the token ended (the target is the `session`, the details name the user and the `kind`, `refresh_token`). `failure`: the client presented a token that belongs to another client, nothing ended (the target is the session of that token). A token that does not exist, or whose session has ended, leaves no event. The token is never stored. At most 60 requests per IP address and 300 per client in 5 minutes are answered. |
 | `tenant.create`, `settings.update` | Management API. |
 | `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |

@@ -190,6 +190,42 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next, row.Scopes, nil)
 }
 
+// Revoked says what RevokeRefreshToken found.
+type Revoked struct {
+	// SessionID and UserID name the session of the token.
+	SessionID, UserID string
+	// Owned tells that the token belongs to the client. If it does not, nothing
+	// was done.
+	Owned bool
+	// Ended tells that the session was open and has ended now.
+	Ended bool
+}
+
+// RevokeRefreshToken ends the session of the refresh token if the token
+// belongs to client, so that none of the tokens of the session works again. A
+// token that was replaced already counts as well. A token that is unknown or
+// belongs to another client is not an error: it returns the zero Revoked for an
+// unknown one, and Owned false for the other.
+func (s *Service) RevokeRefreshToken(ctx context.Context, tenant string, client directory.Client, presented string) (Revoked, error) {
+	q := dbgen.New(s.pool)
+	row, err := q.RefreshTokenSession(ctx, dbgen.RefreshTokenSessionParams{TenantID: tenant, Hash: hash(presented)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Revoked{}, nil
+	}
+	if err != nil {
+		return Revoked{}, err
+	}
+	out := Revoked{SessionID: directory.UUIDString(row.SessionID), UserID: directory.UUIDString(row.UserID), Owned: row.ClientID == client.ID}
+	if !out.Owned || !row.Open {
+		return out, nil
+	}
+	if err := q.ForceEndSession(ctx, dbgen.ForceEndSessionParams{TenantID: tenant, ID: row.SessionID}); err != nil {
+		return Revoked{}, err
+	}
+	out.Ended = true
+	return out, nil
+}
+
 // End ends a session of the client. A session that does not exist, belongs to
 // another client or has ended already is not an error.
 func (s *Service) End(ctx context.Context, tenant string, client directory.Client, sessionID string) error {
