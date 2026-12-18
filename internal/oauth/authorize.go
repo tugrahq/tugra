@@ -1,0 +1,340 @@
+package oauth
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/sso"
+)
+
+// AuthorizePath is the authorization endpoint below the issuer of a tenant.
+const AuthorizePath = "/authorize"
+
+const maxAuthorizeForm = 16 << 10
+
+// PublicKeys returns the public keys of a tenant, and keys.ErrNotFound for a
+// tenant that does not exist.
+type PublicKeys func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error)
+
+// AuthorizeOptions are what the authorization endpoint needs.
+type AuthorizeOptions struct {
+	Pool    *pgxpool.Pool
+	SSO     *sso.Service
+	Logins  *login.Store
+	Codes   *Codes
+	Audit   *audit.Recorder
+	Limiter *ratelimit.Limiter
+	// ClientIP says where a request comes from.
+	ClientIP *clientip.Resolver
+	// Keys verifies the id_token_hint.
+	Keys   PublicKeys
+	Logger *slog.Logger
+}
+
+// AuthorizeEndpoint answers authorization requests of every tenant. The system
+// realm has none.
+type AuthorizeEndpoint struct{ o AuthorizeOptions }
+
+// NewAuthorizeEndpoint returns the authorization endpoint.
+func NewAuthorizeEndpoint(o AuthorizeOptions) *AuthorizeEndpoint {
+	return &AuthorizeEndpoint{o: o}
+}
+
+// Serve answers GET and POST requests to the endpoint of tenant, whose issuer is
+// issuerURL.
+//
+// Until the redirect URI has matched one that is registered for the client,
+// every error is a page and nothing is redirected. After that, errors go back
+// to the application.
+func (e *AuthorizeEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	values, ok := requestValues(w, r)
+	if !ok {
+		return
+	}
+	client, ok := e.client(w, r, tenant, values)
+	if !ok {
+		return
+	}
+	req, perr := parseAuthorize(values, client)
+	if perr != nil {
+		e.refuse(w, r, tenant, req, perr)
+		return
+	}
+	e.authorize(w, r, tenant, issuerURL, client, req)
+}
+
+// authorize decides between a code, a sign-in and an error for a request that
+// is valid.
+func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, req authRequest) {
+	ctx := r.Context()
+	if req.Consent || req.SelectAccount {
+		// There is no screen to ask for consent or to pick an account.
+		e.refuse(w, r, tenant, req, &authError{Code: "interaction_required", Description: "consent and account selection are not supported"})
+		return
+	}
+	var hinted string
+	if req.IDTokenHint != "" {
+		sub, err := e.hintSubject(ctx, tenant, issuerURL, client.ID, req.IDTokenHint)
+		if errors.Is(err, errBadHint) {
+			e.refuse(w, r, tenant, req, invalid("the id_token_hint is not valid"))
+			return
+		}
+		if err != nil {
+			e.fail(w, r, tenant, req, "cannot verify the id_token_hint", err)
+			return
+		}
+		hinted = sub
+	}
+	session, err := e.o.SSO.FromRequest(ctx, r, tenant)
+	if err != nil && !errors.Is(err, sso.ErrNoSession) {
+		e.fail(w, r, tenant, req, "cannot read the single sign-on session", err)
+		return
+	}
+	// A session is of use unless the request asks for a new sign-in: with
+	// prompt=login, with a max_age that the sign-in has outlived (0 always
+	// has), or with a hint that names another user.
+	usable := err == nil && !req.Login
+	if usable && req.HasMaxAge {
+		usable = req.MaxAge > 0 && session.Age <= time.Duration(req.MaxAge)*time.Second
+	}
+	if usable && hinted != "" {
+		usable = hinted == directory.UUIDString(session.UserID)
+	}
+	switch {
+	case usable:
+		if err := e.o.SSO.Touch(ctx, tenant, session.ID); err != nil {
+			e.o.Logger.Warn("cannot touch the single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		}
+		e.issue(w, r, tenant, req, session)
+	case req.None:
+		e.refuse(w, r, tenant, req, &authError{Code: "login_required", Description: "the user has to sign in"})
+	case client.LoginURL != "":
+		// The custom sign-in page of a client needs the login challenge.
+		e.refuse(w, r, tenant, req, &authError{Code: "temporarily_unavailable", Description: "the sign-in of this application is not available"})
+	default:
+		e.signIn(w, r, tenant, issuerURL, req)
+	}
+}
+
+// Continue goes on with a request after the sign-in page has signed the user
+// in. It is the continuation of the page. The request waited in the store, so it
+// is checked again against the client as it is now.
+func (e *AuthorizeEndpoint) Continue(w http.ResponseWriter, r *http.Request, c login.Completed) {
+	values, err := url.ParseQuery(string(c.Request.Data))
+	if err != nil {
+		e.o.Logger.Error("a stored sign-in request cannot be read", "tenant", logsafe.Clean(c.Tenant))
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid. Go back to the application and start again.")
+		return
+	}
+	client, err := directory.GetClient(r.Context(), e.o.Pool, c.Tenant, c.Request.ClientID)
+	if err != nil && !errors.Is(err, directory.ErrNotFound) {
+		e.fail(w, r, c.Tenant, authRequest{}, "cannot read the client", err)
+		return
+	}
+	values.Set("client_id", client.ID)
+	req, perr := parseAuthorize(values, client)
+	if err != nil || client.ID != c.Request.ClientID || (perr != nil && perr.Page) {
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The application cannot sign users in any more. Go back to the application and start again.")
+		return
+	}
+	if perr != nil {
+		e.refuse(w, r, c.Tenant, req, perr)
+		return
+	}
+	e.issue(w, r, c.Tenant, req, c.Session)
+}
+
+// issue makes the code and sends the browser back to the application.
+func (e *AuthorizeEndpoint) issue(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, session sso.Session) {
+	code, err := e.o.Codes.Issue(r.Context(), tenant, Code{
+		ClientID: req.ClientID, UserID: session.UserID, RedirectURI: req.RedirectURI, Scopes: req.Scopes, Nonce: req.Nonce,
+		CodeChallenge: req.CodeChallenge, SSOSessionID: session.ID, AuthTime: session.AuthTime,
+	})
+	if err != nil {
+		e.fail(w, r, tenant, req, "cannot issue an authorization code", err)
+		return
+	}
+	e.o.Audit.Record(r.Context(), audit.Event{
+		Tenant: tenant, Action: "authorization.code_issue", Outcome: audit.Success,
+		Actor:   audit.Actor{Type: audit.User, ID: directory.UUIDString(session.UserID), Realm: tenant},
+		Target:  audit.Target{Type: "client", ID: req.ClientID},
+		Details: map[string]any{"scopes": req.Scopes},
+	})
+	redirect(w, r, req.RedirectURI, url.Values{"code": {code}}, req.State)
+}
+
+// signIn keeps the request and sends the browser to the sign-in page.
+func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, req authRequest) {
+	id, err := e.o.Logins.Create(r.Context(), tenant, login.Request{ClientID: req.ClientID, LoginHint: req.LoginHint, Data: req.stored()})
+	if err != nil {
+		e.fail(w, r, tenant, req, "cannot store the sign-in request", err)
+		return
+	}
+	page.Headers(w)
+	w.Header().Set("Location", issuerURL+login.Path+"?"+url.Values{"request": {id}}.Encode())
+	w.WriteHeader(redirectStatus(r))
+}
+
+// client finds the client of the request, or answers with a page.
+func (e *AuthorizeEndpoint) client(w http.ResponseWriter, r *http.Request, tenant string, values url.Values) (directory.Client, bool) {
+	id, ok := single(values, "client_id")
+	if !ok || id == "" || !plainText(id, maxClientID) {
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The request does not name the application. Go back to the application and start again.")
+		return directory.Client{}, false
+	}
+	client, err := directory.GetClient(r.Context(), e.o.Pool, tenant, id)
+	if errors.Is(err, directory.ErrNotFound) {
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The application is not known here. Go back to the application and start again.")
+		return directory.Client{}, false
+	}
+	if err != nil {
+		e.fail(w, r, tenant, authRequest{}, "cannot read the client", err)
+		return directory.Client{}, false
+	}
+	return client, true
+}
+
+// refuse answers a request that is not valid or cannot be served: with a page
+// as long as the redirect URI is not trusted, and with a redirect after.
+func (e *AuthorizeEndpoint) refuse(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, err *authError) {
+	if err.Page {
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The request is not valid: "+err.Description+". Go back to the application and start again.")
+		return
+	}
+	e.auditFailure(r, tenant, req.ClientID, err.Code)
+	redirect(w, r, req.RedirectURI, url.Values{"error": {err.Code}, "error_description": {err.Description}}, req.State)
+}
+
+// fail logs an error of ours and answers server_error, to the application if its
+// redirect URI is trusted, and with a page otherwise.
+func (e *AuthorizeEndpoint) fail(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, message string, err error) {
+	e.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
+	if req.RedirectURI == "" {
+		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		return
+	}
+	e.refuse(w, r, tenant, req, &authError{Code: "server_error", Description: "the server could not answer the request"})
+}
+
+// auditFailure records a request that failed after its redirect URI was
+// trusted. Only a few are recorded for each address.
+func (e *AuthorizeEndpoint) auditFailure(r *http.Request, tenant, clientID, reason string) {
+	ctx := r.Context()
+	if _, err := e.o.Limiter.Allow(ctx, ratelimit.AuthorizationFailure, tenant, ratelimit.Subjects{Source: e.o.ClientIP.Addr(r)}); err != nil {
+		var limited *ratelimit.LimitedError
+		if !errors.As(err, &limited) {
+			e.o.Logger.Error("cannot count a failed authorization request", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		}
+		return
+	}
+	e.o.Audit.Record(ctx, audit.Event{
+		Tenant: tenant, Action: "authorization.code_issue", Outcome: audit.Failure,
+		Actor:   audit.Actor{Type: audit.Anonymous, Realm: tenant},
+		Target:  audit.Target{Type: "client", ID: clientID},
+		Details: map[string]any{"reason": reason},
+	})
+}
+
+// errBadHint says that an id_token_hint cannot be used.
+var errBadHint = errors.New("the id_token_hint is not valid")
+
+// hintSubject checks an id_token_hint and returns its subject. The token has to
+// be an ID token of this issuer, signed with one of its keys, for this client.
+// It may have expired: the hint says who the application expects, nothing more.
+func (e *AuthorizeEndpoint) hintSubject(ctx context.Context, tenant, issuerURL, clientID, hint string) (string, error) {
+	tok, err := jwt.ParseSigned(hint, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		return "", errBadHint
+	}
+	for _, h := range tok.Headers {
+		// An access token is not an ID token.
+		if typ, _ := h.ExtraHeaders[jose.HeaderType].(string); strings.EqualFold(typ, "at+jwt") {
+			return "", errBadHint
+		}
+	}
+	set, err := e.o.Keys(ctx, tenant)
+	if errors.Is(err, keys.ErrNotFound) {
+		return "", errBadHint
+	}
+	if err != nil {
+		return "", err
+	}
+	var claims jwt.Claims
+	if err := tok.Claims(set, &claims); err != nil || claims.Issuer != issuerURL || claims.Subject == "" || !slices.Contains(claims.Audience, clientID) {
+		return "", errBadHint
+	}
+	return claims.Subject, nil
+}
+
+// redirect sends the browser to uri with extra parameters and the state. The
+// URI has matched a registered one, so it is an absolute http or https URI
+// without a fragment.
+func redirect(w http.ResponseWriter, r *http.Request, uri string, params url.Values, state string) {
+	if state != "" {
+		params.Set("state", state)
+	}
+	sep := "?"
+	if strings.Contains(uri, "?") {
+		sep = "&"
+	}
+	page.Headers(w)
+	w.Header().Set("Location", uri+sep+params.Encode())
+	w.WriteHeader(redirectStatus(r))
+}
+
+// redirectStatus is 303 after a POST, so that browsers follow with a GET.
+func redirectStatus(r *http.Request) int {
+	if r.Method == http.MethodPost {
+		return http.StatusSeeOther
+	}
+	return http.StatusFound
+}
+
+// requestValues returns the parameters of the request: the query of a GET, and
+// the body of a POST, which is a small URL-encoded form (OpenID Connect Core,
+// section 3.1.2.1). It answers with a page and returns false for anything else.
+func requestValues(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	bad := func(status int, message string) (url.Values, bool) {
+		page.Error(w, status, "Cannot sign in", message)
+		return nil, false
+	}
+	if r.Method != http.MethodPost {
+		return r.URL.Query(), true
+	}
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/x-www-form-urlencoded" {
+		return bad(http.StatusBadRequest, "The request is not valid.")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAuthorizeForm))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return bad(http.StatusRequestEntityTooLarge, "The request is too large.")
+		}
+		return bad(http.StatusBadRequest, "The request is not valid.")
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		return bad(http.StatusBadRequest, "The request is not valid.")
+	}
+	return values, true
+}

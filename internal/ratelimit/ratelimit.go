@@ -58,6 +58,14 @@ var (
 		User:   Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 		Source: Rule{Max: 20, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 	}
+	// AuthorizationFailure limits how many failed requests to the authorization
+	// endpoint are written to the audit log. A request that fails is still
+	// answered; only the event is dropped once an address is over the limit, so
+	// that nobody can fill the log with bad requests.
+	AuthorizationFailure = Purpose{
+		Name:   "authorization_failure",
+		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
 	// PasswordReset limits requests for a reset email. It is slower than sign-in,
 	// because every request sends an email.
 	PasswordReset = Purpose{

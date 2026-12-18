@@ -1,0 +1,112 @@
+package oauth
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tugrahq/tugra/internal/directory"
+)
+
+func FuzzParseAuthorize(f *testing.F) {
+	base := "client_id=web&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&response_type=code&scope=openid+profile&state=xyz"
+	challenge := "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+	for _, seed := range []string{
+		base, "", "%", "client_id=web", base + "&nonce=n&prompt=none&max_age=0&login_hint=a%40b",
+		base + "&code_challenge=" + challenge + "&code_challenge_method=S256", base + "&code_challenge=" + challenge + "&code_challenge_method=plain",
+		base + "&request=x", base + "&request_uri=x", base + "&claims=%7B%7D", base + "&acr_values=1", base + "&registration=1",
+		base + "&state=%00", base + "&prompt=none+login", base + "&max_age=-1", base + "&max_age=99999999999999999999",
+		base + "&id_token_hint=a.b.c", base + "&client_id=other", base + "&redirect_uri=https%3A%2F%2Fevil.example.com",
+		"client_id=web&redirect_uri=http%3A%2F%2F127.0.0.1%3A99%2Fcb&response_type=code&scope=openid&code_challenge=" + challenge + "&code_challenge_method=S256",
+		"client_id=web&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb%23x", "scope=" + strings.Repeat("a", 1000),
+	} {
+		f.Add(seed)
+	}
+	clients := []directory.Client{
+		{ID: "web", Grants: []string{directory.GrantAuthorizationCode}, RedirectURIs: []string{"https://app.example.com/cb", "http://127.0.0.1/cb"}, Scopes: []string{"openid", "profile"}},
+		{ID: "web", Public: true, Grants: []string{directory.GrantAuthorizationCode}, RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"openid"}},
+	}
+	f.Fuzz(func(t *testing.T, query string) {
+		values, err := url.ParseQuery(query)
+		if err != nil {
+			return
+		}
+		for _, client := range clients {
+			req, perr := parseAuthorize(values, client)
+			if perr != nil {
+				if perr.Code == "" || perr.Description == "" {
+					t.Fatalf("an error without a code or description: %+v", perr)
+				}
+				if perr.Page && (req.RedirectURI != "" && !directory.RedirectURIAllowed(client.RedirectURIs, req.RedirectURI)) {
+					t.Fatalf("page error with an untrusted redirect URI %q", req.RedirectURI)
+				}
+				// Whatever goes back to the application was checked first.
+				if !perr.Page && !directory.RedirectURIAllowed(client.RedirectURIs, req.RedirectURI) {
+					t.Fatalf("error for the untrusted redirect URI %q", req.RedirectURI)
+				}
+				if req.State != "" && !plainText(req.State, maxState) {
+					t.Fatalf("state %q echoed", req.State)
+				}
+				continue
+			}
+			if values.Get("client_id") != client.ID || client.Disabled || len(values["redirect_uri"]) != 1 || values.Get("redirect_uri") != req.RedirectURI ||
+				!directory.RedirectURIAllowed(client.RedirectURIs, req.RedirectURI) {
+				t.Fatalf("accepted %q", query)
+			}
+			if !slices.Contains(req.Scopes, "openid") || slices.ContainsFunc(req.Scopes, func(s string) bool { return !slices.Contains(client.Scopes, s) }) {
+				t.Fatalf("scopes %v", req.Scopes)
+			}
+			if values.Get("response_type") != "code" || (req.CodeChallenge == "") != (values.Get("code_challenge") == "") ||
+				(req.CodeChallenge != "" && (values.Get("code_challenge_method") != "S256" || !validChallenge(req.CodeChallenge))) ||
+				(client.RequiresPKCE() && req.CodeChallenge == "") {
+				t.Fatalf("accepted a request with the wrong response type or challenge: %q", query)
+			}
+			if req.None && (req.Login || req.Consent || req.SelectAccount) {
+				t.Fatalf("prompt none with others: %q", query)
+			}
+			for _, name := range []string{"request", "request_uri", "registration", "claims", "acr_values"} {
+				if values.Has(name) {
+					t.Fatalf("accepted %s", name)
+				}
+			}
+			// What waits for a sign-in comes back as the same request.
+			again, perr := parseAuthorize(mustParse(t, req.stored()), client)
+			if perr != nil || again.RedirectURI != req.RedirectURI || again.State != req.State || again.Nonce != req.Nonce ||
+				again.CodeChallenge != req.CodeChallenge || !slices.Equal(again.Scopes, req.Scopes) {
+				t.Fatalf("stored request %q does not parse back: %+v %+v", req.stored(), again, perr)
+			}
+		}
+	})
+}
+
+func mustParse(t *testing.T, raw []byte) url.Values {
+	t.Helper()
+	v, err := url.ParseQuery(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func FuzzRequestValues(f *testing.F) {
+	for _, seed := range []string{"client_id=web&scope=openid", "", "%", "a=1&a=2", "\x00=\x00", strings.Repeat("a=b&", 100)} {
+		f.Add(seed, "application/x-www-form-urlencoded")
+	}
+	f.Add("a=1", "multipart/form-data; boundary=x")
+	f.Add("a=1", "application/x-www-form-urlencoded; charset=\x00")
+	f.Fuzz(func(t *testing.T, body, contentType string) {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		w := httptest.NewRecorder()
+		values, ok := requestValues(w, r)
+		switch {
+		case ok && values == nil:
+			t.Fatal("no values for an accepted form")
+		case !ok && (w.Code < 400 || w.Header().Get("Location") != ""):
+			t.Fatalf("a refused form got status %d", w.Code)
+		}
+	})
+}

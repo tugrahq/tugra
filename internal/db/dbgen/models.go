@@ -22,6 +22,22 @@ type AuditEvent struct {
 	Details    []byte
 }
 
+type AuthorizationCode struct {
+	TenantID      string
+	Hash          []byte
+	ClientID      string
+	UserID        pgtype.UUID
+	SsoSessionID  pgtype.UUID
+	RedirectUri   string
+	Scopes        []string
+	Nonce         string
+	CodeChallenge string
+	AuthTime      pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	ConsumedAt    pgtype.Timestamptz
+}
+
 type Client struct {
 	TenantID               string
 	ID                     string

@@ -15,6 +15,7 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 |---|---|
 | `user.sign_in` | A sign-in through the direct API or the built-in sign-in page. A sign-in on the page has `via: browser` in its details. Failures say `reason`: `invalid_credentials` or `rate_limited`. The login that was typed is not stored, because it may be a password in the wrong field, and the reason is the same for accounts that exist and that do not. |
 | `user.password_change` | A user changes their own password. Failures as for sign-in. |
+| `authorization.code_issue` | The authorization endpoint issued a code to a client for a signed-in user (`success`, with the scopes), or refused a request after its redirect URI was trusted (`failure`, with the OAuth error as `reason`). The actor of a failure is `anonymous`. At most 30 failures per IP address in 5 minutes are recorded. Requests before the redirect URI is trusted are not recorded. The code is never stored in an event. |
 | `session.end` | A sign-out. |
 | `session.reuse_detect` | A refresh token that was already used is presented again. The session ends. |
 | `token.issue` | A client gets a token for the management API. |

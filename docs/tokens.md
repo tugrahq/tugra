@@ -68,7 +68,7 @@ A client can instead set `login_url` and `login_client`:
 
 #### Sign-in page
 
-When the browser has no single sign-on session, the authorization endpoint stores the request for 15 minutes and sends the browser to `<issuer>/login?request=<id>`. The id is random, 256 bits, and only its hash is stored. The authorization endpoint comes later: until it exists, the page answers "not available".
+When the browser has no single sign-on session, the authorization endpoint stores the request for 15 minutes and sends the browser to `<issuer>/login?request=<id>`. The id is random, 256 bits, and only its hash is stored.
 
 - The page asks for an email address or a username, and a password. It has no self-registration and no "forgot password" link yet.
 - It uses the same check as the direct API: the same limits per account and per IP address, the same lockout (one counter for both, so a lockout holds on both), and the same answer for an unknown account, a wrong password and a user who may not sign in. The IP address is the one of the browser: see [Client IP address](installation.md#client-ip-address).
@@ -76,6 +76,38 @@ When the browser has no single sign-on session, the authorization endpoint store
 - A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before, and continues the authorization request.
 - A request that is unknown, expired or used shows an error page. The page never redirects to a URL of the request, because that URL is not trusted yet.
 - The sign-in is in the audit log as `user.sign_in` with `via: browser`. The page is the same for every tenant and has no branding yet.
+
+#### Authorization endpoint
+
+`GET` or `POST <issuer>/authorize`. The system realm has none. A `POST` sends the parameters as `application/x-www-form-urlencoded`; the query string of a `POST` is ignored. This version answers with a code, and the `authorization_code` grant of the token endpoint, which redeems it, comes next. Discovery does not advertise the flow before that.
+
+| Parameter | Rule |
+|---|---|
+| `client_id` | a client of the tenant with the `authorization_code` grant, not disabled |
+| `redirect_uri` | required; one of the client's `redirect_uris` (exact match, a loopback URI may differ in its port) |
+| `response_type` | `code` |
+| `response_mode` | `query`, the default |
+| `scope` | required, has to include `openid`, and only scopes that the client may request |
+| `state`, `nonce` | optional, at most 512 characters, no control characters |
+| `code_challenge`, `code_challenge_method` | `S256` only (`plain` is refused). Required for a public client. A request that has a challenge needs the `code_verifier` at the token endpoint, for every client |
+| `prompt` | `none` and `login`. `consent` and `select_account` are answered with `interaction_required`, because Tugra has no such screen. `none` cannot be combined |
+| `max_age` | seconds; a sign-in that is older, or `0`, makes the user sign in again |
+| `login_hint` | shown in the login field of the sign-in page |
+| `id_token_hint` | an ID token of this issuer for this client, expired or not. If it names another user than the one who is signed in, the session is not used |
+
+`request`, `request_uri`, `registration`, `claims` and `acr_values` are refused, and discovery says `request_parameter_supported`, `request_uri_parameter_supported` and `claims_parameter_supported` are `false`. A parameter that is sent twice is refused. Other parameters, such as `ui_locales`, are ignored.
+
+What happens:
+
+1. Until the `redirect_uri` has matched one of the client's, an error is shown as a page and the browser is never redirected. The same holds for an unknown or disabled client and for a client of another tenant.
+2. After that, an error goes back to the redirect URI as `error`, `error_description` and `state`. The codes are `invalid_request`, `unsupported_response_type`, `invalid_scope`, `request_not_supported`, `request_uri_not_supported`, `registration_not_supported`, `login_required`, `interaction_required`, `temporarily_unavailable` and `server_error`. The description never repeats what the request sent.
+3. With a single sign-on session, and without `prompt=login`, an exceeded `max_age` or a mismatching `id_token_hint`, the endpoint issues a code and redirects at once. The use renews the idle time of the session.
+4. Without one, `prompt=none` returns `login_required`. Otherwise the endpoint stores the request (see [Sign-in page](#sign-in-page)) and sends the browser to the page. After the sign-in it issues the code, checking the request against the client again, as the client may have changed in the meantime.
+5. A client with `login_url` cannot sign in a user without a session yet: it gets `temporarily_unavailable`. The login challenge comes later.
+
+An authorization code is random (256 bits), lives for one minute and works once, also across replicas. Only its hash is stored. It is bound to the client, the redirect URI, the scopes, the `nonce`, the PKCE challenge, the user, the single sign-on session and the time of the sign-in (`auth_time`). A code that is used a second time is not forgotten: the row stays for a day, so that the token endpoint can tell a reuse from a code that never existed, and end the session it started. Responses carry `Cache-Control: no-store`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Hidden-frame `prompt=none` does not work, because the pages cannot be framed.
+
+Failed requests that came back to a trusted redirect URI are in the audit log as `authorization.code_issue` with outcome `failure`. At most 30 per IP address in 5 minutes are recorded, so that nobody can fill the log.
 
 ## Sessions and sign-out
 
@@ -117,7 +149,7 @@ A caller of the management API that does not send the single sign-on settings ge
 
 Your backend verifies the signature with the tenant's public keys and checks the header `typ` is `at+jwt`, and `iss`, `aud` and `exp`. Checking `typ` stops an ID token from being accepted as an access token. It does not call Tugra for each request.
 
-- Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: it comes with the OpenID Connect sign-in.
+- Discovery: `<issuer>/.well-known/openid-configuration`. This version lists only what it supports: the token endpoint, the keys, the `client_credentials` and `refresh_token` grants. It has no authorization endpoint yet, so it is not an OpenID Connect provider document: the authorization code flow is added when the token endpoint can finish it.
 - Keys: `<issuer>/.well-known/jwks.json`
 
 Each issuer signs with its own RS256 key. After a rotation the replaced key stays published for 24 hours, so tokens it signed stay valid. A key that was replaced more than 24 hours ago is deleted by the maintenance task, which runs every minute on every replica. A verifier that meets an unknown key ID fetches the keys again.
