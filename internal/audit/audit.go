@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/logsafe"
 )
 
 // Outcomes.
@@ -87,8 +88,8 @@ func (r *Recorder) Record(ctx context.Context, e Event) {
 		})
 	}
 	if err != nil {
-		r.logger.Error("cannot record an audit event", "tenant", e.Tenant, "action", e.Action, "outcome", e.Outcome,
-			"actor", e.Actor.Type+":"+e.Actor.ID, "target", e.Target.Type+":"+e.Target.ID, "error", err.Error())
+		r.logger.Error("cannot record an audit event", "tenant", logsafe.Clean(e.Tenant), "action", logsafe.Clean(e.Action), "outcome", logsafe.Clean(e.Outcome),
+			"actor", logsafe.Clean(e.Actor.Type+":"+e.Actor.ID), "target", logsafe.Clean(e.Target.Type+":"+e.Target.ID), "error", err.Error())
 	}
 }
 
