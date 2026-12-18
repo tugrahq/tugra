@@ -1,0 +1,257 @@
+package login
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/signin"
+	"github.com/tugrahq/tugra/internal/sso"
+)
+
+// Path is the path of the page below the issuer of a tenant. The authorization
+// endpoint sends the browser to Path?request=<id>.
+const Path = "/login"
+
+const maxForm = 16 << 10
+
+// Completed is what the page hands over after a sign-in.
+type Completed struct {
+	Tenant string
+	// IssuerURL is the issuer of the tenant.
+	IssuerURL string
+	// Request is the stored request, which is now used up.
+	Request Request
+	User    directory.User
+	// Session is the single sign-on session that the sign-in established. Its
+	// cookie is already in the response.
+	Session sso.Session
+}
+
+// Continuation goes on with the authorization request after a sign-in. It answers
+// the request, for example with a redirect to the application.
+type Continuation func(w http.ResponseWriter, r *http.Request, c Completed)
+
+// Options are what the pages need.
+type Options struct {
+	Store         *Store
+	Authenticator *signin.Authenticator
+	SSO           *sso.Service
+	Audit         *audit.Recorder
+	ClientIP      *clientip.Resolver
+	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
+	PublicURL string
+	// CSRFKey signs the tokens of the forms.
+	CSRFKey []byte
+	Logger  *slog.Logger
+	// Continue is the authorization endpoint. Without it the pages are not
+	// available: there is nothing to continue with.
+	Continue Continuation
+}
+
+// Pages serves the sign-in page of every tenant.
+type Pages struct {
+	o    Options
+	csrf page.CSRF
+}
+
+// NewPages returns the pages.
+func NewPages(o Options) *Pages {
+	return &Pages{o: o, csrf: page.NewCSRF(o.CSRFKey)}
+}
+
+var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>
+{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+{{end}}<form method="post" action="login">
+<input type="hidden" name="request" value="{{.Request}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="login">Email or username</label>
+<input id="login" name="login" type="text" value="{{.Login}}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required{{if not .Login}} autofocus{{end}}>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required{{if .Login}} autofocus{{end}}{{if .Error}} aria-describedby="error"{{end}}>
+<button type="submit">Sign in</button>
+</form>{{end}}`)
+
+type form struct {
+	Request, CSRF, Login, Error string
+}
+
+// Show serves GET: the form of a request that waits for a sign-in.
+func (p *Pages) Show(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	if !p.available(w) {
+		return
+	}
+	id := r.URL.Query().Get("request")
+	req, err := p.o.Store.Get(r.Context(), tenant, id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		expired(w)
+	case err != nil:
+		p.serverError(w, "cannot read the sign-in request", tenant, err)
+	default:
+		p.render(w, http.StatusOK, tenant, id, req.LoginHint, "")
+	}
+}
+
+// Submit serves POST: the credentials of the user.
+func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	if !p.available(w) {
+		return
+	}
+	if !page.SameOrigin(r, p.o.PublicURL) {
+		page.Error(w, http.StatusForbidden, "Cannot sign in", "The form did not come from this site. Go back to the application and start again.")
+		return
+	}
+	values, ok := readForm(w, r)
+	if !ok {
+		return
+	}
+	id := values.Get("request")
+	if !p.csrf.Valid(tenant, id, values.Get("csrf")) {
+		page.Error(w, http.StatusForbidden, "Cannot sign in", "The form has expired. Go back to the application and start again.")
+		return
+	}
+	req, err := p.o.Store.Get(r.Context(), tenant, id)
+	if errors.Is(err, ErrNotFound) {
+		expired(w)
+		return
+	}
+	if err != nil {
+		p.serverError(w, "cannot read the sign-in request", tenant, err)
+		return
+	}
+	user, secret := values.Get("login"), values.Get("password")
+	if !signin.ValidLogin(user) || !signin.ValidPassword(secret) {
+		p.render(w, http.StatusBadRequest, tenant, id, user, wrongMessage)
+		return
+	}
+	account, err := p.o.Authenticator.Authenticate(r.Context(), tenant, user, secret, p.o.ClientIP.Addr(r))
+	var limited *ratelimit.LimitedError
+	switch {
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		p.failed(r, tenant, req, "rate_limited")
+		p.render(w, http.StatusTooManyRequests, tenant, id, user, "Too many attempts. Wait a while and try again.")
+		return
+	case errors.Is(err, signin.ErrBadCredentials):
+		p.failed(r, tenant, req, "invalid_credentials")
+		p.render(w, http.StatusUnauthorized, tenant, id, user, wrongMessage)
+		return
+	case err != nil:
+		p.serverError(w, "cannot check the credentials", tenant, err)
+		return
+	}
+	p.finish(w, r, tenant, issuerURL, id, req, user, account)
+}
+
+const wrongMessage = "The email address, username or password is not right."
+
+// finish signs the user in and goes on with the request.
+func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL, id string, req Request, typed string, account directory.User) {
+	ctx := r.Context()
+	// The session that the browser had is replaced, not kept beside the new one.
+	before, err := p.o.SSO.FromRequest(ctx, r, tenant)
+	if err != nil && !errors.Is(err, sso.ErrNoSession) {
+		p.o.Logger.Error("cannot read the single sign-on session", "tenant", tenant, "error", err.Error())
+	}
+	session, err := p.o.SSO.Establish(ctx, w, tenant, account.ID)
+	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
+		p.failed(r, tenant, req, "invalid_credentials")
+		p.render(w, http.StatusUnauthorized, tenant, id, typed, wrongMessage)
+		return
+	}
+	if err != nil {
+		p.serverError(w, "cannot start the single sign-on session", tenant, err)
+		return
+	}
+	p.o.Audit.Record(ctx, audit.Event{
+		Tenant: tenant, Action: "user.sign_in", Outcome: audit.Success,
+		Actor:   audit.Actor{Type: audit.User, ID: account.Subject(), Realm: tenant},
+		Target:  audit.Target{Type: "user", ID: account.Subject()},
+		Details: map[string]any{"client": req.ClientID, "via": "browser"},
+	})
+	if before.ID.Valid {
+		if err := p.o.SSO.End(ctx, tenant, before.ID); err != nil {
+			p.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", tenant, "error", err.Error())
+		}
+	}
+	taken, err := p.o.Store.Take(ctx, tenant, id)
+	if errors.Is(err, ErrNotFound) { // used by a form sent twice
+		expired(w)
+		return
+	}
+	if err != nil {
+		p.serverError(w, "cannot take the sign-in request", tenant, err)
+		return
+	}
+	p.o.Continue(w, r, Completed{Tenant: tenant, IssuerURL: issuerURL, Request: taken, User: account, Session: session})
+}
+
+// failed audits a sign-in that did not work. The login that was typed is not
+// stored, as it may be a password in the wrong field. The same reason is given
+// for an account that exists and one that does not.
+func (p *Pages) failed(r *http.Request, tenant string, req Request, reason string) {
+	p.o.Audit.Record(r.Context(), audit.Event{
+		Tenant: tenant, Action: "user.sign_in", Outcome: audit.Failure,
+		Actor:   audit.Actor{Type: audit.Anonymous, Realm: tenant},
+		Target:  audit.Target{Type: "client", ID: req.ClientID},
+		Details: map[string]any{"reason": reason, "via": "browser"},
+	})
+}
+
+func (p *Pages) render(w http.ResponseWriter, status int, tenant, id, login, message string) {
+	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message})
+}
+
+// available answers and returns false if the pages cannot finish a sign-in, so
+// that nobody types a password into a page that goes nowhere.
+func (p *Pages) available(w http.ResponseWriter) bool {
+	if p.o.Continue == nil {
+		page.Error(w, http.StatusNotFound, "Not available", "Sign-in with this page is not available.")
+		return false
+	}
+	return true
+}
+
+func (p *Pages) serverError(w http.ResponseWriter, message, tenant string, err error) {
+	p.o.Logger.Error(message, "tenant", tenant, "error", err.Error())
+	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+}
+
+func expired(w http.ResponseWriter) {
+	page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid or has expired. Go back to the application and start again.")
+}
+
+// readForm answers and returns false unless the body is a small URL-encoded
+// form. Only the body is read: the query string of a POST is not a form field.
+func readForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/x-www-form-urlencoded" {
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The form is not valid.")
+		return nil, false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxForm))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			page.Error(w, http.StatusRequestEntityTooLarge, "Cannot sign in", "The form is too large.")
+		} else {
+			page.Error(w, http.StatusBadRequest, "Cannot sign in", "The form is not valid.")
+		}
+		return nil, false
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The form is not valid.")
+		return nil, false
+	}
+	return values, true
+}

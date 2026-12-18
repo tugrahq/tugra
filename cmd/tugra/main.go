@@ -14,12 +14,14 @@ import (
 
 	"github.com/tugrahq/tugra/internal/api"
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/declarative"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/metrics"
@@ -120,7 +122,18 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	signingKeys := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool, box.Derive("ratelimit")), recorder, logger)
+	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
+	direct := signin.NewEndpoint(pool, sessions, limiter, recorder, logger)
+	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
+	if err != nil {
+		return err
+	}
+	// The sign-in page has no authorization endpoint to continue with yet, so it
+	// answers "not available" until one is set as Continue.
+	pages := login.NewPages(login.Options{
+		Store: login.NewStore(pool), Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
+		ClientIP: clientip.New(cfg.TrustedProxies), PublicURL: cfg.PublicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger,
+	})
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
 	go func() {
@@ -128,6 +141,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
 			maintenance.Task{Name: "refresh tokens", Run: func(ctx context.Context) error { return session.Purge(ctx, pool) }},
 			maintenance.Task{Name: "single sign-on sessions", Run: func(ctx context.Context) error { return sso.Purge(ctx, pool) }},
+			maintenance.Task{Name: "sign-in requests", Run: func(ctx context.Context) error { return login.Purge(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
@@ -153,5 +167,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		SignOut:    direct.SignOut,
 
 		ChangePassword: direct.ChangePassword,
+		LoginPage:      pages.Show,
+		LoginSubmit:    pages.Submit,
 	}, logger)), logger)
 }

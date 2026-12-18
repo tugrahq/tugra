@@ -12,6 +12,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/signin"
 )
@@ -44,8 +45,8 @@ type discoveryDocument struct {
 // the system realm.
 func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	publicURL, publicKeys := o.PublicURL, o.PublicKeys
-	// handle serves path below every issuer.
-	handle := func(method, path string, serve func(w http.ResponseWriter, r *http.Request, realm, issuerURL string)) {
+	// tenantOnly serves path below the issuer of every tenant.
+	tenantOnly := func(method, path string, serve IssuerHandler) {
 		mux.HandleFunc(method+" /t/{tenant}"+path, func(w http.ResponseWriter, r *http.Request) {
 			id := r.PathValue("tenant")
 			if identity.TenantID(id) != nil { // includes the reserved id of the system realm
@@ -54,6 +55,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			}
 			serve(w, r, id, publicURL+"/t/"+id)
 		})
+	}
+	// handle serves path below every issuer.
+	handle := func(method, path string, serve IssuerHandler) {
+		tenantOnly(method, path, serve)
 		mux.HandleFunc(method+" /system"+path, func(w http.ResponseWriter, r *http.Request) {
 			serve(w, r, directory.SystemTenant, publicURL+"/system")
 		})
@@ -94,4 +99,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	handle(http.MethodPost, signin.Path, o.SignIn)
 	handle(http.MethodPost, signin.SignOutPath, o.SignOut)
 	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
+	// The pages of the browser flow belong to tenants. The system realm has none.
+	if o.LoginPage != nil && o.LoginSubmit != nil {
+		tenantOnly(http.MethodGet, login.Path, o.LoginPage)
+		tenantOnly(http.MethodPost, login.Path, o.LoginSubmit)
+	}
 }

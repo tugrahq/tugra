@@ -20,6 +20,15 @@ There is one authentication core. The built-in pages use separate browser endpoi
 
 OAuth 2.0, OpenID Connect and cryptography are built on maintained libraries, not written from scratch.
 
+## Browser pages
+
+The built-in pages are server-rendered HTML, with no JavaScript and nothing loaded from other hosts. Every page sends `Content-Security-Policy` (only its own inline style, no framing), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+
+- A form carries a CSRF token, a keyed hash of the pending request that the form belongs to. A POST is also refused unless the browser says `Sec-Fetch-Site: same-origin`; a browser that does not send that header must send `Origin` equal to the origin of `TUGRA_PUBLIC_URL`. A request that shows neither is refused.
+- An error page never redirects, so a request with an untrusted URL is shown, not followed.
+- The sign-in page checks the password with the same code, limits and lockout as the direct API: see [Sign-in page](tokens.md#sign-in-page).
+- Tenants have these pages. The system realm has none: its administrators are managed through the management API.
+
 ## Tenants
 
 A tenant is an isolated space. Users, roles, permissions, clients, settings, sessions and signing keys belong to exactly one tenant.
