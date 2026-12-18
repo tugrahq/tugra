@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -197,7 +196,7 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, clie
 	attempt, err := e.limiter.Begin(r.Context(), tenant, login, address)
 	var limited *ratelimit.LimitedError
 	if errors.As(err, &limited) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(limited.RetryAfter/time.Second)))
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		e.recordFailure(r, tenant, action, client, "rate_limited")
 		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
 		return directory.User{}, false

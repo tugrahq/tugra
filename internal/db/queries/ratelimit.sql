@@ -3,13 +3,14 @@
 -- moment cannot all pass. Attempts while locked change nothing, so hammering a
 -- locked key does not extend the lock. The attempt over the limit locks the key
 -- and is refused. A window or a lock that has ended starts a new window.
-INSERT INTO rate_limits AS r (tenant_id, key, attempts, window_start)
-VALUES (@tenant_id, @key, 1, now())
+INSERT INTO rate_limits AS r (tenant_id, key, attempts, window_start, window_seconds)
+VALUES (@tenant_id, @key, 1, now(), CEIL(@window_seconds::float8)::int)
 ON CONFLICT (tenant_id, key) DO UPDATE SET
     attempts = CASE
         WHEN r.locked_until > now() THEN r.attempts
         WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => @window_seconds::float8) THEN 1
         ELSE r.attempts + 1 END,
+    window_seconds = CASE WHEN r.locked_until > now() THEN r.window_seconds ELSE CEIL(@window_seconds::float8)::int END,
     window_start = CASE
         WHEN r.locked_until > now() THEN r.window_start
         WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => @window_seconds::float8) THEN now()
@@ -31,5 +32,5 @@ WHERE tenant_id = $1 AND key = $2 AND attempts > 0 AND locked_until IS NULL;
 -- name: PurgeRateLimits :execrows
 -- Runs over all tenants.
 DELETE FROM rate_limits
-WHERE window_start <= now() - make_interval(secs => @window_seconds::float8)
+WHERE window_start + make_interval(secs => window_seconds) <= now()
   AND (locked_until IS NULL OR locked_until <= now());

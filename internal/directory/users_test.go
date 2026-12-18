@@ -5,7 +5,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/password"
 )
 
@@ -201,5 +203,63 @@ func TestSetPassword(t *testing.T) {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestOneTimeTokensEndWithTheirReason(t *testing.T) {
+	pool := database(t)
+	if err := CreateTenant(ctx, pool, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	store := onetime.New(pool)
+	issue := func(u User) string {
+		token, err := store.Issue(ctx, onetime.Params{Tenant: "acme", Purpose: "email_verify", Subject: UUIDString(u.ID), TTL: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	works := func(token string) bool {
+		_, err := store.Consume(ctx, "acme", "email_verify", token)
+		return err == nil
+	}
+	u, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Email: "a@acme.com", Name: "A"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Email: "b@acme.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := issue(other)
+
+	// Another name or the same email address leaves the token alone.
+	token := issue(u)
+	if _, err := UpdateUser(ctx, pool, "acme", u.ID, Profile{Email: "A@acme.com", Name: "Ada"}); err != nil {
+		t.Fatal(err)
+	}
+	if !works(token) {
+		t.Fatal("a change that kept the email ended the token")
+	}
+
+	// A new email address ends it.
+	token = issue(u)
+	if _, err := UpdateUser(ctx, pool, "acme", u.ID, Profile{Email: "new@acme.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if works(token) {
+		t.Error("the token survived an email change")
+	}
+
+	// Deleting the user ends it.
+	token = issue(u)
+	if err := SetState(ctx, pool, "acme", u.ID, "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	if works(token) {
+		t.Error("the token survived the deletion of the user")
+	}
+	if !works(keep) {
+		t.Error("the token of another user ended")
 	}
 }

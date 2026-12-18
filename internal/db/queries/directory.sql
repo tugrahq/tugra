@@ -21,6 +21,9 @@ UPDATE users SET email = $3, username = $4, name = $5, metadata = $6, updated_at
 WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted'
 RETURNING *;
 
+-- name: GetUserForUpdate :one
+SELECT * FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
 -- name: LockUser :one
 SELECT state FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 

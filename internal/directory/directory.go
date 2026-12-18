@@ -17,6 +17,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/onetime"
 )
 
 // SystemTenant is the reserved tenant of system administrators.
@@ -109,6 +110,9 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 		}
 		if state == stateDeleted {
 			if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
+				return err
+			}
+			if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID)); err != nil {
 				return err
 			}
 			return q.AnonymizeUser(ctx, dbgen.AnonymizeUserParams{TenantID: tenantID, ID: userID})

@@ -25,13 +25,13 @@ func (q *Queries) ClearAttempts(ctx context.Context, arg ClearAttemptsParams) er
 
 const purgeRateLimits = `-- name: PurgeRateLimits :execrows
 DELETE FROM rate_limits
-WHERE window_start <= now() - make_interval(secs => $1::float8)
+WHERE window_start + make_interval(secs => window_seconds) <= now()
   AND (locked_until IS NULL OR locked_until <= now())
 `
 
 // Runs over all tenants.
-func (q *Queries) PurgeRateLimits(ctx context.Context, windowSeconds float64) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeRateLimits, windowSeconds)
+func (q *Queries) PurgeRateLimits(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeRateLimits)
 	if err != nil {
 		return 0, err
 	}
@@ -54,13 +54,14 @@ func (q *Queries) RefundAttempt(ctx context.Context, arg RefundAttemptParams) er
 }
 
 const registerAttempt = `-- name: RegisterAttempt :one
-INSERT INTO rate_limits AS r (tenant_id, key, attempts, window_start)
-VALUES ($1, $2, 1, now())
+INSERT INTO rate_limits AS r (tenant_id, key, attempts, window_start, window_seconds)
+VALUES ($1, $2, 1, now(), CEIL($3::float8)::int)
 ON CONFLICT (tenant_id, key) DO UPDATE SET
     attempts = CASE
         WHEN r.locked_until > now() THEN r.attempts
         WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => $3::float8) THEN 1
         ELSE r.attempts + 1 END,
+    window_seconds = CASE WHEN r.locked_until > now() THEN r.window_seconds ELSE CEIL($3::float8)::int END,
     window_start = CASE
         WHEN r.locked_until > now() THEN r.window_start
         WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => $3::float8) THEN now()
