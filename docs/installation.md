@@ -2,13 +2,35 @@
 
 This guide goes from an empty database to a first access token, and then to a backend that verifies it. It takes a few minutes and needs PostgreSQL 18, Go, `curl`, `jq` and `openssl`.
 
-## 1. Build
+## 1. Get the binary or the image
+
+Tugra is 0.x: between minor versions the API, the token claims and the configuration format may change. The release notes say what changed, so read them before you upgrade.
+
+Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production.
+
+```bash
+docker pull ghcr.io/tugrahq/tugra:0.1.0
+```
+
+Or build from source:
 
 ```bash
 go build -o tugra ./cmd/tugra
 ```
 
-A container image is built with `docker build -t tugra .`.
+A container image is built with `docker build -t tugra .`. Pass `--build-arg VERSION=0.1.0` to set the version it reports. `tugra --version` prints the version; a build without one is `dev`.
+
+The steps below use the binary. With the image, pass the same environment variables to `docker run`, mount the configuration file, and publish port 8080:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e TUGRA_DATABASE_URL -e TUGRA_PUBLIC_URL -e TUGRA_ENCRYPTION_KEY \
+  -e PROVISIONER_SECRET -e BACKEND_SECRET -e TUGRA_CONFIG=/tugra.yaml \
+  -v "$PWD/tugra.yaml:/tugra.yaml:ro" \
+  ghcr.io/tugrahq/tugra:0.1.0
+```
+
+From inside a container, the database is not `localhost`; use its address in `TUGRA_DATABASE_URL`.
 
 ## 2. Create a database
 

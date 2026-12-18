@@ -1,6 +1,6 @@
 # Decisions
 
-Status: design stage. Last updated 2026-12-17.
+Status: the decisions below are in force for the 0.x releases. Last updated 2026-12-18.
 
 | Decision | Choice | Reason |
 |---|---|---|
@@ -25,6 +25,8 @@ Status: design stage. Last updated 2026-12-17.
 | CI | GitHub Actions, SonarCloud | public contributions, no private infrastructure |
 | License | AGPL-3.0-or-later; `examples/` and future SDKs Apache-2.0 | changes stay open; users' applications stay unaffected |
 | Contributions | DCO sign-off, no CLA; the `dco` CI job checks every commit of a pull request | trust over relicensing rights |
+| Releases | release-please from Conventional Commits; a maintainer merges the release pull request; the image goes to `ghcr.io/tugrahq/tugra` for amd64 and arm64 | the commit history is the change log, and a release is one reviewed merge |
+| Versions | 0.x until OpenID Connect and a security review are done; only the latest release gets security fixes; 0.x may change the API, token claims and configuration, announced in the release notes | the API is not stable yet, and saying so is honest |
 | Dependency updates | Renovate (Mend hosted), all updates merge automatically when checks pass, after three days | stay current without manual work; the delay guards against bad releases |
 | PostgreSQL version | the major in the CI service images and in the docs (18) is raised by hand, together; Renovate bumps only minor and patch | a major needs a migration test and a docs change |
 

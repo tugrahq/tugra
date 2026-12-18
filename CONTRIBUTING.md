@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest. Tugra is in early development, so the most useful contribution right now is feedback: open an issue about a missing case, an unclear rule, or a need the design does not cover.
+Thank you for your interest. Tugra is an early 0.x release, so a very useful contribution is feedback: open an issue about a missing case, an unclear rule, or a need the design does not cover.
 
 ## Changes
 
@@ -41,7 +41,7 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.31.1 g
 
 ## Checks and dependency updates
 
-A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
+A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The jobs `fuzz`, `upgrade`, `dco` and `codeql` also run; they become required checks once the first release exists. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, images and actions current. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
@@ -58,9 +58,18 @@ Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto 
 - Work on a short-lived branch (`feat/...`, `fix/...`) and open a pull request into `main`. Direct pushes to `main` are blocked.
 - The pull request title follows [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(tokens): rotate refresh tokens`. Allowed types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - Pull requests are squash merged, so the title becomes the commit on `main`.
-- Versions follow [Semantic Versioning](https://semver.org/). `fix` raises the patch number, `feat` the minor number, and a breaking change (`!`) the major number. Before `1.0`, a breaking change raises the minor number.
+- Versions follow [Semantic Versioning](https://semver.org/). `fix` raises the patch number, `feat` the minor number, and a breaking change (`!`) the major number. While the major version is 0, a breaking change raises the minor number instead, and `feat` raises the minor number too. So `0.1.0` becomes `0.1.1` for a `fix`, and `0.2.0` for a `feat` or a breaking change. The project stays on 0.x until OpenID Connect and a security review are done; `1.0.0` is a decision of the maintainers and is never produced by a commit.
+- Because the title becomes the commit, it must be unique and say what changed. Two pull requests must not both be called "feat: record audit events"; name the thing, for example `feat(audit): record sign-in events`. The titles become the lines of the release notes.
 - A hotfix is an ordinary `fix` pull request. A `release/x.y` branch is created only when `main` holds changes that must not ship yet.
-- Releases will be automated once there is code to release: merging the release pull request creates the tag, the notes and the artifacts.
+
+### Releases
+
+[release-please](https://github.com/googleapis/release-please) reads the Conventional Commits on `main` and keeps one release pull request open, titled `chore(main): release X.Y.Z`. It holds the new version in `.release-please-manifest.json` and the notes in `CHANGELOG.md`.
+
+- **A maintainer merges the release pull request**, by hand, when it is time to release. This is the only pull request that is not merged by auto-merge. The merge creates the tag `vX.Y.Z` and the GitHub release with the notes. The workflow `Release` then builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/tugrahq/tugra` as `X.Y.Z`, `X.Y` and `latest`, with provenance and SBOM attestations. The binary gets its version from the tag (`tugra --version`).
+- **The checks run on the release pull request**, including the title check. Pull requests that the default `GITHUB_TOKEN` opens do not start other workflows, so the workflow uses the repository secret `RELEASE_PLEASE_TOKEN` (a fine-grained personal access token with Contents and Pull requests write, or a token of a GitHub App). Without the secret, the workflow logs a warning and the checks do not run until the secret is set. The `dco` check is skipped for this pull request.
+- **0.x may break.** Between 0.x versions the API, the token claims and the configuration format can change. A commit that does so is marked `!` or has a `BREAKING CHANGE:` footer, so that the release notes show it.
+- **Upgrades are tested.** The `upgrade` job starts the previous release on an empty database, creates data through the management API, stops it, and starts the code of the pull request on the same database. It checks that the signing keys, the users, the old access and refresh tokens and the configuration still work. Run it locally with `TUGRA_UPGRADE_DATABASE_URL=postgres://... scripts/upgrade-test.sh` (the database must be empty; `TUGRA_PREVIOUS_REF` picks another tag or commit). Because of it, a migration must keep working with the previous release's data, and a change must not make the tokens of the previous release invalid. Without a tag the job passes with "No previous release". Once the first tag exists, `upgrade` becomes a required check.
 
 ## Sign-off
 
