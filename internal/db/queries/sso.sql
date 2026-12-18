@@ -63,6 +63,6 @@ WITH active AS (
     SELECT s.id, s.auth_time FROM sso_sessions s
     WHERE s.tenant_id = @tenant_id AND s.id = @sso_session_id AND s.user_id = @user_id AND s.ended_at IS NULL FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time)
-SELECT @tenant_id, active.id, @client_id, sso.id, sso.auth_time FROM active, sso
+INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes)
+SELECT @tenant_id, active.id, @client_id, sso.id, sso.auth_time, @scopes FROM active, sso
 RETURNING id;

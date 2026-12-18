@@ -36,6 +36,7 @@ type AuthorizationCode struct {
 	CreatedAt     pgtype.Timestamptz
 	ExpiresAt     pgtype.Timestamptz
 	ConsumedAt    pgtype.Timestamptz
+	SessionID     pgtype.UUID
 }
 
 type Client struct {
@@ -155,6 +156,7 @@ type Session struct {
 	EndedAt      pgtype.Timestamptz
 	SsoSessionID pgtype.UUID
 	AuthTime     pgtype.Timestamptz
+	Scopes       []string
 }
 
 type SigningKey struct {

@@ -121,7 +121,7 @@ func (q *Queries) ForgetSealedSuccessors(ctx context.Context, graceSeconds float
 
 const lockRefreshToken = `-- name: LockRefreshToken :one
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
-       s.client_id, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now
+       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now
 FROM refresh_tokens rt
 JOIN sessions s ON s.tenant_id = rt.tenant_id AND s.id = rt.session_id
 JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
@@ -140,6 +140,7 @@ type LockRefreshTokenRow struct {
 	UsedAt           pgtype.Timestamptz
 	SuccessorSealed  []byte
 	ClientID         string
+	Scopes           []string
 	UserID           pgtype.UUID
 	SessionCreatedAt pgtype.Timestamptz
 	EndedAt          pgtype.Timestamptz
@@ -157,6 +158,7 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 		&i.UsedAt,
 		&i.SuccessorSealed,
 		&i.ClientID,
+		&i.Scopes,
 		&i.UserID,
 		&i.SessionCreatedAt,
 		&i.EndedAt,

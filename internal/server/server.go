@@ -24,6 +24,12 @@ type Options struct {
 	PublicKeys PublicKeys
 	// These answer requests below an issuer.
 	Token, SignIn, SignOut, ChangePassword IssuerHandler
+	// TokenPreflight answers the preflight requests of browsers for the token
+	// endpoint of tenants. It may be nil.
+	TokenPreflight IssuerHandler
+	// HasPublicClients tells whether a tenant has a client that signs in without
+	// a secret, so that discovery names the method "none". It may be nil.
+	HasPublicClients func(ctx context.Context, tenant string) (bool, error)
 	// LoginPage and LoginSubmit are the built-in sign-in page of tenants. Both
 	// are needed, or neither is served.
 	LoginPage, LoginSubmit IssuerHandler

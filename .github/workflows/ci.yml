@@ -76,6 +76,8 @@ jobs:
           ./internal/page FuzzCSRFValid
           ./internal/oauth FuzzParseAuthorize
           ./internal/oauth FuzzRequestValues
+          ./internal/oauth FuzzPKCE
+          ./internal/oauth FuzzOriginAllowed
           ./internal/sso FuzzToken
           ./internal/sso FuzzNewCookies
           ./internal/api FuzzDecode

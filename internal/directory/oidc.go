@@ -1,12 +1,17 @@
 package directory
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
 )
 
 // Scopes a client may be allowed to request.
@@ -173,4 +178,10 @@ func (c Client) normalizeOpenID() (Client, error) {
 		}
 	}
 	return c, nil
+}
+
+// HasPublicCodeClients reports whether the tenant has an enabled public client
+// that may use the authorization code grant.
+func HasPublicCodeClients(ctx context.Context, pool *pgxpool.Pool, tenantID string) (bool, error) {
+	return dbgen.New(pool).HasPublicCodeClients(ctx, tenantID)
 }

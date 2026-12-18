@@ -1,6 +1,8 @@
 package oauth
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -141,4 +143,48 @@ func TestRegisteredRedirect(t *testing.T) {
 			t.Errorf("registeredRedirect(%q) = %q, %v", tc.requested, got, ok)
 		}
 	}
+}
+
+func FuzzPKCE(f *testing.F) {
+	good := "a-verifier-of-at-least-43-characters-0123456789"
+	sum := sha256.Sum256([]byte(good))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	for _, seed := range []struct{ challenge, verifier string }{
+		{challenge, good}, {challenge, ""}, {"", ""}, {"", good}, {challenge, good + "!"}, {challenge, strings.Repeat("a", 129)},
+		{"x", "y"}, {challenge, "\x00"}, {challenge, strings.ToUpper(good)},
+	} {
+		f.Add(seed.challenge, seed.verifier, false)
+	}
+	f.Fuzz(func(t *testing.T, challenge, verifier string, required bool) {
+		if !pkceOK(challenge, verifier, required) {
+			return
+		}
+		// What passes has the form of RFC 7636 and matches.
+		if challenge == "" {
+			if verifier != "" || required {
+				t.Fatalf("passed without a challenge: %q required %v", verifier, required)
+			}
+			return
+		}
+		sum := sha256.Sum256([]byte(verifier))
+		if len(verifier) < minVerifier || len(verifier) > maxVerifier || !verifierChars(verifier) || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
+			t.Fatalf("passed %q for %q", verifier, challenge)
+		}
+	})
+}
+
+func FuzzOriginAllowed(f *testing.F) {
+	for _, seed := range []string{"https://app.example.com", "null", "", "https://app.example.com:8443", "http://[::1]:3000", "https://APP.example.com", "https://a@b.example.com", "%", "https://app.example.com/cb"} {
+		f.Add(seed)
+	}
+	registered := []string{"https://app.example.com/cb", "http://[::1]:3000/cb", "http://localhost:3000/x", "not a uri", "/relative"}
+	f.Fuzz(func(t *testing.T, origin string) {
+		if !originAllowed(registered, origin) {
+			return
+		}
+		// An allowed origin is exactly an origin that a redirect URI has.
+		if origin == "" || origin != originOf(origin) || !slices.ContainsFunc(registered, func(u string) bool { return originOf(u) == origin }) {
+			t.Fatalf("allowed %q", origin)
+		}
+	})
 }

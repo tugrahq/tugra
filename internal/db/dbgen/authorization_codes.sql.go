@@ -50,7 +50,7 @@ func (q *Queries) AddAuthorizationCode(ctx context.Context, arg AddAuthorization
 const consumeAuthorizationCode = `-- name: ConsumeAuthorizationCode :one
 UPDATE authorization_codes SET consumed_at = now()
 WHERE tenant_id = $1 AND hash = $2 AND consumed_at IS NULL AND expires_at > now()
-RETURNING client_id, user_id, sso_session_id, redirect_uri, scopes, nonce, code_challenge, auth_time
+RETURNING client_id, user_id, sso_session_id, redirect_uri, scopes, nonce, code_challenge, auth_time, session_id
 `
 
 type ConsumeAuthorizationCodeParams struct {
@@ -67,6 +67,7 @@ type ConsumeAuthorizationCodeRow struct {
 	Nonce         string
 	CodeChallenge string
 	AuthTime      pgtype.Timestamptz
+	SessionID     pgtype.UUID
 }
 
 // Marks the code as used and returns it, in one statement, so that of any
@@ -83,12 +84,13 @@ func (q *Queries) ConsumeAuthorizationCode(ctx context.Context, arg ConsumeAutho
 		&i.Nonce,
 		&i.CodeChallenge,
 		&i.AuthTime,
+		&i.SessionID,
 	)
 	return i, err
 }
 
 const getUsedAuthorizationCode = `-- name: GetUsedAuthorizationCode :one
-SELECT client_id, user_id, sso_session_id, redirect_uri, scopes, nonce, code_challenge, auth_time FROM authorization_codes
+SELECT client_id, user_id, sso_session_id, redirect_uri, scopes, nonce, code_challenge, auth_time, session_id FROM authorization_codes
 WHERE tenant_id = $1 AND hash = $2 AND consumed_at IS NOT NULL
 `
 
@@ -106,6 +108,7 @@ type GetUsedAuthorizationCodeRow struct {
 	Nonce         string
 	CodeChallenge string
 	AuthTime      pgtype.Timestamptz
+	SessionID     pgtype.UUID
 }
 
 // Finds a code that was used before, to tell a second use from an unknown code.
@@ -121,8 +124,30 @@ func (q *Queries) GetUsedAuthorizationCode(ctx context.Context, arg GetUsedAutho
 		&i.Nonce,
 		&i.CodeChallenge,
 		&i.AuthTime,
+		&i.SessionID,
 	)
 	return i, err
+}
+
+const linkAuthorizationCode = `-- name: LinkAuthorizationCode :execrows
+UPDATE authorization_codes SET session_id = $1
+WHERE tenant_id = $2 AND hash = $3 AND consumed_at IS NOT NULL AND session_id IS NULL
+`
+
+type LinkAuthorizationCodeParams struct {
+	SessionID pgtype.UUID
+	TenantID  string
+	Hash      []byte
+}
+
+// Records the client session that the use of the code started. Only a used code
+// takes it, and only once.
+func (q *Queries) LinkAuthorizationCode(ctx context.Context, arg LinkAuthorizationCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, linkAuthorizationCode, arg.SessionID, arg.TenantID, arg.Hash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const purgeAuthorizationCodes = `-- name: PurgeAuthorizationCodes :execrows

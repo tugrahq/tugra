@@ -13,6 +13,7 @@ import (
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/signin"
 )
@@ -76,7 +77,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		})
 	}
 	// document serves a public JSON document of an issuer that exists.
-	document := func(path string, build func(realm, issuerURL string, set jose.JSONWebKeySet) any) {
+	document := func(path string, build func(ctx context.Context, realm, issuerURL string, set jose.JSONWebKeySet) (any, error)) {
 		handle(http.MethodGet, path, func(w http.ResponseWriter, r *http.Request, realm, issuerURL string) {
 			set, err := publicKeys(r.Context(), realm)
 			if errors.Is(err, keys.ErrNotFound) {
@@ -88,15 +89,21 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
 			}
+			body, err := build(r.Context(), realm, issuerURL, set)
+			if err != nil {
+				logger.Error("cannot build the document", "tenant", logsafe.Clean(realm), "error", err.Error())
+				http.Error(w, "internal server error", http.StatusInternalServerError)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", cacheControl)
-			if err := json.NewEncoder(w).Encode(build(realm, issuerURL, set)); err != nil {
+			if err := json.NewEncoder(w).Encode(body); err != nil {
 				logger.Debug("cannot write response", "error", err.Error())
 			}
 		})
 	}
-	document(jwksPath, func(_, _ string, set jose.JSONWebKeySet) any { return set })
-	document(discoveryPath, func(realm, issuerURL string, _ jose.JSONWebKeySet) any {
+	document(jwksPath, func(_ context.Context, _, _ string, set jose.JSONWebKeySet) (any, error) { return set, nil })
+	document(discoveryPath, func(ctx context.Context, realm, issuerURL string, _ jose.JSONWebKeySet) (any, error) {
 		doc := discoveryDocument{
 			Issuer:            issuerURL,
 			JWKSURI:           issuerURL + jwksPath,
@@ -109,6 +116,16 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		// Only tenants have an authorization endpoint.
 		if o.AdvertiseCodeFlow && realm != directory.SystemTenant {
 			no := false
+			public := false
+			if o.HasPublicClients != nil {
+				var err error
+				if public, err = o.HasPublicClients(ctx, realm); err != nil {
+					return nil, err
+				}
+			}
+			if public {
+				doc.AuthMethods = append(doc.AuthMethods, "none")
+			}
 			doc.GrantTypes = append([]string{directory.GrantAuthorizationCode}, doc.GrantTypes...)
 			doc.AuthorizationEndpoint = issuerURL + oauth.AuthorizePath
 			doc.ResponseTypes = []string{"code"}
@@ -118,7 +135,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			doc.ClaimTypes = []string{"normal"}
 			doc.RequestParameter, doc.RequestURIParameter, doc.ClaimsParameter = &no, &no, &no
 		}
-		return doc
+		return doc, nil
 	})
 	handle(http.MethodPost, oauth.TokenPath, o.Token)
 	handle(http.MethodPost, signin.Path, o.SignIn)
@@ -127,6 +144,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.Authorize != nil {
 		tenantOnly(http.MethodGet, oauth.AuthorizePath, o.Authorize)
 		tenantOnly(http.MethodPost, oauth.AuthorizePath, o.Authorize)
+	}
+	// Browsers ask before they call the token endpoint from another origin.
+	if o.TokenPreflight != nil {
+		tenantOnly(http.MethodOptions, oauth.TokenPath, o.TokenPreflight)
 	}
 	// The pages of the browser flow belong to tenants. The system realm has none.
 	if o.LoginPage != nil && o.LoginSubmit != nil {

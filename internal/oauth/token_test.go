@@ -19,12 +19,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
@@ -89,7 +91,10 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(store)
-	tokens := oauth.NewTokenEndpoint(pool, issuer, session.NewService(pool, box, issuer), audit.NewRecorder(pool, discard), discard)
+	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
+		Pool: pool, Issuer: issuer, Sessions: session.NewService(pool, box, issuer), Codes: oauth.NewCodes(pool),
+		Limiter: ratelimit.New(pool, box.Derive("ratelimit")), ClientIP: clientip.New(nil), Audit: audit.NewRecorder(pool, discard), Logger: discard,
+	})
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public, Token: tokens.Serve}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
@@ -257,7 +262,7 @@ func TestTokenRefusals(t *testing.T) {
 		"two methods":    {"worker", secret, machine("client_id", "worker", "client_secret", secret), 400, "invalid_request"},
 		"no grant type":  {"worker", secret, url.Values{}, 400, "invalid_request"},
 		"password grant": {"worker", secret, url.Values{"grant_type": {"password"}}, 400, "unsupported_grant_type"},
-		"code grant":     {"web", f.secrets["acme/web"], url.Values{"grant_type": {"authorization_code"}, "code": {"x"}}, 400, "unsupported_grant_type"},
+		"code grant":     {"web", f.secrets["acme/web"], url.Values{"grant_type": {"authorization_code"}, "code": {"x"}}, 400, "invalid_request"},
 		"jwt bearer":     {"", "", url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {"x"}}, 400, "unsupported_grant_type"},
 		"too large":      {"worker", secret, machine("x", strings.Repeat("a", 70_000)), 400, "invalid_request"},
 	} {
