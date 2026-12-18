@@ -3,6 +3,7 @@ package ratelimit_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -19,7 +20,10 @@ import (
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
-var ctx = context.Background()
+var (
+	ctx    = context.Background()
+	secret = bytes.Repeat([]byte{3}, 32)
+)
 
 type fixture struct {
 	pool    *pgxpool.Pool
@@ -41,7 +45,7 @@ func newFixture(t *testing.T) fixture {
 			t.Fatal(err)
 		}
 	}
-	return fixture{pool, ratelimit.New(pool)}
+	return fixture{pool, ratelimit.New(pool, secret)}
 }
 
 func (f fixture) exec(t *testing.T, query string) {
@@ -280,5 +284,49 @@ func TestPurge(t *testing.T) {
 	f.exec(t, "UPDATE rate_limits SET locked_until = now() - interval '1 second' WHERE locked_until IS NOT NULL")
 	if err := ratelimit.Purge(ctx, f.pool); err != nil || count() != 1 {
 		t.Fatalf("%d rows after the second purge, want the recent one: %v", count(), err)
+	}
+}
+
+func TestKeysAreKeyedAndHoldNoPlainHash(t *testing.T) {
+	f := newFixture(t)
+	ip := netip.MustParseAddr("203.0.113.9")
+	f.try(t, "acme", "ada@acme.com", ip)
+
+	// The same secret finds the same counters, another secret does not.
+	same := ratelimit.New(f.pool, secret)
+	other := ratelimit.New(f.pool, bytes.Repeat([]byte{4}, 32))
+	for i := 0; i < 4; i++ {
+		if _, err := same.Begin(ctx, "acme", "ada@acme.com", none); err != nil {
+			t.Fatalf("attempt %d with the same secret: %v", i+2, err)
+		}
+	}
+	if _, err := same.Begin(ctx, "acme", "ada@acme.com", none); err == nil {
+		t.Fatal("the same secret does not share the account counter")
+	}
+	if _, err := other.Begin(ctx, "acme", "ada@acme.com", none); err != nil {
+		t.Fatalf("another secret shares the account counter: %v", err)
+	}
+
+	// No stored key is the unsalted hash of the login or the address.
+	plain := [][]byte{}
+	for _, in := range []string{"account\x00ada@acme.com", "ip\x00203.0.113.9"} {
+		sum := sha256.Sum256([]byte(in))
+		plain = append(plain, sum[:])
+	}
+	rows, err := f.pool.Query(ctx, "SELECT key FROM rate_limits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k []byte
+		if err := rows.Scan(&k); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range plain {
+			if bytes.Equal(k, p) {
+				t.Fatal("a counter key is an unsalted hash")
+			}
+		}
 	}
 }

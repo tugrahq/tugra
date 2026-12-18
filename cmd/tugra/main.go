@@ -84,7 +84,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	signingKeys := keys.NewStore(pool, box)
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool), recorder, logger)
+	direct := signin.NewEndpoint(pool, sessions, ratelimit.New(pool, box.Derive("ratelimit")), recorder, logger)
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
 	go func() {

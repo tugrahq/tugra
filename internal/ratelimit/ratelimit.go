@@ -4,6 +4,7 @@ package ratelimit
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"fmt"
 	"net/netip"
@@ -39,12 +40,15 @@ func (e *LimitedError) Error() string {
 
 // Limiter counts attempts.
 type Limiter struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	secret []byte
 }
 
-// New returns a Limiter that keeps its counters in pool.
-func New(pool *pgxpool.Pool) *Limiter {
-	return &Limiter{pool: pool}
+// New returns a Limiter that keeps its counters in pool. The keys of the
+// counters are HMACs under secret, so the table cannot be reversed to logins or
+// addresses without it.
+func New(pool *pgxpool.Pool, secret []byte) *Limiter {
+	return &Limiter{pool: pool, secret: secret}
 }
 
 // Attempt is one counted attempt that was allowed.
@@ -60,9 +64,9 @@ type Attempt struct {
 // address is over its limit. The attempt is counted before it is checked, so
 // attempts made at the same moment cannot all pass.
 func (l *Limiter) Begin(ctx context.Context, tenant, login string, ip netip.Addr) (*Attempt, error) {
-	a := &Attempt{limiter: l, tenant: tenant, account: key("account", identity.Normalize(login))}
+	a := &Attempt{limiter: l, tenant: tenant, account: l.key("account", identity.Normalize(login))}
 	if ip.IsValid() {
-		a.ip = key("ip", prefix(ip))
+		a.ip = l.key("ip", prefix(ip))
 	}
 	var retry int32
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
@@ -126,8 +130,10 @@ func prefix(ip netip.Addr) string {
 	return netip.PrefixFrom(ip, 64).Masked().String()
 }
 
-// key hashes what is counted, so that the table holds no personal data.
-func key(kind, value string) []byte {
-	sum := sha256.Sum256([]byte(kind + "\x00" + value))
-	return sum[:]
+// key maps what is counted to a keyed hash, so that the table holds no personal
+// data and no unsalted hash of it.
+func (l *Limiter) key(kind, value string) []byte {
+	mac := hmac.New(sha256.New, l.secret)
+	mac.Write([]byte(kind + "\x00" + value))
+	return mac.Sum(nil)
 }

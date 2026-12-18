@@ -67,3 +67,16 @@ func TestNewRejectsShortKey(t *testing.T) {
 		t.Fatal("a 16 byte key was accepted")
 	}
 }
+
+func TestDeriveIsStableAndSeparated(t *testing.T) {
+	a := box(t, key).Derive("one")
+	if len(a) != 32 || !bytes.Equal(a, box(t, key).Derive("one")) {
+		t.Fatal("the derived key is not stable")
+	}
+	if bytes.Equal(a, box(t, key).Derive("two")) || bytes.Equal(a, box(t, other).Derive("one")) {
+		t.Fatal("the derived key does not depend on the purpose and the key")
+	}
+	if bytes.Equal(a, key) {
+		t.Fatal("the derived key is the encryption key")
+	}
+}
