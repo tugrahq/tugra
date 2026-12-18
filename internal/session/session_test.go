@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -315,7 +318,7 @@ func withSSO(idle, maximum time.Duration) directory.Settings {
 func TestLifetimesAreTenantSettings(t *testing.T) {
 	f := newFixture(t)
 	settings, err := directory.GetSettings(ctx, f.pool, "acme")
-	if err != nil || settings.RefreshIdle != 14*24*time.Hour || settings != directory.DefaultSettings || settings.SSOIdle != 8*time.Hour || settings.SSOMax != 24*time.Hour {
+	if err != nil || settings.RefreshIdle != 14*24*time.Hour || !reflect.DeepEqual(settings, directory.DefaultSettings) || settings.SSOIdle != 8*time.Hour || settings.SSOMax != 24*time.Hour {
 		t.Fatalf("%+v %v", settings, err)
 	}
 	if err := directory.UpdateSettings(ctx, f.pool, "acme", withRefresh(time.Hour, 2*time.Hour)); err != nil {
@@ -442,4 +445,65 @@ func idList(ids map[string]string) []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+func TestTokenMetadataClaimsAreATenantSetting(t *testing.T) {
+	f := newFixture(t)
+	settings, err := directory.GetSettings(ctx, f.pool, "acme")
+	if err != nil || len(settings.TokenMetadataClaims) != 0 {
+		t.Fatalf("default: %+v %v", settings, err)
+	}
+	settings.TokenMetadataClaims = []string{"department", "cost_center"}
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", settings); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := directory.GetSettings(ctx, f.pool, "acme"); err != nil || !reflect.DeepEqual(got.TokenMetadataClaims, settings.TokenMetadataClaims) {
+		t.Errorf("%+v %v", got, err)
+	}
+	long := strings.Repeat("k", 129)
+	many := make([]string, 51)
+	for i := range many {
+		many[i] = "k" + strconv.Itoa(i)
+	}
+	for name, keys := range map[string][]string{
+		"empty key": {""}, "twice": {"a", "a"}, "too long": {long}, "too many": many, "control character": {"a\nb"}, "invalid UTF-8": {"a\xffb"},
+	} {
+		s := directory.DefaultSettings
+		s.TokenMetadataClaims = keys
+		if err := directory.UpdateSettings(ctx, f.pool, "acme", s); !errors.Is(err, directory.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAccessTokenCarriesOnlyTheListedMetadata(t *testing.T) {
+	f := newFixture(t)
+	f.exec(t, `UPDATE users SET metadata = '{"department": "finance", "salary": 100, "team": {"id": 7}}'`)
+	if got, ok := claims(t, f.start(t, f.backend).Access)["metadata"]; ok {
+		t.Errorf("a tenant that lists no keys gets %v", got)
+	}
+	s := directory.DefaultSettings
+	s.TokenMetadataClaims = []string{"department", "team", "missing"}
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", s); err != nil {
+		t.Fatal(err)
+	}
+	first := f.start(t, f.backend)
+	want := map[string]any{"department": "finance", "team": map[string]any{"id": float64(7)}}
+	if got := claims(t, first.Access)["metadata"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("metadata %v, want %v", got, want)
+	}
+	// A refresh reads the setting and the metadata again.
+	f.exec(t, `UPDATE users SET metadata = '{"department": "sales", "salary": 1}'`)
+	refreshed, err := f.refresh(f.backend, first.Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claims(t, refreshed.Access)["metadata"]; !reflect.DeepEqual(got, map[string]any{"department": "sales"}) {
+		t.Errorf("after refresh %v", got)
+	}
+	// Nothing to select: the claim is left out.
+	f.exec(t, `UPDATE users SET metadata = '{"salary": 1}'`)
+	if got, ok := claims(t, f.start(t, f.backend).Access)["metadata"]; ok {
+		t.Errorf("no listed key is set, got %v", got)
+	}
 }

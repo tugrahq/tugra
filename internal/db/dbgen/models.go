@@ -180,14 +180,15 @@ type SsoSession struct {
 }
 
 type Tenant struct {
-	ID                 string
-	Name               string
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	RefreshIdleSeconds int32
-	RefreshMaxSeconds  int32
-	SsoIdleSeconds     int32
-	SsoMaxSeconds      int32
+	ID                  string
+	Name                string
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	RefreshIdleSeconds  int32
+	RefreshMaxSeconds   int32
+	SsoIdleSeconds      int32
+	SsoMaxSeconds       int32
+	TokenMetadataClaims []string
 }
 
 type User struct {

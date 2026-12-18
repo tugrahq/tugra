@@ -188,6 +188,7 @@ func (a *applier) tenant(t Tenant) error {
 		_, err := a.q.UpdateTenantSettings(a.ctx, dbgen.UpdateTenantSettingsParams{
 			ID: t.ID, RefreshIdleSeconds: int32(t.Settings.RefreshIdle / time.Second), RefreshMaxSeconds: int32(t.Settings.RefreshMax / time.Second),
 			SsoIdleSeconds: int32(t.Settings.SSOIdle / time.Second), SsoMaxSeconds: int32(t.Settings.SSOMax / time.Second),
+			TokenMetadataClaims: append([]string{}, t.Settings.TokenMetadataClaims...),
 		})
 		return err
 	})
@@ -464,7 +465,7 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		field(t.Name, s.RefreshIdleSeconds, s.RefreshMaxSeconds, s.SsoIdleSeconds, s.SsoMaxSeconds)
+		field(t.Name, s.RefreshIdleSeconds, s.RefreshMaxSeconds, s.SsoIdleSeconds, s.SsoMaxSeconds, s.TokenMetadataClaims)
 	case directory.KindPermission:
 		ok, err := a.q.PermissionExists(a.ctx, dbgen.PermissionExistsParams{TenantID: o.tenant, Name: o.id})
 		if err != nil || !ok {

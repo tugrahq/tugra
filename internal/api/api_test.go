@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -280,6 +281,25 @@ func TestSettings(t *testing.T) {
 		{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400, "sso_idle_seconds": 7200, "sso_max_seconds": 3600},
 	} {
 		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/settings", bad)
+	}
+	// The keys of the metadata that go into tokens are part of the settings.
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); !reflect.DeepEqual(r.body["token_metadata_claims"], []any{}) {
+		t.Errorf("default %v", r.body)
+	}
+	put := map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400, "token_metadata_claims": []string{"department", "team"}}
+	if r := f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", put); !reflect.DeepEqual(r.body["token_metadata_claims"], []any{"department", "team"}) {
+		t.Errorf("%v", r.body)
+	}
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); !reflect.DeepEqual(r.body["token_metadata_claims"], []any{"department", "team"}) {
+		t.Errorf("%v", r.body)
+	}
+	for _, keys := range [][]string{{""}, {"a", "a"}, {strings.Repeat("k", 129)}} {
+		put["token_metadata_claims"] = keys
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/settings", put)
+	}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400})
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); !reflect.DeepEqual(r.body["token_metadata_claims"], []any{}) {
+		t.Errorf("a replace without the list removes it: %v", r.body)
 	}
 	// Reading and writing settings are permissions of their own.
 	f.expectError(t, 403, "insufficient_permission", f.limited, "GET", "/tenants/acme/settings", nil)

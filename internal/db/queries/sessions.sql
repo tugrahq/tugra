@@ -24,10 +24,10 @@ UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND client
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL;
 
 -- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds FROM tenants WHERE id = $1;
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims FROM tenants WHERE id = $1;
 
 -- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, updated_at = now() WHERE id = $1;
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, updated_at = now() WHERE id = $1;
 
 -- name: AddRefreshToken :exec
 INSERT INTO refresh_tokens (tenant_id, hash, session_id) VALUES ($1, $2, $3);

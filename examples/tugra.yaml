@@ -20,6 +20,7 @@ tenants:
       refresh_token_max_ttl: 90d
       sso_session_idle_ttl: 8h   # browser sign-in: idle time
       sso_session_max_ttl: 24h   # and longest lifetime
+      token_metadata_claims: [department]   # user metadata keys that go into tokens
 
     permissions:
       - invoice:read
@@ -81,5 +82,4 @@ tenants:
 #   password_min_length: 12
 #   mfa: optional
 #   access_token_ttl: 10m
-#   token_metadata_claims: [department]
 # tenants[].smtp: ...

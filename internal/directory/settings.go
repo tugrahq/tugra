@@ -3,7 +3,11 @@ package directory
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -14,6 +18,9 @@ import (
 const (
 	minRefreshIdle = time.Minute
 	maxRefreshMax  = 365 * 24 * time.Hour
+
+	maxMetadataKeys      = 50
+	maxMetadataKeyLength = 128
 )
 
 // Settings are the settings of a tenant.
@@ -30,6 +37,10 @@ type Settings struct {
 	// SSOMax is how long a single sign-on session lasts after sign-in, whatever
 	// its use. It is 24 hours unless the tenant sets it.
 	SSOMax time.Duration
+	// TokenMetadataClaims are the keys of the user's metadata that go into
+	// access tokens, ID tokens and UserInfo. It is empty unless the tenant sets
+	// it, and then no metadata goes into tokens.
+	TokenMetadataClaims []string
 }
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
@@ -46,6 +57,38 @@ func (s Settings) Validate() error {
 		s.SSOIdle%time.Second != 0 || s.SSOMax%time.Second != 0 {
 		return fmt.Errorf("%w: the single sign-on idle lifetime is at least a minute, the maximum is not shorter and at most 365 days, both in whole seconds", ErrInvalid)
 	}
+	return validateMetadataKeys(s.TokenMetadataClaims)
+}
+
+// SelectMetadata returns the entries of a user's metadata that the tenant puts
+// into tokens, or nil if there are none.
+func (s Settings) SelectMetadata(metadata map[string]any) map[string]any {
+	var out map[string]any
+	for _, key := range s.TokenMetadataClaims {
+		if value, ok := metadata[key]; ok {
+			if out == nil {
+				out = map[string]any{}
+			}
+			out[key] = value
+		}
+	}
+	return out
+}
+
+func validateMetadataKeys(keys []string) error {
+	if len(keys) > maxMetadataKeys {
+		return fmt.Errorf("%w: token_metadata_claims lists at most %d keys", ErrInvalid, maxMetadataKeys)
+	}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		if key == "" || len(key) > maxMetadataKeyLength || !utf8.ValidString(key) || strings.ContainsFunc(key, unicode.IsControl) {
+			return fmt.Errorf("%w: a key of token_metadata_claims is 1 to %d characters without control characters", ErrInvalid, maxMetadataKeyLength)
+		}
+		if seen[key] {
+			return fmt.Errorf("%w: token_metadata_claims lists %q twice", ErrInvalid, key)
+		}
+		seen[key] = true
+	}
 	return nil
 }
 
@@ -55,12 +98,16 @@ func GetSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Sett
 	if err != nil {
 		return Settings{}, translate(err)
 	}
-	return Settings{
+	s := Settings{
 		RefreshIdle: time.Duration(row.RefreshIdleSeconds) * time.Second,
 		RefreshMax:  time.Duration(row.RefreshMaxSeconds) * time.Second,
 		SSOIdle:     time.Duration(row.SsoIdleSeconds) * time.Second,
 		SSOMax:      time.Duration(row.SsoMaxSeconds) * time.Second,
-	}, nil
+	}
+	if len(row.TokenMetadataClaims) > 0 {
+		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
+	}
+	return s, nil
 }
 
 // UpdateSettings replaces the settings of a tenant.
@@ -72,6 +119,7 @@ func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s 
 		return affected(q.UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
 			ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
 			SsoIdleSeconds: int32(s.SSOIdle / time.Second), SsoMaxSeconds: int32(s.SSOMax / time.Second),
+			TokenMetadataClaims: append([]string{}, s.TokenMetadataClaims...),
 		}))
 	})
 }

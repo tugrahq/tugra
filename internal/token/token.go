@@ -43,6 +43,10 @@ type Access struct {
 
 	Email, Username, Name string
 	Roles, Permissions    []string
+
+	// Metadata is the part of the user's metadata that the tenant puts into
+	// tokens. It is left out if empty.
+	Metadata map[string]any
 }
 
 // Issuer signs access tokens with the keys of an issuer.
@@ -75,6 +79,9 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 		if value != "" {
 			claims[name] = value
 		}
+	}
+	if len(a.Metadata) > 0 {
+		claims["metadata"] = a.Metadata
 	}
 	payload, err := json.Marshal(claims)
 	if err != nil {

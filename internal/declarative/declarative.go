@@ -208,10 +208,11 @@ type rawSettings struct {
 	SSOIdle     *string `yaml:"sso_session_idle_ttl"`
 	SSOMax      *string `yaml:"sso_session_max_ttl"`
 
-	PasswordMinLength   yaml.Node `yaml:"password_min_length"`
-	MFA                 yaml.Node `yaml:"mfa"`
-	AccessTokenTTL      yaml.Node `yaml:"access_token_ttl"`
-	TokenMetadataClaims yaml.Node `yaml:"token_metadata_claims"`
+	TokenMetadataClaims []string `yaml:"token_metadata_claims"`
+
+	PasswordMinLength yaml.Node `yaml:"password_min_length"`
+	MFA               yaml.Node `yaml:"mfa"`
+	AccessTokenTTL    yaml.Node `yaml:"access_token_ttl"`
 }
 
 type rawRole struct {
@@ -365,8 +366,10 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	v.unsupported(path, "password_min_length", s.PasswordMinLength)
 	v.unsupported(path, "mfa", s.MFA)
 	v.unsupported(path, "access_token_ttl", s.AccessTokenTTL)
-	v.unsupported(path, "token_metadata_claims", s.TokenMetadataClaims)
 	out := directory.DefaultSettings
+	if len(s.TokenMetadataClaims) > 0 {
+		out.TokenMetadataClaims = slices.Clone(s.TokenMetadataClaims)
+	}
 	for _, f := range []struct {
 		key string
 		raw *string

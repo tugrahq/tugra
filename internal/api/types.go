@@ -18,6 +18,8 @@ type settingsBody struct {
 	RefreshMaxSeconds  int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days"`
 	SSOIdleSeconds     int64 `json:"sso_idle_seconds,omitempty" doc:"how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out"`
 	SSOMaxSeconds      int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
+
+	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list"`
 }
 
 type userBody struct {

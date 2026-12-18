@@ -227,14 +227,15 @@ func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgt
 }
 
 const tenantSettings = `-- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds FROM tenants WHERE id = $1
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims FROM tenants WHERE id = $1
 `
 
 type TenantSettingsRow struct {
-	RefreshIdleSeconds int32
-	RefreshMaxSeconds  int32
-	SsoIdleSeconds     int32
-	SsoMaxSeconds      int32
+	RefreshIdleSeconds  int32
+	RefreshMaxSeconds   int32
+	SsoIdleSeconds      int32
+	SsoMaxSeconds       int32
+	TokenMetadataClaims []string
 }
 
 func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettingsRow, error) {
@@ -245,20 +246,22 @@ func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettings
 		&i.RefreshMaxSeconds,
 		&i.SsoIdleSeconds,
 		&i.SsoMaxSeconds,
+		&i.TokenMetadataClaims,
 	)
 	return i, err
 }
 
 const updateTenantSettings = `-- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, updated_at = now() WHERE id = $1
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, updated_at = now() WHERE id = $1
 `
 
 type UpdateTenantSettingsParams struct {
-	ID                 string
-	RefreshIdleSeconds int32
-	RefreshMaxSeconds  int32
-	SsoIdleSeconds     int32
-	SsoMaxSeconds      int32
+	ID                  string
+	RefreshIdleSeconds  int32
+	RefreshMaxSeconds   int32
+	SsoIdleSeconds      int32
+	SsoMaxSeconds       int32
+	TokenMetadataClaims []string
 }
 
 func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (int64, error) {
@@ -268,6 +271,7 @@ func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSett
 		arg.RefreshMaxSeconds,
 		arg.SsoIdleSeconds,
 		arg.SsoMaxSeconds,
+		arg.TokenMetadataClaims,
 	)
 	if err != nil {
 		return 0, err
