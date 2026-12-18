@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -28,9 +29,18 @@ import (
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/version"
 )
 
 func main() {
+	done, err := handleArgs(os.Args[1:], os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tugra:", err)
+		os.Exit(2)
+	}
+	if done {
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger) // libraries log through the default logger
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -42,7 +52,24 @@ func main() {
 	}
 }
 
+// handleArgs answers the command line. Tugra is configured through the
+// environment, so --version is the only argument. It reports whether the
+// program has finished its work.
+func handleArgs(args []string, stdout io.Writer) (bool, error) {
+	for _, arg := range args {
+		switch arg {
+		case "--version", "-version":
+			_, err := fmt.Fprintf(stdout, "tugra %s\n", version.String())
+			return true, err
+		default:
+			return false, fmt.Errorf("unknown argument %q: the settings come from the environment, see docs/architecture.md", arg)
+		}
+	}
+	return false, nil
+}
+
 func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) error {
+	logger.Info("starting", "version", version.String())
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
