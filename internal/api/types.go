@@ -44,7 +44,7 @@ type sessionBody struct {
 	ID           string `json:"id"`
 	Type         string `json:"type" doc:"sso is a single sign-on session of a browser, client is the session of a client" enum:"sso,client"`
 	ClientID     string `json:"client_id,omitempty" doc:"only for type client"`
-	SSOSessionID string `json:"sso_session_id,omitempty" doc:"the single sign-on session that a client session belongs to; absent for a sign-in through the direct API"`
+	SSOSessionID string `json:"sso_session_id,omitempty" doc:"the single sign-on session that a client session belongs to; absent for a sign-in through the direct API. A client session with offline_access can outlive it"`
 	CreatedAt    string `json:"created_at" doc:"RFC 3339, like the other times"`
 	LastUsedAt   string `json:"last_used_at" doc:"when the browser or the client last used the session; a client uses it when it refreshes"`
 	AuthTime     string `json:"auth_time" doc:"when the user signed in"`

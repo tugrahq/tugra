@@ -157,7 +157,7 @@ A missing `code` or `redirect_uri` is `invalid_request`, a client that fails to 
 
 **Reuse.** A code that is presented a second time gets `invalid_grant`, and Tugra ends the client session that the first use started. Its refresh tokens stop at once, and access tokens already issued live until they expire. The event `authorization.code_reuse_detect` is recorded, see [audit.md](audit.md). A code whose first use failed started no session, so nothing ends, but the event is recorded all the same. Of any number of requests that present one code at the same moment, also on different replicas, one gets tokens.
 
-**The session.** A successful exchange creates the client session in the tenant, linked to the single sign-on session of the sign-in. It keeps the `auth_time` of that sign-in and the granted scopes. It ends when the single sign-on session ends.
+**The session.** A successful exchange creates the client session in the tenant, linked to the single sign-on session of the sign-in. It keeps the `auth_time` of that sign-in and the granted scopes. Signing out ends it. Without `offline_access` it also ends when the single sign-on session runs out, see [Sessions and sign-out](#sessions-and-sign-out).
 
 **Limits.** Counters are in PostgreSQL, so replicas share them. A request over a limit gets `429` with `{"error": "too_many_attempts"}` and `Retry-After`.
 
@@ -182,14 +182,28 @@ The single sign-on session is one row per sign-in in a browser. The sessions of 
 
 The browser holds a random token in a cookie. Only its hash is stored. The cookie is `HttpOnly` and `SameSite=Lax`, it is limited to the issuer path of the tenant (`/t/<tenant>`), and it lasts as long as the longest lifetime of the session. It is `Secure` and named `__Secure-tugra_sso`, except when `TUGRA_PUBLIC_URL` is plain `http` at a loopback address (`localhost`, `127.0.0.1`, `::1`, for development): then it is not `Secure` and has the name `tugra_sso`, because browsers refuse a `__Secure-` cookie that is not `Secure`. The attributes come from `TUGRA_PUBLIC_URL`, never from the request. A cookie of one tenant is not accepted by another.
 
-A single sign-on session ends, with the sessions of its clients, when:
+A single sign-on session ends, with the sessions of **all** its clients, when:
 
 - the user signs out,
 - the user is suspended or deleted,
 - the password of the user is changed or reset,
-- it is idle for longer than the idle time, or lives longer than the longest lifetime (see below).
+- an administrator ends it, or every session of the user, through the [management API](management-api.md#user-sessions).
 
-Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and its refresh tokens are revoked. Access tokens that were already issued stay valid until they expire. OpenID Connect RP-initiated logout is supported (see [End session endpoint](#end-session-endpoint)); back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and deletes a session, with its refresh tokens, 30 days after it ended or passed the longest lifetime of its tenant.
+It also runs out: when it is idle for longer than the idle time, or lives longer than the longest lifetime (see below). What happens to the client sessions then depends on the scopes of the sign-in:
+
+| Client session | When the single sign-on session runs out | Limited by |
+|---|---|---|
+| without `offline_access` | ends with it. A refresh is refused from that moment | the single sign-on lifetimes |
+| with `offline_access` | stays open. It can be refreshed and UserInfo answers it | the [refresh token lifetimes](#refresh-rules) only |
+
+A use of the refresh token does not renew the idle time of the single sign-on session. The direct API has no single sign-on session, so only the refresh token lifetimes apply to it. An application that should keep a user signed in without a browser visit asks for `offline_access`.
+
+Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and the refresh tokens are revoked, those of `offline_access` sessions too, also after the single sign-on session ran out. Access tokens that were already issued stay valid until they expire. Two cases to know:
+
+- A sign-out on the page without a valid `id_token_hint` ends the sign-in that the browser still holds. If it ran out, there is nothing to end, and `offline_access` sessions stay. Applications should send the hint.
+- A new sign-in in a browser ends the single sign-on session that the browser still holds (for example after `prompt=login`), with all its client sessions. A sign-in that already ran out is not touched, so a later sign-out of the new sign-in does not end its `offline_access` sessions.
+
+OpenID Connect RP-initiated logout is supported (see [End session endpoint](#end-session-endpoint)); back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and leaves `offline_access` client sessions open. It deletes a session, with its refresh tokens, 30 days after it ended or passed the longest refresh lifetime of its tenant. A single sign-on session is deleted 30 days after it ended, but not while a client session of it is open.
 
 ## Tokens
 
@@ -265,7 +279,7 @@ Access tokens follow the JWT profile of RFC 9068.
 | `openid` | `sub` |
 | `profile` | `name`, `preferred_username`, `roles`, `permissions`, `metadata` |
 | `email` | `email`, `email_verified` |
-| `offline_access` | none; required to receive a refresh token through OpenID Connect |
+| `offline_access` | none; required to receive a refresh token through OpenID Connect. The session outlives the single sign-on session, see [Sessions and sign-out](#sessions-and-sign-out) |
 
 The direct API returns a refresh token if the client holds the `refresh_token` grant and issues no ID token.
 
@@ -305,7 +319,7 @@ The ID token comes with the access token of the authorization code grant. It is 
 curl -H "Authorization: Bearer $ACCESS_TOKEN" https://auth.example.com/t/acme/userinfo
 ```
 
-The token has to be an access token of this tenant for the audience of the client (its `audience` setting, or its `client_id`), signed with the keys of the issuer and not expired. The session it belongs to has to be open, its user active and its client enabled. The scopes of the session have to include `openid`. The answer carries the data of the user as it is now, not as it was when the token was issued.
+The token has to be an access token of this tenant for the audience of the client (its `audience` setting, or its `client_id`), signed with the keys of the issuer and not expired. The session it belongs to has to be open (an `offline_access` session stays open after the single sign-on session ran out), its user active and its client enabled. The scopes of the session have to include `openid`. The answer carries the data of the user as it is now, not as it was when the token was issued.
 
 Everything else is `401` with `{"error": "invalid_token"}` and a `WWW-Authenticate: Bearer` challenge, without telling why: a token that is missing, malformed, expired or of another tenant, a token of the `client_credentials` grant (it has no user), a token for the management audience, an ID token, a token of a session that ended, and a token of a user or client that is gone or disabled. A session without `openid` (a sign-in of the direct API) gets `403` with `insufficient_scope`. A request with the token twice is `400` with `invalid_request`. Answers carry `Cache-Control: no-store`. Browsers may call the endpoint from the origins of the client's redirect URIs, see [Authorization code grant](#authorization-code-grant).
 
@@ -322,7 +336,7 @@ Everything else is `401` with `{"error": "invalid_token"}` and a `WWW-Authentica
 
 Other parameters (such as `ui_locales`) are ignored.
 
-**With a valid hint** the sign-in ends at once: the single sign-on session that the hint's `sid` names, the sessions of all clients under it, and so their refresh tokens. If the browser holds the cookie of the same user's sign-in, it ends too and the cookie is cleared. Access tokens that were issued stay valid until they expire, but UserInfo refuses them. A hint is valid if it is an ID token of this issuer, signed with one of its keys, for an enabled client, and its `sid` and `sub` name a session of that client and user. The session may have ended already: ending it again is not an error.
+**With a valid hint** the sign-in ends at once: the single sign-on session that the hint's `sid` names, the sessions of all clients under it (also those with `offline_access`, and also if the sign-in ran out), and so their refresh tokens. If the browser holds the cookie of the same user's sign-in, it ends too and the cookie is cleared. Access tokens that were issued stay valid until they expire, but UserInfo refuses them. A hint is valid if it is an ID token of this issuer, signed with one of its keys, for an enabled client, and its `sid` and `sub` name a session of that client and user. The session may have ended already: ending it again is not an error.
 
 **Without a valid hint** (no hint, or one that is not valid) nothing ends until the user agrees. The user gets a page with one button; the form is a `POST` protected by a CSRF token that is bound to the sign-in of the browser and to the fields of the form, and it is accepted only from pages of Tugra. If the browser holds no sign-in, there is nothing to end and the user is sent on without the page.
 
@@ -355,6 +369,7 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d token="$REFRESH_TOKEN" -d token_type_hint
 - **Grace period:** for a few seconds, repeating the old token returns the same new token, which covers concurrent requests. The new token is kept encrypted for that period only.
 - **Reuse detection:** after the grace period, using an old token ends the session.
 - **Lifetimes:** a refresh token expires after `refresh_token_idle` without use. The session cannot be refreshed after `refresh_token_max`, whatever its use.
+- **Sign-in:** a session with `offline_access` does not depend on the single sign-on session running out. A session of the browser flow without it cannot be refreshed after that, see [Sessions and sign-out](#sessions-and-sign-out).
 - A refresh token belongs to the client it was issued to and works only for that client. Tugra deletes refresh tokens that are too old to be used, and forgets the encrypted successor after the grace period.
 
 ```bash

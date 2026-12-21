@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/sso"
 )
 
 var hiddenField = regexp.MustCompile(`<input type="hidden" name="(\w+)" value="([^"]*)">`)
@@ -170,6 +171,34 @@ func TestLogoutWithHint(t *testing.T) {
 	// The same request again is fine: the hint says who the application means.
 	again := f.logout(t, "acme", url.Values{"id_token_hint": {in.idToken}, "post_logout_redirect_uri": {signedOut}}, withCookie(in.cookie))
 	wantRedirect(t, again, signedOut)
+}
+
+// A sign-in that ran out leaves the sessions of offline_access open: UserInfo
+// answers them, and a sign-out with their ID token still ends them.
+func TestOfflineAccessAfterTheSignInRanOut(t *testing.T) {
+	ctx := context.Background()
+	f := newAuthFixture(t)
+	f.grant(t)
+	in := f.signedIn(t, "web")
+	// An application of the same sign-in without offline_access.
+	bound := f.signInWith(t, in.cookie, "web2", "openid profile")
+	boundAccess := bound.body["access_token"].(string)
+	if _, err := f.pool.Exec(ctx, "UPDATE sso_sessions SET created_at = now() - interval '25 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sso.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+
+	if info := f.userinfo(t, "acme", http.MethodGet, bearer(in.access)); info.status != http.StatusOK {
+		t.Errorf("UserInfo with offline_access: %d %s", info.status, info.raw)
+	}
+	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(boundAccess)), 401, "invalid_token")
+
+	wantRedirect(t, f.logout(t, "acme", url.Values{"id_token_hint": {in.idToken}, "post_logout_redirect_uri": {signedOut}}), signedOut)
+	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(in.access)), 401, "invalid_token")
+	res := f.exchange(t, "acme", "web", f.secrets["acme/web"], url.Values{"grant_type": {"refresh_token"}, "refresh_token": {in.refresh}})
+	wantGrantError(t, res, http.StatusBadRequest, "invalid_grant")
 }
 
 func TestLogoutWithHintWithoutRedirect(t *testing.T) {

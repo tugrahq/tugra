@@ -409,7 +409,7 @@
             "type": "string"
           },
           "sso_session_id": {
-            "description": "the single sign-on session that a client session belongs to; absent for a sign-in through the direct API",
+            "description": "the single sign-on session that a client session belongs to; absent for a sign-in through the direct API. A client session with offline_access can outlive it",
             "type": "string"
           },
           "type": {

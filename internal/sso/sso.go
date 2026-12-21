@@ -1,8 +1,9 @@
 // Package sso keeps the single sign-on sessions of browsers. A user who signs
 // in gets one session and a cookie; the authorization endpoint finds the
 // session through the cookie and starts a session for each client from it. The
-// client sessions belong to the single sign-on session: when it ends, they end
-// and their refresh tokens stop working.
+// client sessions belong to the single sign-on session: when it is ended, they
+// end and their refresh tokens stop working. When it only runs out, the client
+// sessions with offline_access stay.
 package sso
 
 import (
@@ -127,9 +128,10 @@ func (s *Service) Forget(w http.ResponseWriter, tenant string) {
 // Cookies returns the cookie settings, for code that sets the cookie itself.
 func (s *Service) Cookies() Cookies { return s.cookies }
 
-// Purge ends the sessions that ran out, with the sessions of their clients, and
-// deletes the ones that ended long ago. The client sessions stay until their
-// own clean-up and lose the link.
+// Purge ends the sessions that ran out, with the sessions of their clients that
+// have no offline_access, and deletes the ones that ended long ago and have no
+// open client session. Ended client sessions stay until their own clean-up and
+// lose the link.
 func Purge(ctx context.Context, pool *pgxpool.Pool) error {
 	q := dbgen.New(pool)
 	if _, err := q.EndExpiredSSOSessions(ctx); err != nil {

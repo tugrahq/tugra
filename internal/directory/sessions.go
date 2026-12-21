@@ -106,7 +106,8 @@ type OpenSession struct {
 }
 
 // GetOpenSession returns the session, or ErrNotFound if there is none, it has
-// ended, or the sign-in in the browser that it belongs to has ended.
+// ended, or it has no offline_access and the sign-in in the browser that it
+// belongs to has ended.
 func GetOpenSession(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (OpenSession, error) {
 	var id pgtype.UUID
 	if err := id.Scan(sessionID); err != nil {

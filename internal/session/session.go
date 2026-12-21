@@ -86,7 +86,8 @@ func (s *Service) Start(ctx context.Context, tenant, issuerURL string, user dire
 }
 
 // StartInSSO is Start for a sign-in in a browser: the session belongs to the
-// single sign-on session and ends with it, and it keeps the granted scopes. A
+// single sign-on session and keeps the granted scopes. Ending that session ends
+// it. Without offline_access it also ends when that session runs out. A
 // refresh token is issued only if the client holds the refresh_token grant and
 // the scopes include offline_access. It returns the id of the new session, and
 // directory.ErrNotFound if the user is not active, or the single sign-on
@@ -158,7 +159,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 		}
 		now := row.Now.Time
 		idle, maximum := time.Duration(limits.RefreshIdleSeconds)*time.Second, time.Duration(limits.RefreshMaxSeconds)*time.Second
-		if row.ClientID != client.ID || row.EndedAt.Valid || row.UserState != "active" ||
+		if row.ClientID != client.ID || row.EndedAt.Valid || row.UserState != "active" || !row.SignInAlive ||
 			now.After(row.CreatedAt.Time.Add(idle)) || now.After(row.SessionCreatedAt.Time.Add(maximum)) {
 			return ErrInvalidGrant
 		}

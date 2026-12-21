@@ -12,10 +12,14 @@ import (
 )
 
 const deleteOldSSOSessions = `-- name: DeleteOldSSOSessions :execrows
-DELETE FROM sso_sessions WHERE ended_at < now() - make_interval(secs => $1::float8)
+DELETE FROM sso_sessions s
+WHERE s.ended_at < now() - make_interval(secs => $1::float8)
+  AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.tenant_id = s.tenant_id AND c.sso_session_id = s.id AND c.ended_at IS NULL)
 `
 
-// Runs over all tenants. Client sessions keep their rows and lose the link.
+// Runs over all tenants. Client sessions keep their rows and lose the link. A
+// session with an open client session stays, so that a sign-out with an ID token
+// of that one still finds every session of the sign-in.
 func (q *Queries) DeleteOldSSOSessions(ctx context.Context, retentionSeconds float64) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldSSOSessions, retentionSeconds)
 	if err != nil {
@@ -36,11 +40,13 @@ WITH expired AS (
 UPDATE sessions c SET ended_at = now()
 FROM expired e
 WHERE c.tenant_id = e.tenant_id AND c.sso_session_id = e.id AND c.ended_at IS NULL
+  AND NOT 'offline_access' = ANY (c.scopes)
 `
 
 // Runs over all tenants. Ends the sessions that are past their idle or longest
-// lifetime, with the client sessions that belong to them. Returns the number of
-// client sessions.
+// lifetime, with the client sessions that belong to them. Client sessions with
+// offline_access stay open: only their refresh lifetimes limit them. Returns the
+// number of client sessions that ended.
 func (q *Queries) EndExpiredSSOSessions(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, endExpiredSSOSessions)
 	if err != nil {
