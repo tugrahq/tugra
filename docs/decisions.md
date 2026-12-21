@@ -5,6 +5,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 | Decision | Choice | Reason |
 |---|---|---|
 | Language | Go backend, TypeScript web, one binary | low footprint, simple deployment |
+| Admin panel | React single-page app in TypeScript, built with Vite, embedded in the binary, with a server-side session | see [Admin panel](#admin-panel) |
 | Database | external PostgreSQL only | one dependency to operate |
 | Redis | deferred | tokens are verified without Tugra; add it only if load tests show a need |
 | Tenancy | one user belongs to one tenant | clear isolation, simple model |
@@ -38,7 +39,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - The encryption key is rotated with settings, not a command: `TUGRA_ENCRYPTION_KEY` encrypts, `TUGRA_ENCRYPTION_DECRYPT_KEYS` only decrypt, and a maintenance task re-encrypts stored values. Rate limit counters are keyed with the current key only and reset in a rotation; CSRF tokens are accepted under every configured key. A new stored secret must be added to the re-encryption task and to `tugra_encryption_values_pending`.
 - A system administrator who has lost their MFA device is reset from the command line. A tenant user is reset by someone with `tugra:users:write`.
 - System administrators and system clients live in a system realm with its own issuer and keys.
-- The management API accepts only tokens for the `tugra` audience, and only clients with `management_api: true` can request them.
+- The management API accepts only tokens for the `tugra` audience, and only clients with `management_api: true` can request them. The one addition is the session of the admin panel, see [Admin panel](#admin-panel).
 - Access tokens follow RFC 9068.
 - Each client lists its grants. `direct_sign_in` is off unless enabled.
 - Only a system administrator or the configuration file can change a client that has `login_url` or management access, or is the `login_client` of another.
@@ -48,6 +49,29 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - License identifier: `AGPL-3.0-or-later`.
 
 - The GitHub organization is `tugrahq`; the Go module path is `github.com/tugrahq/tugra`.
+
+## Admin panel
+
+Decided in [#151](https://github.com/tugrahq/tugra/issues/151). Not built yet.
+
+- The panel is a React single-page app in TypeScript, embedded with `go:embed` and served by the binary.
+- The binary signs the administrator in and keeps the session in an `HttpOnly` cookie. The management API also accepts that session, so the browser never holds a token. A request that uses the cookie to change something needs CSRF protection.
+- The system realm needs no authorization endpoint and no client for it: the panel has its own sign-in.
+- The built-in sign-in pages stay server-rendered, without JavaScript.
+- The owner approves a design before the screens are built.
+
+Reasons: it keeps one binary and the TypeScript choice, the business rules stay in the management API, and the API is not opened to tokens held by scripts.
+
+Not chosen:
+
+- Server-rendered Go pages: no Node toolchain, but richer screens are harder, and the permission checks of the API would have to be shared with the pages.
+- A single-page app that holds the token: it needs a browser sign-in that issues `tugra` tokens and sign-in pages for the system realm, and scripts could read the token, which cannot be refreshed.
+
+### Panel build
+
+- Vite builds the app, npm with a committed lock file installs it, and install scripts do not run.
+- Built assets are not committed. The `Dockerfile` and CI build them from source. The repository holds only a placeholder, so `go build` from a clean checkout needs no Node and gives a binary that says the panel was not built. The release image holds the built panel.
+- Committing the assets was not chosen: generated files cannot be reviewed, and a dependency update would leave them stale.
 
 ## OpenID Connect
 
