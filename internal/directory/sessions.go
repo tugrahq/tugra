@@ -36,10 +36,15 @@ var decoyHash = sync.OnceValue(func() string {
 	return hash
 })
 
+// Admit says whether the password of the user that a login stands for may be
+// checked. id is empty if the login is of no user. A user that is not admitted
+// gets the answer, and takes the time, of a wrong password.
+type Admit func(id string) (bool, error)
+
 // AuthenticateUser returns the active user whose email address or username is
 // login, if the password is right. Invited, suspended and deleted users cannot
 // sign in.
-func AuthenticateUser(ctx context.Context, pool *pgxpool.Pool, tenantID, login, secret string) (User, error) {
+func AuthenticateUser(ctx context.Context, pool *pgxpool.Pool, tenantID, login, secret string, admit Admit) (User, error) {
 	row, err := findByLogin(ctx, dbgen.New(pool), tenantID, login)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return User{}, err
@@ -48,6 +53,19 @@ func AuthenticateUser(ctx context.Context, pool *pgxpool.Pool, tenantID, login, 
 	usable := err == nil && row.State == stateActive && row.PasswordHash.Valid
 	if usable {
 		hash = row.PasswordHash.String
+	}
+	if admit != nil {
+		id := ""
+		if err == nil {
+			id = UUIDString(row.ID)
+		}
+		admitted, err := admit(id)
+		if err != nil {
+			return User{}, err
+		}
+		if !admitted {
+			hash, usable = decoyHash(), false
+		}
 	}
 	ok, err := password.Verify(ctx, hash, secret)
 	if err != nil {

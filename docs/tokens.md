@@ -44,9 +44,11 @@ Access tokens for the management audience carry only `tugra:` permissions, other
 | Account | 5 | 15 minutes |
 | IP address | 20 | 15 minutes |
 
+The email address and the username of one user also share a count of 5 attempts in 15 minutes. When only that count is used up, the answer is `401` `invalid_credentials`, the same as for a wrong password, so it does not tell that two logins belong to one user.
+
 The attempt over the limit and every attempt after it are refused with `429` and `{"error": "too_many_attempts"}` for 15 minutes, even with the right password. The response has a `Retry-After` header. A refused attempt does not extend the lock. A successful sign-in resets the account's count and gives its attempt back to the IP address, so many users behind one address do not use up its limit. IPv6 addresses count by their /64 prefix. The response is the same for an account that exists and one that does not. The counters are keyed by an HMAC of the login or the address. The HMAC key is derived from `TUGRA_ENCRYPTION_KEY`, so the table holds no email addresses or IP addresses, and the hashes cannot be guessed back without that key. A [rotation of the encryption key](installation.md#rotating-the-encryption-key) resets the counters in effect.
 
-Other flows count apart from sign-in. Every purpose has its own counters, so requests for a password reset email never use up the attempts of sign-in. A purpose can limit per account, email address, IP address and tenant, each with its own window and lockout, and a refused request carries `Retry-After`.
+Other flows count apart from sign-in. Every purpose has its own counters, so requests for a password reset email never use up the attempts of sign-in. A purpose can limit per account, email address, IP address and tenant, each with its own window and lockout, and a refused request carries `Retry-After`. The IP address is counted first. A refused request counts only against the IP address and the limit that refused it, so a caller over one limit cannot use up the others.
 
 Errors are `{"error": "..."}`: `invalid_request` (400), `invalid_client` (401), `unauthorized_client` (403, the client lacks `direct_sign_in`), `invalid_credentials` (401), `too_many_attempts` (429) and `server_error` (500). `invalid_credentials` is the same for a wrong password, an unknown user and a user who cannot sign in, so it does not reveal which accounts exist. Only active users with a password can sign in.
 

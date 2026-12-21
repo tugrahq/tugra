@@ -256,6 +256,9 @@ func (s *Service) reset(ctx context.Context, tenant, token, password string) err
 		return err
 	}
 	// Whoever reads the email of the account may try to sign in again.
+	if err := s.o.Limiter.ClearID(ctx, ratelimit.SignIn, tenant, user.Subject()); err != nil {
+		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
+	}
 	for _, login := range []string{user.Email, user.Username} {
 		if login == "" {
 			continue

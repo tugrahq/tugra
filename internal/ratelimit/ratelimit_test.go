@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"sync"
@@ -520,4 +521,62 @@ func TestRowOfThePreviousReleaseCounts(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM rate_limits").Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d rows, %v", n, err)
 	}
+}
+
+// A request that a limit refuses counts against its source and that limit, not
+// against the other counters.
+func TestARefusedRequestDoesNotFillOtherCounters(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.7")
+	other := netip.MustParseAddr("203.0.113.8")
+	t.Run("the source is over its limit", func(t *testing.T) {
+		f := newFixture(t)
+		for i := range 400 {
+			_, _ = f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: fmt.Sprintf("u%d@acme.com", i), Source: ip})
+		}
+		if _, limited := f.allow(t, ratelimit.PasswordReset, "acme", ratelimit.Subjects{Address: "u399@acme.com", Source: other}); limited != nil {
+			t.Error("one source used up the tenant")
+		}
+		for range 10 {
+			f.try(t, "acme", "ada", ip)
+		}
+		for range 20 {
+			f.try(t, "acme", "x", ip)
+		}
+		for range 10 {
+			f.try(t, "acme", "grace", ip)
+		}
+		if _, ok := f.try(t, "acme", "grace", other); !ok {
+			t.Error("a refused source locked an account")
+		}
+	})
+	t.Run("the address is over its limit", func(t *testing.T) {
+		f := newFixture(t)
+		purpose := ratelimit.Purpose{
+			Name:    "test",
+			Address: ratelimit.Rule{Max: 1, Window: time.Hour, Lockout: time.Hour},
+			Tenant:  ratelimit.Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		}
+		for range 10 {
+			_, _ = f.allow(t, purpose, "acme", ratelimit.Subjects{Address: "ada@acme.com"})
+		}
+		if _, limited := f.allow(t, purpose, "acme", ratelimit.Subjects{Address: "grace@acme.com"}); limited != nil {
+			t.Error("one address used up the tenant")
+		}
+	})
+	t.Run("the tenant is over its limit", func(t *testing.T) {
+		f := newFixture(t)
+		purpose := ratelimit.Purpose{
+			Name:    "test",
+			Address: ratelimit.Rule{Max: 1, Window: time.Hour, Lockout: time.Hour},
+			Tenant:  ratelimit.Rule{Max: 1, Window: time.Minute, Lockout: time.Minute},
+		}
+		_, _ = f.allow(t, purpose, "acme", ratelimit.Subjects{Address: "first@acme.com"})
+		for range 3 {
+			_, _ = f.allow(t, purpose, "acme", ratelimit.Subjects{Address: "ada@acme.com"})
+		}
+		f.exec(t, "UPDATE rate_limits SET locked_until = NULL, window_start = now() - interval '2 minutes' WHERE window_seconds = 60")
+		if _, limited := f.allow(t, purpose, "acme", ratelimit.Subjects{Address: "ada@acme.com"}); limited != nil {
+			t.Error("the tenant limit filled the counter of an address")
+		}
+	})
 }

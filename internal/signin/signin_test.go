@@ -773,3 +773,32 @@ func claimsOf(t *testing.T, res response, claims func(response) map[string]any) 
 	t.Helper()
 	return claims(res)
 }
+
+// The email address and the username of a user share one limit, and the answers
+// do not tell whether two logins belong to one user.
+func TestLoginsOfOneUserShareALimit(t *testing.T) {
+	f := newFixture(t)
+	try := func(name, password string) int {
+		return f.backend(t, login(name, password)).status
+	}
+	for range 5 {
+		if got := try("ada", "wrong password!"); got != http.StatusUnauthorized {
+			t.Fatalf("status = %d", got)
+		}
+	}
+	sequence := func(name string) (statuses []int) {
+		for range 6 {
+			statuses = append(statuses, try(name, "correct horse battery"))
+		}
+		return statuses
+	}
+	known := sequence("ada@acme.com")
+	for range 5 {
+		try("nobody", "wrong password!")
+	}
+	unknown := sequence("nobody@acme.com")
+	want := []int{401, 401, 401, 401, 401, 429}
+	if !slices.Equal(known, want) || !slices.Equal(unknown, want) {
+		t.Errorf("the second login of a locked user answers %v, of no user %v, want %v", known, unknown, want)
+	}
+}

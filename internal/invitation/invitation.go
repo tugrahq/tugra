@@ -210,6 +210,9 @@ func (s *Service) Accept(ctx context.Context, tenant, token, password string) er
 		return err
 	}
 	// Attempts to sign in before there was a password do not lock the user out.
+	if err := s.o.Limiter.ClearID(ctx, ratelimit.SignIn, tenant, user.Subject()); err != nil {
+		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
+	}
 	for _, login := range []string{user.Email, user.Username} {
 		if login == "" {
 			continue

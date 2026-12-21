@@ -162,7 +162,10 @@ func New(pool *pgxpool.Pool, secret []byte) *Limiter {
 // Subjects say what an attempt is about. A counter is used only if its rule is
 // set in the purpose and its subject is known.
 type Subjects struct {
-	User    string
+	User string
+	// ID counts under the rule of User, apart from the logins: it is what a
+	// login stands for, so that all logins of one user share a limit.
+	ID      string
 	Address string
 	// Source may be invalid if it is not known.
 	Source netip.Addr
@@ -193,19 +196,24 @@ func (l *Limiter) Begin(ctx context.Context, tenant, login string, ip netip.Addr
 
 // Allow counts an attempt of purpose in tenant. It returns a *LimitedError if
 // any of the counters is over its limit. The attempt is counted before it is
-// checked, so attempts made at the same moment cannot all pass.
+// checked, so attempts made at the same moment cannot all pass. A refused
+// attempt counts only against the IP address and the counter that refused it,
+// so that a caller over one limit cannot fill the others.
 func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, subjects Subjects) (*Attempt, error) {
 	a := &Attempt{limiter: l, tenant: tenant}
-	// One order everywhere, so that concurrent attempts cannot deadlock.
+	// The IP address first, so that a caller over its limit reaches no other
+	// counter. One order everywhere, so that concurrent attempts cannot
+	// deadlock.
 	for _, c := range []struct {
 		kind, value string
 		rule        Rule
 		known       bool
 		clear       bool
 	}{
-		{"account", identity.Normalize(subjects.User), purpose.User, subjects.User != "", true},
-		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
 		{"ip", prefix(subjects.Source), purpose.Source, subjects.Source.IsValid(), false},
+		{"account", identity.Normalize(subjects.User), purpose.User, subjects.User != "", true},
+		{"id", subjects.ID, purpose.User, subjects.ID != "", true},
+		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
 		{"tenant", "", purpose.Tenant, true, false},
 	} {
 		if c.rule.Max <= 0 || !c.known {
@@ -219,14 +227,27 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 	var retry int32
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
-		for _, c := range a.counters {
+		for i, c := range a.counters {
 			seconds, err := q.RegisterAttempt(ctx, dbgen.RegisterAttemptParams{
 				TenantID: tenant, Key: c.key, WindowSeconds: c.rule.Window.Seconds(), MaxAttempts: int32(c.rule.Max), LockoutSeconds: c.rule.Lockout.Seconds(),
 			})
 			if err != nil {
 				return err
 			}
-			retry = max(retry, seconds)
+			if seconds == 0 {
+				continue
+			}
+			// Give back what the counters before this one took.
+			retry = seconds
+			for _, taken := range a.counters[:i] {
+				if !taken.clear {
+					continue
+				}
+				if err := q.RefundAttempt(ctx, dbgen.RefundAttemptParams{TenantID: tenant, Key: taken.key}); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		return nil
 	})
@@ -257,6 +278,12 @@ func (a *Attempt) Succeeded(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// ClearID forgets the attempts counted by the id of a user, as ClearAccount
+// does for a login.
+func (l *Limiter) ClearID(ctx context.Context, purpose Purpose, tenant, id string) error {
+	return dbgen.New(l.pool).ClearAttempts(ctx, dbgen.ClearAttemptsParams{TenantID: tenant, Key: l.key(purpose.Name, "id", id)})
 }
 
 // ClearAccount forgets the attempts of an account, and with them a lockout of

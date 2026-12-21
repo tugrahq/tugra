@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
@@ -53,15 +54,33 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 	if err != nil {
 		return directory.User{}, err
 	}
-	user, err := directory.AuthenticateUser(ctx, a.pool, tenant, login, secret)
+	// The email address and the username of one user share a second limit. A
+	// login of no user counts the same way, so that neither the answer nor its
+	// time tell them apart. Over this limit the answer is the one of a wrong
+	// password: a 429 would tell that two logins belong to one user.
+	var byID *ratelimit.Attempt
+	user, err := directory.AuthenticateUser(ctx, a.pool, tenant, login, secret, func(id string) (bool, error) {
+		if id == "" {
+			id = "login:" + identity.Normalize(login)
+		}
+		var err error
+		byID, err = a.limiter.Allow(ctx, ratelimit.SignIn, tenant, ratelimit.Subjects{ID: id})
+		var limited *ratelimit.LimitedError
+		if errors.As(err, &limited) {
+			return false, nil
+		}
+		return err == nil, err
+	})
 	if errors.Is(err, directory.ErrBadLogin) {
 		return directory.User{}, ErrBadCredentials
 	}
 	if err != nil {
 		return directory.User{}, err
 	}
-	if err := attempt.Succeeded(ctx); err != nil {
-		a.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
+	for _, counted := range []*ratelimit.Attempt{attempt, byID} {
+		if err := counted.Succeeded(ctx); err != nil {
+			a.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
+		}
 	}
 	return user, nil
 }
