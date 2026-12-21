@@ -1,0 +1,60 @@
+# Tugra and Grafana on this machine, to try single sign-on
+# (docs/guides/grafana.md). Plain HTTP on the loopback address, throwaway data.
+name: tugra-grafana
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust # throwaway database, not published
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+
+  tugra:
+    # Built from this checkout. Set TUGRA_IMAGE to use a released image.
+    image: ${TUGRA_IMAGE:-tugra:local}
+    build: ../..
+    environment:
+      TUGRA_DATABASE_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+      TUGRA_PUBLIC_URL: http://localhost:8080
+      TUGRA_ENCRYPTION_KEY: ${TUGRA_ENCRYPTION_KEY:?see docs/guides/grafana.md}
+      TUGRA_CONFIG: /etc/tugra/tugra.yaml
+      PROVISIONER_SECRET: ${PROVISIONER_SECRET:?}
+      GRAFANA_CLIENT_SECRET: ${GRAFANA_CLIENT_SECRET:?}
+    volumes:
+      - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SERVER_ROOT_URL: http://localhost:3000
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: Tugra
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: grafana
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${GRAFANA_CLIENT_SECRET:?}
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email offline_access
+      # The browser goes to this URL, so it is the public one. Grafana calls the
+      # other three itself, so they use the name of the service.
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: http://localhost:8080/t/acme/authorize
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: http://tugra:8080/t/acme/oauth/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: http://tugra:8080/t/acme/userinfo
+      GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN: "true"
+      GF_AUTH_GENERIC_OAUTH_JWK_SET_URL: http://tugra:8080/t/acme/.well-known/jwks.json
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN: "true"
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: preferred_username
+      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
+      # Tugra leaves the roles claim out for a user without roles.
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: >-
+        contains(not_null(roles, `[]`), 'grafana-admin') && 'Admin' ||
+        contains(not_null(roles, `[]`), 'grafana-editor') && 'Editor' || 'Viewer'
+      # Grafana adds id_token_hint, so Tugra signs out without asking.
+      GF_AUTH_SIGNOUT_REDIRECT_URL: http://localhost:8080/t/acme/logout?post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Flogin
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [tugra]

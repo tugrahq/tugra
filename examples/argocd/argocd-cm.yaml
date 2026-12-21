@@ -1,0 +1,15 @@
+# Merge patch for the ConfigMap argocd-cm. Replace TUGRA_URL, ARGOCD_URL and the
+# certificate (see docs/guides/argocd.md).
+data:
+  url: ARGOCD_URL
+  oidc.config: |
+    name: Tugra
+    issuer: TUGRA_URL/t/acme
+    clientID: argocd
+    clientSecret: $oidc.tugra.clientSecret
+    cliClientID: argocd-cli
+    requestedScopes: [openid, profile, email]
+    logoutURL: TUGRA_URL/t/acme/logout?id_token_hint={{token}}&post_logout_redirect_uri={{logoutRedirectURL}}
+    # Only if Tugra has a certificate that the system does not trust.
+    rootCA: |
+      TUGRA_CA

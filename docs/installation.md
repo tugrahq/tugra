@@ -1,6 +1,6 @@
 # Installation guide
 
-This guide goes from an empty database to a first access token, and then to a backend that verifies it. It takes a few minutes and needs PostgreSQL 18, Go, `curl`, `jq` and `openssl`.
+This guide goes from an empty database to a first access token, and then to a backend that verifies it. To sign users in to an off-the-shelf application with OpenID Connect, see [Single sign-on](#single-sign-on). It takes a few minutes and needs PostgreSQL 18, Go, `curl`, `jq` and `openssl`.
 
 ## 1. Get the binary or the image
 
@@ -145,6 +145,16 @@ TUGRA_ISSUER=http://localhost:8080/t/acme CLIENT_ID=backend CLIENT_SECRET=$BACKE
 ACCESS=$(curl -s -d '{"login":"ada@acme.com","password":"correct horse battery"}' localhost:9000/login | jq -r .access_token)
 curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
 ```
+
+## Single sign-on
+
+An application that speaks OpenID Connect needs three things from Tugra:
+
+1. A client with the `authorization_code` grant, its `redirect_uris` and `scopes`, and a secret unless it is public. See [Client capabilities](tokens.md#client-capabilities).
+2. The issuer, `<TUGRA_PUBLIC_URL>/t/<tenant>`. Endpoints and keys are in `<issuer>/.well-known/openid-configuration`.
+3. The mapping of the claim `roles` to the roles of the application. It comes with the scope `profile`.
+
+Users sign in on the built-in page of the tenant, or on [your own page](tokens.md#custom-login-page). Use `https`, except for a test on the loopback address. For [invitations](tokens.md#invitations) and [password reset](tokens.md#password-reset) by email, set up [SMTP](#email-smtp). Step-by-step guides: [Grafana](guides/grafana.md), [Argo CD](guides/argocd.md).
 
 ## Operating it
 

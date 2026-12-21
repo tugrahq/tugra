@@ -1,0 +1,38 @@
+# Tugra behind TLS on this machine, for an Argo CD in a kind cluster
+# (docs/guides/argocd.md). Throwaway data.
+name: tugra-argocd
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust # throwaway database, not published
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+
+  tugra:
+    # Built from this checkout. Set TUGRA_IMAGE to use a released image.
+    image: ${TUGRA_IMAGE:-tugra:local}
+    build: ../..
+    environment:
+      TUGRA_DATABASE_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+      TUGRA_PUBLIC_URL: https://${TUGRA_HOST:?see docs/guides/argocd.md}:8443
+      TUGRA_ENCRYPTION_KEY: ${TUGRA_ENCRYPTION_KEY:?}
+      TUGRA_CONFIG: /etc/tugra/tugra.yaml
+      PROVISIONER_SECRET: ${PROVISIONER_SECRET:?}
+      ARGOCD_CLIENT_SECRET: ${ARGOCD_CLIENT_SECRET:?}
+    volumes:
+      - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # TLS in front of Tugra, at an address that the browser and the pods reach.
+  tls:
+    image: mirror.gcr.io/library/nginx:1.30-alpine
+    volumes:
+      - ./tls.conf:/etc/nginx/nginx.conf:ro
+      - ${CERT_DIR:?}:/certs:ro
+    ports: ["${TUGRA_HOST:?}:8443:443"]
+    depends_on: [tugra]

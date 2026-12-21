@@ -1,6 +1,6 @@
 # Decisions
 
-Status: the decisions below are in force for the 0.x releases. Last updated 2026-12-18.
+Status: the decisions below are in force for the 0.x releases. Last updated 2026-12-21.
 
 | Decision | Choice | Reason |
 |---|---|---|
@@ -26,7 +26,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 | License | AGPL-3.0-or-later; `examples/` and future SDKs Apache-2.0 | changes stay open; users' applications stay unaffected |
 | Contributions | DCO sign-off, no CLA; the `dco` CI job checks every commit of a pull request | trust over relicensing rights |
 | Releases | release-please from Conventional Commits; a maintainer merges the release pull request; the image goes to `ghcr.io/tugrahq/tugra` for amd64 and arm64 | the commit history is the change log, and a release is one reviewed merge |
-| Versions | 0.x until OpenID Connect and a security review are done; only the latest release gets security fixes; 0.x may change the API, token claims and configuration, announced in the release notes | the API is not stable yet, and saying so is honest |
+| Versions | 0.x until a security review is done (OpenID Connect is in); only the latest release gets security fixes; 0.x may change the API, token claims and configuration, announced in the release notes | the API is not stable yet, and saying so is honest |
 | Dependency updates | Renovate (Mend hosted), all updates merge automatically when checks pass, after three days | stay current without manual work; the delay guards against bad releases |
 | PostgreSQL version | the major in the CI service images and in the docs (18) is raised by hand, together; Renovate bumps only minor and patch | a major needs a migration test and a docs change |
 
@@ -48,6 +48,20 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - License identifier: `AGPL-3.0-or-later`.
 
 - The GitHub organization is `tugrahq`; the Go module path is `github.com/tugrahq/tugra`.
+
+## OpenID Connect
+
+Phase 2 added these. Details are in [tokens.md](tokens.md).
+
+- A browser sign-in makes one single sign-on session. The client sessions started from it point to it; `sid` stays the id of the client session.
+- The system realm has no authorization endpoint, sign-in pages or email flows.
+- `request`, `request_uri`, `claims`, `registration` and `acr_values` are refused, and discovery says so.
+- There is no consent screen, because an administrator registers every client. `prompt=consent` asks for nothing.
+- The built-in pages cannot be framed, so `prompt=none` in a hidden frame does not work. CORS is limited to the origins of the redirect URIs of the client.
+- Cookies and every link in redirects and emails come from `TUGRA_PUBLIC_URL`, never from the request.
+- A refresh issues a new ID token without a `nonce`. `argocd login --sso` needs it.
+- Sign-out is RP-initiated logout only. Back-channel logout comes later.
+- A password reset link also goes to an unverified address, see [Password reset](tokens.md#password-reset).
 
 ## OpenID Connect library
 
