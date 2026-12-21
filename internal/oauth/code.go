@@ -112,12 +112,12 @@ func (c *Codes) Redeem(ctx context.Context, tenant, value string) (Code, error) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Code{}, fmt.Errorf("oauth: use the code: %w", err)
 	}
-	used, err := q.GetUsedAuthorizationCode(ctx, dbgen.GetUsedAuthorizationCodeParams{TenantID: tenant, Hash: h})
+	used, err := q.MarkAuthorizationCodeReused(ctx, dbgen.MarkAuthorizationCodeReusedParams{TenantID: tenant, Hash: h})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Code{}, ErrInvalidCode
 	}
 	if err != nil {
-		return Code{}, fmt.Errorf("oauth: read the used code: %w", err)
+		return Code{}, fmt.Errorf("oauth: mark the reused code: %w", err)
 	}
 	return Code{}, &ReuseError{Code: Code{
 		ClientID: used.ClientID, UserID: used.UserID, SSOSessionID: used.SsoSessionID, RedirectURI: used.RedirectUri,
@@ -126,18 +126,23 @@ func (c *Codes) Redeem(ctx context.Context, tenant, value string) (Code, error) 
 }
 
 // Link records the client session that the use of a code started, so that a
-// second use of the code can end it. The code has to be used already.
+// second use of the code can end it. The code has to be used already. It returns
+// ErrCodeReused if the second use came first: the session is recorded, and the
+// caller has to end it.
 func (c *Codes) Link(ctx context.Context, tenant, value string, sessionID pgtype.UUID) error {
 	h, ok := parseCode(value)
 	if !ok || !sessionID.Valid {
 		return ErrInvalidCode
 	}
-	n, err := dbgen.New(c.pool).LinkAuthorizationCode(ctx, dbgen.LinkAuthorizationCodeParams{TenantID: tenant, Hash: h, SessionID: sessionID})
+	reused, err := dbgen.New(c.pool).LinkAuthorizationCode(ctx, dbgen.LinkAuthorizationCodeParams{TenantID: tenant, Hash: h, SessionID: sessionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidCode
+	}
 	if err != nil {
 		return fmt.Errorf("oauth: link the code: %w", err)
 	}
-	if n == 0 {
-		return ErrInvalidCode
+	if reused {
+		return ErrCodeReused
 	}
 	return nil
 }

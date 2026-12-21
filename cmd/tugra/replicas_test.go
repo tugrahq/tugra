@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -41,6 +43,7 @@ type replicas struct {
 	user   directory.User
 	sso    *sso.Service
 	audits func(action string) int
+	pool   *pgxpool.Pool
 }
 
 type answerOf struct {
@@ -106,6 +109,7 @@ func newReplicas(t *testing.T) *replicas {
 	pool, err := db.Open(context.Background(), database, discard)
 	must(err)
 	t.Cleanup(pool.Close)
+	r.pool = pool
 	background := context.Background()
 	must(directory.CreateTenant(background, pool, "acme", "Acme"))
 	r.user, err = directory.CreateUser(background, pool, "acme", directory.NewUser{
@@ -272,15 +276,14 @@ func TestTwoReplicas(t *testing.T) {
 			code := r.code(t, cookie)
 			before := r.audits("authorization.code_reuse_detect")
 			got := r.together(2, func(base string) answerOf { return r.token(t, base, source, redeem(code)) })
-			if s := statuses(got); !slices.Equal(s, []int{200, 400}) {
-				t.Fatalf("round %d: statuses %v", round, s)
-			}
+			// At most one gets tokens: none, if the other one came before the
+			// first had recorded its session.
 			winner, loser := got[0], got[1]
 			if winner.status != http.StatusOK {
 				winner, loser = loser, winner
 			}
-			if text(loser, "error") != "invalid_grant" {
-				t.Fatalf("round %d: the loser got %v", round, loser.body)
+			if text(loser, "error") != "invalid_grant" || (winner.status != http.StatusOK && text(winner, "error") != "invalid_grant") {
+				t.Fatalf("round %d: %d %v and %d %v", round, winner.status, winner.body, loser.status, loser.body)
 			}
 			if n := r.audits("authorization.code_reuse_detect"); n != before+1 {
 				t.Fatalf("round %d: the reuse was not detected (%d events, %d before)", round, n, before)
@@ -289,9 +292,55 @@ func TestTwoReplicas(t *testing.T) {
 			if again := r.token(t, r.b, source, redeem(code)); text(again, "error") != "invalid_grant" {
 				t.Fatalf("round %d: %d %v", round, again.status, again.body)
 			}
+			if winner.status != http.StatusOK {
+				continue
+			}
 			if after := r.token(t, r.a, source, refresh(text(winner, "refresh_token"))); text(after, "error") != "invalid_grant" {
 				t.Fatalf("round %d: the session of a reused code is open: %d %v", round, after.status, after.body)
 			}
+		}
+	})
+
+	// The reuse arrives after the first redemption used the code up and before it
+	// linked its session. A lock on the user's row holds the first one there.
+	t.Run("a code reused during its first redemption leaves no session", func(t *testing.T) {
+		ctx := context.Background()
+		code, source := r.code(t, r.cookie(t)), "10.6.0.1"
+		open := func() (n int) {
+			t.Helper()
+			if err := r.pool.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE tenant_id = 'acme' AND ended_at IS NULL").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		before := open()
+		lock, err := r.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Rollback(ctx) }()
+		if _, err := lock.Exec(ctx, "SELECT 1 FROM users WHERE tenant_id = 'acme' AND id = $1 FOR UPDATE", r.user.ID); err != nil {
+			t.Fatal(err)
+		}
+		first := make(chan answerOf, 1)
+		go func() { first <- r.token(t, r.a, source, redeem(code)) }()
+		hash := sha256.Sum256([]byte(code))
+		for used, deadline := false, time.Now().Add(10*time.Second); !used; time.Sleep(5 * time.Millisecond) {
+			if err := r.pool.QueryRow(ctx, "SELECT consumed_at IS NOT NULL FROM authorization_codes WHERE tenant_id = 'acme' AND hash = $1", hash[:]).Scan(&used); err != nil || time.Now().After(deadline) {
+				t.Fatalf("the code was not used: %v", err)
+			}
+		}
+		if second := r.token(t, r.b, source, redeem(code)); text(second, "error") != "invalid_grant" {
+			t.Fatalf("the reuse: %d %v", second.status, second.body)
+		}
+		if err := lock.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if res := <-first; text(res, "error") != "invalid_grant" {
+			t.Errorf("the first redemption of a reused code got %d", res.status)
+		}
+		if n := open(); n != before {
+			t.Errorf("%d sessions are open, want %d", n, before)
 		}
 	})
 
