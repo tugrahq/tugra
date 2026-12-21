@@ -173,3 +173,24 @@ func TestCSRFTokensAreBoundToTheRequest(t *testing.T) {
 		t.Error("tenant and request run together")
 	}
 }
+
+// While the encryption key is rotated, a form of a replica with another first
+// key must still be accepted.
+func TestCSRFAcceptsEveryKey(t *testing.T) {
+	old, current := []byte("0123456789abcdef0123456789abcdef"), []byte("another key another key another k")
+	both := page.NewCSRF(current, old)
+	for name, issuer := range map[string]page.CSRF{"old": page.NewCSRF(old), "current": page.NewCSRF(current)} {
+		if !both.Valid("acme", "request-1", issuer.Token("acme", "request-1")) {
+			t.Errorf("the token of the %s key was refused", name)
+		}
+	}
+	if !page.NewCSRF(current).Valid("acme", "request-1", both.Token("acme", "request-1")) {
+		t.Error("the token is not signed with the first key")
+	}
+	if page.NewCSRF().Valid("acme", "request-1", "") {
+		t.Error("a CSRF without a key accepted a token")
+	}
+	if both.Valid("acme", "request-1", page.NewCSRF([]byte("a third key a third key a third!")).Token("acme", "request-1")) {
+		t.Error("the token of an unknown key was accepted")
+	}
+}

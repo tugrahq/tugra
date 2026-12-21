@@ -50,9 +50,10 @@ type Options struct {
 	ClientIP      *clientip.Resolver
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
 	PublicURL string
-	// CSRFKey signs the tokens of the forms.
-	CSRFKey []byte
-	Logger  *slog.Logger
+	// CSRFKeys sign the tokens of the forms. The first one signs, all of
+	// them are accepted.
+	CSRFKeys [][]byte
+	Logger   *slog.Logger
 	// Continue is the authorization endpoint. Without it the pages are not
 	// available: there is nothing to continue with.
 	Continue Continuation
@@ -66,7 +67,7 @@ type Pages struct {
 
 // NewPages returns the pages.
 func NewPages(o Options) *Pages {
-	return &Pages{o: o, csrf: page.NewCSRF(o.CSRFKey)}
+	return &Pages{o: o, csrf: page.NewCSRF(o.CSRFKeys...)}
 }
 
 var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>

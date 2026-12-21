@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -109,5 +110,30 @@ func TestLoadTrustedProxies(t *testing.T) {
 	_, err = Load(env(map[string]string{"TUGRA_TRUSTED_PROXIES": "0.0.0.0/0"}))
 	if err == nil || !strings.Contains(err.Error(), "TUGRA_TRUSTED_PROXIES") {
 		t.Fatalf("want an error that names the setting, got %v", err)
+	}
+}
+
+func TestLoadDecryptKeys(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || len(c.DecryptKeys) != 0 {
+		t.Fatalf("DecryptKeys = %d, %v", len(c.DecryptKeys), err)
+	}
+	one, two := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	c, err = Load(env(map[string]string{"TUGRA_ENCRYPTION_DECRYPT_KEYS": " " + one + ", " + two + ",\n"}))
+	if err != nil || len(c.DecryptKeys) != 2 || !bytes.Equal(c.DecryptKeys[0], bytes.Repeat([]byte{1}, 32)) || !bytes.Equal(c.DecryptKeys[1], bytes.Repeat([]byte{2}, 32)) {
+		t.Fatalf("DecryptKeys = %d, %v", len(c.DecryptKeys), err)
+	}
+}
+
+func TestLoadRejectsBadDecryptKeys(t *testing.T) {
+	good := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	for _, bad := range []string{"not-base64-secret!", base64.StdEncoding.EncodeToString([]byte("too short secret"))} {
+		_, err := Load(env(map[string]string{"TUGRA_ENCRYPTION_DECRYPT_KEYS": good + "," + bad}))
+		if err == nil || !strings.Contains(err.Error(), "TUGRA_ENCRYPTION_DECRYPT_KEYS: key 2") {
+			t.Fatalf("err = %v", err)
+		}
+		if strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), good) {
+			t.Fatal("the error holds a key")
+		}
 	}
 }

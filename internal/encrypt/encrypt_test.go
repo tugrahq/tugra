@@ -12,9 +12,9 @@ var (
 	other = bytes.Repeat([]byte{2}, 32)
 )
 
-func box(t *testing.T, key []byte) *encrypt.Box {
+func box(t *testing.T, key []byte, others ...[]byte) *encrypt.Box {
 	t.Helper()
-	b, err := encrypt.New(key)
+	b, err := encrypt.New(key, others...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestOpenRejects(t *testing.T) {
 		use    string
 		want   string
 	}{
-		"another key":   {box(t, other), sealed, "a/1", "another TUGRA_ENCRYPTION_KEY"},
+		"another key":   {box(t, other), sealed, "a/1", "a key that is not configured"},
 		"moved":         {box(t, key), sealed, "b/1", "cannot decrypt"},
 		"changed":       {box(t, key), changed, "a/1", "cannot decrypt"},
 		"too short":     {box(t, key), sealed[:3], "a/1", "not an encrypted value"},
@@ -62,9 +62,43 @@ func TestOpenRejects(t *testing.T) {
 	}
 }
 
+func TestRotationOpensValuesOfEveryKey(t *testing.T) {
+	old := box(t, key).Seal([]byte("old value"), "a/1")
+	rotated := box(t, other, key)
+	got, err := rotated.Open(old, "a/1")
+	if err != nil || string(got) != "old value" {
+		t.Fatalf("Open = %q, %v", got, err)
+	}
+	// Only the first key encrypts.
+	sealed := rotated.Seal([]byte("new value"), "a/1")
+	if _, err := box(t, key).Open(sealed, "a/1"); err == nil {
+		t.Fatal("a decrypt-only key encrypted a value")
+	}
+	if got, err := box(t, other).Open(sealed, "a/1"); err != nil || string(got) != "new value" {
+		t.Fatalf("Open = %q, %v", got, err)
+	}
+	if !bytes.HasPrefix(sealed, rotated.CurrentPrefix()) || bytes.HasPrefix(old, rotated.CurrentPrefix()) {
+		t.Fatal("CurrentPrefix does not tell the values of the first key from others")
+	}
+}
+
+func TestDeriveAll(t *testing.T) {
+	got := box(t, other, key).DeriveAll("one")
+	if len(got) != 2 || !bytes.Equal(got[0], box(t, other).Derive("one")) || !bytes.Equal(got[1], box(t, key).Derive("one")) {
+		t.Fatal("DeriveAll must give the derived key of every key, the first key first")
+	}
+	// A key that is named twice counts once.
+	if len(box(t, key, key).DeriveAll("one")) != 1 {
+		t.Fatal("a repeated key was kept twice")
+	}
+}
+
 func TestNewRejectsShortKey(t *testing.T) {
 	if _, err := encrypt.New(key[:16]); err == nil {
 		t.Fatal("a 16 byte key was accepted")
+	}
+	if _, err := encrypt.New(key, other[:16]); err == nil {
+		t.Fatal("a 16 byte decrypt key was accepted")
 	}
 }
 

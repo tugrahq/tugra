@@ -130,6 +130,40 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 	return err
 }
 
+// Reencrypt encrypts the private keys of every tenant that are under another
+// key with the current one, and returns how many it moved. It is safe on every
+// replica at once. A key it cannot read stays as it is and is in the error.
+func (s *Store) Reencrypt(ctx context.Context) (int, error) {
+	q := dbgen.New(s.pool)
+	rows, err := q.SigningKeysToReencrypt(ctx, s.box.CurrentPrefix())
+	if err != nil {
+		return 0, err
+	}
+	moved := 0
+	var failed []error
+	for _, row := range rows {
+		bound := use(row.TenantID, row.Kid)
+		der, err := s.box.Open(row.PrivateKey, bound)
+		if err != nil {
+			failed = append(failed, fmt.Errorf("signing key %s of %s: %w", row.Kid, row.TenantID, err))
+			continue
+		}
+		n, err := q.ReencryptSigningKey(ctx, dbgen.ReencryptSigningKeyParams{
+			TenantID: row.TenantID, Kid: row.Kid, Previous: row.PrivateKey, PrivateKey: s.box.Seal(der, bound),
+		})
+		if err != nil {
+			return moved, err
+		}
+		moved += int(n)
+	}
+	return moved, errors.Join(failed...)
+}
+
+// Pending counts the private keys that are not encrypted with the current key.
+func (s *Store) Pending(ctx context.Context) (int64, error) {
+	return dbgen.New(s.pool).CountSigningKeysToReencrypt(ctx, s.box.CurrentPrefix())
+}
+
 // create adds a signing key, unless the tenant already has one.
 func (s *Store) create(ctx context.Context, q *dbgen.Queries, tenant string) error {
 	exists, err := q.TenantExists(ctx, tenant)

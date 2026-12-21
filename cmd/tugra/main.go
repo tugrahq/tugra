@@ -116,11 +116,12 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
 		}
 	}
-	box, err := encrypt.New(cfg.EncryptionKey)
+	box, err := encrypt.New(cfg.EncryptionKey, cfg.DecryptKeys...)
 	if err != nil {
 		return err
 	}
 	signingKeys := keys.NewStore(pool, box)
+	meter.ReportPendingReencryption(signingKeys.Pending)
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
@@ -138,7 +139,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	pages := login.NewPages(login.Options{
 		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
-		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger,
+		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		Continue: authorize.Continue,
 	})
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
@@ -153,6 +154,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
+			maintenance.Task{Name: "re-encryption", Run: reencrypt(signingKeys, len(cfg.DecryptKeys) > 0, logger)},
 		)
 	}()
 	defer func() {
@@ -169,7 +171,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	logout := oauth.NewLogoutEndpoint(oauth.LogoutOptions{
 		Pool: pool, SSO: ssoSessions, Sessions: sessions, Audit: recorder, Keys: signingKeys.Public,
-		PublicURL: cfg.PublicURL, CSRFKey: box.Derive("logout-csrf"), Logger: logger,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("logout-csrf"), Logger: logger,
 	})
 	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
@@ -207,4 +209,19 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
 	}, logger)), logger)
+}
+
+// reencrypt returns the maintenance task that moves the stored secrets to the
+// current encryption key. It has work only while old keys are configured.
+func reencrypt(signingKeys *keys.Store, rotating bool, logger *slog.Logger) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if !rotating {
+			return nil
+		}
+		moved, err := signingKeys.Reencrypt(ctx)
+		if moved > 0 {
+			logger.Info("re-encrypted signing keys with the current encryption key", "count", moved)
+		}
+		return err
+	}
 }

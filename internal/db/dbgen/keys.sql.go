@@ -25,6 +25,19 @@ func (q *Queries) ActiveSigningKey(ctx context.Context, tenantID string) (Active
 	return i, err
 }
 
+const countSigningKeysToReencrypt = `-- name: CountSigningKeysToReencrypt :one
+SELECT count(*) FROM signing_keys
+WHERE substring(private_key FROM 1 FOR octet_length($1::bytea)) <> $1::bytea
+`
+
+// Across all tenants.
+func (q *Queries) CountSigningKeysToReencrypt(ctx context.Context, currentPrefix []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, countSigningKeysToReencrypt, currentPrefix)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSigningKey = `-- name: CreateSigningKey :exec
 INSERT INTO signing_keys (tenant_id, kid, private_key, public_key) VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id) WHERE retired_at IS NULL DO NOTHING
@@ -123,6 +136,33 @@ func (q *Queries) PurgeExpiredSigningKeys(ctx context.Context, retentionSeconds 
 	return result.RowsAffected(), nil
 }
 
+const reencryptSigningKey = `-- name: ReencryptSigningKey :execrows
+UPDATE signing_keys SET private_key = $1
+WHERE tenant_id = $2 AND kid = $3 AND private_key = $4
+`
+
+type ReencryptSigningKeyParams struct {
+	PrivateKey []byte
+	TenantID   string
+	Kid        string
+	Previous   []byte
+}
+
+// Writes only over the value that was read, so that replicas do not get in each
+// other's way.
+func (q *Queries) ReencryptSigningKey(ctx context.Context, arg ReencryptSigningKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reencryptSigningKey,
+		arg.PrivateKey,
+		arg.TenantID,
+		arg.Kid,
+		arg.Previous,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const retireSigningKey = `-- name: RetireSigningKey :exec
 UPDATE signing_keys SET retired_at = now() WHERE tenant_id = $1 AND retired_at IS NULL
 `
@@ -130,6 +170,40 @@ UPDATE signing_keys SET retired_at = now() WHERE tenant_id = $1 AND retired_at I
 func (q *Queries) RetireSigningKey(ctx context.Context, tenantID string) error {
 	_, err := q.db.Exec(ctx, retireSigningKey, tenantID)
 	return err
+}
+
+const signingKeysToReencrypt = `-- name: SigningKeysToReencrypt :many
+SELECT tenant_id, kid, private_key FROM signing_keys
+WHERE substring(private_key FROM 1 FOR octet_length($1::bytea)) <> $1::bytea
+ORDER BY tenant_id, kid
+`
+
+type SigningKeysToReencryptRow struct {
+	TenantID   string
+	Kid        string
+	PrivateKey []byte
+}
+
+// Maintenance across all tenants: the private keys that do not begin like a
+// value of the current encryption key.
+func (q *Queries) SigningKeysToReencrypt(ctx context.Context, currentPrefix []byte) ([]SigningKeysToReencryptRow, error) {
+	rows, err := q.db.Query(ctx, signingKeysToReencrypt, currentPrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SigningKeysToReencryptRow
+	for rows.Next() {
+		var i SigningKeysToReencryptRow
+		if err := rows.Scan(&i.TenantID, &i.Kid, &i.PrivateKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const tenantExists = `-- name: TenantExists :one

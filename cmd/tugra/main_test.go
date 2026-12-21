@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"io"
@@ -16,6 +17,8 @@ import (
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/version"
 )
 
@@ -66,6 +69,15 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	_ = res.Body.Close()
 	if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"kty":"RSA"`) || strings.Contains(string(body), `"d":`) {
 		t.Errorf("system keys: %d %s", res.StatusCode, body)
+	}
+	res, err = client.Get("http://" + address + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || !strings.Contains(string(body), "tugra_encryption_values_pending 0") {
+		t.Errorf("metrics: %v, the pending re-encryption is missing", err)
 	}
 	cancel()
 	if err := <-done; err != nil {
@@ -241,5 +253,43 @@ func TestExecute(t *testing.T) {
 	out.Reset()
 	if code := execute(nil, func(string) string { return "" }, &out, &errOut); code != 1 || !strings.Contains(out.String(), "TUGRA_DATABASE_URL") {
 		t.Errorf("missing settings: code=%d out=%q", code, out.String())
+	}
+}
+
+func TestReencryptTaskRunsOnlyDuringARotation(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := func(fills ...byte) *keys.Store {
+		var other [][]byte
+		for _, k := range fills[1:] {
+			other = append(other, bytes.Repeat([]byte{k}, 32))
+		}
+		box, err := encrypt.New(bytes.Repeat([]byte{fills[0]}, 32), other...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys.NewStore(pool, box)
+	}
+	if _, err := store(1).Signing(ctx, directory.SystemTenant); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&out, nil))
+	rotated := store(2, 1)
+	if err := reencrypt(rotated, false, logger)(ctx); err != nil || out.Len() != 0 {
+		t.Fatalf("without old keys: %v %s", err, out.String())
+	}
+	if err := reencrypt(rotated, true, logger)(ctx); err != nil || !strings.Contains(out.String(), `"count":1`) {
+		t.Fatalf("with old keys: %v %s", err, out.String())
+	}
+	if _, err := store(2).Signing(ctx, directory.SystemTenant); err != nil {
+		t.Fatalf("the key was not moved: %v", err)
 	}
 }

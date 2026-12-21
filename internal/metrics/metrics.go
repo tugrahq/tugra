@@ -5,6 +5,7 @@
 package metrics
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
@@ -44,6 +45,12 @@ func New(pool *pgxpool.Pool) *Metrics {
 		m.registry.MustRegister(poolCollector{pool})
 	}
 	return m
+}
+
+// ReportPendingReencryption adds the number of stored values that are not
+// encrypted with the current key. pending is asked at every scrape.
+func (m *Metrics) ReportPendingReencryption(pending func(context.Context) (int64, error)) {
+	m.registry.MustRegister(pendingCollector(pending))
 }
 
 // Handler serves the metrics.
@@ -107,4 +114,22 @@ func (c poolCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(connections, prometheus.GaugeValue, float64(s.MaxConns()), "max")
 	ch <- prometheus.MustNewConstMetric(acquires, prometheus.CounterValue, float64(s.AcquireCount()))
 	ch <- prometheus.MustNewConstMetric(waited, prometheus.CounterValue, float64(s.EmptyAcquireCount()))
+}
+
+// pendingCollector reports the progress of a key rotation.
+type pendingCollector func(context.Context) (int64, error)
+
+var pendingDesc = prometheus.NewDesc("tugra_encryption_values_pending",
+	"Stored values that are not encrypted with the current encryption key.", nil, nil)
+
+func (pendingCollector) Describe(ch chan<- *prometheus.Desc) { ch <- pendingDesc }
+
+func (c pendingCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// Without the database there is no number: leave the series out, so that
+	// nobody reads a zero and removes a key that is still needed.
+	if n, err := c(ctx); err == nil {
+		ch <- prometheus.MustNewConstMetric(pendingDesc, prometheus.GaugeValue, float64(n))
+	}
 }

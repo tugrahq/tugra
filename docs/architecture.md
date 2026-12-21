@@ -111,7 +111,7 @@ Your application can build its own user and role screens in two ways:
 
 - Passwords are hashed with argon2id.
 - Client secrets are stored hashed. A client can have two active secrets, so they can be rotated without downtime. A secret has at least 32 characters and must be random, for example from `openssl rand -base64 32`.
-- Secrets that must be read back, such as SMTP passwords and signing keys, are encrypted with `TUGRA_ENCRYPTION_KEY`. Each ciphertext records an id of the key that encrypted it, so a wrong or changed key is detected. Rotating `TUGRA_ENCRYPTION_KEY` is not supported yet: the key must be kept and backed up, see [Operating it](installation.md#operating-it).
+- Secrets that must be read back, such as SMTP passwords and signing keys, are encrypted with `TUGRA_ENCRYPTION_KEY`. Each ciphertext records an id of the key that encrypted it, so a wrong or changed key is detected. The key can be rotated: `TUGRA_ENCRYPTION_KEY` encrypts, every configured key decrypts, and stored values are re-encrypted in the background. See [Rotating the encryption key](installation.md#rotating-the-encryption-key).
 - Signing keys are per tenant. A system administrator rotates them through the management API, and a replaced key is deleted after 24 hours. See [tokens.md](tokens.md#verifying-access-tokens).
 - Rate limiting and temporary lockout protect sign-in. Their state is kept in PostgreSQL and shared by all replicas. Every kind of attempt (a purpose, such as sign-in or a password reset request) has its own counters and limits, per account, email address, IP address and tenant, so one purpose cannot lock out another.
 - Links and codes that work once (email verification, password reset, invitations) are one-time tokens: at least 256 random bits, stored as a hash, bound to a purpose, a tenant and a subject, with an expiry. Using one is a single atomic database update, so it works once also across replicas. Changing the email address of a user or deleting the user ends the user's unused tokens. The maintenance task deletes expired and used ones.
@@ -133,6 +133,7 @@ Your application can build its own user and role screens in two ways:
 | `TUGRA_PUBLIC_URL` | External URL, used in token issuers, and for the `Secure` flag of cookies and every link that Tugra sends. Never taken from the request or the `Host` header |
 | `TUGRA_TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` header is believed: comma separated CIDR ranges or addresses. Empty by default, see [Client IP address](installation.md#client-ip-address) |
 | `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets: 32 random bytes in base64 (`openssl rand -base64 32`) |
+| `TUGRA_ENCRYPTION_DECRYPT_KEYS` | Further keys that only decrypt, separated by commas. Empty by default, used to [rotate the key](installation.md#rotating-the-encryption-key) |
 | `TUGRA_LISTEN_ADDR` | Address to listen on, `:8080` by default |
 | `TUGRA_CONFIG` | Path to the YAML file (optional) |
 | `TUGRA_ADMIN_EMAIL` / `TUGRA_ADMIN_USERNAME` | Initial administrator |

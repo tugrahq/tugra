@@ -104,7 +104,7 @@ func newFixture(t *testing.T) *fixture {
 	pages := login.NewPages(login.Options{
 		Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: audit.NewRecorder(pool, logger),
 		ClientIP:  clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}),
-		PublicURL: publicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger,
+		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		Continue: func(w http.ResponseWriter, _ *http.Request, c login.Completed) {
 			f.mu.Lock()
 			f.continued = append(f.continued, c)
@@ -733,7 +733,7 @@ func TestDatabaseFailuresAreAGenericError(t *testing.T) {
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	broken := func(o login.Options) *login.Pages {
-		o.PublicURL, o.CSRFKey, o.Logger = publicURL, []byte("0123456789abcdef0123456789abcdef"), logger
+		o.PublicURL, o.CSRFKeys, o.Logger = publicURL, [][]byte{[]byte("0123456789abcdef0123456789abcdef")}, logger
 		o.Authenticator, o.Audit, o.ClientIP = f.auth, audit.NewRecorder(f.pool, logger), clientip.New(nil)
 		o.Continue = func(http.ResponseWriter, *http.Request, login.Completed) { t.Error("continued") }
 		return login.NewPages(o)

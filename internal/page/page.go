@@ -177,30 +177,41 @@ func originOf(raw string) (string, bool) {
 // bound to, such as the pending sign-in request, so it needs no storage and
 // works on every replica.
 type CSRF struct {
-	key []byte
+	keys [][]byte
 }
 
-// NewCSRF returns a CSRF that signs with key.
-func NewCSRF(key []byte) CSRF { return CSRF{key: key} }
+// NewCSRF returns a CSRF that signs with the first key and also accepts the
+// tokens of the others, so that a form survives the rotation of the encryption
+// key. Without a key it accepts nothing.
+func NewCSRF(keys ...[]byte) CSRF { return CSRF{keys: keys} }
 
 // Token returns the token for what a form of tenant is bound to.
 func (c CSRF) Token(tenant, bound string) string {
-	return base64.RawURLEncoding.EncodeToString(c.mac(tenant, bound))
+	if len(c.keys) == 0 {
+		return ""
+	}
+	return csrfToken(c.keys[0], tenant, bound)
 }
 
-// Valid reports whether token is the token of Token(tenant, bound).
+// Valid reports whether token is the token of Token(tenant, bound) under any
+// of the keys.
 func (c CSRF) Valid(tenant, bound, token string) bool {
 	// Compare the text, not the decoded bytes: the base64 decoder skips line
 	// breaks, so a token with one in it would decode to the same bytes.
-	return hmac.Equal([]byte(token), []byte(c.Token(tenant, bound)))
+	for _, key := range c.keys {
+		if hmac.Equal([]byte(token), []byte(csrfToken(key, tenant, bound))) {
+			return true
+		}
+	}
+	return false
 }
 
-func (c CSRF) mac(tenant, bound string) []byte {
-	m := hmac.New(sha256.New, c.key)
-	// A tenant id has no NUL, so ("a", "bc") stays apart from ("ab", "c").
+func csrfToken(key []byte, tenant, bound string) string {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte("csrf\x00"))
+	// A tenant id has no NUL, so ("a", "bc") stays apart from ("ab", "c").
 	m.Write([]byte(tenant))
 	m.Write([]byte{0})
 	m.Write([]byte(bound))
-	return m.Sum(nil)
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }

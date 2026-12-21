@@ -27,3 +27,21 @@ WHERE tenant_id = @tenant_id AND retired_at <= now() - make_interval(secs => @re
 -- name: PurgeExpiredSigningKeys :execrows
 -- Maintenance across all tenants: a retired key that is no longer published has no use.
 DELETE FROM signing_keys WHERE retired_at <= now() - make_interval(secs => @retention_seconds::float8);
+
+-- name: SigningKeysToReencrypt :many
+-- Maintenance across all tenants: the private keys that do not begin like a
+-- value of the current encryption key.
+SELECT tenant_id, kid, private_key FROM signing_keys
+WHERE substring(private_key FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea
+ORDER BY tenant_id, kid;
+
+-- name: CountSigningKeysToReencrypt :one
+-- Across all tenants.
+SELECT count(*) FROM signing_keys
+WHERE substring(private_key FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea;
+
+-- name: ReencryptSigningKey :execrows
+-- Writes only over the value that was read, so that replicas do not get in each
+-- other's way.
+UPDATE signing_keys SET private_key = @private_key
+WHERE tenant_id = @tenant_id AND kid = @kid AND private_key = @previous;

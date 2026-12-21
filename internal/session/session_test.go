@@ -507,3 +507,30 @@ func TestAccessTokenCarriesOnlyTheListedMetadata(t *testing.T) {
 		t.Errorf("no listed key is set, got %v", got)
 	}
 }
+
+// While the encryption key is rotated, one replica may rotate a refresh token
+// and another, with the other key first, answer the repeat.
+func TestRepeatInGraceAcrossEncryptionKeys(t *testing.T) {
+	f := newFixture(t)
+	replica := func(first, second byte) *session.Service {
+		box, err := encrypt.New(bytes.Repeat([]byte{first}, 32), bytes.Repeat([]byte{second}, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session.NewService(f.pool, box, token.NewIssuer(keys.NewStore(f.pool, box)))
+	}
+	started := f.start(t, f.backend)
+	step1, step2 := f, f
+	step1.service, step2.service = replica(7, 8), replica(8, 7)
+	for _, pair := range [][2]fixture{{step1, step2}, {step2, step1}} {
+		first, err := pair[0].refresh(f.backend, started.Refresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repeated, err := pair[1].refresh(f.backend, started.Refresh)
+		if err != nil || repeated.Refresh != first.Refresh {
+			t.Fatalf("the repeat on the other replica: %v", err)
+		}
+		started = first
+	}
+}

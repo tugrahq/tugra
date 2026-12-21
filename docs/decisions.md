@@ -35,6 +35,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - Application permissions can be assigned by anyone who manages roles. The "you cannot grant what you do not hold" rule covers only `tugra:` permissions, otherwise a user manager could not create custom roles.
 - System clients exist for automation, such as creating tenants from code.
 - A tenant-level SMTP block overrides the system one.
+- The encryption key is rotated with settings, not a command: `TUGRA_ENCRYPTION_KEY` encrypts, `TUGRA_ENCRYPTION_DECRYPT_KEYS` only decrypt, and a maintenance task re-encrypts stored values. Rate limit counters are keyed with the current key only and reset in a rotation; CSRF tokens are accepted under every configured key. A new stored secret must be added to the re-encryption task and to `tugra_encryption_values_pending`.
 - A system administrator who has lost their MFA device is reset from the command line. A tenant user is reset by someone with `tugra:users:write`.
 - System administrators and system clients live in a system realm with its own issuer and keys.
 - The management API accepts only tokens for the `tugra` audience, and only clients with `management_api: true` can request them.
