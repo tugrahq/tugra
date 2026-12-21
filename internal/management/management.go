@@ -29,7 +29,7 @@ var (
 	// ErrEscalation reports a change that would give a caller more than they hold.
 	ErrEscalation = errors.New("the change involves tugra: permissions the caller does not hold")
 	// ErrSystemOnly reports a change that only a system administrator may make.
-	ErrSystemOnly = errors.New("only a system administrator may do this: it concerns the management API, or a client with a login_url")
+	ErrSystemOnly = errors.New("only a system administrator may do this: it concerns the management API, a client with a login_url or a login_client")
 )
 
 // Principal is the caller of the management API.
@@ -77,17 +77,21 @@ type ClientState struct {
 	// LoginURL is true if the client has a login_url. Such a client hands the
 	// sign-in of its users to another application, so it is as sensitive as
 	// one that manages Tugra.
-	LoginURL    bool
+	LoginURL bool
+	// LoginClient is true if the client is the login_client of another one. Its
+	// secret answers for who signed in, so whoever can change it can sign in as
+	// any user of the tenant.
+	LoginClient bool
 	Permissions []string
 }
 
 func (s ClientState) systemOnly() bool {
-	return s.ManagementAPI || s.LoginURL || slices.ContainsFunc(s.Permissions, isManagement)
+	return s.ManagementAPI || s.LoginURL || s.LoginClient || slices.ContainsFunc(s.Permissions, isManagement)
 }
 
 // MayChangeClient checks the rule for clients with access to the management
-// API or a login_url, before and after the change; use the zero value for a
-// client that is created or deleted.
+// API, a login_url or the role of a login_client, before and after the change;
+// use the zero value for a client that is created or deleted.
 func (p Principal) MayChangeClient(before, after ClientState) error {
 	if !p.System() && (before.systemOnly() || after.systemOnly()) {
 		return ErrSystemOnly

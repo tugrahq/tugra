@@ -41,7 +41,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - The management API accepts only tokens for the `tugra` audience, and only clients with `management_api: true` can request them.
 - Access tokens follow RFC 9068.
 - Each client lists its grants. `direct_sign_in` is off unless enabled.
-- Only a system administrator or the configuration file can change a client that has `login_url` or management access.
+- Only a system administrator or the configuration file can change a client that has `login_url` or management access, or is the `login_client` of another.
 - Redirect URIs are `https`, or `http` for a loopback host (any port), without fragment or wildcard, and compared exactly. Custom schemes are not supported.
 - Taking over an existing object from the file needs `adopt: true`.
 - Released clients keep working; `disabled: true` cuts access.

@@ -26,7 +26,7 @@ The rules of [architecture.md](architecture.md#authorization) apply to every end
 
 ## Clients and OpenID Connect
 
-A client has `redirect_uris`, `post_logout_redirect_uris`, `scopes`, `login_url` and `login_client`. The rules are in [tokens.md](tokens.md#client-capabilities). `pkce_required` is read-only. Because `PUT` replaces the client, omitting a list empties it. Setting, changing or removing `login_url` is `403` with `system_only` for a tenant token, and so is any change of a client that has one, such as deleting it or adding a secret.
+A client has `redirect_uris`, `post_logout_redirect_uris`, `scopes`, `login_url` and `login_client`. The rules are in [tokens.md](tokens.md#client-capabilities). `pkce_required` is read-only. Because `PUT` replaces the client, omitting a list empties it. Setting, changing or removing `login_url` is `403` with `system_only` for a tenant token, and so is any change of a client that has one, or of a client named as `login_client`, such as deleting it or adding a secret.
 
 ## User sessions
 

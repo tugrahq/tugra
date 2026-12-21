@@ -495,6 +495,9 @@ The settings for OpenID Connect need the `authorization_code` grant. Their rules
 - Scopes are `openid`, `profile`, `email` and `offline_access`. A list needs `openid`, and `offline_access` needs the `refresh_token` grant. A client with no scopes can request none.
 - A public client always needs PKCE. The management API shows it as `pkce_required`.
 - `login_url` is checked like a redirect URI. It comes with `login_client`, a confidential client of the same tenant that is not the client itself. A client that is some other client's `login_client` cannot be deleted or made public.
+- The secret of a `login_client` answers for who signed in. So while a client names it, only a system administrator or the configuration file can change it: its settings, secrets and roles.
+- Naming an existing client as `login_client` trusts everyone who holds one of its secrets. Use a client made for this, or replace its secrets first. The same applies after upgrading from 0.7.2 or earlier: there a tenant administrator could add a secret to a `login_client`, so replace the secrets of each one.
+- The configuration file locks a client only if the file defines it. Define the `login_client` there too, so that the file also sets its secrets.
 - Only a system administrator or the configuration file can set, change or remove `login_url`. A client of the system realm has none of these settings.
 
 `direct_sign_in` enables Tugra's own sign-in API for a trusted backend. It is not the deprecated OAuth 2.0 password grant, and it is off unless a confidential client enables it.

@@ -735,7 +735,12 @@ func createClient(c *call) (any, error) {
 		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
 	}
 	c.target, c.details = in.ID, clientDetails(cl)
-	if err := c.p.MayChangeClient(management.ClientState{}, management.ClientState{ManagementAPI: in.ManagementAPI, LoginURL: in.LoginURL != ""}); err != nil {
+	// Another client may name this id already, although it does not exist.
+	named, err := directory.IsLoginClient(c.ctx(), c.pool, c.tenant, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.p.MayChangeClient(management.ClientState{}, management.ClientState{ManagementAPI: in.ManagementAPI, LoginURL: in.LoginURL != "", LoginClient: named}); err != nil {
 		return nil, err
 	}
 	if err := directory.CreateClient(c.ctx(), c.pool, c.tenant, cl); err != nil {
@@ -761,7 +766,12 @@ func (c *call) clientState() (directory.Client, management.ClientState, error) {
 	if err != nil {
 		return cl, management.ClientState{}, err
 	}
-	return cl, management.ClientState{ManagementAPI: cl.ManagementAPI, LoginURL: cl.LoginURL != "", Permissions: access.Permissions}, c.p.MayManageSubject(access.Permissions)
+	named, err := directory.IsLoginClient(c.ctx(), c.pool, c.tenant, cl.ID)
+	if err != nil {
+		return cl, management.ClientState{}, err
+	}
+	state := management.ClientState{ManagementAPI: cl.ManagementAPI, LoginURL: cl.LoginURL != "", LoginClient: named, Permissions: access.Permissions}
+	return cl, state, c.p.MayManageSubject(access.Permissions)
 }
 
 func putClient(c *call) (any, error) {
