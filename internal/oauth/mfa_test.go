@@ -374,3 +374,32 @@ func TestCustomLoginURLSetUpWhenRequired(t *testing.T) {
 		t.Fatalf("%d\n%s", page.StatusCode, page.body)
 	}
 }
+
+// The application may lose its right while the user types the code.
+func TestCustomLoginURLChecksTheClientAgainAfterTheCode(t *testing.T) {
+	f := newAuthFixture(t)
+	secret := f.withFactor(t)
+	s := f.start(t, custom("state", "xyz", "code_challenge", pkce, "code_challenge_method", "S256"))
+	step := stepOf(t, f.follow(t, f.redirectTo(t, f.accept(t, s.challenge, f.ada)), s.cookie))
+	if _, err := f.pool.Exec(context.Background(), `UPDATE clients SET disabled = true WHERE tenant_id = 'acme' AND id = 'web'`); err != nil {
+		t.Fatal(err)
+	}
+	done := f.code(t, step, totpCode(t, secret, 0))
+	loc := done.location(t)
+	if loc.Query().Get("error") != "access_denied" || loc.Query().Get("code") != "" || ssoCookie(done) != nil || f.ssoCount(t) != 0 {
+		t.Errorf("%d %s", done.StatusCode, loc)
+	}
+}
+
+func TestBrowserSignInRequestGoneAfterTheCode(t *testing.T) {
+	f := newAuthFixture(t)
+	secret := f.withFactor(t)
+	step := stepOf(t, f.password(t, valid("code_challenge", pkce, "code_challenge_method", "S256")))
+	if _, err := f.pool.Exec(context.Background(), `DELETE FROM login_requests`); err != nil {
+		t.Fatal(err)
+	}
+	done := f.code(t, step, totpCode(t, secret, 0))
+	if done.StatusCode != http.StatusBadRequest || done.Header.Get("Location") != "" || ssoCookie(done) != nil || f.ssoCount(t) != 0 {
+		t.Errorf("%d", done.StatusCode)
+	}
+}

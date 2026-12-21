@@ -3,6 +3,7 @@ package login_test
 import (
 	"context"
 	"html"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,9 @@ import (
 	"testing"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/sso"
 )
 
 // browser signs ada in to the single sign-on session of the browser, as a sign-in
@@ -245,5 +249,154 @@ func TestAccountFormsAreChecked(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM totp_factors`); n != 0 {
 		t.Errorf("a refused form made a factor")
+	}
+}
+
+// A second step meets a change that happened while the page was open.
+func TestSecondStepAfterTheFactorChanged(t *testing.T) {
+	t.Run("the factor is removed", func(t *testing.T) {
+		f := newFixture(t)
+		secret := f.withFactor(t)
+		s := f.password(t)
+		form := pageFields(t, f.showStep(t, s).body)
+		form.Set("code", totpCode(t, secret, 0))
+		if _, err := f.pool.Exec(context.Background(), `DELETE FROM totp_factors`); err != nil {
+			t.Fatal(err)
+		}
+		if res := f.submit(t, s, form); res.StatusCode != http.StatusBadRequest || len(f.completed()) != 0 {
+			t.Errorf("%d", res.StatusCode)
+		}
+	})
+	t.Run("the set-up is gone", func(t *testing.T) {
+		f := newFixture(t)
+		f.policy(t, "required")
+		s := f.password(t)
+		form := pageFields(t, f.showStep(t, s).body)
+		form.Set("action", "setup")
+		setup := f.submit(t, s, form)
+		secret := keyOf(t, setup.body)
+		if _, err := f.pool.Exec(context.Background(), `DELETE FROM totp_factors`); err != nil {
+			t.Fatal(err)
+		}
+		form = pageFields(t, setup.body)
+		form.Set("code", totpCode(t, secret, 0))
+		res := f.submit(t, s, form)
+		if res.StatusCode != http.StatusOK || !strings.Contains(res.body, "has expired") || keyOf(t, res.body) == secret || len(f.completed()) != 0 {
+			t.Errorf("%d\n%s", res.StatusCode, res.body)
+		}
+	})
+	t.Run("the user got a factor", func(t *testing.T) {
+		f := newFixture(t)
+		f.policy(t, "required")
+		s := f.password(t)
+		form := pageFields(t, f.showStep(t, s).body)
+		form.Set("action", "setup")
+		setup := f.submit(t, s, form)
+		secret := keyOf(t, setup.body)
+		if _, err := f.pool.Exec(context.Background(), `DELETE FROM totp_factors`); err != nil {
+			t.Fatal(err)
+		}
+		other := f.withFactor(t)
+		_ = other
+		form = pageFields(t, setup.body)
+		form.Set("code", totpCode(t, secret, 0))
+		if res := f.submit(t, s, form); res.StatusCode != http.StatusBadRequest || len(f.completed()) != 0 {
+			t.Errorf("%d", res.StatusCode)
+		}
+	})
+}
+
+func TestAccountPageEdgeCases(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	cookie := f.browser(t)
+	form := accountForm(t, f.accountPage(t, cookie).body)
+
+	// Without a factor there is nothing to confirm or remove.
+	for _, action := range []string{"confirm", "remove"} {
+		v := url.Values{"csrf": form["csrf"], "action": {action}, "password": {password}, "code": {"123456"}}
+		if res := f.accountPost(t, cookie, v); res.StatusCode != http.StatusConflict && res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s without a factor: %d", action, res.StatusCode)
+		}
+	}
+	// A confirm without a set-up makes a new key.
+	v := url.Values{"csrf": form["csrf"], "action": {"confirm"}, "code": {"123456"}}
+	if res := f.accountPost(t, cookie, v); res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.body, "A new key was made") {
+		t.Errorf("confirm without a set-up: %d", res.StatusCode)
+	}
+
+	// Too many wrong codes lock the confirm, with the right code too.
+	secret := f.enrol(t)
+	for range 4 {
+		v.Set("code", "000000")
+		f.accountPost(t, cookie, v)
+	}
+	v.Set("code", totpCode(t, secret, 0))
+	if res := f.accountPost(t, cookie, v); res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" {
+		t.Errorf("after wrong codes: %d", res.StatusCode)
+	}
+	if got := f.auditOf(t, "user.mfa_enroll", audit.Failure); len(got) == 0 || got[len(got)-1].Details["reason"] != "rate_limited" {
+		t.Errorf("audit %+v", got)
+	}
+}
+
+// enrol sets up a factor that is not confirmed yet, and returns its secret.
+func (f *fixture) enrol(t *testing.T) string {
+	t.Helper()
+	e, err := f.factors.Enroll(context.Background(), "acme", f.ada.ID, "Acme", "ada@acme.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.Secret
+}
+
+func TestAccountRemoveIsLimited(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	secret := f.withFactor(t)
+	cookie := f.browser(t)
+	remove := accountForm(t, f.accountPage(t, cookie).body)
+	remove.Set("action", "remove")
+	remove.Set("password", password)
+	remove.Set("code", "000000")
+	for range 5 {
+		if res := f.accountPost(t, cookie, remove); res.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong code: %d", res.StatusCode)
+		}
+	}
+	remove.Set("code", totpCode(t, secret, 0))
+	if res := f.accountPost(t, cookie, remove); res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" {
+		t.Errorf("after wrong codes: %d", res.StatusCode)
+	}
+	if ok, _ := f.factors.Confirmed(context.Background(), "acme", f.ada.ID); !ok {
+		t.Error("the factor was removed")
+	}
+}
+
+func TestSecondFactorPagesWithoutADatabase(t *testing.T) {
+	f := newFixture(t)
+	closed := newPool(t)
+	closed.Close()
+	closedSSO, err := sso.NewService(closed, publicURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewJSONHandler(&syncBuffer{}, nil))
+	key := [][]byte{[]byte("0123456789abcdef0123456789abcdef")}
+	account := login.NewAccount(login.AccountOptions{Pool: closed, Factors: f.factors, Authenticator: f.auth, SSO: closedSSO, PublicURL: publicURL, CSRFKeys: key, Logger: logger})
+	second := login.NewSecondFactor(login.SecondOptions{Pool: closed, Factors: f.factors, Steps: onetime.New(closed), SSO: closedSSO, PublicURL: publicURL, CSRFKeys: key, Logger: logger})
+
+	cookie := f.browser(t)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/t/acme/account/mfa", nil)
+	r.AddCookie(cookie)
+	account.Show(w, r, "acme", publicURL+"/t/acme")
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "closed") {
+		t.Errorf("account: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	second.Show(w, httptest.NewRequest(http.MethodGet, "/t/acme/login/mfa?step="+strings.Repeat("A", 43), nil), "acme", publicURL+"/t/acme")
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "closed") {
+		t.Errorf("step: %d %s", w.Code, w.Body.String())
 	}
 }
