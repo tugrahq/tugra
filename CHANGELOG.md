@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/tugrahq/tugra/compare/v0.7.0...v0.7.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* end the session when a code is reused during its first redemption ([#137](https://github.com/tugrahq/tugra/issues/137)) ([1780167](https://github.com/tugrahq/tugra/commit/1780167e7fd10a83c6a43533946d6cf7199dcd12))
+* **oauth:** accept prompt=consent and the granted scope on refresh, run the conformance suite ([#135](https://github.com/tugrahq/tugra/issues/135)) ([5954ffa](https://github.com/tugrahq/tugra/commit/5954ffa5efc5924f8092bd23acedff4b1eb74126)), refs [#86](https://github.com/tugrahq/tugra/issues/86)
+
 ## [0.7.0](https://github.com/tugrahq/tugra/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
