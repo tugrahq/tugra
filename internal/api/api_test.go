@@ -451,7 +451,7 @@ func TestUsers(t *testing.T) {
 	}
 	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+id+"/password", map[string]any{"password": "a new long password"})
 	f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/users/"+id+"/password", map[string]any{"password": "short"})
-	if _, err := directory.AuthenticateUser(ctx, f.pool, "acme", "ada@acme.com", "a new long password"); err != nil {
+	if _, err := directory.AuthenticateUser(ctx, f.pool, "acme", "ada@acme.com", "a new long password", nil); err != nil {
 		t.Errorf("the new password does not work: %v", err)
 	}
 

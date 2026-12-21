@@ -174,10 +174,10 @@ func TestSetPassword(t *testing.T) {
 	if err := SetPassword(ctx, pool, "acme", u.ID, "a different one"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AuthenticateUser(ctx, pool, "acme", "ada", "long enough"); !errors.Is(err, ErrBadLogin) {
+	if _, err := AuthenticateUser(ctx, pool, "acme", "ada", "long enough", nil); !errors.Is(err, ErrBadLogin) {
 		t.Errorf("the old password works: %v", err)
 	}
-	if _, err := AuthenticateUser(ctx, pool, "acme", "ada", "a different one"); err != nil {
+	if _, err := AuthenticateUser(ctx, pool, "acme", "ada", "a different one", nil); err != nil {
 		t.Errorf("the new password: %v", err)
 	}
 	if err := SetPassword(ctx, pool, "acme", invited.ID, "set by an admin"); err != nil {
