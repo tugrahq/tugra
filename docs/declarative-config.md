@@ -8,7 +8,7 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: system `settings`, `mfa`, `password_min_length`, and `access_token_ttl`.
 
-A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes. Discovery does not advertise the flow yet, see [tokens.md](tokens.md#authorization-code-grant).
+A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes.
 
 | Key | Meaning |
 |---|---|

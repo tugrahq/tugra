@@ -1,0 +1,27 @@
+# Tugra configuration for the Grafana guide (docs/guides/grafana.md).
+version: 1
+revision: 1
+
+system:
+  clients:
+    - id: provisioner            # creates the users of the guide
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+      management_api: true
+
+tenants:
+  - id: acme
+    name: Acme
+    roles:
+      - id: grafana-admin        # becomes Admin in Grafana
+        name: Grafana admin
+      - id: grafana-editor       # becomes Editor in Grafana
+        name: Grafana editor
+    clients:
+      - id: grafana
+        name: Grafana
+        secret: ${GRAFANA_CLIENT_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://localhost:3000/login/generic_oauth]
+        post_logout_redirect_uris: [http://localhost:3000/login]
+        scopes: [openid, profile, email, offline_access]

@@ -1,0 +1,8 @@
+# Merge patch for the ConfigMap argocd-rbac-cm: the Tugra roles of the user (the
+# roles claim of the profile scope) are the groups of Argo CD.
+data:
+  scopes: "[roles]"
+  policy.default: ""
+  policy.csv: |
+    g, argocd-admin, role:admin
+    g, argocd-readonly, role:readonly
