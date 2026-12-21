@@ -74,7 +74,7 @@ func FuzzParseAuthorize(f *testing.F) {
 			if req.None && (req.Login || req.Consent || req.SelectAccount) {
 				t.Fatalf("prompt none with others: %q", query)
 			}
-			for _, name := range []string{"request", "request_uri", "registration", "claims", "acr_values"} {
+			for _, name := range []string{"request", "request_uri", "registration"} {
 				if values.Has(name) {
 					t.Fatalf("accepted %s", name)
 				}

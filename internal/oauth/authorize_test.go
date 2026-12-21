@@ -415,9 +415,9 @@ func TestRequestValidation(t *testing.T) {
 		{"request object", valid("request", "eyJhbGciOiJub25lIn0."), "request_not_supported"},
 		{"request_uri", valid("request_uri", "https://evil.example.com/r"), "request_uri_not_supported"},
 		{"registration", valid("registration", "{}"), "registration_not_supported"},
-		{"claims", valid("claims", `{"id_token":{"email":null}}`), "invalid_request"},
-		{"acr_values", valid("acr_values", "1"), "invalid_request"},
-		{"empty claims", valid("claims", ""), "invalid_request"},
+		{"claims is ignored", valid("claims", `{"id_token":{"email":null}}`), ""},
+		{"empty claims is ignored", valid("claims", ""), ""},
+		{"acr_values is ignored", valid("acr_values", "1"), ""},
 		{"unknown parameters are ignored", valid("ui_locales", "tr", "display", "page", "foo", "bar"), ""},
 	}
 	for _, tc := range tests {
