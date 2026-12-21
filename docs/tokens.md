@@ -144,7 +144,7 @@ Your application checks the password, so its own rate limits and lockout protect
 | `scope` | required, has to include `openid`, and only scopes that the client may request |
 | `state`, `nonce` | optional, at most 512 characters, no control characters |
 | `code_challenge`, `code_challenge_method` | `S256` only (`plain` is refused). Required for a public client. A request that has a challenge needs the `code_verifier` at the token endpoint, for every client |
-| `prompt` | `none` and `login`. `consent` and `select_account` are answered with `interaction_required`, because Tugra has no such screen. `none` cannot be combined |
+| `prompt` | `none` and `login`. `consent` asks for nothing: an administrator registers every client, so there is no consent screen, and relying parties that send it to get `offline_access` work. `select_account` is answered with `interaction_required`, because Tugra has no such screen. `none` cannot be combined |
 | `max_age` | seconds; a sign-in that is older, or `0`, makes the user sign in again |
 | `login_hint` | shown in the login field of the sign-in page |
 | `id_token_hint` | an ID token of this issuer for this client, expired or not. If it names another user than the one who is signed in, the session is not used |
@@ -176,7 +176,7 @@ The client authenticates by its kind:
 - A **confidential** client sends its secret with HTTP Basic, or `client_id` and `client_secret` in the body.
 - A **public** client sends only `client_id`. It cannot send a secret, an `Authorization` header or a client assertion, and it is refused if it does. A public client may use this grant and `refresh_token`, nothing else.
 
-The answer has `access_token`, `id_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. The ID token is described under [ID token and scopes](#id-token-and-scopes). A refresh keeps the scope of the session and the `scope` claim, and issues no ID token.
+The answer has `access_token`, `id_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. The ID token is described under [ID token and scopes](#id-token-and-scopes). A refresh keeps the scope of the session and the `scope` claim (it may repeat that scope, not change it), and issues no ID token.
 
 The code is used up before anything else is checked, so every failure leaves it used up. `invalid_grant` (400) answers all of these, and says nothing about which one it was:
 
@@ -454,7 +454,7 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=refresh_token -d refresh_token
   https://auth.example.com/t/acme/oauth/token
 ```
 
-The client needs the `refresh_token` grant. A public client sends `client_id` in the body and no secret. The answer has a new `access_token` and `refresh_token`. A `scope` is refused. A token that is unknown, expired, replaced, issued to another client or part of an ended session gets `invalid_grant`.
+The client needs the `refresh_token` grant. A public client sends `client_id` in the body and no secret. The answer has a new `access_token` and `refresh_token`. A `scope` may be left out; if sent, it has to name exactly the scopes of the session, otherwise the answer is `invalid_scope` and nothing is used up. A token that is unknown, expired, replaced, issued to another client or part of an ended session gets `invalid_grant`.
 - Roles and permissions are read again on every refresh, so changes apply within one access token lifetime.
 
 ## Machine access

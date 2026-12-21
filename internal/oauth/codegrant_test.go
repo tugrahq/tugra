@@ -733,3 +733,24 @@ func TestLinkingACodeToItsSession(t *testing.T) {
 		t.Errorf("database down: %v", err)
 	}
 }
+
+// A refresh may repeat the granted scope (RFC 6749 section 6), as relying
+// parties do. Asking for another one is refused and uses nothing up.
+func TestRefreshWithTheGrantedScope(t *testing.T) {
+	f := newAuthFixture(t)
+	web := f.secrets["acme/web"]
+	token := f.signIn(t, "web", "openid offline_access").body["refresh_token"].(string)
+	with := func(scope string) tokenReply {
+		return f.exchange(t, "acme", "web", web, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}, "scope": {scope}})
+	}
+	for _, scope := range []string{"openid", "openid offline_access email", "openid profile", "openid openid"} {
+		wantGrantError(t, with(scope), http.StatusBadRequest, "invalid_scope")
+	}
+	res := with("offline_access openid")
+	if res.status != http.StatusOK || res.body["refresh_token"] == nil || res.body["refresh_token"] == token {
+		t.Fatalf("%d %v", res.status, res.body)
+	}
+	if got := f.claims(t, "acme", res.body["access_token"].(string))["scope"]; got != "openid offline_access" {
+		t.Errorf("scope %v", got)
+	}
+}

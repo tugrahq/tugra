@@ -1,0 +1,68 @@
+# The OpenID Foundation conformance suite against a Tugra built from this
+# checkout. Started by run.sh, which sets the variables. Throwaway: no volume is
+# kept, and only the API of the suite is published, on the loopback address.
+name: tugra-conformance
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust # throwaway database of this run
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+
+  tugra:
+    build: ../..
+    environment:
+      TUGRA_DATABASE_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+      TUGRA_PUBLIC_URL: https://tugra.test
+      TUGRA_ENCRYPTION_KEY: ${TUGRA_ENCRYPTION_KEY:?run run.sh}
+      TUGRA_CONFIG: /etc/tugra/tugra.yaml
+      CLIENT_ONE_SECRET: ${CLIENT_ONE_SECRET:?}
+      CLIENT_TWO_SECRET: ${CLIENT_TWO_SECRET:?}
+      CLIENT_POST_SECRET: ${CLIENT_POST_SECRET:?}
+      SETUP_SECRET: ${SETUP_SECRET:?}
+    volumes:
+      - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # TLS in front of Tugra, under the name of TUGRA_PUBLIC_URL.
+  tls:
+    image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+    volumes:
+      - ./tls.conf:/etc/nginx/nginx.conf:ro
+      - ${CERT_DIR:?}:/certs:ro
+    networks:
+      default:
+        aliases: [tugra.test]
+    depends_on: [tugra]
+
+  mongodb:
+    image: mirror.gcr.io/library/mongo:6.0.13
+
+  server:
+    image: registry.gitlab.com/openid/conformance-suite:release-v5.3.5@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+    environment:
+      BASE_URL: https://localhost.emobix.co.uk:8443
+      BASE_MTLS_URL: https://localhost.emobix.co.uk:8444
+      MONGODB_HOST: mongodb
+      SPRING_PROFILES_ACTIVE: dev # no sign-in to the suite, which only the loopback address reaches
+      OIDC_GOOGLE_CLIENTID: unused
+      OIDC_GOOGLE_SECRET: unused
+      OIDC_GITLAB_CLIENTID: unused
+      OIDC_GITLAB_SECRET: unused
+    depends_on: [mongodb]
+
+  suite:
+    image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+    ports: ["127.0.0.1:${SUITE_PORT:-18443}:8443"]
+    volumes:
+      - ${CERT_DIR:?}/tls.crt:/etc/ssl/certs/nginx-selfsigned.crt:ro
+      - ${CERT_DIR:?}/tls.key:/etc/ssl/private/nginx-selfsigned.key:ro
+    networks:
+      default:
+        aliases: [localhost.emobix.co.uk] # the name of BASE_URL
+    depends_on: [server]

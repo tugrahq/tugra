@@ -398,15 +398,12 @@ func verifierChars(v string) bool {
 
 // RefreshToken exchanges a refresh token for new tokens.
 func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc.RefreshTokenRequest]) (*op.Response, error) {
-	if len(r.Data.Scopes) > 0 {
-		return nil, oidc.ErrInvalidScope().WithDescription("a refresh keeps the scope of the session")
-	}
 	if r.Data.RefreshToken == "" {
 		return nil, oidc.ErrInvalidRequest().WithDescription("refresh_token missing")
 	}
 	rl := ctx.Value(realmKey{}).(realm)
 	client := r.Client.(*tokenClient).info
-	tokens, err := s.sessions.Refresh(ctx, rl.tenant, rl.url, client, r.Data.RefreshToken)
+	tokens, err := s.sessions.Refresh(ctx, rl.tenant, rl.url, client, r.Data.RefreshToken, r.Data.Scopes...)
 	var reuse *session.ReuseError
 	if errors.As(err, &reuse) {
 		// A stolen refresh token is the likely cause: worth a record.
@@ -416,6 +413,9 @@ func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc
 			Target:  audit.Target{Type: "session", ID: reuse.SessionID},
 			Details: map[string]any{"user": reuse.UserID},
 		})
+	}
+	if errors.Is(err, session.ErrInvalidScope) {
+		return nil, oidc.ErrInvalidScope().WithDescription("a refresh keeps the scope of the session")
 	}
 	if errors.Is(err, session.ErrInvalidGrant) {
 		return nil, oidc.ErrInvalidGrant()

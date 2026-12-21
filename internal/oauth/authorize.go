@@ -90,9 +90,12 @@ func (e *AuthorizeEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant
 // is valid.
 func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, req authRequest) {
 	ctx := r.Context()
-	if req.Consent || req.SelectAccount {
-		// There is no screen to ask for consent or to pick an account.
-		e.refuse(w, r, tenant, req, &authError{Code: "interaction_required", Description: "consent and account selection are not supported"})
+	// There is no consent screen: an administrator registers every client, which
+	// grants it. So prompt=consent, which relying parties send to get
+	// offline_access (OpenID Connect Core, section 11), asks for nothing more.
+	if req.SelectAccount {
+		// There is no screen to pick an account.
+		e.refuse(w, r, tenant, req, &authError{Code: "interaction_required", Description: "account selection is not supported"})
 		return
 	}
 	var hinted string

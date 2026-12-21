@@ -83,6 +83,7 @@ jobs:
           ./internal/oauth FuzzUserInfoToken
           ./internal/oauth FuzzParseLogout
           ./internal/oauth FuzzPKCE
+          ./internal/oauth FuzzRegisteredRedirect
           ./internal/oauth FuzzOriginAllowed
           ./internal/sso FuzzToken
           ./internal/sso FuzzNewCookies
@@ -159,9 +160,19 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  conformance:
+    # The OpenID Foundation conformance suite against the image, all in local
+    # containers. Too large for every pull request: weekly and on demand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/conformance/run.sh
+
   report:
     runs-on: ubuntu-latest
-    needs: [lint, test, fuzz, image, upgrade, govulncheck, sonar]
+    needs: [lint, test, fuzz, image, upgrade, govulncheck, sonar, conformance]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     permissions:
       issues: write

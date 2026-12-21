@@ -77,8 +77,8 @@ type authRequest struct {
 	LoginHint     string
 	IDTokenHint   string
 
-	// Prompt values. None and Login are supported. Consent and SelectAccount
-	// would need a screen that does not exist.
+	// Prompt values. None and Login are supported, Consent is taken as given, and
+	// SelectAccount would need a screen that does not exist.
 	None, Login, Consent, SelectAccount bool
 	// MaxAge is how old the sign-in may be, in seconds, if HasMaxAge.
 	MaxAge    int64
