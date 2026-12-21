@@ -42,6 +42,11 @@ func (a *API) routes() []route {
 		{method: "GET", path: tenant + "/settings", permission: settingsRead, tag: "Settings", summary: "Read the settings of a tenant", response: settingsBody{}, status: ok, handle: getSettings},
 		{method: "PUT", path: tenant + "/settings", permission: settingsWrite, tag: "Settings", summary: "Replace the settings of a tenant", request: settingsBody{}, response: settingsBody{}, status: ok, audit: "settings.update", handle: putSettings},
 
+		{method: "GET", path: tenant + "/smtp", permission: settingsRead, tag: "SMTP", summary: "Read the SMTP settings of a tenant; system is the server of tenants without their own", response: smtpBody{}, status: ok, handle: getSMTP},
+		{method: "PUT", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Replace the SMTP settings of a tenant", request: smtpInput{}, response: smtpBody{}, status: ok, audit: "smtp.update", handle: putSMTP},
+		{method: "DELETE", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Remove the SMTP settings of a tenant, so that those of the system apply", status: 204, audit: "smtp.update", handle: deleteSMTP},
+		{method: "POST", path: tenant + "/smtp/test", permission: settingsWrite, tag: "SMTP", summary: "Send a test message with the settings that apply to a tenant", request: smtpTestBody{}, status: 204, sends: true, audit: "smtp.test", handle: testSMTP},
+
 		{method: "GET", path: users, permission: usersRead, tag: "Users", summary: "List users", response: userList{}, status: ok, paged: true, handle: listUsers},
 		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, audit: "user.create", handle: createUser},
 		{method: "GET", path: user, permission: usersRead, tag: "Users", summary: "Read a user with their roles", response: userBody{}, status: ok, handle: getUser},

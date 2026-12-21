@@ -17,10 +17,15 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/mail"
 )
 
 // systemRealm holds the clients of the system section.
 const systemRealm = "system"
+
+// kindSMTP is the kind of the changes to SMTP settings. They are not in the
+// ownership table: a block in the file replaces what is there and locks it.
+const kindSMTP = "smtp"
 
 // Change is something that applying the file did to an object.
 type Change struct {
@@ -43,11 +48,11 @@ type Result struct {
 // anything is wrong, such as an object of the file that somebody else owns, the
 // transaction is rolled back and nothing changes. Objects that were removed from
 // the file are released, never deleted. Changes are written to the audit log
-// after the commit; recorder may be nil.
-func Apply(ctx context.Context, pool *pgxpool.Pool, file File, recorder *audit.Recorder, logger *slog.Logger) (Result, error) {
+// after the commit; recorder may be nil. smtp encrypts the SMTP passwords.
+func Apply(ctx context.Context, pool *pgxpool.Pool, file File, smtp *mail.Store, recorder *audit.Recorder, logger *slog.Logger) (Result, error) {
 	var result Result
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, want: map[object]bool{}}
+		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, smtp: smtp, want: map[object]bool{}}
 		var err error
 		result, err = a.run()
 		return err
@@ -85,6 +90,7 @@ type applier struct {
 	ctx      context.Context
 	q        *dbgen.Queries
 	file     File
+	smtp     *mail.Store
 	want     map[object]bool
 	changes  []Change
 	problems []error
@@ -110,12 +116,18 @@ func (a *applier) run() (Result, error) {
 			return Result{}, err
 		}
 	}
+	if err := a.defineSMTP(systemRealm, a.file.System.SMTP); err != nil {
+		return Result{}, err
+	}
 	for _, t := range a.file.Tenants {
 		if err := a.tenant(t); err != nil {
 			return Result{}, err
 		}
 	}
 	if err := a.release(); err != nil {
+		return Result{}, err
+	}
+	if err := a.releaseSMTP(); err != nil {
 		return Result{}, err
 	}
 	if len(a.problems) > 0 {
@@ -198,6 +210,9 @@ func (a *applier) tenant(t Tenant) error {
 	}
 	// Whatever the tenant block holds needs the tenant, which a problem may have prevented.
 	if exists, err := a.q.TenantExists(a.ctx, t.ID); err != nil || !exists {
+		return err
+	}
+	if err := a.defineSMTP(t.ID, t.SMTP); err != nil {
 		return err
 	}
 	for _, p := range t.Permissions {
@@ -415,6 +430,42 @@ func (a *applier) clientAccess(tenant string, c Client) error {
 		if err := a.q.AssignClientRole(a.ctx, dbgen.AssignClientRoleParams{TenantID: tenant, ClientID: c.ID, RoleID: r}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// defineSMTP writes an smtp block, if there is one.
+func (a *applier) defineSMTP(tenant string, block *SMTP) error {
+	if block == nil {
+		return nil
+	}
+	a.want[object{tenant, kindSMTP, tenant}] = true
+	s := block.Settings
+	s.Password = block.Password.Reveal()
+	action, err := a.smtp.Define(a.ctx, a.q, tenant, s)
+	if err != nil {
+		return fmt.Errorf("smtp of %s: %w", tenant, err)
+	}
+	if action != "" {
+		a.changes = append(a.changes, Change{Tenant: tenant, Kind: kindSMTP, ID: tenant, Action: action})
+	}
+	return nil
+}
+
+// releaseSMTP unlocks the SMTP settings whose block left the file. They stay.
+func (a *applier) releaseSMTP() error {
+	locked, err := a.q.LockedSMTPSettings(a.ctx)
+	if err != nil {
+		return err
+	}
+	for _, tenant := range locked {
+		if a.want[object{tenant, kindSMTP, tenant}] {
+			continue
+		}
+		if err := a.q.UnlockSMTPSettings(a.ctx, tenant); err != nil {
+			return err
+		}
+		a.changes = append(a.changes, Change{Tenant: tenant, Kind: kindSMTP, ID: tenant, Action: "released"})
 	}
 	return nil
 }

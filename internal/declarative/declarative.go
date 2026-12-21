@@ -20,6 +20,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/mail"
 )
 
 const (
@@ -40,7 +41,18 @@ type File struct {
 }
 
 // System holds what is defined in the system realm.
-type System struct{ Clients []Client }
+type System struct {
+	Clients []Client
+	// SMTP is nil if the file does not define it.
+	SMTP *SMTP
+}
+
+// SMTP is an smtp block. The password is apart, so that it does not show up
+// when the settings are printed.
+type SMTP struct {
+	mail.Settings
+	Password Secret
+}
 
 // Tenant is a tenant and the objects the file defines in it.
 type Tenant struct {
@@ -50,6 +62,8 @@ type Tenant struct {
 	Permissions []Permission
 	Roles       []Role
 	Clients     []Client
+	// SMTP is nil if the file does not define it.
+	SMTP *SMTP
 	// Adopt claims an existing object that was not defined by the file.
 	Adopt bool
 }
@@ -187,7 +201,7 @@ type rawFile struct {
 
 type rawSystem struct {
 	Settings yaml.Node   `yaml:"settings"`
-	SMTP     yaml.Node   `yaml:"smtp"`
+	SMTP     *rawSMTP    `yaml:"smtp"`
 	Clients  []rawClient `yaml:"clients"`
 }
 
@@ -196,7 +210,7 @@ type rawTenant struct {
 	Name        string          `yaml:"name"`
 	Adopt       bool            `yaml:"adopt"`
 	Settings    *rawSettings    `yaml:"settings"`
-	SMTP        yaml.Node       `yaml:"smtp"`
+	SMTP        *rawSMTP        `yaml:"smtp"`
 	Permissions []rawPermission `yaml:"permissions"`
 	Roles       []rawRole       `yaml:"roles"`
 	Clients     []rawClient     `yaml:"clients"`
@@ -216,6 +230,18 @@ type rawSettings struct {
 	PasswordMinLength yaml.Node `yaml:"password_min_length"`
 	MFA               yaml.Node `yaml:"mfa"`
 	AccessTokenTTL    yaml.Node `yaml:"access_token_ttl"`
+}
+
+type rawSMTP struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	Security string `yaml:"security"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+	From     string `yaml:"from"`
+	FromName string `yaml:"from_name"`
+
+	AllowedSenderDomains []string `yaml:"allowed_sender_domains"`
 }
 
 type rawRole struct {
@@ -308,7 +334,7 @@ func (v *validator) file(raw rawFile) File {
 	out := File{Revision: raw.Revision}
 	if raw.System != nil {
 		v.unsupported("system", "settings", raw.System.Settings)
-		v.unsupported("system", "smtp", raw.System.SMTP)
+		out.System.SMTP = v.smtp("system.smtp", directory.SystemTenant, raw.System.SMTP)
 		out.System.Clients = v.clients("system.clients", directory.SystemTenant, raw.System.Clients)
 	}
 	seen := map[string]bool{}
@@ -331,7 +357,7 @@ func (v *validator) tenant(path string, t rawTenant) Tenant {
 		v.add(path, "%v", err)
 	}
 	out := Tenant{ID: t.ID, Name: t.Name, Adopt: t.Adopt, Settings: directory.DefaultSettings}
-	v.unsupported(path, "smtp", t.SMTP)
+	out.SMTP = v.smtp(path+".smtp", t.ID, t.SMTP)
 	if t.Settings != nil {
 		out.Settings = v.settings(path+".settings", *t.Settings)
 	}
@@ -362,6 +388,25 @@ func (v *validator) tenant(path string, t rawTenant) Tenant {
 		out.Roles = append(out.Roles, Role{ID: r.ID, Name: r.Name, Permissions: slices.Clone(r.Permissions), Adopt: r.Adopt})
 	}
 	out.Clients = v.clients(path+".clients", t.ID, t.Clients)
+	return out
+}
+
+// smtp returns nil if there is no block. The file is trusted, so it may name a
+// server in a private network.
+func (v *validator) smtp(path, tenant string, raw *rawSMTP) *SMTP {
+	if raw == nil {
+		return nil
+	}
+	s := mail.Settings{
+		Host: raw.Host, Port: raw.Port, Security: raw.Security, Username: raw.Username, Password: raw.Password,
+		From: raw.From, FromName: raw.FromName, AllowedSenderDomains: raw.AllowedSenderDomains,
+	}.Normalized()
+	v.check(path, s.Validate(tenant))
+	if (s.Username == "") != (s.Password == "") {
+		v.add(path, "username and password go together")
+	}
+	out := &SMTP{Settings: s, Password: Secret(s.Password)}
+	out.Settings.Password = ""
 	return out
 }
 

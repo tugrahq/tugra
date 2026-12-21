@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,11 +14,13 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +33,9 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
 )
@@ -45,6 +50,9 @@ type fixture struct {
 	issuer *token.Issuer
 	// Bearer tokens for the management audience.
 	system, root, limited, readonly, globex string
+	mail                                    *mail.Store
+	// roots makes the API trust the certificate of a test SMTP server.
+	roots func(*x509.CertPool)
 }
 
 // newFixture serves tenants acme and globex. In acme, "root" holds every tugra:
@@ -94,8 +102,23 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	f := fixture{pool: pool, issuer: token.NewIssuer(store)}
-	handler := api.New(pool, management.NewAuthenticator(pool, store, discard), store, publicURL, audit.NewRecorder(pool, discard), discard).Handler()
-	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public, API: handler}, discard))
+	var handler atomic.Value
+	var serve func(api.Mail)
+	f.mail = mail.NewStore(pool, box)
+	smtp := api.Mail{Store: f.mail, Limiter: ratelimit.New(pool, box.Derive("ratelimit"))}
+	smtp.Sender.Resolve = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
+	f.roots = func(roots *x509.CertPool) {
+		smtp.Sender.RootCAs = roots
+		serve(smtp)
+	}
+	serve = func(smtp api.Mail) {
+		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, publicURL, audit.NewRecorder(pool, discard), discard).Handler())
+	}
+	serve(smtp)
+	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
+		API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.Load().(http.Handler).ServeHTTP(w, r) })}, discard))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	f.system = f.token(t, directory.SystemTenant, "automation")

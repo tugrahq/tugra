@@ -6,6 +6,13 @@ version: 1
 revision: 1                      # raise it when you change the file
 
 system:
+  # smtp:                          # sends the mail of every tenant without its own
+  #   host: smtp.example.com
+  #   port: 587                    # STARTTLS; 465 means implicit TLS
+  #   username: mailer
+  #   password: ${SMTP_PASSWORD}
+  #   from: no-reply@example.com
+  #   allowed_sender_domains: [example.com]   # what tenant administrators may send from
   clients:
     - id: provisioner            # creates tenants from your own automation
       secret: ${PROVISIONER_SECRET}
@@ -23,6 +30,11 @@ tenants:
       token_metadata_claims: [department]   # user metadata keys that go into tokens
       page_title: Acme Inc                  # title of the built-in pages
       # logo: ${file:/etc/tugra/logo.uri}   # data:image/png;base64,... (PNG or JPEG, at most 32 KiB)
+
+    # smtp:                        # overrides system.smtp for this tenant
+    #   host: smtp.acme.example
+    #   from: no-reply@acme.example
+    #   from_name: Acme
 
     permissions:
       - invoice:read
@@ -79,9 +91,7 @@ tenants:
 #
 # system:
 #   settings: {mfa: required}                   # off | optional | required
-#   smtp: {host: smtp.example.com, port: 587, username: mailer, password: ${SMTP_PASSWORD}, from: no-reply@example.com}
 # tenants[].settings:
 #   password_min_length: 12
 #   mfa: optional
 #   access_token_ttl: 10m
-# tenants[].smtp: ...
