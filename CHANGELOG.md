@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/tugrahq/tugra/compare/v0.7.1...v0.7.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **oauth:** issue a new ID token on refresh ([#139](https://github.com/tugrahq/tugra/issues/139)) ([ea8e2e0](https://github.com/tugrahq/tugra/commit/ea8e2e00a8f52b36fa97216fd1a6dbbb76ce4b79))
+
 ## [0.7.1](https://github.com/tugrahq/tugra/compare/v0.7.0...v0.7.1) (2026-12-21)
 
 
