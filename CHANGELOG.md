@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.2.0](https://github.com/tugrahq/tugra/compare/v0.1.1...v0.2.0) (2026-12-19)
+
+
+### Features
+
+* **clientip:** add trusted proxies and the client IP of browser requests ([#105](https://github.com/tugrahq/tugra/issues/105)) ([a61f5d9](https://github.com/tugrahq/tugra/commit/a61f5d9a1c0f407e56dce06986eeed8079cb506b))
+* **clients:** add settings for OpenID Connect ([#103](https://github.com/tugrahq/tugra/issues/103)) ([fd6469d](https://github.com/tugrahq/tugra/commit/fd6469dd2ecb8f9076ce9d06d0a7b756c99eb7f2))
+* **login:** add the built-in sign-in page ([#106](https://github.com/tugrahq/tugra/issues/106)) ([321b085](https://github.com/tugrahq/tugra/commit/321b085c0f38a7bb99254e319493158be4c54b46))
+* **oauth:** add the authorization_code grant with PKCE at the token endpoint ([#108](https://github.com/tugrahq/tugra/issues/108)) ([9bc9331](https://github.com/tugrahq/tugra/commit/9bc933107d09b2ccbdf3512c198bc71687136a6d))
+* **oauth:** add the authorize endpoint and authorization codes ([#107](https://github.com/tugrahq/tugra/issues/107)) ([410910b](https://github.com/tugrahq/tugra/commit/410910b033661938f26bcf1d315feb899cea660d))
+* **oauth:** add the token revocation endpoint ([#112](https://github.com/tugrahq/tugra/issues/112)) ([e2d753d](https://github.com/tugrahq/tugra/commit/e2d753d0564eb32c98ff1b1b9a25539bec5f8ff0))
+* **oidc:** add RP-initiated logout ([#111](https://github.com/tugrahq/tugra/issues/111)) ([d62857a](https://github.com/tugrahq/tugra/commit/d62857a17cd2036a9ea93e83053f9ff71de0078f))
+* **oidc:** add RP-initiated logout with the end session endpoint ([#95](https://github.com/tugrahq/tugra/issues/95)) ([d62857a](https://github.com/tugrahq/tugra/commit/d62857a17cd2036a9ea93e83053f9ff71de0078f))
+* **oidc:** add the ID token, UserInfo and discovery of the code flow ([#110](https://github.com/tugrahq/tugra/issues/110)) ([0acb860](https://github.com/tugrahq/tugra/commit/0acb8608b433543c6b71115964fbbd95437ef306))
+* **onetime:** add one-time tokens and a rate limiter with purposes ([#101](https://github.com/tugrahq/tugra/issues/101)) ([e35a0ec](https://github.com/tugrahq/tugra/commit/e35a0ecfd19ffa87f4ea7402e380701ddd9cf6d2))
+* **settings:** add the tenant setting token_metadata_claims ([#109](https://github.com/tugrahq/tugra/issues/109)) ([7067c72](https://github.com/tugrahq/tugra/commit/7067c724e4828f08537939a0577ab7eebc83cc23))
+* **sso:** add single sign-on session model and cookie ([#104](https://github.com/tugrahq/tugra/issues/104)) ([3d7a7e2](https://github.com/tugrahq/tugra/commit/3d7a7e2c467598596e46decc687c777b024e234f))
+* **sso:** add single sign-on sessions and cookie ([3d7a7e2](https://github.com/tugrahq/tugra/commit/3d7a7e2c467598596e46decc687c777b024e234f))
+
+
+### Bug Fixes
+
+* build the logout redirect from the registered address and write U+FFFD as an escape ([#113](https://github.com/tugrahq/tugra/issues/113)) ([f9d35b8](https://github.com/tugrahq/tugra/commit/f9d35b878c891c529440ac782d0b7b123ed01c2a))
+* **deps:** update module golang.org/x/crypto to v0.62.0 ([#115](https://github.com/tugrahq/tugra/issues/115)) ([c997294](https://github.com/tugrahq/tugra/commit/c9972940e00da3587cb759f21645584e57b7b17d))
+* **oauth:** put the registered address first in the logout Location ([#114](https://github.com/tugrahq/tugra/issues/114)) ([fb1db26](https://github.com/tugrahq/tugra/commit/fb1db269fd11117f9a7f8eb978accdcf4da13b3d))
+
 ## [0.1.1](https://github.com/tugrahq/tugra/compare/v0.1.0...v0.1.1) (2026-12-18)
 
 
