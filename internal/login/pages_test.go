@@ -105,6 +105,7 @@ func newFixture(t *testing.T) *fixture {
 		Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: audit.NewRecorder(pool, logger),
 		ClientIP:  clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}),
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
+		ResetAvailable: func(_ context.Context, tenant string) bool { return tenant == "globex" },
 		Continue: func(w http.ResponseWriter, _ *http.Request, c login.Completed) {
 			f.mu.Lock()
 			f.continued = append(f.continued, c)
@@ -274,6 +275,16 @@ func TestPageShowsTheForm(t *testing.T) {
 	// It does not tell who the application is or what it asked for.
 	if strings.Contains(res.body, "xyz") {
 		t.Error("the stored request is shown")
+	}
+}
+
+func TestPageLinksToThePasswordResetWhereItWorks(t *testing.T) {
+	f := newFixture(t)
+	for tenant, want := range map[string]bool{"acme": false, "globex": true} {
+		body := f.get(t, tenant, f.request(t, tenant, "")).body
+		if got := strings.Contains(body, `href="forgot-password"`); got != want {
+			t.Errorf("%s: link %v, want %v", tenant, got, want)
+		}
 	}
 }
 

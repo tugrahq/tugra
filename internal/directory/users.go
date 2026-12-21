@@ -102,6 +102,60 @@ func hashPassword(ctx context.Context, tenantID, secret string) (string, error) 
 	return password.Hash(ctx, secret)
 }
 
+// PurposePasswordReset is the purpose of the one-time token of a reset link.
+// The token holds the EmailAddressHash of the address that got it.
+const PurposePasswordReset = "password_reset"
+
+// ResetPassword uses up the token of a reset link and gives its user the new
+// password, in one transaction. It ends every session of the user. It returns
+// ErrInvalid for a password that the policy refuses, which leaves the token
+// unused, and onetime.ErrInvalid for a token that does not work, including one
+// of a user who is not active or has another address by now.
+func ResetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID, token, secret string) (User, error) {
+	hash, err := hashPassword(ctx, tenantID, secret)
+	if err != nil {
+		return User{}, err
+	}
+	var row dbgen.User
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		used, err := onetime.Consume(ctx, q, tenantID, PurposePasswordReset, token)
+		if err != nil {
+			return err
+		}
+		var id pgtype.UUID
+		if err := id.Scan(used.Subject); err != nil {
+			return onetime.ErrInvalid
+		}
+		row, err = q.ResetUserPassword(ctx, dbgen.ResetUserPasswordParams{TenantID: tenantID, ID: id, PasswordHash: text(hash), AddressHash: used.Data})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return onetime.ErrInvalid
+		}
+		if err != nil {
+			return err
+		}
+		return endSessions(ctx, q, tenantID, id)
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return toUser(row)
+}
+
+// UserByEmail returns the user of the tenant with the email address, or
+// ErrNotFound.
+func UserByEmail(ctx context.Context, pool *pgxpool.Pool, tenantID, address string) (User, error) {
+	email, err := identity.Email(address)
+	if err != nil {
+		return User{}, ErrNotFound
+	}
+	row, err := dbgen.New(pool).UserByEmail(ctx, dbgen.UserByEmailParams{TenantID: tenantID, Email: text(email)})
+	if err != nil {
+		return User{}, translate(err)
+	}
+	return toUser(row)
+}
+
 // SetPassword replaces the password of a user and ends the user's sessions, so
 // that whoever held the old password is signed out. A user who is invited stays
 // invited.
@@ -119,6 +173,9 @@ func SetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userI
 			return err
 		}
 		if err := affected(q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{TenantID: tenantID, ID: userID, PasswordHash: text(hash)})); err != nil {
+			return err
+		}
+		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
 			return err
 		}
 		return endSessions(ctx, q, tenantID, userID)
