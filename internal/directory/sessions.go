@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -138,4 +140,76 @@ func GetSessionLink(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID
 		return SessionLink{}, translate(err)
 	}
 	return SessionLink{UserID: row.UserID, ClientID: row.ClientID, SSOSessionID: row.SsoSessionID}, nil
+}
+
+// The kinds of a UserSession.
+const (
+	SessionSSO    = "sso"
+	SessionClient = "client"
+)
+
+// UserSession is an open session of a user: a sign-in in a browser, or the
+// session of a client.
+type UserSession struct {
+	ID   pgtype.UUID
+	Kind string
+	// ClientID is empty for a sign-in in a browser.
+	ClientID string
+	// SSOSessionID is the sign-in that a client session belongs to. It is
+	// invalid for a sign-in and for a session of the direct API.
+	SSOSessionID                               pgtype.UUID
+	CreatedAt, LastUsedAt, AuthTime, ExpiresAt time.Time
+}
+
+// ListSessions returns up to limit open sessions of the user after the session
+// id after, in id order. The zero UUID starts at the beginning.
+func ListSessions(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID, after pgtype.UUID, limit int) ([]UserSession, error) {
+	rows, err := dbgen.New(pool).ListUserSessions(ctx, dbgen.ListUserSessionsParams{TenantID: tenantID, UserID: userID, After: after, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UserSession, len(rows))
+	for i, row := range rows {
+		out[i] = UserSession{
+			ID: row.ID, Kind: row.Kind, ClientID: row.ClientID, SSOSessionID: row.SsoSessionID,
+			CreatedAt: row.CreatedAt.Time, LastUsedAt: row.LastUsedAt.Time, AuthTime: row.AuthTime.Time, ExpiresAt: row.ExpiresAt.Time,
+		}
+	}
+	return out, nil
+}
+
+// EndUserSession ends one session of the user and says which kind it was. A
+// sign-in in a browser ends with the sessions of the clients that belong to it,
+// so their refresh tokens stop. It returns ErrNotFound if the user has no open
+// session with the id.
+func EndUserSession(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID, id pgtype.UUID) (kind string, err error) {
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		n, err := q.EndUserSSOSession(ctx, dbgen.EndUserSSOSessionParams{TenantID: tenantID, UserID: userID, ID: id})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			kind = SessionSSO
+			return q.EndSSOClientSessions(ctx, dbgen.EndSSOClientSessionsParams{TenantID: tenantID, SsoSessionID: id})
+		}
+		n, err = q.EndUserClientSession(ctx, dbgen.EndUserClientSessionParams{TenantID: tenantID, UserID: userID, ID: id})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		kind = SessionClient
+		return nil
+	})
+	return kind, err
+}
+
+// EndUserSessions ends every open session of the user, in the browser and of the
+// clients.
+func EndUserSessions(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return endSessions(ctx, dbgen.New(tx), tenantID, userID)
+	})
 }

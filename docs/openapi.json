@@ -382,6 +382,73 @@
         ],
         "type": "object"
       },
+      "sessionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_time": {
+            "description": "when the user signed in",
+            "type": "string"
+          },
+          "client_id": {
+            "description": "only for type client",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "RFC 3339, like the other times",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "when the session stops working unless it is used before; the settings of the tenant decide",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "when the browser or the client last used the session; a client uses it when it refreshes",
+            "type": "string"
+          },
+          "sso_session_id": {
+            "description": "the single sign-on session that a client session belongs to; absent for a sign-in through the direct API",
+            "type": "string"
+          },
+          "type": {
+            "description": "sso is a single sign-on session of a browser, client is the session of a client",
+            "enum": [
+              "sso",
+              "client"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "last_used_at",
+          "auth_time",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "sessionList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/sessionBody"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "settingsBody": {
         "additionalProperties": false,
         "properties": {
@@ -2598,6 +2665,208 @@
           }
         ],
         "summary": "Give a user a role",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/sessions": {
+      "delete": {
+        "operationId": "endAllSessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "End every session of a user",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      },
+      "get": {
+        "operationId": "listSessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the previous page.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sessionList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the open sessions of a user",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/sessions/{session}": {
+      "delete": {
+        "operationId": "endSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "End a session of a user; a single sign-on session ends with its client sessions",
         "tags": [
           "Users"
         ],

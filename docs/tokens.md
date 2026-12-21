@@ -202,7 +202,7 @@ Each issuer signs with its own RS256 key. After a rotation the replaced key stay
 
 A system administrator rotates the key of a tenant, or of the system realm, with `POST /api/v1/tenants/{tenant}/signing-keys/rotate` (`system` for the system realm). The call returns `204`, and the new key signs from then on. Tokens that the old key signed stay valid until they expire, because the old key stays published. Rotation is not scheduled: rotate when a key may be exposed, or on your own schedule from a job that calls the endpoint.
 
-There is no introspection endpoint. A client revokes a refresh token at the [revocation endpoint](#revocation-endpoint), and an administrator ends a session. Refresh tokens stop at once. An access token cannot be revoked and is valid until it expires, at most 10 minutes.
+There is no introspection endpoint. A client revokes a refresh token at the [revocation endpoint](#revocation-endpoint), and an administrator ends sessions through the [management API](management-api.md#user-sessions). Refresh tokens stop at once. An access token cannot be revoked and is valid until it expires, at most 10 minutes.
 
 ### Access token claims
 

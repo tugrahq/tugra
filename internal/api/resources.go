@@ -3,6 +3,7 @@ package api
 import (
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -26,6 +27,7 @@ func (a *API) routes() []route {
 		user        = users + "/{user}"
 		roles       = tenant + "/roles"
 		role        = roles + "/{role}"
+		sessions    = user + "/sessions"
 		permissions = tenant + "/permissions"
 		clients     = tenant + "/clients"
 		client      = clients + "/{client}"
@@ -49,6 +51,9 @@ func (a *API) routes() []route {
 		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, audit: "user.password_set", handle: putUserPassword},
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
+		{method: "GET", path: sessions, permission: usersRead, tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
+		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
+		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
 
 		{method: "GET", path: roles, permission: rolesRead, tag: "Roles", summary: "List roles with their permissions", response: roleList{}, status: ok, paged: true, handle: listRoles},
 		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleBody{}, response: roleBody{}, status: created, guarded: true, audit: "role.create", handle: createRole},
@@ -312,6 +317,84 @@ func putUserPassword(c *call) (any, error) {
 		return nil, err
 	}
 	return nil, directory.SetPassword(c.ctx(), c.pool, c.tenant, id, in.Password)
+}
+
+// Sessions
+
+func listSessions(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	id, err := userID(c.param("user"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.user(id); err != nil {
+		return nil, err
+	}
+	cursor := pgtype.UUID{Valid: true}
+	if after != "" && cursor.Scan(after) != nil {
+		return nil, invalid("after is not a session id")
+	}
+	rows, err := directory.ListSessions(c.ctx(), c.pool, c.tenant, id, cursor, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	rows, next := trim(rows, limit, func(s directory.UserSession) string { return directory.UUIDString(s.ID) })
+	out := sessionList{Items: make([]sessionBody, len(rows)), Next: next}
+	for i, s := range rows {
+		out.Items[i] = toSessionBody(s)
+	}
+	return out, nil
+}
+
+func toSessionBody(s directory.UserSession) sessionBody {
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	body := sessionBody{
+		ID: directory.UUIDString(s.ID), Type: s.Kind, ClientID: s.ClientID,
+		CreatedAt: at(s.CreatedAt), LastUsedAt: at(s.LastUsedAt), AuthTime: at(s.AuthTime), ExpiresAt: at(s.ExpiresAt),
+	}
+	if s.SSOSessionID.Valid {
+		body.SSOSessionID = directory.UUIDString(s.SSOSessionID)
+	}
+	return body
+}
+
+// Every session.end of the API says who it was about and that an administrator
+// ended it.
+func (c *call) sessionEndDetails(user pgtype.UUID) {
+	c.details = map[string]any{"via": "management", "user": directory.UUIDString(user)}
+}
+
+func endSession(c *call) (any, error) {
+	id, err := userID(c.param("session")) // a session id is a uuid too
+	if err != nil {
+		return nil, err
+	}
+	user, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	c.sessionEndDetails(user)
+	kind, err := directory.EndUserSession(c.ctx(), c.pool, c.tenant, user, id)
+	if err != nil {
+		return nil, err
+	}
+	if kind == directory.SessionSSO {
+		c.targetType = "sso_session"
+	}
+	return nil, nil
+}
+
+func endAllSessions(c *call) (any, error) {
+	user, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	c.sessionEndDetails(user)
+	c.targetType, c.target = "user", directory.UUIDString(user)
+	return nil, directory.EndUserSessions(c.ctx(), c.pool, c.tenant, user)
 }
 
 // roleToHandle returns the permissions of the role in the path, after checking

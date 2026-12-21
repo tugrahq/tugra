@@ -107,6 +107,8 @@ type call struct {
 	// parameter. details are non-secret facts for the audit event.
 	target  string
 	details map[string]any
+	// targetType replaces the type that the audit action names, if set.
+	targetType string
 }
 
 func (c *call) ctx() context.Context { return c.r.Context() }
@@ -194,7 +196,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session",
 }
 
 // record stores the audit event of a change. Reads have none.
@@ -206,6 +208,9 @@ func (c *call) record(rt route, outcome string) {
 	target := c.target
 	if target == "" {
 		target = c.param(targetParams[targetType])
+	}
+	if c.targetType != "" {
+		targetType = c.targetType
 	}
 	realm := c.tenant
 	if realm == "" {

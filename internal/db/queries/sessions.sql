@@ -90,3 +90,42 @@ DELETE FROM sessions s USING tenants t
 WHERE t.id = s.tenant_id
   AND (s.ended_at < now() - make_interval(secs => @retention_seconds::float8)
     OR s.created_at + make_interval(secs => t.refresh_max_seconds) < now() - make_interval(secs => @retention_seconds::float8));
+
+-- name: ListUserSessions :many
+-- The open sessions of a user, sign-ins in browsers and sessions of clients, in
+-- id order. A client session is listed while it can still be refreshed. Its
+-- expiry also heeds the sign-in that it belongs to. LEAST skips the values of a
+-- missing sign-in.
+SELECT s.id, 'sso'::text AS kind, ''::text AS client_id, NULL::uuid AS sso_session_id,
+       s.created_at, s.last_used_at, s.auth_time,
+       LEAST(s.last_used_at + make_interval(secs => t.sso_idle_seconds),
+             s.created_at + make_interval(secs => t.sso_max_seconds))::timestamptz AS expires_at
+FROM sso_sessions s
+JOIN tenants t ON t.id = s.tenant_id
+WHERE s.tenant_id = @tenant_id AND s.user_id = @user_id AND s.ended_at IS NULL AND s.id > @after
+  AND s.last_used_at + make_interval(secs => t.sso_idle_seconds) > now()
+  AND s.created_at + make_interval(secs => t.sso_max_seconds) > now()
+UNION ALL
+SELECT c.id, 'client'::text, c.client_id, c.sso_session_id,
+       c.created_at, used.at, COALESCE(c.auth_time, c.created_at),
+       LEAST(used.at + make_interval(secs => t.refresh_idle_seconds),
+             c.created_at + make_interval(secs => t.refresh_max_seconds),
+             ss.last_used_at + make_interval(secs => t.sso_idle_seconds),
+             ss.created_at + make_interval(secs => t.sso_max_seconds))::timestamptz
+FROM sessions c
+JOIN tenants t ON t.id = c.tenant_id
+LEFT JOIN sso_sessions ss ON ss.tenant_id = c.tenant_id AND ss.id = c.sso_session_id
+CROSS JOIN LATERAL (
+    SELECT COALESCE(max(rt.created_at), c.created_at)::timestamptz AS at
+    FROM refresh_tokens rt WHERE rt.tenant_id = c.tenant_id AND rt.session_id = c.id
+) used
+WHERE c.tenant_id = @tenant_id AND c.user_id = @user_id AND c.ended_at IS NULL AND ss.ended_at IS NULL AND c.id > @after
+  AND used.at + make_interval(secs => t.refresh_idle_seconds) > now()
+  AND c.created_at + make_interval(secs => t.refresh_max_seconds) > now()
+ORDER BY 1 LIMIT @max_rows;
+
+-- name: EndUserSSOSession :execrows
+UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND ended_at IS NULL;
+
+-- name: EndUserClientSession :execrows
+UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND ended_at IS NULL;
