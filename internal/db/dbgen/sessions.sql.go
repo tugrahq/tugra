@@ -77,6 +77,42 @@ func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const endUserClientSession = `-- name: EndUserClientSession :execrows
+UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND ended_at IS NULL
+`
+
+type EndUserClientSessionParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) EndUserClientSession(ctx context.Context, arg EndUserClientSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endUserClientSession, arg.TenantID, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endUserSSOSession = `-- name: EndUserSSOSession :execrows
+UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND ended_at IS NULL
+`
+
+type EndUserSSOSessionParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) EndUserSSOSession(ctx context.Context, arg EndUserSSOSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endUserSSOSession, arg.TenantID, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endUserSessions = `-- name: EndUserSessions :exec
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND ended_at IS NULL
 `
@@ -167,6 +203,92 @@ func (q *Queries) GetSessionLink(ctx context.Context, arg GetSessionLinkParams) 
 	var i GetSessionLinkRow
 	err := row.Scan(&i.UserID, &i.ClientID, &i.SsoSessionID)
 	return i, err
+}
+
+const listUserSessions = `-- name: ListUserSessions :many
+SELECT s.id, 'sso'::text AS kind, ''::text AS client_id, NULL::uuid AS sso_session_id,
+       s.created_at, s.last_used_at, s.auth_time,
+       LEAST(s.last_used_at + make_interval(secs => t.sso_idle_seconds),
+             s.created_at + make_interval(secs => t.sso_max_seconds))::timestamptz AS expires_at
+FROM sso_sessions s
+JOIN tenants t ON t.id = s.tenant_id
+WHERE s.tenant_id = $2 AND s.user_id = $3 AND s.ended_at IS NULL AND s.id > $4
+  AND s.last_used_at + make_interval(secs => t.sso_idle_seconds) > now()
+  AND s.created_at + make_interval(secs => t.sso_max_seconds) > now()
+UNION ALL
+SELECT c.id, 'client'::text, c.client_id, c.sso_session_id,
+       c.created_at, used.at, COALESCE(c.auth_time, c.created_at),
+       LEAST(used.at + make_interval(secs => t.refresh_idle_seconds),
+             c.created_at + make_interval(secs => t.refresh_max_seconds),
+             ss.last_used_at + make_interval(secs => t.sso_idle_seconds),
+             ss.created_at + make_interval(secs => t.sso_max_seconds))::timestamptz
+FROM sessions c
+JOIN tenants t ON t.id = c.tenant_id
+LEFT JOIN sso_sessions ss ON ss.tenant_id = c.tenant_id AND ss.id = c.sso_session_id
+CROSS JOIN LATERAL (
+    SELECT COALESCE(max(rt.created_at), c.created_at)::timestamptz AS at
+    FROM refresh_tokens rt WHERE rt.tenant_id = c.tenant_id AND rt.session_id = c.id
+) used
+WHERE c.tenant_id = $2 AND c.user_id = $3 AND c.ended_at IS NULL AND ss.ended_at IS NULL AND c.id > $4
+  AND used.at + make_interval(secs => t.refresh_idle_seconds) > now()
+  AND c.created_at + make_interval(secs => t.refresh_max_seconds) > now()
+ORDER BY 1 LIMIT $1
+`
+
+type ListUserSessionsParams struct {
+	MaxRows  int32
+	TenantID string
+	UserID   pgtype.UUID
+	After    pgtype.UUID
+}
+
+type ListUserSessionsRow struct {
+	ID           pgtype.UUID
+	Kind         string
+	ClientID     string
+	SsoSessionID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+	LastUsedAt   pgtype.Timestamptz
+	AuthTime     pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+}
+
+// The open sessions of a user, sign-ins in browsers and sessions of clients, in
+// id order. A client session is listed while it can still be refreshed. Its
+// expiry also heeds the sign-in that it belongs to. LEAST skips the values of a
+// missing sign-in.
+func (q *Queries) ListUserSessions(ctx context.Context, arg ListUserSessionsParams) ([]ListUserSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listUserSessions,
+		arg.MaxRows,
+		arg.TenantID,
+		arg.UserID,
+		arg.After,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserSessionsRow
+	for rows.Next() {
+		var i ListUserSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.ClientID,
+			&i.SsoSessionID,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.AuthTime,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockRefreshToken = `-- name: LockRefreshToken :one

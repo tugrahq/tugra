@@ -28,6 +28,19 @@ The rules of [architecture.md](architecture.md#authorization) apply to every end
 
 A client has `redirect_uris`, `post_logout_redirect_uris`, `scopes`, `login_url` and `login_client`. The rules are in [tokens.md](tokens.md#client-capabilities). `pkce_required` is read-only. Because `PUT` replaces the client, omitting a list empties it. Setting, changing or removing `login_url` is `403` with `system_only` for a tenant token, and so is any change of a client that has one, such as deleting it or adding a secret.
 
+## User sessions
+
+`GET /api/v1/tenants/{tenant}/users/{user}/sessions` lists the open sessions of a user, in id order and in pages. It needs `tugra:users:read`. A session has one of two types:
+
+- `sso`: a single sign-on session of a browser, made by the built-in sign-in page.
+- `client`: the session of a client. `client_id` names the client. `sso_session_id` is set if it came from a browser sign-in, and is absent for a sign-in through the direct API.
+
+Each entry has `created_at`, `last_used_at`, `auth_time` (when the user signed in) and `expires_at`. A client uses its session when it refreshes. `expires_at` is when the session stops working unless it is used before. A session that has ended, or can no longer be refreshed, is not listed. No token or cookie is ever returned.
+
+`DELETE .../sessions/{session}` ends one session and `DELETE .../sessions` ends every session of the user. Both need `tugra:users:write` and follow the [escalation](#escalation) rules for users. Ending an `sso` session ends its client sessions, and their refresh tokens stop working. Ending only a client session leaves the browser signed in, so the client can get a new session without a password. To sign the browser out, end the `sso` session. A session that is not an open session of that user is `404`.
+
+Access tokens that are already issued stay valid until they expire, at most 10 minutes. UserInfo and the management API refuse them at once.
+
 ## Not yet in the API
 
-Tenant deletion, user sessions, MFA reset, the audit log and SMTP settings come with the features they belong to.
+Tenant deletion, MFA reset, the audit log and SMTP settings come with the features they belong to.

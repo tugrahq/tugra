@@ -76,7 +76,7 @@ System credentials are never given to tenant applications or customers.
 
 | Permission | Allows |
 |---|---|
-| `tugra:users:read` / `write` | users, their metadata, role assignments, MFA reset |
+| `tugra:users:read` / `write` | users, their metadata, role assignments, sessions, MFA reset |
 | `tugra:roles:read` / `write` | roles and permissions |
 | `tugra:clients:read` / `write` | clients |
 | `tugra:settings:read` / `write` | tenant settings and SMTP |
