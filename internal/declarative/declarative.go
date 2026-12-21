@@ -210,6 +210,9 @@ type rawSettings struct {
 
 	TokenMetadataClaims []string `yaml:"token_metadata_claims"`
 
+	PageTitle string `yaml:"page_title"`
+	Logo      string `yaml:"logo"`
+
 	PasswordMinLength yaml.Node `yaml:"password_min_length"`
 	MFA               yaml.Node `yaml:"mfa"`
 	AccessTokenTTL    yaml.Node `yaml:"access_token_ttl"`
@@ -367,6 +370,7 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	v.unsupported(path, "mfa", s.MFA)
 	v.unsupported(path, "access_token_ttl", s.AccessTokenTTL)
 	out := directory.DefaultSettings
+	out.Branding = directory.Branding{PageTitle: s.PageTitle, Logo: s.Logo}
 	if len(s.TokenMetadataClaims) > 0 {
 		out.TokenMetadataClaims = slices.Clone(s.TokenMetadataClaims)
 	}

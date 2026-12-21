@@ -431,6 +431,24 @@ func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgt
 	return id, err
 }
 
+const tenantBranding = `-- name: TenantBranding :one
+SELECT page_title, logo FROM tenants WHERE id = $1
+`
+
+type TenantBrandingRow struct {
+	PageTitle string
+	Logo      string
+}
+
+// Kept apart from TenantSettings: every token issue reads that one, and a logo
+// can be large.
+func (q *Queries) TenantBranding(ctx context.Context, id string) (TenantBrandingRow, error) {
+	row := q.db.QueryRow(ctx, tenantBranding, id)
+	var i TenantBrandingRow
+	err := row.Scan(&i.PageTitle, &i.Logo)
+	return i, err
+}
+
 const tenantSettings = `-- name: TenantSettings :one
 SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims FROM tenants WHERE id = $1
 `
@@ -457,7 +475,7 @@ func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettings
 }
 
 const updateTenantSettings = `-- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, updated_at = now() WHERE id = $1
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, updated_at = now() WHERE id = $1
 `
 
 type UpdateTenantSettingsParams struct {
@@ -467,6 +485,8 @@ type UpdateTenantSettingsParams struct {
 	SsoIdleSeconds      int32
 	SsoMaxSeconds       int32
 	TokenMetadataClaims []string
+	PageTitle           string
+	Logo                string
 }
 
 func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (int64, error) {
@@ -477,6 +497,8 @@ func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSett
 		arg.SsoIdleSeconds,
 		arg.SsoMaxSeconds,
 		arg.TokenMetadataClaims,
+		arg.PageTitle,
+		arg.Logo,
 	)
 	if err != nil {
 		return 0, err

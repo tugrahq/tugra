@@ -660,3 +660,23 @@ tenants:
 	}
 	mustApply(t, pool, onlyPortal)
 }
+
+func TestApplyBranding(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	branded := strings.Replace(base, "name: Acme\n", "name: Acme\n    settings: {page_title: Acme Inc, logo: '"+logo+"'}\n", 1)
+	if r := mustApply(t, pool, branded); !has(r, "updated tenant acme") {
+		t.Errorf("%+v", r)
+	}
+	if b, err := directory.GetBranding(ctx, pool, "acme"); err != nil || b.PageTitle != "Acme Inc" || b.Logo != logo {
+		t.Errorf("%+v %v", b, err)
+	}
+	// Leaving them out removes them.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") {
+		t.Errorf("%+v", r)
+	}
+	if b, err := directory.GetBranding(ctx, pool, "acme"); err != nil || b != (directory.Branding{}) {
+		t.Errorf("%+v %v", b, err)
+	}
+}

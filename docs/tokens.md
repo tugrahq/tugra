@@ -58,7 +58,7 @@ your app -> Tugra -> sign-in page -> back to your app with a code
 
 Standard authorization code flow with PKCE. Use it for off-the-shelf applications, single-page applications and mobile apps.
 
-By default Tugra shows its built-in sign-in page. A tenant can set its own title and logo. The built-in pages cover sign-in, MFA, password reset and accepting an invitation. There is no self-registration page.
+By default Tugra shows its built-in sign-in page. A tenant can set its own title and logo, see [Branding](#branding). The built-in pages cover sign-in, MFA, password reset and accepting an invitation. There is no self-registration page.
 
 A client can instead set `login_url` and `login_client`:
 
@@ -76,6 +76,27 @@ When the browser has no single sign-on session, the authorization endpoint store
 - A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before, and continues the authorization request.
 - A request that is unknown, expired or used shows an error page. The page never redirects to a URL of the request, because that URL is not trusted yet.
 - The sign-in is in the audit log as `user.sign_in` with `via: browser`. The page is the same for every tenant and has no branding yet.
+
+#### Branding
+
+Two optional tenant settings change how the built-in pages look. They have the same names in the configuration file and in the management API.
+
+| Setting | Value | Limit |
+|---|---|---|
+| `page_title` | text shown at the top of each page and in the title of the browser tab | 100 characters, no control characters, no spaces around it |
+| `logo` | a data URI of an image: `data:image/png;base64,...` or `data:image/jpeg;base64,...` | 32 KiB of image, at most 1024 by 1024 pixels |
+
+The logo is part of the settings, not a link, so the pages load nothing from other hosts. A URL is not accepted, and SVG is not accepted because it can carry scripts. The content has to be a PNG or JPEG image of the type that the URI names. A page with a logo adds `img-src data:` to its `Content-Security-Policy`.
+
+The title is always shown as text, never as markup. The branding is on every page of the tenant: sign-in, sign-out, signed out and the error pages. The system realm has no pages. `PUT` on the settings replaces all of them, so a request that leaves these out removes them.
+
+Make the value from a file:
+
+```
+printf 'data:image/png;base64,%s' "$(base64 < logo.png | tr -d '\n')" > logo.uri
+```
+
+In the configuration file, `logo: ${file:/etc/tugra/logo.uri}` reads it.
 
 #### Authorization endpoint
 
@@ -189,7 +210,7 @@ The lifetimes of refresh tokens are tenant settings: the idle lifetime (14 days 
 
 The tenant setting `token_metadata_claims` (a list of keys, the same name in the configuration file and the management API) names the metadata keys that go into tokens, see [Access token claims](#access-token-claims). `PUT` on the settings replaces all of them, so a request that leaves it out removes the list.
 
-A caller of the management API that does not send the single sign-on settings gets the defaults.
+A caller of the management API that does not send the single sign-on settings gets the defaults. The settings `page_title` and `logo` are described in [Branding](#branding).
 
 ### Verifying access tokens
 
@@ -305,7 +326,7 @@ Other parameters (such as `ui_locales`) are ignored.
 
 **Without a valid hint** (no hint, or one that is not valid) nothing ends until the user agrees. The user gets a page with one button; the form is a `POST` protected by a CSRF token that is bound to the sign-in of the browser and to the fields of the form, and it is accepted only from pages of Tugra. If the browser holds no sign-in, there is nothing to end and the user is sent on without the page.
 
-**Where the browser goes.** Only to an address that the client registered, and only if the request names the client: by a valid hint or by `client_id`. The address is checked before anything ends. An address that is not registered is `400` with a page, and nothing ends. An address without a client is ignored. After the sign-out the browser is sent to the address with `state` added (`302`, or `303` after a `POST`), or sees a page that says it is signed out if there is no address. `Referrer-Policy: no-referrer` and `Cache-Control: no-store` are set.
+**Where the browser goes.** Only to an address that the client registered, and only if the request names the client: by a valid hint or by `client_id`. The address is checked before anything ends. An address that is not registered is `400` with a page, and nothing ends. An address without a client is ignored. After the sign-out the browser is sent to the address with `state` added (`302`, or `303` after a `POST`), or sees a page that says it is signed out if there is no address. The page carries the tenant's [branding](#branding). `Referrer-Policy: no-referrer` and `Cache-Control: no-store` are set.
 
 Every sign-out through the endpoint is recorded as `session.end` with `via: logout` (see [audit.md](audit.md)). The endpoint writes no other state and needs no client secret.
 

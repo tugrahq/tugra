@@ -32,6 +32,9 @@ button{width:100%;padding:.75rem;border:0;border-radius:.375rem;background:var(-
 input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .alert{margin:0 0 1rem;padding:.75rem;border-radius:.375rem;background:var(--error-bg);color:var(--error-text)}
 .muted{color:var(--muted)}
+.brand{margin:0 0 1rem;text-align:center;font-weight:600}
+.brand img{max-width:100%;max-height:4rem}
+.brand p{margin:.5rem 0 0}
 `
 
 const layout = `<!doctype html>
@@ -40,12 +43,13 @@ const layout = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{.Title}}</title>
+<title>{{.Title}}{{with .Name}} - {{.}}{{end}}</title>
 <style>{{.Style}}</style>
 </head>
 <body>
 <main>
-{{template "content" .Data}}
+{{if or .Name .Logo}}<header class="brand">{{with .Logo}}<img src="{{.}}" alt="{{if not $.Name}}Logo{{end}}">{{end}}{{with .Name}}<p>{{.}}</p>{{end}}</header>
+{{end}}{{template "content" .Data}}
 </main>
 </body>
 </html>
@@ -92,6 +96,9 @@ func MustParse(content string) *Template {
 
 type frame struct {
 	Title string
+	// Name and Logo are the branding of the tenant, empty without one.
+	Name  string
+	Logo  template.URL
 	Style template.CSS
 	Data  any
 }
@@ -99,13 +106,19 @@ type frame struct {
 // Render sends the page with the status. The page is rendered before anything
 // is written, so an error in the template never sends half a page.
 func (t *Template) Render(w http.ResponseWriter, status int, title string, data any) {
+	brand := brandOf(w)
+	logo := logoURL(brand.Logo)
 	var buf bytes.Buffer
-	if err := t.t.Execute(&buf, frame{Title: title, Style: template.CSS(style), Data: data}); err != nil {
+	if err := t.t.Execute(&buf, frame{Title: title, Name: brand.Title, Logo: logo, Style: template.CSS(style), Data: data}); err != nil {
 		Headers(w)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	Headers(w)
+	if logo != "" {
+		// The logo is part of the page itself; nothing loads from elsewhere.
+		w.Header().Set("Content-Security-Policy", policy+"; img-src data:")
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }

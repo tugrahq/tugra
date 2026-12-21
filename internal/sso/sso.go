@@ -66,7 +66,7 @@ func NewService(pool *pgxpool.Pool, publicURL string) (*Service, error) {
 // whoever planted it. Call End for the session that the browser had before, if
 // there was one. It returns directory.ErrNotFound unless the user is active.
 func (s *Service) Establish(ctx context.Context, w http.ResponseWriter, tenant string, userID pgtype.UUID) (Session, error) {
-	settings, err := directory.GetSettings(ctx, s.pool, tenant)
+	settings, err := directory.GetSessionSettings(ctx, s.pool, tenant)
 	if err != nil {
 		return Session{}, err
 	}

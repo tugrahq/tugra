@@ -41,6 +41,9 @@ type Settings struct {
 	// access tokens, ID tokens and UserInfo. It is empty unless the tenant sets
 	// it, and then no metadata goes into tokens.
 	TokenMetadataClaims []string
+	// Branding is what the built-in pages show. It is empty unless the tenant
+	// sets it.
+	Branding
 }
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
@@ -57,7 +60,10 @@ func (s Settings) Validate() error {
 		s.SSOIdle%time.Second != 0 || s.SSOMax%time.Second != 0 {
 		return fmt.Errorf("%w: the single sign-on idle lifetime is at least a minute, the maximum is not shorter and at most 365 days, both in whole seconds", ErrInvalid)
 	}
-	return validateMetadataKeys(s.TokenMetadataClaims)
+	if err := validateMetadataKeys(s.TokenMetadataClaims); err != nil {
+		return err
+	}
+	return validateBranding(s.Branding)
 }
 
 // SelectMetadata returns the entries of a user's metadata that the tenant puts
@@ -94,6 +100,20 @@ func validateMetadataKeys(keys []string) error {
 
 // GetSettings returns the settings of a tenant.
 func GetSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Settings, error) {
+	s, err := GetSessionSettings(ctx, pool, tenantID)
+	if err != nil {
+		return Settings{}, err
+	}
+	s.Branding, err = GetBranding(ctx, pool, tenantID)
+	if err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+// GetSessionSettings is GetSettings without the branding, for sessions and
+// tokens: a logo can be large, and they do not need it.
+func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Settings, error) {
 	row, err := dbgen.New(pool).TenantSettings(ctx, tenantID)
 	if err != nil {
 		return Settings{}, translate(err)
@@ -120,6 +140,7 @@ func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s 
 			ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
 			SsoIdleSeconds: int32(s.SSOIdle / time.Second), SsoMaxSeconds: int32(s.SSOMax / time.Second),
 			TokenMetadataClaims: append([]string{}, s.TokenMetadataClaims...),
+			PageTitle:           s.PageTitle, Logo: s.Logo,
 		}))
 	})
 }

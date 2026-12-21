@@ -175,6 +175,8 @@ func TestWrongFiles(t *testing.T) {
 		"idle longer than max":          {tenant("settings:\n  refresh_token_idle_ttl: 30d\n  refresh_token_max_ttl: 20d\n"), "not shorter"},
 		"sso idle too short":            {tenant("settings:\n  sso_session_idle_ttl: 30s\n"), "single sign-on idle lifetime is at least a minute"},
 		"sso max shorter than idle":     {tenant("settings:\n  sso_session_idle_ttl: 9h\n  sso_session_max_ttl: 2h\n"), "single sign-on idle lifetime"},
+		"logo is a URL":                 {tenant("settings:\n  logo: https://example.com/logo.png\n"), "logo is a data URI"},
+		"page title too long":           {tenant("settings:\n  page_title: " + strings.Repeat("a", 101) + "\n"), "page_title is at most"},
 		"metadata key empty":            {tenant("settings:\n  token_metadata_claims: ['']\n"), "a key of token_metadata_claims"},
 		"metadata key twice":            {tenant("settings:\n  token_metadata_claims: [a, a]\n"), `lists "a" twice`},
 		"metadata claims not a list":    {tenant("settings:\n  token_metadata_claims: department\n"), "cannot construct"},
@@ -301,6 +303,9 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 			s.TokenMetadataClaims = []string{"department", "team"}
 		}),
 		"settings: {token_metadata_claims: []}\n": directory.DefaultSettings,
+		"settings: {page_title: Acme Inc, logo: '" + logo + "'}\n": with(func(s *directory.Settings) {
+			s.PageTitle, s.Logo = "Acme Inc", logo
+		}),
 	} {
 		f, err := parse(t, header+"tenants:\n  - id: acme\n    "+yaml, env(nil, nil))
 		if err != nil || !reflect.DeepEqual(f.Tenants[0].Settings, want) {

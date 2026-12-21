@@ -129,7 +129,7 @@ func (e *UserInfoEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant,
 
 // claims returns the claims of user for scopes, as the ID token has them.
 func (e *UserInfoEndpoint) claims(ctx context.Context, tenant string, user directory.User, scopes []string) (map[string]any, error) {
-	settings, err := directory.GetSettings(ctx, e.o.Pool, tenant)
+	settings, err := directory.GetSessionSettings(ctx, e.o.Pool, tenant)
 	if err != nil {
 		return nil, err
 	}
