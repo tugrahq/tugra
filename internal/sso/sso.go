@@ -67,12 +67,30 @@ func NewService(pool *pgxpool.Pool, publicURL string) (*Service, error) {
 // whoever planted it. Call End for the session that the browser had before, if
 // there was one. It returns directory.ErrNotFound unless the user is active.
 func (s *Service) Establish(ctx context.Context, w http.ResponseWriter, tenant string, userID pgtype.UUID) (Session, error) {
+	return s.EstablishFor(ctx, w, tenant, userID, SignIn{})
+}
+
+// SignIn describes a sign-in that was made elsewhere, by the application at the
+// login_url of a client.
+type SignIn struct {
+	// AuthTime is when the user signed in there. The zero value is now, and a
+	// time after now counts as now.
+	AuthTime time.Time
+	// Context is a JSON object that is kept with the session, or nil.
+	Context []byte
+}
+
+// EstablishFor is Establish for a sign-in that was made elsewhere.
+func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenant string, userID pgtype.UUID, in SignIn) (Session, error) {
 	settings, err := directory.GetSessionSettings(ctx, s.pool, tenant)
 	if err != nil {
 		return Session{}, err
 	}
 	token := newToken()
-	row, err := dbgen.New(s.pool).EstablishSSOSession(ctx, dbgen.EstablishSSOSessionParams{TenantID: tenant, UserID: userID, TokenHash: hash(token)})
+	row, err := dbgen.New(s.pool).EstablishSSOSession(ctx, dbgen.EstablishSSOSessionParams{
+		TenantID: tenant, UserID: userID, TokenHash: hash(token), LoginContext: in.Context,
+		AuthTime: pgtype.Timestamptz{Time: in.AuthTime, Valid: !in.AuthTime.IsZero()},
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, directory.ErrNotFound
 	}

@@ -4,8 +4,9 @@
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sso_sessions (tenant_id, user_id, token_hash)
-SELECT @tenant_id, active.id, @token_hash FROM active
+INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context)
+-- LEAST ignores a null, so without a time it is now, and it is never later.
+SELECT @tenant_id, active.id, @token_hash, LEAST(sqlc.narg(auth_time)::timestamptz, now()), sqlc.narg(login_context)::jsonb FROM active
 RETURNING id, auth_time;
 
 -- name: FindSSOSession :one
@@ -72,3 +73,7 @@ WITH active AS (
 INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes)
 SELECT @tenant_id, active.id, @client_id, sso.id, sso.auth_time, @scopes FROM active, sso
 RETURNING id;
+
+-- name: ClearUserLoginContext :exec
+-- For a user who is deleted: the sessions stay for a while, the data does not.
+UPDATE sso_sessions SET login_context = NULL WHERE tenant_id = $1 AND user_id = $2 AND login_context IS NOT NULL;

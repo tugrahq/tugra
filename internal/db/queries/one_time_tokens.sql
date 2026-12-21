@@ -27,3 +27,10 @@ DELETE FROM one_time_tokens WHERE expires_at <= now() OR consumed_at IS NOT NULL
 -- requests at the same moment cannot both leave a token behind when the older
 -- ones are replaced.
 SELECT pg_advisory_xact_lock(hashtextextended(@tenant_id::text || E'\x1f' || @subject::text || E'\x1f' || @purpose::text, 0));
+
+-- name: GetOneTimeToken :one
+-- Reads a token that can still be consumed, without using it up. The times are
+-- the database's.
+SELECT subject, data, created_at, now()::timestamptz AS now FROM one_time_tokens
+WHERE tenant_id = @tenant_id AND hash = @hash AND purpose = @purpose
+  AND consumed_at IS NULL AND expires_at > now();

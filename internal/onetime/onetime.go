@@ -106,6 +106,32 @@ func (s *Store) Consume(ctx context.Context, tenant, purpose, token string) (Con
 	return Consumed{Subject: row.Subject, Data: row.Data}, nil
 }
 
+// Pending is a token that has not been used yet.
+type Pending struct {
+	Consumed
+	// Issued is when the token was made, and Now the time of the read, both by
+	// the clock of the database.
+	Issued, Now time.Time
+}
+
+// Peek returns what a token was issued for without using it up, so that a
+// caller can refuse a request before it burns the token. It returns ErrInvalid
+// where Consume would.
+func (s *Store) Peek(ctx context.Context, tenant, purpose, token string) (Pending, error) {
+	h, ok := parse(token)
+	if !ok {
+		return Pending{}, ErrInvalid
+	}
+	row, err := dbgen.New(s.pool).GetOneTimeToken(ctx, dbgen.GetOneTimeTokenParams{TenantID: tenant, Hash: h, Purpose: purpose})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Pending{}, ErrInvalid
+	}
+	if err != nil {
+		return Pending{}, fmt.Errorf("onetime: peek: %w", err)
+	}
+	return Pending{Consumed: Consumed{Subject: row.Subject, Data: row.Data}, Issued: row.CreatedAt.Time, Now: row.Now.Time}, nil
+}
+
 // Invalidate deletes the unused tokens of a subject, for the given purposes or,
 // without any, for all of them. Use it when what the tokens were issued for
 // changes, such as the email address of a user.

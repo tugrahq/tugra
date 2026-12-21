@@ -41,6 +41,10 @@ type Options struct {
 	LoginPage, LoginSubmit IssuerHandler
 	// Authorize is the authorization endpoint of tenants. It may be nil.
 	Authorize IssuerHandler
+	// LoginChallenge, AcceptLogin and RejectLogin are the API for the custom
+	// login page of a client, and CompleteLogin is where the browser comes back.
+	// All four are needed, or none is served.
+	LoginChallenge, AcceptLogin, RejectLogin, CompleteLogin IssuerHandler
 	// UserInfo and UserInfoPreflight are the UserInfo endpoint of tenants. UserInfo
 	// may be nil, and then discovery does not name the endpoint.
 	UserInfo, UserInfoPreflight IssuerHandler

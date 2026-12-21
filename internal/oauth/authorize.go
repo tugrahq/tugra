@@ -22,6 +22,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/sso"
@@ -47,8 +48,10 @@ type AuthorizeOptions struct {
 	// ClientIP says where a request comes from.
 	ClientIP *clientip.Resolver
 	// Keys verifies the id_token_hint.
-	Keys   PublicKeys
-	Logger *slog.Logger
+	Keys PublicKeys
+	// Challenges keeps the sign-ins that wait at a custom login page.
+	Challenges *onetime.Store
+	Logger     *slog.Logger
 }
 
 // AuthorizeEndpoint answers authorization requests of every tenant. The system
@@ -129,8 +132,7 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 	case req.None:
 		e.refuse(w, r, tenant, req, &authError{Code: "login_required", Description: "the user has to sign in"})
 	case client.LoginURL != "":
-		// The custom sign-in page of a client needs the login challenge.
-		e.refuse(w, r, tenant, req, &authError{Code: "temporarily_unavailable", Description: "the sign-in of this application is not available"})
+		e.startCustomLogin(w, r, tenant, client, req, hinted)
 	default:
 		e.signIn(w, r, tenant, issuerURL, req)
 	}
@@ -140,28 +142,36 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 // in. It is the continuation of the page. The request waited in the store, so it
 // is checked again against the client as it is now.
 func (e *AuthorizeEndpoint) Continue(w http.ResponseWriter, r *http.Request, c login.Completed) {
-	values, err := url.ParseQuery(string(c.Request.Data))
-	if err != nil {
-		e.o.Logger.Error("a stored sign-in request cannot be read", "tenant", logsafe.Clean(c.Tenant))
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid. Go back to the application and start again.")
-		return
+	if req, ok := e.resume(w, r, c.Tenant, c.Request.ClientID, c.Request.Data); ok {
+		e.issue(w, r, c.Tenant, req, c.Session)
 	}
-	client, err := directory.GetClient(r.Context(), e.o.Pool, c.Tenant, c.Request.ClientID)
+}
+
+// resume reads a request that waited for a sign-in and checks it against the
+// client as it is now. It answers and returns false if the request cannot go on.
+func (e *AuthorizeEndpoint) resume(w http.ResponseWriter, r *http.Request, tenant, clientID string, data []byte) (authRequest, bool) {
+	values, err := url.ParseQuery(string(data))
+	if err != nil {
+		e.o.Logger.Error("a stored sign-in request cannot be read", "tenant", logsafe.Clean(tenant))
+		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid. Go back to the application and start again.")
+		return authRequest{}, false
+	}
+	client, err := directory.GetClient(r.Context(), e.o.Pool, tenant, clientID)
 	if err != nil && !errors.Is(err, directory.ErrNotFound) {
-		e.fail(w, r, c.Tenant, authRequest{}, "cannot read the client", err)
-		return
+		e.fail(w, r, tenant, authRequest{}, "cannot read the client", err)
+		return authRequest{}, false
 	}
 	values.Set("client_id", client.ID)
 	req, perr := parseAuthorize(values, client)
-	if err != nil || client.ID != c.Request.ClientID || (perr != nil && perr.Page) {
+	if err != nil || client.ID != clientID || (perr != nil && perr.Page) {
 		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The application cannot sign users in any more. Go back to the application and start again.")
-		return
+		return authRequest{}, false
 	}
 	if perr != nil {
-		e.refuse(w, r, c.Tenant, req, perr)
-		return
+		e.refuse(w, r, tenant, req, perr)
+		return authRequest{}, false
 	}
-	e.issue(w, r, c.Tenant, req, c.Session)
+	return req, true
 }
 
 // issue makes the code and sends the browser back to the application.

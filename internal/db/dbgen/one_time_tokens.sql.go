@@ -88,6 +88,39 @@ func (q *Queries) DeleteSubjectOneTimeTokens(ctx context.Context, arg DeleteSubj
 	return result.RowsAffected(), nil
 }
 
+const getOneTimeToken = `-- name: GetOneTimeToken :one
+SELECT subject, data, created_at, now()::timestamptz AS now FROM one_time_tokens
+WHERE tenant_id = $1 AND hash = $2 AND purpose = $3
+  AND consumed_at IS NULL AND expires_at > now()
+`
+
+type GetOneTimeTokenParams struct {
+	TenantID string
+	Hash     []byte
+	Purpose  string
+}
+
+type GetOneTimeTokenRow struct {
+	Subject   string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+	Now       pgtype.Timestamptz
+}
+
+// Reads a token that can still be consumed, without using it up. The times are
+// the database's.
+func (q *Queries) GetOneTimeToken(ctx context.Context, arg GetOneTimeTokenParams) (GetOneTimeTokenRow, error) {
+	row := q.db.QueryRow(ctx, getOneTimeToken, arg.TenantID, arg.Hash, arg.Purpose)
+	var i GetOneTimeTokenRow
+	err := row.Scan(
+		&i.Subject,
+		&i.Data,
+		&i.CreatedAt,
+		&i.Now,
+	)
+	return i, err
+}
+
 const lockOneTimeTokenSubject = `-- name: LockOneTimeTokenSubject :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text || E'\x1f' || $2::text || E'\x1f' || $3::text, 0))
 `

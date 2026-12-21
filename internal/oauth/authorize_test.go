@@ -34,6 +34,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -153,7 +154,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	logins := login.NewStore(pool)
 	recorder := audit.NewRecorder(pool, logger)
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
-		Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger,
+		Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool),
 		Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
 			if f.keysDown.Load() {
 				return jose.JSONWebKeySet{}, errors.New("keys are down")
@@ -192,6 +193,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
 		},
+		LoginChallenge: authorize.LoginChallenge, AcceptLogin: authorize.AcceptLogin, RejectLogin: authorize.RejectLogin, CompleteLogin: authorize.CompleteLogin,
 		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve, TokenPreflight: tokens.Preflight, Revoke: tokens.Revoke,
 		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
@@ -655,7 +657,8 @@ func TestSessionsAndPrompts(t *testing.T) {
 		wantError(t, f.get(t, "acme", valid("prompt", "none"), withCookie(c)), "login_required")
 	})
 	t.Run("a client with a login_url", func(t *testing.T) {
-		wantError(t, f.get(t, "acme", valid("client_id", "custom", "scope", "openid")), "temporarily_unavailable")
+		_ = f.start(t, custom())
+		wantError(t, f.get(t, "acme", custom("prompt", "none")), "login_required")
 		// With a session there is nothing to sign in for.
 		_ = codeOf(t, f.get(t, "acme", valid("client_id", "custom", "scope", "openid"), withCookie(cookie)))
 	})

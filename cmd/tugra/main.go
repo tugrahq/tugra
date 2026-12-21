@@ -134,7 +134,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	codes := oauth.NewCodes(pool)
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
 		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter,
-		ClientIP: resolver, Keys: signingKeys.Public, Logger: logger,
+		ClientIP: resolver, Keys: signingKeys.Public, Challenges: onetime.New(pool), Logger: logger,
 	})
 	pages := login.NewPages(login.Options{
 		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
@@ -200,6 +200,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		SignOut:           direct.SignOut,
 
 		ChangePassword: direct.ChangePassword,
+		LoginChallenge: authorize.LoginChallenge,
+		AcceptLogin:    authorize.AcceptLogin,
+		RejectLogin:    authorize.RejectLogin,
+		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
 	}, logger)), logger)
