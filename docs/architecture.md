@@ -12,7 +12,7 @@
 ```
 
 - **Backend:** Go.
-- **Web:** TypeScript. The sign-in pages and the admin panel are embedded in the binary.
+- **Web:** the sign-in pages are Go templates. The admin panel is a React app in TypeScript. Both are embedded in the binary.
 - **Database:** an external PostgreSQL. It is the only required dependency.
 - **Distribution:** binary, container image, Helm chart.
 
@@ -22,13 +22,23 @@ OAuth 2.0, OpenID Connect and cryptography are built on maintained libraries, no
 
 ## Browser pages
 
-The built-in pages are server-rendered HTML, with no JavaScript and nothing loaded from other hosts. Every page sends `Content-Security-Policy` (only its own inline style and, for a tenant with a logo, images in the page itself; no framing), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+The built-in pages (the admin panel is not one of them) are server-rendered HTML, with no JavaScript and nothing loaded from other hosts. Every page sends `Content-Security-Policy` (only its own inline style and, for a tenant with a logo, images in the page itself; no framing), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
 - A form carries a CSRF token, a keyed hash of the pending request that the form belongs to. A POST is also refused unless the browser says `Sec-Fetch-Site: same-origin`; a browser that does not send that header must send `Origin` equal to the origin of `TUGRA_PUBLIC_URL`. A request that shows neither is refused.
 - An error page never redirects, so a request with an untrusted URL is shown, not followed.
 - The sign-in page checks the password with the same code, limits and lockout as the direct API: see [Sign-in page](tokens.md#sign-in-page).
 - A tenant can put its own title and logo on the pages, see [Branding](tokens.md#branding).
 - Tenants have these pages. The system realm has none: its administrators are managed through the management API.
+
+## Admin panel
+
+Planned for `v1.0`, not built yet. The reasons are in [decisions.md](decisions.md#admin-panel).
+
+- A React single-page app in TypeScript, built with Vite and embedded with `go:embed`. Nothing is read from disk or other hosts at run time.
+- The built assets are not committed: the `Dockerfile` and CI build them. A plain `go build` needs no Node and gives a binary with a placeholder in place of the panel.
+- The binary signs the administrator in and keeps the session on the server. The browser holds only a random id in an `HttpOnly`, `SameSite=Strict` cookie, never a token.
+- The panel changes data only through the management API, so its permission and escalation rules apply. A request that uses the session and changes something is protected against CSRF. CORS stays closed.
+- It is the one page of Tugra that needs JavaScript. Its `Content-Security-Policy` allows scripts and styles only from Tugra itself, never inline.
 
 ## Tenants
 
@@ -92,7 +102,7 @@ Escalation rules:
 
 ## Management API
 
-The management API accepts only access tokens issued for the audience `tugra`.
+The management API accepts only access tokens issued for the audience `tugra`. The [admin panel](#admin-panel), once built, is the one exception: it uses its own server-side session.
 
 - A client may request that audience only if it has `management_api: true`. Tokens for other audiences never carry `tugra:` permissions, so an application that receives a user's token cannot manage Tugra with it.
 - Tugra checks permissions against the current database state, not only the token claims. A token of a client that was disabled or lost `management_api`, or of a user whose session ended or who is no longer active, is refused at once.
