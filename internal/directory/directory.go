@@ -110,6 +110,9 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 			if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID}); err != nil {
 				return err
 			}
+			if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
+				return err
+			}
 		}
 		if state == stateDeleted {
 			if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {

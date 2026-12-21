@@ -603,6 +603,47 @@ func (q *Queries) RemoveRole(ctx context.Context, arg RemoveRoleParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const resetUserPassword = `-- name: ResetUserPassword :one
+UPDATE users SET password_hash = $1, email_verified = true, updated_at = now()
+WHERE tenant_id = $2 AND id = $3 AND state = 'active'
+  AND sha256(convert_to(email, 'UTF8')) = $4::bytea
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified
+`
+
+type ResetUserPasswordParams struct {
+	PasswordHash pgtype.Text
+	TenantID     string
+	ID           pgtype.UUID
+	AddressHash  []byte
+}
+
+// The user chose a new password through a link that was sent to the address
+// with this hash, which also verifies it. It does nothing if the user has
+// another address by now or is not active.
+func (q *Queries) ResetUserPassword(ctx context.Context, arg ResetUserPasswordParams) (User, error) {
+	row := q.db.QueryRow(ctx, resetUserPassword,
+		arg.PasswordHash,
+		arg.TenantID,
+		arg.ID,
+		arg.AddressHash,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+		&i.EmailVerified,
+	)
+	return i, err
+}
+
 const rolePermissions = `-- name: RolePermissions :many
 SELECT permission FROM role_permissions WHERE tenant_id = $1 AND role_id = $2 ORDER BY permission COLLATE "C"
 `

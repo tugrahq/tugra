@@ -3,6 +3,7 @@
 package signin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
@@ -28,6 +30,7 @@ const (
 	Path               = "/sign-in"
 	SignOutPath        = "/sign-out"
 	ChangePasswordPath = "/change-password"
+	PasswordResetPath  = "/password-reset"
 )
 
 const (
@@ -164,6 +167,49 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 	e.record(r, tenant, "user.password_change", audit.Success, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
 		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type passwordResetRequest struct {
+	Email string `json:"email"`
+	IP    string `json:"ip"`
+}
+
+// ResetRequester starts a password reset for whoever has the address in tenant,
+// if anybody. ip is the address of the end user and may be invalid.
+type ResetRequester func(ctx context.Context, tenant, email string, ip netip.Addr) error
+
+// PasswordReset returns the endpoint that sends a reset link to the address
+// that it is given. The answer is the same whether an account exists or not.
+func (e *Endpoint) PasswordReset(request ResetRequester) func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	return func(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+		_, req, ok := begin[passwordResetRequest](e, w, r, tenant)
+		if !ok {
+			return
+		}
+		var address netip.Addr
+		if req.IP != "" {
+			var err error
+			if address, err = netip.ParseAddr(req.IP); err != nil {
+				fail(w, http.StatusBadRequest, "invalid_request", "ip is not an IP address")
+				return
+			}
+		}
+		err := request(r.Context(), tenant, req.Email, address)
+		var limited *ratelimit.LimitedError
+		switch {
+		case errors.As(err, &limited):
+			w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+			fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
+		case errors.Is(err, directory.ErrInvalid):
+			fail(w, http.StatusBadRequest, "invalid_request", "email is not an email address")
+		case errors.Is(err, mail.ErrNotConfigured):
+			fail(w, http.StatusConflict, "smtp_not_configured", "")
+		case err != nil:
+			e.serverError(w, "cannot request a password reset", tenant, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
 }
 
 // begin starts every request of the direct API: it authenticates the client and

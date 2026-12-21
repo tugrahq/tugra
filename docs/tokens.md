@@ -27,7 +27,7 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
 
 A client has to check `status`. Other values will name a next step, such as `mfa_required`, and the response will then carry what the next request needs. A client that does not know a status treats it as a failure.
 
-`POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. Both need the same client authentication.
+`POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. `POST <issuer>/password-reset` sends a link for a forgotten password, see [Password reset](#password-reset). All need the same client authentication.
 
 ### Audience
 
@@ -72,7 +72,7 @@ The details are in [Custom login page](#custom-login-page).
 
 When the browser has no single sign-on session, the authorization endpoint stores the request for 15 minutes and sends the browser to `<issuer>/login?request=<id>`. The id is random, 256 bits, and only its hash is stored.
 
-- The page asks for an email address or a username, and a password. It has no self-registration and no "forgot password" link yet.
+- The page asks for an email address or a username, and a password. It has no self-registration and, where [SMTP](installation.md#email-smtp) is set up, a "Forgot your password?" link to the [password reset](#password-reset).
 - It uses the same check as the direct API: the same limits per account and per IP address, the same lockout (one counter for both, so a lockout holds on both), and the same answer for an unknown account, a wrong password and a user who may not sign in. The IP address is the one of the browser: see [Client IP address](installation.md#client-ip-address).
 - A failed sign-in keeps the request, so the user can try again until it expires. A request works once.
 - A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before (see [Sessions and sign-out](#sessions-and-sign-out)), and continues the authorization request.
@@ -317,6 +317,23 @@ Every user has a flag `email_verified`. It starts as `false`. Changing the email
 Opening the link uses nothing up, because mail scanners open links too. Tugra moves the token out of the address into a cookie that lasts 15 minutes and applies to this page only, and shows a button. The address is verified when the user presses it. The link therefore needs a browser that accepts cookies. A link that is unknown, expired, used, replaced, of another tenant, or for a user who is suspended or has a new address shows one and the same error page. The system realm has no email flows.
 
 Sending needs [SMTP settings](installation.md#email-smtp). At most 3 messages an hour go to one user or one address, and 300 an hour in one tenant.
+
+### Password reset
+
+A user with an email address can choose a new password without an administrator. There are two ways to ask for a link:
+
+- **The built-in page** `<issuer>/forgot-password`, linked from the sign-in page.
+- **The direct API**, for applications with their own UI: `POST <issuer>/password-reset` with `{"email": "...", "ip": "..."}`, the client authentication of `sign-in` and the `direct_sign_in` grant. `ip` is optional, the address of the end user, for the rate limit. It answers `204`, or `invalid_request` (400), `smtp_not_configured` (409), `too_many_attempts` (429, with `Retry-After`) or the client errors of `sign-in`.
+
+The answer is the same whether an account has the address or not. The account is looked up and the message is queued after the answer, so the time does not tell either.
+
+A message goes to an **active** user, whether the address is verified or not. Only an administrator or a client with `tugra:users:write` can set an address, and most are never verified, so a rule of verified addresses only would leave most users without a reset. Using the link proves the address and marks it verified. A mistyped address therefore lets whoever reads it take over the account, so check addresses that you enter. Invited users (they have an invitation instead), suspended and deleted users and users without an email address get nothing. For a user without an address an administrator sets the password through the management API.
+
+The link opens `<issuer>/reset-password` in the built-in page, also for applications with their own UI. It works once, for one hour, and a new message ends the older links. It is bound to the user and to the address that got it. A change of the address, a suspension and a password that is set in another way end it too. As with [email verification](#email-verification), opening the link uses nothing up and the page needs cookies.
+
+The new password follows the password rules. Setting it ends every sign-in in a browser and every session of a client, also those with `offline_access`, so all refresh tokens stop. It also clears the sign-in lockout of the account (not the one of an IP address). Access tokens that are already issued stay valid for applications that only verify the signature, until they expire.
+
+At most 3 requests an hour are accepted for one address, 10 from one IP address and 300 in one tenant. These limits count apart from sign-in, so a flood of requests locks nobody out of signing in. The message holds no password and no personal data beyond the address it goes to. The system realm has no email flows.
 
 ### ID token and scopes
 

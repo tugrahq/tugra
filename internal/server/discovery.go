@@ -18,6 +18,7 @@ import (
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/signin"
 )
 
@@ -242,6 +243,16 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.VerifyEmailPage != nil && o.VerifyEmailSubmit != nil {
 		tenantOnly(http.MethodGet, emailverify.Path, pages(o.VerifyEmailPage))
 		tenantOnly(http.MethodPost, emailverify.Path, pages(o.VerifyEmailSubmit))
+	}
+	if o.ForgotPasswordPage != nil && o.ForgotPasswordSubmit != nil && o.ResetPasswordPage != nil && o.ResetPasswordSubmit != nil {
+		tenantOnly(http.MethodGet, passwordreset.RequestPath, pages(o.ForgotPasswordPage))
+		tenantOnly(http.MethodPost, passwordreset.RequestPath, pages(o.ForgotPasswordSubmit))
+		tenantOnly(http.MethodGet, passwordreset.Path, pages(o.ResetPasswordPage))
+		tenantOnly(http.MethodPost, passwordreset.Path, pages(o.ResetPasswordSubmit))
+	}
+	// The system realm has no email flows.
+	if o.PasswordReset != nil {
+		tenantOnly(http.MethodPost, signin.PasswordResetPath, o.PasswordReset)
 	}
 	// The pages of the browser flow belong to tenants. The system realm has none.
 	if o.LoginPage != nil && o.LoginSubmit != nil {

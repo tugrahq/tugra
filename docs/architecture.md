@@ -62,7 +62,7 @@ System credentials are never given to tenant applications or customers.
 - Both are stored normalized (Unicode NFKC, lower case) and are unique within the tenant. A username cannot contain `@`, so it can never collide with an email address.
 - Has a display `name`.
 - Passwords have at least 8 characters, 12 for system administrators, and at most 1024 bytes. A user created without a password is invited.
-- A user without an email address cannot reset the password alone. An administrator resets it.
+- A user with an email address can [reset the password](tokens.md#password-reset) by email. A user without one cannot; an administrator resets it.
 - Lifecycle: invited, active, suspended, deleted. Deleting removes personal data and frees the email and username. The user ID is never reused.
 - Carries a free-form `metadata` JSON object for application-specific fields. Only administrators and clients with `tugra:users:write` can write it, never the users themselves, because applications may trust it.
 

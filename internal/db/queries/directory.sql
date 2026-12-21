@@ -122,6 +122,15 @@ SELECT pg_advisory_xact_lock(hashtextextended('tugra.management.' || @tenant_id:
 UPDATE users SET email_verified = true, updated_at = now()
 WHERE tenant_id = @tenant_id AND id = @id AND state <> 'deleted' AND email IS NOT NULL;
 
+-- name: ResetUserPassword :one
+-- The user chose a new password through a link that was sent to the address
+-- with this hash, which also verifies it. It does nothing if the user has
+-- another address by now or is not active.
+UPDATE users SET password_hash = @password_hash, email_verified = true, updated_at = now()
+WHERE tenant_id = @tenant_id AND id = @id AND state = 'active'
+  AND sha256(convert_to(email, 'UTF8')) = @address_hash::bytea
+RETURNING *;
+
 -- name: VerifyEmailAddress :execrows
 -- The user followed a link that was sent to the address with this hash. It does
 -- nothing if the user has another address by now or may not sign in.

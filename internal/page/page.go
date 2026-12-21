@@ -32,6 +32,8 @@ button{width:100%;padding:.75rem;border:0;border-radius:.375rem;background:var(-
 input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .alert{margin:0 0 1rem;padding:.75rem;border-radius:.375rem;background:var(--error-bg);color:var(--error-text)}
 .muted{color:var(--muted)}
+a{color:var(--accent)}
+.after{margin:1rem 0 0;text-align:center}
 .brand{margin:0 0 1rem;text-align:center;font-weight:600}
 .brand img{max-width:100%;max-height:4rem}
 .brand p{margin:.5rem 0 0}

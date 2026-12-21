@@ -54,6 +54,13 @@ type Options struct {
 	// VerifyEmailPage and VerifyEmailSubmit are the page that the link of a
 	// verification email opens. Both are needed, or neither is served.
 	VerifyEmailPage, VerifyEmailSubmit IssuerHandler
+	// ForgotPasswordPage and ForgotPasswordSubmit are the page that asks for a
+	// reset link, and ResetPasswordPage and ResetPasswordSubmit the one that the
+	// link opens. All four are needed, or none is served.
+	ForgotPasswordPage, ForgotPasswordSubmit, ResetPasswordPage, ResetPasswordSubmit IssuerHandler
+	// PasswordReset is the direct API that asks for a reset link of a user of a
+	// tenant. It may be nil.
+	PasswordReset IssuerHandler
 	// Branding is what the built-in pages of a tenant show. It may be nil.
 	Branding func(ctx context.Context, tenant string) (page.Brand, error)
 	// AllowOrigin tells whether a page at origin may read the public documents

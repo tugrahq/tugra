@@ -32,6 +32,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -147,10 +148,19 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter,
 		ClientIP: resolver, Keys: signingKeys.Public, Challenges: onetime.New(pool), Logger: logger,
 	})
+	resets, err := passwordreset.New(passwordreset.Options{
+		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder, ClientIP: resolver,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("reset-password-csrf"), Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+	// Requests that were answered already still queue their message.
+	defer resets.Wait()
 	pages := login.NewPages(login.Options{
 		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
-		Continue: authorize.Continue,
+		Continue: authorize.Continue, ResetAvailable: resets.Available,
 	})
 	verification, err := emailverify.New(emailverify.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
@@ -233,6 +243,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 
 		VerifyEmailPage:   verification.Show,
 		VerifyEmailSubmit: verification.Submit,
+
+		PasswordReset:      direct.PasswordReset(resets.Request),
+		ForgotPasswordPage: resets.ShowRequest, ForgotPasswordSubmit: resets.SubmitRequest,
+		ResetPasswordPage: resets.Show, ResetPasswordSubmit: resets.Submit,
 	}, logger)), logger)
 }
 

@@ -1,6 +1,7 @@
 package login
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -54,6 +55,9 @@ type Options struct {
 	// them are accepted.
 	CSRFKeys [][]byte
 	Logger   *slog.Logger
+	// ResetAvailable says whether users of the tenant can reset their password
+	// by email, so that the page links to it. It may be nil.
+	ResetAvailable func(ctx context.Context, tenant string) bool
 	// Continue is the authorization endpoint. Without it the pages are not
 	// available: there is nothing to continue with.
 	Continue Continuation
@@ -80,10 +84,13 @@ var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Login}} autofocus{{end}}{{if .Error}} aria-describedby="error"{{end}}>
 <button type="submit">Sign in</button>
-</form>{{end}}`)
+</form>{{if .Reset}}
+<p class="after"><a href="forgot-password">Forgot your password?</a></p>{{end}}{{end}}`)
 
 type form struct {
 	Request, CSRF, Login, Error string
+	// Reset links to the page that sends a reset link.
+	Reset bool
 }
 
 // Show serves GET: the form of a request that waits for a sign-in.
@@ -99,7 +106,7 @@ func (p *Pages) Show(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	case err != nil:
 		p.serverError(w, "cannot read the sign-in request", tenant, err)
 	default:
-		p.render(w, http.StatusOK, tenant, id, req.LoginHint, "")
+		p.render(w, r, http.StatusOK, tenant, id, req.LoginHint, "")
 	}
 }
 
@@ -132,7 +139,7 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	}
 	user, secret := values.Get("login"), values.Get("password")
 	if !signin.ValidLogin(user) || !signin.ValidPassword(secret) {
-		p.render(w, http.StatusBadRequest, tenant, id, user, wrongMessage)
+		p.render(w, r, http.StatusBadRequest, tenant, id, user, wrongMessage)
 		return
 	}
 	account, err := p.o.Authenticator.Authenticate(r.Context(), tenant, user, secret, p.o.ClientIP.Addr(r))
@@ -141,11 +148,11 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		p.failed(r, tenant, req, "rate_limited")
-		p.render(w, http.StatusTooManyRequests, tenant, id, user, "Too many attempts. Wait a while and try again.")
+		p.render(w, r, http.StatusTooManyRequests, tenant, id, user, "Too many attempts. Wait a while and try again.")
 		return
 	case errors.Is(err, signin.ErrBadCredentials):
 		p.failed(r, tenant, req, "invalid_credentials")
-		p.render(w, http.StatusUnauthorized, tenant, id, user, wrongMessage)
+		p.render(w, r, http.StatusUnauthorized, tenant, id, user, wrongMessage)
 		return
 	case err != nil:
 		p.serverError(w, "cannot check the credentials", tenant, err)
@@ -167,7 +174,7 @@ func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	session, err := p.o.SSO.Establish(ctx, w, tenant, account.ID)
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		p.failed(r, tenant, req, "invalid_credentials")
-		p.render(w, http.StatusUnauthorized, tenant, id, typed, wrongMessage)
+		p.render(w, r, http.StatusUnauthorized, tenant, id, typed, wrongMessage)
 		return
 	}
 	if err != nil {
@@ -209,8 +216,9 @@ func (p *Pages) failed(r *http.Request, tenant string, req Request, reason strin
 	})
 }
 
-func (p *Pages) render(w http.ResponseWriter, status int, tenant, id, login, message string) {
-	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message})
+func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenant, id, login, message string) {
+	reset := p.o.ResetAvailable != nil && p.o.ResetAvailable(r.Context(), tenant)
+	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset})
 }
 
 // available answers and returns false if the pages cannot finish a sign-in, so

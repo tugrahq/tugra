@@ -253,6 +253,14 @@ func (a *Attempt) Succeeded(ctx context.Context) error {
 	})
 }
 
+// ClearAccount forgets the attempts of an account, and with them a lockout of
+// it, for example after a password reset. Counters of IP addresses stay.
+func (l *Limiter) ClearAccount(ctx context.Context, purpose Purpose, tenant, account string) error {
+	return dbgen.New(l.pool).ClearAttempts(ctx, dbgen.ClearAttemptsParams{
+		TenantID: tenant, Key: l.key(purpose.Name, "account", identity.Normalize(account)),
+	})
+}
+
 // Purge deletes counters that no longer count.
 func Purge(ctx context.Context, pool *pgxpool.Pool) error {
 	_, err := dbgen.New(pool).PurgeRateLimits(ctx)
