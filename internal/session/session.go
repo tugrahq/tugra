@@ -196,7 +196,13 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 	if reuse {
 		return Tokens{}, &ReuseError{SessionID: directory.UUIDString(row.SessionID), UserID: directory.UUIDString(row.UserID)}
 	}
-	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next, row.Scopes, nil)
+	// A session of the browser flow keeps the time of its sign-in, which the new
+	// ID token repeats. It has no nonce (OpenID Connect Core section 12.2).
+	var login *Login
+	if row.AuthTime.Valid {
+		login = &Login{AuthTime: row.AuthTime.Time}
+	}
+	return s.tokens(ctx, tenant, issuerURL, client, client.TokenAudience(), row.SessionID, row.UserID, next, row.Scopes, login)
 }
 
 // Revoked says what RevokeRefreshToken found.

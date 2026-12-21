@@ -58,7 +58,7 @@ your app -> Tugra -> sign-in page -> back to your app with a code
 
 Standard authorization code flow with PKCE. Use it for off-the-shelf applications, single-page applications and mobile apps.
 
-By default Tugra shows its built-in sign-in page. A tenant can set its own title and logo, see [Branding](#branding). The built-in pages cover sign-in, MFA, password reset and accepting an invitation. There is no self-registration page.
+By default Tugra shows its built-in sign-in page. A tenant can set its own title and logo, see [Branding](#branding). The built-in pages cover sign-in, sign-out, email verification, password reset and accepting an invitation. There is no self-registration page.
 
 A client can instead set `login_url` and `login_client`:
 
@@ -77,7 +77,7 @@ When the browser has no single sign-on session, the authorization endpoint store
 - A failed sign-in keeps the request, so the user can try again until it expires. A request works once.
 - A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before (see [Sessions and sign-out](#sessions-and-sign-out)), and continues the authorization request.
 - A request that is unknown, expired or used shows an error page. The page never redirects to a URL of the request, because that URL is not trusted yet.
-- The sign-in is in the audit log as `user.sign_in` with `via: browser`. The page is the same for every tenant and has no branding yet.
+- The sign-in is in the audit log as `user.sign_in` with `via: browser`.
 
 #### Branding
 
@@ -176,7 +176,7 @@ The client authenticates by its kind:
 - A **confidential** client sends its secret with HTTP Basic, or `client_id` and `client_secret` in the body.
 - A **public** client sends only `client_id`. It cannot send a secret, an `Authorization` header or a client assertion, and it is refused if it does. A public client may use this grant and `refresh_token`, nothing else.
 
-The answer has `access_token`, `id_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. The ID token is described under [ID token and scopes](#id-token-and-scopes). A refresh keeps the scope of the session and the `scope` claim (it may repeat that scope, not change it), and issues no ID token.
+The answer has `access_token`, `id_token`, `token_type`, `expires_in`, `scope` and, only if the scopes include `offline_access` and the client holds the `refresh_token` grant, a `refresh_token`. The access token has the claims of [Access token claims](#access-token-claims) and `scope`, and its `aud` is the client's own audience. The ID token is described under [ID token and scopes](#id-token-and-scopes). A refresh keeps the scope of the session and the `scope` claim (it may repeat that scope, not change it), and issues a new ID token if the scope has `openid`.
 
 The code is used up before anything else is checked, so every failure leaves it used up. `invalid_grant` (400) answers all of these, and says nothing about which one it was:
 
@@ -386,7 +386,7 @@ The ID token comes with the access token of the authorization code grant. It is 
 - `auth_time` is when the user signed in, as the single sign-on session has it. `nonce` is the one of the authorization request and is left out if there was none. `sid` is the client session, the same as in the access token. `at_hash` is the left half of the SHA-256 hash of the access token.
 - `acr`, `amr` and `azp` are left out. Tugra does not use authentication context classes.
 - The claims below `at_hash` follow the scopes, as in the table. A claim that has no value is left out: a user without a name has no `name`, and one without an email address has neither `email` nor `email_verified`. `roles` and `permissions` are read when the token is issued. They never carry a permission of Tugra (`tugra:`), and `metadata` holds only the keys of the tenant setting `token_metadata_claims`.
-- A refresh issues no ID token. An application that needs a new one signs the user in again, which is silent as long as the single sign-on session lives.
+- A refresh issues a new ID token with the same `iss`, `sub`, `aud`, `sid` and `auth_time` and without a `nonce` (OpenID Connect Core 12.2). Its other claims are read again.
 
 ### UserInfo
 

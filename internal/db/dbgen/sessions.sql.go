@@ -298,7 +298,7 @@ func (q *Queries) ListUserSessions(ctx context.Context, arg ListUserSessionsPara
 
 const lockRefreshToken = `-- name: LockRefreshToken :one
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
-       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
+       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.auth_time, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
        -- A session without offline_access ends with the sign-in in the browser
        -- that it came from, also before the maintenance task has ended that.
        (s.sso_session_id IS NULL OR 'offline_access' = ANY (s.scopes) OR EXISTS (
@@ -329,6 +329,7 @@ type LockRefreshTokenRow struct {
 	Scopes           []string
 	UserID           pgtype.UUID
 	SessionCreatedAt pgtype.Timestamptz
+	AuthTime         pgtype.Timestamptz
 	EndedAt          pgtype.Timestamptz
 	UserState        string
 	Now              pgtype.Timestamptz
@@ -348,6 +349,7 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 		&i.Scopes,
 		&i.UserID,
 		&i.SessionCreatedAt,
+		&i.AuthTime,
 		&i.EndedAt,
 		&i.UserState,
 		&i.Now,

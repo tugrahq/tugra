@@ -188,10 +188,30 @@ func TestIDTokenIsValidForAnOpenIDConnectClient(t *testing.T) {
 		t.Errorf("access token %v", got)
 	}
 
-	// A refresh issues no ID token.
+	// A refresh issues a new ID token (OpenID Connect Core 12.2): same issuer,
+	// subject, audience, session and time of the sign-in, and no nonce.
+	// An earlier sign-in, to tell auth_time apart from the time of the refresh.
+	if _, err := f.pool.Exec(context.Background(), `UPDATE sessions SET auth_time = auth_time - interval '1 hour' WHERE id = $1`, claims["sid"]); err != nil {
+		t.Fatal(err)
+	}
+	claims["auth_time"] = claims["auth_time"].(float64) - 3600
 	refreshed := f.exchange(t, "acme", "web", f.secrets["acme/web"], url.Values{"grant_type": {"refresh_token"}, "refresh_token": {res.body["refresh_token"].(string)}})
-	if refreshed.status != http.StatusOK || refreshed.body["id_token"] != nil {
-		t.Errorf("refresh: %d %v", refreshed.status, refreshed.body)
+	if refreshed.status != http.StatusOK || refreshed.body["id_token"] == nil {
+		t.Fatalf("refresh: %d %v", refreshed.status, refreshed.body)
+	}
+	newAccess, newID := refreshed.body["access_token"].(string), refreshed.body["id_token"].(string)
+	if _, err := rp.VerifyTokens[*oidc.IDTokenClaims](context.Background(), newAccess, newID,
+		rp.NewIDTokenVerifier(f.issuer, "web", keySet, rp.WithNonce(func(context.Context) string { return "" }))); err != nil {
+		t.Fatalf("the library refuses the ID token of the refresh: %v", err)
+	}
+	after := claimsOf(t, newID)
+	for _, k := range []string{"iss", "sub", "aud", "sid", "auth_time", "email"} {
+		if !reflect.DeepEqual(after[k], claims[k]) {
+			t.Errorf("after a refresh %s = %v, want %v", k, after[k], claims[k])
+		}
+	}
+	if _, ok := after["nonce"]; ok {
+		t.Error("the ID token of a refresh has a nonce")
 	}
 }
 

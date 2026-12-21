@@ -431,6 +431,7 @@ func (s *tokenServer) RefreshToken(ctx context.Context, r *op.ClientRequest[oidc
 	return op.NewResponse(&oidc.AccessTokenResponse{
 		AccessToken:  tokens.Access,
 		RefreshToken: tokens.Refresh,
+		IDToken:      tokens.ID,
 		TokenType:    oidc.BearerToken,
 		ExpiresIn:    uint64(token.AccessLifetime.Seconds()),
 	}), nil
