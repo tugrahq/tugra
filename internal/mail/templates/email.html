@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{.Subject}}</title>
+</head>
+<body style="font-family: sans-serif; line-height: 1.5; max-width: 36em; margin: 0 auto; padding: 1em">
+{{with .Brand}}<h2>{{.}}</h2>
+{{end}}{{range .Paragraphs}}<p>{{.}}</p>
+{{end}}<p><a href="{{.Link}}">{{.Action}}</a></p>
+<p style="word-break: break-all; color: #555">{{.Link}}</p>
+{{with .Footnote}}<p style="color: #555">{{.}}</p>
+{{end}}</body>
+</html>

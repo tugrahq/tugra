@@ -22,6 +22,7 @@ type Metrics struct {
 	requests *prometheus.CounterVec
 	duration *prometheus.HistogramVec
 	events   *prometheus.CounterVec
+	emails   *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -38,8 +39,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 		events: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_audit_events_total", Help: "Audit events by action and outcome: sign-ins, token requests, changes."},
 			[]string{"action", "outcome"}),
+		emails: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_emails_total", Help: "Queued emails by what happened to them."},
+			[]string{"outcome"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -60,6 +64,11 @@ func (m *Metrics) Handler() http.Handler {
 
 // Event counts an audit event.
 func (m *Metrics) Event(action, outcome string) { m.events.WithLabelValues(action, outcome).Inc() }
+
+// Email counts n queued emails with an outcome.
+func (m *Metrics) Email(outcome string, n int) {
+	m.emails.WithLabelValues(outcome).Add(float64(n))
+}
 
 // Middleware counts and times the requests that next answers.
 func (m *Metrics) Middleware(next http.Handler) http.Handler {

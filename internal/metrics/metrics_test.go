@@ -103,3 +103,15 @@ func TestPendingReencryption(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+func TestEmailsAreCounted(t *testing.T) {
+	m := metrics.New(nil)
+	m.Email("sent", 1)
+	m.Email("expired", 3)
+	out := scrape(t, m)
+	for _, want := range []string{`tugra_emails_total{outcome="sent"} 1`, `tugra_emails_total{outcome="expired"} 3`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+}
