@@ -23,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -169,6 +170,13 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
+	invitations, err := invitation.New(invitation.Options{
+		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("invitation-csrf"), Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
 	var background sync.WaitGroup
@@ -211,7 +219,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
 		API: api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification}, cfg.PublicURL, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations}, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -243,6 +251,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 
 		VerifyEmailPage:   verification.Show,
 		VerifyEmailSubmit: verification.Submit,
+
+		AcceptInvitation: direct.AcceptInvitation(invitations.Accept),
+		InvitationPage:   invitations.Show, InvitationSubmit: invitations.Submit,
 
 		PasswordReset:      direct.PasswordReset(resets.Request),
 		ForgotPasswordPage: resets.ShowRequest, ForgotPasswordSubmit: resets.SubmitRequest,

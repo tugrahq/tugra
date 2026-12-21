@@ -114,6 +114,12 @@ var (
 		Source:  Rule{Max: 10, Window: time.Hour, Lockout: time.Hour},
 		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
 	}
+	// Invitation limits invitations and resends. Every one sends an email.
+	Invitation = Purpose{
+		Name:    "invitation",
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
 	// EmailVerification limits requests for a new verification email.
 	EmailVerification = Purpose{
 		Name:    "email_verification",

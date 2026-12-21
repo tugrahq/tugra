@@ -466,15 +466,16 @@ func (q *Queries) TenantBranding(ctx context.Context, id string) (TenantBranding
 }
 
 const tenantSettings = `-- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims FROM tenants WHERE id = $1
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds FROM tenants WHERE id = $1
 `
 
 type TenantSettingsRow struct {
-	RefreshIdleSeconds  int32
-	RefreshMaxSeconds   int32
-	SsoIdleSeconds      int32
-	SsoMaxSeconds       int32
-	TokenMetadataClaims []string
+	RefreshIdleSeconds   int32
+	RefreshMaxSeconds    int32
+	SsoIdleSeconds       int32
+	SsoMaxSeconds        int32
+	TokenMetadataClaims  []string
+	InvitationTtlSeconds int32
 }
 
 func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettingsRow, error) {
@@ -486,23 +487,25 @@ func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettings
 		&i.SsoIdleSeconds,
 		&i.SsoMaxSeconds,
 		&i.TokenMetadataClaims,
+		&i.InvitationTtlSeconds,
 	)
 	return i, err
 }
 
 const updateTenantSettings = `-- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, updated_at = now() WHERE id = $1
+UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, updated_at = now() WHERE id = $1
 `
 
 type UpdateTenantSettingsParams struct {
-	ID                  string
-	RefreshIdleSeconds  int32
-	RefreshMaxSeconds   int32
-	SsoIdleSeconds      int32
-	SsoMaxSeconds       int32
-	TokenMetadataClaims []string
-	PageTitle           string
-	Logo                string
+	ID                   string
+	RefreshIdleSeconds   int32
+	RefreshMaxSeconds    int32
+	SsoIdleSeconds       int32
+	SsoMaxSeconds        int32
+	TokenMetadataClaims  []string
+	PageTitle            string
+	Logo                 string
+	InvitationTtlSeconds int32
 }
 
 func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (int64, error) {
@@ -515,6 +518,7 @@ func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSett
 		arg.TokenMetadataClaims,
 		arg.PageTitle,
 		arg.Logo,
+		arg.InvitationTtlSeconds,
 	)
 	if err != nil {
 		return 0, err

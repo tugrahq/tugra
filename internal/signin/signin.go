@@ -20,6 +20,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/mail"
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
@@ -31,6 +32,8 @@ const (
 	SignOutPath        = "/sign-out"
 	ChangePasswordPath = "/change-password"
 	PasswordResetPath  = "/password-reset"
+	// AcceptInvitationPath sets the password of an invited user.
+	AcceptInvitationPath = "/invitations/accept"
 )
 
 const (
@@ -206,6 +209,38 @@ func (e *Endpoint) PasswordReset(request ResetRequester) func(w http.ResponseWri
 			fail(w, http.StatusConflict, "smtp_not_configured", "")
 		case err != nil:
 			e.serverError(w, "cannot request a password reset", tenant, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
+type acceptRequest struct {
+	Token    string `json:"token"`
+	Password string `json:"password"`
+}
+
+// InvitationAccepter uses up the token of an invitation and sets the password.
+// It returns onetime.ErrInvalid for a token that does not work and
+// directory.ErrInvalid for a password that the policy refuses.
+type InvitationAccepter func(ctx context.Context, tenant, token, password string) error
+
+// AcceptInvitation returns the endpoint for an application that asks for the
+// password of an invited user itself.
+func (e *Endpoint) AcceptInvitation(accept InvitationAccepter) func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	return func(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+		_, req, ok := begin[acceptRequest](e, w, r, tenant)
+		if !ok {
+			return
+		}
+		err := accept(r.Context(), tenant, req.Token, req.Password)
+		switch {
+		case errors.Is(err, onetime.ErrInvalid):
+			fail(w, http.StatusBadRequest, "invalid_token", "")
+		case errors.Is(err, directory.ErrInvalid):
+			fail(w, http.StatusBadRequest, "invalid_request", "the password needs at least 8 characters and at most 1024 bytes")
+		case err != nil:
+			e.serverError(w, "cannot accept an invitation", tenant, err)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}

@@ -61,6 +61,10 @@ type Options struct {
 	// PasswordReset is the direct API that asks for a reset link of a user of a
 	// tenant. It may be nil.
 	PasswordReset IssuerHandler
+	// AcceptInvitation is the direct API that sets the password of an invited
+	// user. InvitationPage and InvitationSubmit are GET and POST of the page of
+	// the link of an invitation.
+	AcceptInvitation, InvitationPage, InvitationSubmit IssuerHandler
 	// Branding is what the built-in pages of a tenant show. It may be nil.
 	Branding func(ctx context.Context, tenant string) (page.Brand, error)
 	// AllowOrigin tells whether a page at origin may read the public documents

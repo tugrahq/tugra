@@ -19,6 +19,10 @@ const (
 	minRefreshIdle = time.Minute
 	maxRefreshMax  = 365 * 24 * time.Hour
 
+	// Limits of the lifetime of an invitation.
+	MinInvitationTTL = 5 * time.Minute
+	MaxInvitationTTL = 30 * 24 * time.Hour
+
 	maxMetadataKeys      = 50
 	maxMetadataKeyLength = 128
 )
@@ -37,6 +41,9 @@ type Settings struct {
 	// SSOMax is how long a single sign-on session lasts after sign-in, whatever
 	// its use. It is 24 hours unless the tenant sets it.
 	SSOMax time.Duration
+	// InvitationTTL is how long the link of an invitation works. It is 7 days
+	// unless the tenant sets it; zero means that.
+	InvitationTTL time.Duration
 	// TokenMetadataClaims are the keys of the user's metadata that go into
 	// access tokens, ID tokens and UserInfo. It is empty unless the tenant sets
 	// it, and then no metadata goes into tokens.
@@ -48,7 +55,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -60,10 +67,31 @@ func (s Settings) Validate() error {
 		s.SSOIdle%time.Second != 0 || s.SSOMax%time.Second != 0 {
 		return fmt.Errorf("%w: the single sign-on idle lifetime is at least a minute, the maximum is not shorter and at most 365 days, both in whole seconds", ErrInvalid)
 	}
+	if s.InvitationTTL != 0 {
+		if err := ValidInvitationTTL(s.InvitationTTL); err != nil {
+			return err
+		}
+	}
 	if err := validateMetadataKeys(s.TokenMetadataClaims); err != nil {
 		return err
 	}
 	return validateBranding(s.Branding)
+}
+
+// ValidInvitationTTL checks the lifetime of an invitation.
+func ValidInvitationTTL(ttl time.Duration) error {
+	if ttl < MinInvitationTTL || ttl > MaxInvitationTTL || ttl%time.Second != 0 {
+		return fmt.Errorf("%w: an invitation works for 5 minutes to 30 days, in whole seconds", ErrInvalid)
+	}
+	return nil
+}
+
+// invitationSeconds is the stored form of the lifetime.
+func invitationSeconds(ttl time.Duration) int32 {
+	if ttl == 0 {
+		ttl = DefaultSettings.InvitationTTL
+	}
+	return int32(ttl / time.Second)
 }
 
 // SelectMetadata returns the entries of a user's metadata that the tenant puts
@@ -123,6 +151,8 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		RefreshMax:  time.Duration(row.RefreshMaxSeconds) * time.Second,
 		SSOIdle:     time.Duration(row.SsoIdleSeconds) * time.Second,
 		SSOMax:      time.Duration(row.SsoMaxSeconds) * time.Second,
+
+		InvitationTTL: time.Duration(row.InvitationTtlSeconds) * time.Second,
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -141,6 +171,7 @@ func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s 
 			SsoIdleSeconds: int32(s.SSOIdle / time.Second), SsoMaxSeconds: int32(s.SSOMax / time.Second),
 			TokenMetadataClaims: append([]string{}, s.TokenMetadataClaims...),
 			PageTitle:           s.PageTitle, Logo: s.Logo,
+			InvitationTtlSeconds: invitationSeconds(s.InvitationTTL),
 		}))
 	})
 }

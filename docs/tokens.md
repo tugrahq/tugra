@@ -204,7 +204,7 @@ The limit per client is high on purpose: every user of the application shares it
 
 Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Options: DENY`. A single-page application uses the code flow and refresh tokens.
 
-**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation (see [Revocation endpoint](#revocation-endpoint)) is supported. [Email verification](#email-verification) is supported; password reset and invitations come with later issues of the phase. The system realm has no code flow.
+**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation (see [Revocation endpoint](#revocation-endpoint)) is supported. [Email verification](#email-verification), [password reset](#password-reset) and [invitations](#invitations) are supported. The system realm has no code flow.
 
 ## Sessions and sign-out
 
@@ -334,6 +334,20 @@ The link opens `<issuer>/reset-password` in the built-in page, also for applicat
 The new password follows the password rules. Setting it ends every sign-in in a browser and every session of a client, also those with `offline_access`, so all refresh tokens stop. It also clears the sign-in lockout of the account (not the one of an IP address). Access tokens that are already issued stay valid for applications that only verify the signature, until they expire.
 
 At most 3 requests an hour are accepted for one address, 10 from one IP address and 300 in one tenant. These limits count apart from sign-in, so a flood of requests locks nobody out of signing in. The message holds no password and no personal data beyond the address it goes to. The system realm has no email flows.
+
+### Invitations
+
+An administrator invites a person by email with the [management API](management-api.md#invitations). The person follows the link, chooses a password and can sign in. There is no self-registration.
+
+An invitation is a user in the state `invited` together with a link. Creating a user without a password with `POST .../users` gives an invited user too, without a link; inviting that address sends one.
+
+The link opens `<issuer>/accept-invitation` in the built-in page. It works once, for 7 days unless the tenant setting or the invitation says otherwise (5 minutes to 30 days). A new message ends the older links. It is bound to the user and to the address that got it. Revoking the invitation, a change of the address and a change of the user's state end it. As with [email verification](#email-verification), opening the link uses nothing up and the page needs cookies.
+
+Accepting sets the password, which follows the password rules, makes the user `active` and marks the email address as verified.
+
+An application that asks for the password in its own UI can use the direct API: `POST <issuer>/invitations/accept` with `{"token": "...", "password": "..."}`, where `token` is the parameter of the link, the client authentication of `sign-in` and the `direct_sign_in` grant. It answers `204`, or `invalid_token` (400) for a link that does not work, `invalid_request` (400) for a password that the rules refuse, which leaves the link usable, or the client errors of `sign-in`. The link in the message always points at the built-in page.
+
+Sending needs [SMTP settings](installation.md#email-smtp). At most 3 invitations an hour go to one address and 300 an hour in one tenant, counting resends. The system realm has no invitations.
 
 ### ID token and scopes
 
