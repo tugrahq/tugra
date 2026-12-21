@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearUserLoginContext = `-- name: ClearUserLoginContext :exec
+UPDATE sso_sessions SET login_context = NULL WHERE tenant_id = $1 AND user_id = $2 AND login_context IS NOT NULL
+`
+
+type ClearUserLoginContextParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+}
+
+// For a user who is deleted: the sessions stay for a while, the data does not.
+func (q *Queries) ClearUserLoginContext(ctx context.Context, arg ClearUserLoginContextParams) error {
+	_, err := q.db.Exec(ctx, clearUserLoginContext, arg.TenantID, arg.UserID)
+	return err
+}
+
 const deleteOldSSOSessions = `-- name: DeleteOldSSOSessions :execrows
 DELETE FROM sso_sessions s
 WHERE s.ended_at < now() - make_interval(secs => $1::float8)
@@ -103,17 +118,19 @@ func (q *Queries) EndUserSSOSessions(ctx context.Context, arg EndUserSSOSessions
 
 const establishSSOSession = `-- name: EstablishSSOSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $3 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $5 AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sso_sessions (tenant_id, user_id, token_hash)
-SELECT $1, active.id, $2 FROM active
+INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context)
+SELECT $1, active.id, $2, LEAST($3::timestamptz, now()), $4::jsonb FROM active
 RETURNING id, auth_time
 `
 
 type EstablishSSOSessionParams struct {
-	TenantID  string
-	TokenHash []byte
-	UserID    pgtype.UUID
+	TenantID     string
+	TokenHash    []byte
+	AuthTime     pgtype.Timestamptz
+	LoginContext []byte
+	UserID       pgtype.UUID
 }
 
 type EstablishSSOSessionRow struct {
@@ -123,8 +140,15 @@ type EstablishSSOSessionRow struct {
 
 // The share lock waits for a concurrent change of the user's state, so a user
 // who has just been suspended gets no session.
+// LEAST ignores a null, so without a time it is now, and it is never later.
 func (q *Queries) EstablishSSOSession(ctx context.Context, arg EstablishSSOSessionParams) (EstablishSSOSessionRow, error) {
-	row := q.db.QueryRow(ctx, establishSSOSession, arg.TenantID, arg.TokenHash, arg.UserID)
+	row := q.db.QueryRow(ctx, establishSSOSession,
+		arg.TenantID,
+		arg.TokenHash,
+		arg.AuthTime,
+		arg.LoginContext,
+		arg.UserID,
+	)
 	var i EstablishSSOSessionRow
 	err := row.Scan(&i.ID, &i.AuthTime)
 	return i, err

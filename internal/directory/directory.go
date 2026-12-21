@@ -115,6 +115,9 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 			if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID)); err != nil {
 				return err
 			}
+			if err := q.ClearUserLoginContext(ctx, dbgen.ClearUserLoginContextParams{TenantID: tenantID, UserID: userID}); err != nil {
+				return err
+			}
 			return q.AnonymizeUser(ctx, dbgen.AnonymizeUserParams{TenantID: tenantID, ID: userID})
 		}
 		return q.SetUserState(ctx, dbgen.SetUserStateParams{TenantID: tenantID, ID: userID, State: state})

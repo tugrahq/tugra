@@ -66,6 +66,12 @@ var (
 		Name:   "authorization_failure",
 		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
 	}
+	// LoginChallenge limits how many sign-ins at a custom login page an IP
+	// address can start. Each one stores a challenge and an audit event.
+	LoginChallenge = Purpose{
+		Name:   "login_challenge",
+		Source: Rule{Max: 100, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
 	// TokenClient limits the authentication of confidential clients at the token
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a

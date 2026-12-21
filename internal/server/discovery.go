@@ -214,6 +214,12 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		tenantOnly(http.MethodGet, oauth.AuthorizePath, pages(o.Authorize))
 		tenantOnly(http.MethodPost, oauth.AuthorizePath, pages(o.Authorize))
 	}
+	if o.LoginChallenge != nil && o.AcceptLogin != nil && o.RejectLogin != nil && o.CompleteLogin != nil {
+		tenantOnly(http.MethodGet, oauth.LoginChallengePath, o.LoginChallenge)
+		tenantOnly(http.MethodPost, oauth.LoginChallengePath+"/accept", o.AcceptLogin)
+		tenantOnly(http.MethodPost, oauth.LoginChallengePath+"/reject", o.RejectLogin)
+		tenantOnly(http.MethodGet, oauth.LoginCompletePath, pages(o.CompleteLogin))
+	}
 	if o.Logout != nil {
 		tenantOnly(http.MethodGet, oauth.LogoutPath, pages(o.Logout))
 		tenantOnly(http.MethodPost, oauth.LogoutPath, pages(o.Logout))

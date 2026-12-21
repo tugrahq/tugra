@@ -82,6 +82,29 @@ func (c Cookies) cookie(tenant, value string, maxAge int) *http.Cookie {
 	}
 }
 
+// Binding is the cookie that ties a sign-in at a custom login page to the
+// browser that started it. It has the attributes of the session cookie and its
+// own name, one for each sign-in that waits, and lasts for lifetime. A lifetime
+// that is not positive tells the browser to forget it.
+func (c Cookies) Binding(tenant, id, value string, lifetime time.Duration) *http.Cookie {
+	maxAge := int(lifetime.Seconds())
+	if maxAge <= 0 {
+		maxAge = -1
+	}
+	cookie := c.cookie(tenant, value, maxAge)
+	cookie.Name = c.BindingName(id)
+	return cookie
+}
+
+// BindingName is the name of the binding cookie of the sign-in id.
+func (c Cookies) BindingName(id string) string {
+	name := plainName
+	if c.secure {
+		name = secureName
+	}
+	return strings.TrimSuffix(name, "sso") + "login_" + id
+}
+
 // Token returns the token in the request, or an empty string if there is none
 // or it cannot be one of ours.
 func (c Cookies) Token(r *http.Request) string {

@@ -66,6 +66,8 @@ A client can instead set `login_url` and `login_client`:
 2. Your application authenticates the user and completes the challenge through the API, using the confidential client named in `login_client`.
 3. Tugra returns a redirect URL. The browser follows it, and Tugra checks a cookie set in step 1, so a challenge cannot be completed in someone else's browser.
 
+The details are in [Custom login page](#custom-login-page).
+
 #### Sign-in page
 
 When the browser has no single sign-on session, the authorization endpoint stores the request for 15 minutes and sends the browser to `<issuer>/login?request=<id>`. The id is random, 256 bits, and only its hash is stored.
@@ -98,6 +100,37 @@ printf 'data:image/png;base64,%s' "$(base64 < logo.png | tr -d '\n')" > logo.uri
 
 In the configuration file, `logo: ${file:/etc/tugra/logo.uri}` reads it.
 
+#### Custom login page
+
+A client with `login_url` sends a user without a session to your application instead of the built-in page. The application is the confidential client named in `login_client`. There is an [example](../examples/customlogin).
+
+When the browser arrives, Tugra stores the authorization request and sends the browser to `login_url?login_challenge=<challenge>`. It also sets a cookie that ties the challenge to this browser. The challenge is random (256 bits), only its hash is stored, it works once and lives for 15 minutes. If the `login_client` is missing, public or disabled, the application gets `temporarily_unavailable` instead. One IP address can start 100 of these sign-ins in 5 minutes.
+
+The application calls these endpoints with HTTP Basic authentication, as at the token endpoint. The limits of client authentication are the same too. Answers carry `Cache-Control: no-store`.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET <issuer>/login-challenges/{challenge}` | | `client` (`client_id`, `name`), `scopes`, `prompt`, and if the request had them `max_age`, `login_hint` and `subject` |
+| `POST <issuer>/login-challenges/{challenge}/accept` | `subject`, `auth_time`, optional `context` | `redirect_to` |
+| `POST <issuer>/login-challenges/{challenge}/reject` | `error` | `redirect_to` |
+
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
+  -d '{"subject": "8f1c...", "auth_time": 1800000000}' \
+  https://auth.example.com/t/acme/login-challenges/$CHALLENGE/accept
+```
+
+- `subject` is the id of an active user of the tenant, the `sub` of the user's tokens. If the request had an `id_token_hint`, the answer has its user as `subject`, and no other is accepted.
+- `auth_time` is when the user signed in at your application, in seconds since 1970. It may not be in the future (one minute of clock difference is allowed) or older than the longest lifetime of a single sign-on session. `prompt=login` and `max_age` ask for a newer sign-in: an older one is refused with `login_required`, and you sign the user in again.
+- `context` is a JSON object of at most 2048 bytes. Tugra keeps it with the single sign-on session and does not put it into tokens or logs. It is deleted with the user.
+- `error` is `access_denied`, `login_required`, `interaction_required` or `temporarily_unavailable`. The application of the user gets it at its redirect URI.
+
+Errors are `invalid_client` (401), `not_found` (404: the challenge is unknown, expired, answered, or belongs to another `login_client`), `invalid_request`, `invalid_subject` and `login_required` (400), `too_many_attempts` (429) and `server_error` (500). A refused call does not use the challenge up.
+
+Send the browser to `redirect_to` within 2 minutes. It points to `<issuer>/login/complete`. Tugra checks the cookie, so only the browser that started the sign-in can finish it. A browser without the cookie gets an error page and uses nothing up. Then Tugra checks the authorization request against the client again (an answer of an application that is no longer the usable `login_client` gets `access_denied`), starts the single sign-on session as the built-in page does, ends the session that the browser had, and sends the browser back to the application with a code. Other clients of the tenant are then signed in without a new visit to your application.
+
+Your application checks the password, so its own rate limits and lockout protect it.
+
 #### Authorization endpoint
 
 `GET` or `POST <issuer>/authorize`. The system realm has none. A `POST` sends the parameters as `application/x-www-form-urlencoded`; the query string of a `POST` is ignored. The answer is a code, which the `authorization_code` grant of the token endpoint redeems, see [Authorization code grant](#authorization-code-grant).
@@ -123,8 +156,7 @@ What happens:
 1. Until the `redirect_uri` has matched one of the client's, an error is shown as a page and the browser is never redirected. The same holds for an unknown or disabled client and for a client of another tenant.
 2. After that, an error goes back to the redirect URI as `error`, `error_description` and `state`. The codes are `invalid_request`, `unsupported_response_type`, `invalid_scope`, `request_not_supported`, `request_uri_not_supported`, `registration_not_supported`, `login_required`, `interaction_required`, `temporarily_unavailable` and `server_error`. The description never repeats what the request sent.
 3. With a single sign-on session, and without `prompt=login`, an exceeded `max_age` or a mismatching `id_token_hint`, the endpoint issues a code and redirects at once. The use renews the idle time of the session.
-4. Without one, `prompt=none` returns `login_required`. Otherwise the endpoint stores the request (see [Sign-in page](#sign-in-page)) and sends the browser to the page. After the sign-in it issues the code, checking the request against the client again, as the client may have changed in the meantime.
-5. A client with `login_url` cannot sign in a user without a session yet: it gets `temporarily_unavailable`. The login challenge comes later.
+4. Without one, `prompt=none` returns `login_required`. Otherwise the endpoint stores the request (see [Sign-in page](#sign-in-page)) and sends the browser to the page, or for a client with `login_url` to your application (see [Custom login page](#custom-login-page)). After the sign-in it issues the code, checking the request against the client again, as the client may have changed in the meantime.
 
 An authorization code is random (256 bits), lives for one minute and works once, also across replicas. Only its hash is stored. It is bound to the client, the redirect URI, the scopes, the `nonce`, the PKCE challenge, the user, the single sign-on session and the time of the sign-in (`auth_time`). A code that is used a second time is not forgotten: the row stays for a day, so that the token endpoint can tell a reuse from a code that never existed, and end the session it started. Responses carry `Cache-Control: no-store`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Hidden-frame `prompt=none` does not work, because the pages cannot be framed.
 

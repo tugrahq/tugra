@@ -169,14 +169,15 @@ type SigningKey struct {
 }
 
 type SsoSession struct {
-	TenantID   string
-	ID         pgtype.UUID
-	UserID     pgtype.UUID
-	TokenHash  []byte
-	AuthTime   pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
-	LastUsedAt pgtype.Timestamptz
-	EndedAt    pgtype.Timestamptz
+	TenantID     string
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+	TokenHash    []byte
+	AuthTime     pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	LastUsedAt   pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	LoginContext []byte
 }
 
 type Tenant struct {
