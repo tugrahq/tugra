@@ -51,7 +51,10 @@ type AuthorizeOptions struct {
 	Keys PublicKeys
 	// Challenges keeps the sign-ins that wait at a custom login page.
 	Challenges *onetime.Store
-	Logger     *slog.Logger
+	// Second asks for the second factor. The endpoint registers itself as the
+	// source of the sign-ins of custom login pages.
+	Second *login.SecondFactor
+	Logger *slog.Logger
 }
 
 // AuthorizeEndpoint answers authorization requests of every tenant. The system
@@ -60,7 +63,11 @@ type AuthorizeEndpoint struct{ o AuthorizeOptions }
 
 // NewAuthorizeEndpoint returns the authorization endpoint.
 func NewAuthorizeEndpoint(o AuthorizeOptions) *AuthorizeEndpoint {
-	return &AuthorizeEndpoint{o: o}
+	e := &AuthorizeEndpoint{o: o}
+	if o.Second != nil {
+		o.Second.Handle(login.SourceLoginURL, e.passedLogin)
+	}
+	return e
 }
 
 // Serve answers GET and POST requests to the endpoint of tenant, whose issuer is
@@ -126,12 +133,26 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 	if usable && hinted != "" {
 		usable = hinted == directory.UUIDString(session.UserID)
 	}
+	// A session that has no second factor serves a user who has one now, or a
+	// tenant that requires it now, only after a new sign-in.
+	secondFactorMissing := false
+	if usable && !session.UsedSecondFactor() {
+		step, err := e.o.Second.Needs(ctx, tenant, session.UserID)
+		if err != nil {
+			e.fail(w, r, tenant, req, "cannot read the second factor", err)
+			return
+		}
+		usable = step == login.StepNone
+		secondFactorMissing = !usable
+	}
 	switch {
 	case usable:
 		if err := e.o.SSO.Touch(ctx, tenant, session.ID); err != nil {
 			e.o.Logger.Warn("cannot touch the single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
 		e.issue(w, r, tenant, req, session)
+	case req.None && secondFactorMissing:
+		e.refuse(w, r, tenant, req, &authError{Code: "login_required", Description: "the user has to sign in again with a second factor"})
 	case req.None:
 		e.refuse(w, r, tenant, req, &authError{Code: "login_required", Description: "the user has to sign in"})
 	case client.LoginURL != "":

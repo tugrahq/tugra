@@ -24,10 +24,12 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/sso"
 )
 
@@ -419,7 +421,7 @@ func freshEnough(p pendingLogin, issued, authTime time.Time) bool {
 
 // CompleteLogin is where the browser comes back to. It signs the user in as the
 // built-in page does and goes on with the authorization request.
-func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	ctx := r.Context()
 	expired := func() {
 		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid or has expired. Go back to the application and start again.")
@@ -473,7 +475,61 @@ func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request
 		e.refuse(w, r, tenant, req, &authError{Code: "access_denied", Description: "the user may not sign in"})
 		return
 	}
-	session, user, err := e.establish(w, r, tenant, p)
+	// The application says who signed in, not that a second factor was used:
+	// Tugra asks for it itself, before any session or cookie exists.
+	var userID pgtype.UUID
+	if err := userID.Scan(p.UserID); err != nil {
+		e.fail(w, r, tenant, req, "cannot read the user of a login challenge", err)
+		return
+	}
+	step, err := e.o.Second.Needs(ctx, tenant, userID)
+	if err != nil {
+		e.fail(w, r, tenant, req, "cannot read the second factor", err)
+		return
+	}
+	if step != login.StepNone {
+		payload, err := json.Marshal(p)
+		if err != nil {
+			e.fail(w, r, tenant, req, "cannot keep a login challenge", err)
+			return
+		}
+		e.o.Second.Begin(w, r, tenant, issuerURL, userID, step, login.SourceLoginURL, req.ClientID, payload)
+		return
+	}
+	e.signedIn(w, r, tenant, req, p, session.Password)
+}
+
+// passedLogin goes on with a sign-in that the application accepted and whose
+// second factor worked.
+func (e *AuthorizeEndpoint) passedLogin(w http.ResponseWriter, r *http.Request, pass login.Passed) {
+	var p pendingLogin
+	if err := json.Unmarshal(pass.Payload, &p); err != nil {
+		e.fail(w, r, pass.Tenant, authRequest{}, "cannot read a login challenge", err)
+		return
+	}
+	req, ok := e.resume(w, r, pass.Tenant, p.ClientID, p.Request)
+	if !ok {
+		return
+	}
+	// The application may have lost the right to sign users in meanwhile.
+	trusted, err := e.stillTrusted(r.Context(), pass.Tenant, p)
+	if err != nil {
+		e.fail(w, r, pass.Tenant, req, "cannot read the client", err)
+		return
+	}
+	if !trusted {
+		e.refuse(w, r, pass.Tenant, req, &authError{Code: "access_denied", Description: "the user may not sign in"})
+		return
+	}
+	// The sign-in is complete now, so its time is now.
+	p.AuthTime = time.Time{}
+	e.signedIn(w, r, pass.Tenant, req, p, session.PasswordAndTOTP)
+}
+
+// signedIn starts the single sign-on session of an accepted challenge and goes
+// on with the request.
+func (e *AuthorizeEndpoint) signedIn(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, p pendingLogin, amr []string) {
+	session, user, err := e.establish(w, r, tenant, p, amr)
 	if errors.Is(err, directory.ErrNotFound) { // suspended or deleted in the meantime
 		e.refuse(w, r, tenant, req, &authError{Code: "access_denied", Description: "the user may not sign in"})
 		return
@@ -482,11 +538,11 @@ func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request
 		e.fail(w, r, tenant, req, "cannot start the single sign-on session", err)
 		return
 	}
-	e.o.Audit.Record(ctx, audit.Event{
+	e.o.Audit.Record(r.Context(), audit.Event{
 		Tenant: tenant, Action: "user.sign_in", Outcome: audit.Success,
 		Actor:   audit.Actor{Type: audit.User, ID: user, Realm: tenant},
 		Target:  audit.Target{Type: "user", ID: user},
-		Details: map[string]any{"client": req.ClientID, "via": "login_url"},
+		Details: map[string]any{"client": req.ClientID, "via": "login_url", "amr": amr},
 	})
 	e.issue(w, r, tenant, req, session)
 }
@@ -514,7 +570,7 @@ func ignoreNotFound(err error) error {
 
 // establish starts the single sign-on session of an accepted challenge and ends
 // the one that the browser had.
-func (e *AuthorizeEndpoint) establish(w http.ResponseWriter, r *http.Request, tenant string, p pendingLogin) (sso.Session, string, error) {
+func (e *AuthorizeEndpoint) establish(w http.ResponseWriter, r *http.Request, tenant string, p pendingLogin, amr []string) (sso.Session, string, error) {
 	ctx := r.Context()
 	var id pgtype.UUID
 	if err := id.Scan(p.UserID); err != nil {
@@ -524,7 +580,7 @@ func (e *AuthorizeEndpoint) establish(w http.ResponseWriter, r *http.Request, te
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
 		e.o.Logger.Error("cannot read the single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
-	session, err := e.o.SSO.EstablishFor(ctx, w, tenant, id, sso.SignIn{AuthTime: p.AuthTime, Context: p.Context})
+	session, err := e.o.SSO.EstablishFor(ctx, w, tenant, id, sso.SignIn{AuthTime: p.AuthTime, Context: p.Context, AMR: amr})
 	if err != nil {
 		return sso.Session{}, "", err
 	}

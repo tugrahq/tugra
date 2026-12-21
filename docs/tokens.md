@@ -124,6 +124,21 @@ When the browser has no single sign-on session, the authorization endpoint store
 - A request that is unknown, expired or used shows an error page. The page never redirects to a URL of the request, because that URL is not trusted yet.
 - The sign-in is in the audit log as `user.sign_in` with `via: browser`.
 
+#### Second factor in the browser
+
+A user who has a [second factor](#second-factor), or who has none while the tenant policy is `required`, does not get a session after the password. The page sends the browser (`303`) to `<issuer>/login/mfa?step=<id>` instead.
+
+- **No session before the code.** No single sign-on session and no cookie exist until the code is right. The step is a one-time token (purpose `mfa_step`) that holds the user and the authorization request. Only its hash is stored. It lives 5 minutes for a code and 15 minutes for a set-up, and a password change, a suspension, a deletion, a reset of the factor and ending the sessions of the user all end it.
+- **Bound to the browser.** The password page sets a short-lived `HttpOnly`, `Secure`, `SameSite=Lax` cookie that the step needs. Another browser that gets the URL sees an error page and uses nothing up. The form also has a CSRF token bound to the step and checks the origin, like the other pages.
+- **A code.** A wrong code answers `401`, shows the page again and keeps the step. The limit is the one of the direct API: 5 wrong codes lock the user out for an hour (`429`). A right code uses the step up, starts the session with `amr` `["pwd", "otp", "mfa"]` and continues the authorization request, or for a `login_url` the redirect to the application. A code works once.
+- **Set-up.** Under `required`, a user without a factor sees a page that asks them to set one up. A button makes the key and shows a QR code and the key as text. The QR code is made on the server as an inline SVG image: the page has no script, loads nothing from another host, and its policy allows only `img-src data:`. The key is in the page and nowhere else: not in a URL, a cookie, a header or a log. It cannot be shown again, so a wrong code makes a new key and says so. The first right code confirms the factor and signs the user in.
+- **Accessibility.** The code field has a label and `autocomplete="one-time-code"` and `inputmode="numeric"`, the QR code has a text alternative and the key is shown as text, and an error is in an element with `role="alert"` that the field points to. The pages work with the keyboard and need no script.
+- **Audit.** `user.mfa_verify` for a wrong code, `user.mfa_enroll` for a set-up, and `user.sign_in` with `via: browser`, see [audit.md](audit.md).
+
+**Self-service.** A signed-in user opens `<issuer>/account/mfa`. It needs the single sign-on session of the browser (without it: `401`). Under `optional` the user sets up a factor there. Under `required` the page only says that the factor is on. Under `off` it says that the tenant does not offer one. A session is not enough to change anything: setting up needs the password, and removing a factor needs the password and a code. Removing is refused under `required`. When a factor is confirmed there, the session counts as signed in with it (`amr` becomes `["pwd", "otp", "mfa"]`). The form is bound to the session, so a token of another session does not work.
+
+**Asking again.** The single sign-on session keeps how the user signed in. If the user needs a second factor (they have one, or the policy is `required`) and the session was made without one, the authorization endpoint does not use it: it sends the browser to sign in again. This holds for sessions made before a factor was set up or before the policy changed. `prompt=none` answers `login_required` and never passes a missing second factor. `prompt=login` and `max_age` work as before and ask for the second factor again.
+
 #### Branding
 
 Two optional tenant settings change how the built-in pages look. They have the same names in the configuration file and in the management API.
@@ -175,6 +190,8 @@ Errors are `invalid_client` (401), `not_found` (404: the challenge is unknown, e
 Send the browser to `redirect_to` within 2 minutes. It points to `<issuer>/login/complete`. Tugra checks the cookie, so only the browser that started the sign-in can finish it. A browser without the cookie gets an error page and uses nothing up. Then Tugra checks the authorization request against the client again (an answer of an application that is no longer the usable `login_client` gets `access_denied`), starts the single sign-on session as the built-in page does, ends the session that the browser had, and sends the browser back to the application with a code. Other clients of the tenant are then signed in without a new visit to your application.
 
 Your application checks the password, so its own rate limits and lockout protect it.
+
+**Second factor.** The accept call does not skip the second factor. If the user has one, or has none while the policy is `required`, Tugra does not start the single sign-on session at `login/complete`. It sends the browser to its own page for the code or the set-up instead, see [Second factor in the browser](#second-factor-in-the-browser), and then finishes the sign-in as above. Your application does not see the code and has nothing to implement. The `auth_time` of such a session is the time of the code, not the `auth_time` you sent, because the sign-in is complete only then. A tenant with the policy `off` and users without a factor sees no change.
 
 #### Authorization endpoint
 
@@ -345,7 +362,7 @@ Access tokens follow the JWT profile of RFC 9068.
 }
 ```
 
-- `amr` says how the user signed in, with the values of RFC 8176: `["pwd"]` for a password, `["pwd", "otp", "mfa"]` for a password and a code of an authenticator app. A backend that wants a second factor for a sensitive action checks for `mfa`. The method belongs to the session, so a refresh repeats it. A session of an earlier release counts as `pwd`. Machine tokens have no `amr`. The claim is in access tokens only, not in ID tokens or UserInfo. A sign-in in the browser says `pwd` until the second factor works there too.
+- `amr` says how the user signed in, with the values of RFC 8176: `["pwd"]` for a password, `["pwd", "otp", "mfa"]` for a password and a code of an authenticator app. A backend that wants a second factor for a sensitive action checks for `mfa`. The method belongs to the session, so a refresh repeats it. A session of an earlier release counts as `pwd`. Machine tokens have no `amr`. The claim is in access tokens and ID tokens, not in UserInfo. A sign-in in the browser, on the built-in page or at a `login_url`, says `pwd, otp, mfa` after a code.
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys of the user's metadata that the tenant setting `token_metadata_claims` lists, and it is left out if none of them is set. A tenant that lists no keys puts no metadata into tokens. The setting is a list of at most 50 keys of at most 128 characters. A key holds its whole value, so keep values small. Changes apply to the next token, also on a refresh.
@@ -431,7 +448,7 @@ The ID token comes with the access token of the authorization code grant. It is 
 ```
 
 - `auth_time` is when the user signed in, as the single sign-on session has it. `nonce` is the one of the authorization request and is left out if there was none. `sid` is the client session, the same as in the access token. `at_hash` is the left half of the SHA-256 hash of the access token.
-- `acr`, `amr` and `azp` are left out. Tugra does not use authentication context classes.
+- `amr` is the one of the access token. `acr` and `azp` are left out. Tugra does not use authentication context classes.
 - The claims below `at_hash` follow the scopes, as in the table. A claim that has no value is left out: a user without a name has no `name`, and one without an email address has neither `email` nor `email_verified`. `roles` and `permissions` are read when the token is issued. They never carry a permission of Tugra (`tugra:`), and `metadata` holds only the keys of the tenant setting `token_metadata_claims`.
 - A refresh issues a new ID token with the same `iss`, `sub`, `aud`, `sid` and `auth_time` and without a `nonce` (OpenID Connect Core 12.2). Its other claims are read again.
 

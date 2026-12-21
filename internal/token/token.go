@@ -145,6 +145,8 @@ type ID struct {
 	AccessToken string
 	Scopes      []string
 	Profile     Profile
+	// AMR is how the user signed in (RFC 8176), left out if empty.
+	AMR []string
 }
 
 // ID returns a signed ID token for tenant, issued by issuerURL. It lives as
@@ -163,6 +165,9 @@ func (i *Issuer) ID(ctx context.Context, tenant, issuerURL string, id ID) (strin
 	}
 	if id.Nonce != "" {
 		claims["nonce"] = id.Nonce
+	}
+	if len(id.AMR) > 0 {
+		claims["amr"] = id.AMR
 	}
 	return i.sign(ctx, tenant, "JWT", claims)
 }

@@ -113,7 +113,7 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 // q. So a password change, a suspension and a reset of the factor all leave
 // nothing behind that a sign-in started earlier could finish.
 func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
-	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge); err != nil {
+	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep); err != nil {
 		return err
 	}
 	if err := q.EndUserSSOSessions(ctx, dbgen.EndUserSSOSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {

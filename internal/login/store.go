@@ -94,6 +94,11 @@ func (s *Store) Get(ctx context.Context, tenant, id string) (Request, error) {
 	if !ok {
 		return Request{}, ErrNotFound
 	}
+	return s.getRef(ctx, tenant, h)
+}
+
+// getRef is Get for the hash of an id.
+func (s *Store) getRef(ctx context.Context, tenant string, h []byte) (Request, error) {
 	row, err := dbgen.New(s.pool).GetLoginRequest(ctx, dbgen.GetLoginRequestParams{TenantID: tenant, IDHash: h})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, ErrNotFound
@@ -111,6 +116,12 @@ func (s *Store) Take(ctx context.Context, tenant, id string) (Request, error) {
 	if !ok {
 		return Request{}, ErrNotFound
 	}
+	return s.takeRef(ctx, tenant, h)
+}
+
+// takeRef is Take for the hash of an id. The second step of a sign-in keeps
+// the hash and not the id, as it is stored for no longer than the request.
+func (s *Store) takeRef(ctx context.Context, tenant string, h []byte) (Request, error) {
 	row, err := dbgen.New(s.pool).TakeLoginRequest(ctx, dbgen.TakeLoginRequestParams{TenantID: tenant, IDHash: h})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, ErrNotFound

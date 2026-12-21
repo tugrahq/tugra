@@ -275,4 +275,12 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		tenantOnly(http.MethodGet, login.Path, pages(o.LoginPage))
 		tenantOnly(http.MethodPost, login.Path, pages(o.LoginSubmit))
 	}
+	if o.LoginMFAPage != nil && o.LoginMFASubmit != nil {
+		tenantOnly(http.MethodGet, login.MFAPath, pages(o.LoginMFAPage))
+		tenantOnly(http.MethodPost, login.MFAPath, pages(o.LoginMFASubmit))
+	}
+	if o.AccountMFAPage != nil && o.AccountMFASubmit != nil {
+		tenantOnly(http.MethodGet, login.AccountPath, pages(o.AccountMFAPage))
+		tenantOnly(http.MethodPost, login.AccountPath, pages(o.AccountMFASubmit))
+	}
 }

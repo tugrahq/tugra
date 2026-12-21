@@ -205,6 +205,7 @@ type SsoSession struct {
 	LastUsedAt   pgtype.Timestamptz
 	EndedAt      pgtype.Timestamptz
 	LoginContext []byte
+	Amr          []string
 }
 
 type Tenant struct {

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,7 +46,21 @@ type Session struct {
 	// Age is how long ago the user signed in, by the clock of the database. The
 	// authorization endpoint compares it with max_age.
 	Age time.Duration
+	// AMR is how the user signed in, as the amr claim names the methods.
+	AMR []string
 }
+
+// UsedSecondFactor reports whether the user proved a second factor in the
+// session, which the amr value mfa says.
+func (s Session) UsedSecondFactor() bool { return slices.Contains(s.AMR, MFA) }
+
+// The amr values of RFC 8176 that a session can have.
+const (
+	// Password is the method of every sign-in.
+	Password = "pwd"
+	// MFA says that more than one factor was used.
+	MFA = "mfa"
+)
 
 // Service manages the single sign-on sessions of every tenant.
 type Service struct {
@@ -78,6 +93,8 @@ type SignIn struct {
 	AuthTime time.Time
 	// Context is a JSON object that is kept with the session, or nil.
 	Context []byte
+	// AMR is how the user signed in. Without it, with a password.
+	AMR []string
 }
 
 // EstablishFor is Establish for a sign-in that was made elsewhere.
@@ -87,8 +104,12 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 		return Session{}, err
 	}
 	token := newToken()
+	amr := in.AMR
+	if len(amr) == 0 {
+		amr = []string{Password}
+	}
 	row, err := dbgen.New(s.pool).EstablishSSOSession(ctx, dbgen.EstablishSSOSessionParams{
-		TenantID: tenant, UserID: userID, TokenHash: hash(token), LoginContext: in.Context,
+		TenantID: tenant, UserID: userID, TokenHash: hash(token), LoginContext: in.Context, Amr: slices.Clone(amr),
 		AuthTime: pgtype.Timestamptz{Time: in.AuthTime, Valid: !in.AuthTime.IsZero()},
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -98,7 +119,7 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 		return Session{}, err
 	}
 	s.cookies.Set(w, tenant, token, settings.SSOMax)
-	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time}, nil
+	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time, AMR: slices.Clone(amr)}, nil
 }
 
 // FromRequest returns the session that the cookie of the request names. It
@@ -116,7 +137,14 @@ func (s *Service) FromRequest(ctx context.Context, r *http.Request, tenant strin
 	if err != nil {
 		return Session{}, err
 	}
-	return Session{ID: row.ID, UserID: row.UserID, AuthTime: row.AuthTime.Time, Age: row.Now.Time.Sub(row.AuthTime.Time)}, nil
+	return Session{ID: row.ID, UserID: row.UserID, AuthTime: row.AuthTime.Time, Age: row.Now.Time.Sub(row.AuthTime.Time), AMR: row.Amr}, nil
+}
+
+// SetAMR changes how the user signed in, for a user who proved a second factor
+// in the session. It reports whether an open session changed.
+func (s *Service) SetAMR(ctx context.Context, tenant string, id pgtype.UUID, amr []string) (bool, error) {
+	n, err := dbgen.New(s.pool).SetSSOSessionAMR(ctx, dbgen.SetSSOSessionAMRParams{TenantID: tenant, ID: id, Amr: slices.Clone(amr)})
+	return n > 0, err
 }
 
 // Touch records that the session was used, which keeps it from the idle
