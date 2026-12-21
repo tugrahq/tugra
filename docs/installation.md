@@ -173,7 +173,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 A rolling update runs old and new replicas at the same time, so a key must be readable everywhere before it encrypts anything. Do the steps in order, and wait until every replica runs the new settings before the next one. All replicas must first run a release that has `TUGRA_ENCRYPTION_DECRYPT_KEYS`.
 
 1. Make the new key with `openssl rand -base64 32` and back it up. Keep the old key as `TUGRA_ENCRYPTION_KEY` and add the new one: `TUGRA_ENCRYPTION_DECRYPT_KEYS=<new>`. Roll out.
-2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys, SMTP passwords and queued emails once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
+2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys, SMTP passwords, queued emails and TOTP secrets once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
 3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured; the log names it.
 4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
 
@@ -184,6 +184,7 @@ Notes:
 - Database backups made before step 3 need the old key. Keep it as long as you keep them.
 - The rate limit counters are keyed with the current key. Step 2 resets them: lockouts in effect end, and while replicas of step 1 and step 2 run together, each group counts on its own.
 - Forms of the sign-in and sign-out pages are accepted with any configured key, so they keep working during the rotation.
+- Releases before the one that added TOTP factors do not know their secrets. Start a rotation only when every replica runs a release that does.
 - Sealed refresh token successors live only a few seconds. They are not re-encrypted.
 - Re-encryption does not change the secrets themselves. If the old key leaked together with the database, also [rotate the signing keys](tokens.md#verifying-access-tokens) and change the other stored secrets.
 

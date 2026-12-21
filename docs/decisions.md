@@ -38,6 +38,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - A tenant-level SMTP block overrides the system one.
 - The encryption key is rotated with settings, not a command: `TUGRA_ENCRYPTION_KEY` encrypts, `TUGRA_ENCRYPTION_DECRYPT_KEYS` only decrypt, and a maintenance task re-encrypts stored values. Rate limit counters are keyed with the current key only and reset in a rotation; CSRF tokens are accepted under every configured key. A new stored secret must be added to the re-encryption task and to `tugra_encryption_values_pending`.
 - A system administrator who has lost their MFA device is reset from the command line. A tenant user is reset by someone with `tugra:users:write`.
+- TOTP uses SHA-1, 6 digits and 30 seconds, which every authenticator app supports, and accepts one step of clock skew each way. A code works once. After 5 wrong codes a user is locked out for an hour. This limit is separate from the password limit, so a new sign-in does not reset it.
 - System administrators and system clients live in a system realm with its own issuer and keys.
 - The management API accepts only tokens for the `tugra` audience, and only clients with `management_api: true` can request them. The one addition is the session of the admin panel, see [Admin panel](#admin-panel).
 - Access tokens follow RFC 9068.

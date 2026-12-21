@@ -221,6 +221,15 @@ type Tenant struct {
 	InvitationTtlSeconds int32
 }
 
+type TotpFactor struct {
+	TenantID     string
+	UserID       pgtype.UUID
+	Secret       []byte
+	CreatedAt    pgtype.Timestamptz
+	ConfirmedAt  pgtype.Timestamptz
+	LastUsedStep int64
+}
+
 type User struct {
 	ID            pgtype.UUID
 	TenantID      string

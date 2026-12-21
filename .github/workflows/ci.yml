@@ -88,6 +88,7 @@ jobs:
           ./internal/sso FuzzToken
           ./internal/sso FuzzNewCookies
           ./internal/api FuzzDecode
+          ./internal/totp FuzzParseCode
           ./internal/password FuzzHashAndVerify
           ./internal/password FuzzVerifyStored
           ./examples/backend FuzzVerify

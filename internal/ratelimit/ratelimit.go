@@ -59,6 +59,13 @@ var (
 		User:   Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 		Source: Rule{Max: 20, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 	}
+	// TOTP limits the codes of the second factor, per user. It is its own
+	// purpose, so that neither a right password nor a password reset starts it
+	// over. It locks longer than sign-in, because a code has only six digits.
+	TOTP = Purpose{
+		Name: "totp",
+		User: Rule{Max: 5, Window: time.Hour, Lockout: time.Hour},
+	}
 	// SMTPTest limits the test messages of the management API: per caller, per
 	// recipient and per tenant. Each one makes a connection and may send mail.
 	SMTPTest = Purpose{
