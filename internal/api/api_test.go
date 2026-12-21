@@ -927,12 +927,19 @@ func TestManagementLockTimeoutAnswersBusy(t *testing.T) {
 	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+user+"/state", map[string]any{"state": "suspended"})
 }
 
-// A client is not created if it cannot be checked whether it is named as a
+// Nothing is changed if it cannot be checked whether a client is named as a
 // login_client.
-func TestCreateClientNeedsTheLoginClientCheck(t *testing.T) {
+func TestClientChangesNeedTheLoginClientCheck(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.pool.Exec(ctx, `ALTER TABLE clients RENAME COLUMN login_client TO moved`); err != nil {
+	// json has no equality, so only the comparison fails: clients can be read.
+	if _, err := f.pool.Exec(ctx, `ALTER TABLE clients DROP CONSTRAINT clients_login_check,
+		ALTER COLUMN login_client DROP DEFAULT, ALTER COLUMN login_client TYPE json USING to_json(login_client)`); err != nil {
 		t.Fatal(err)
 	}
 	f.expectError(t, 500, "server_error", f.root, "POST", "/tenants/acme/clients", map[string]any{"id": "job", "grants": []string{"client_credentials"}})
+	f.expectError(t, 500, "server_error", f.root, "POST", "/tenants/acme/clients/readonly/secrets", nil)
+	var made int
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM clients WHERE id = 'job') + (SELECT count(*) FROM client_secrets)`).Scan(&made); err != nil || made != 0 {
+		t.Errorf("%d clients and secrets made, %v", made, err)
+	}
 }
