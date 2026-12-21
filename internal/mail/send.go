@@ -8,12 +8,15 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	netmail "net/mail"
 	"net/netip"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -39,8 +42,9 @@ type SendError struct{ Reason string }
 
 func (e *SendError) Error() string { return "the message was not sent: " + e.Reason }
 
-// Message is a plain text message to one recipient.
-type Message struct{ To, Subject, Text string }
+// Message is a message to one recipient, as plain text and optionally also as
+// HTML.
+type Message struct{ To, Subject, Text, HTML string }
 
 // Sender sends messages. The zero value is ready to use.
 type Sender struct {
@@ -184,7 +188,33 @@ func deliver(client *smtp.Client, cfg Effective, m Message) error {
 // compose writes the message. The caller has checked that no value of a header
 // can end its line.
 func compose(cfg Effective, m Message, now time.Time) ([]byte, error) {
-	var b bytes.Buffer
+	var b, body bytes.Buffer
+	contentType := "text/plain; charset=utf-8"
+	encoding := "quoted-printable"
+	if m.HTML == "" {
+		if err := quote(&body, m.Text); err != nil {
+			return nil, err
+		}
+	} else {
+		// The last part is the one a reader prefers.
+		w := multipart.NewWriter(&body)
+		contentType, encoding = "multipart/alternative; boundary="+w.Boundary(), "7bit"
+		for _, part := range [][2]string{{"text/plain", m.Text}, {"text/html", m.HTML}} {
+			out, err := w.CreatePart(textproto.MIMEHeader{
+				"Content-Type":              {part[0] + "; charset=utf-8"},
+				"Content-Transfer-Encoding": {"quoted-printable"},
+			})
+			if err != nil {
+				return nil, err
+			}
+			if err := quote(out, part[1]); err != nil {
+				return nil, err
+			}
+		}
+		if err := w.Close(); err != nil {
+			return nil, err
+		}
+	}
 	from := netmail.Address{Name: cfg.FromName, Address: cfg.From}
 	for _, h := range [][2]string{
 		{"From", from.String()},
@@ -193,16 +223,22 @@ func compose(cfg Effective, m Message, now time.Time) ([]byte, error) {
 		{"Date", now.Format(time.RFC1123Z)},
 		{"Message-ID", "<" + rand.Text() + "@" + domain(cfg.From) + ">"},
 		{"MIME-Version", "1.0"},
-		{"Content-Type", "text/plain; charset=utf-8"},
-		{"Content-Transfer-Encoding", "quoted-printable"},
+		{"Content-Type", contentType},
+		{"Content-Transfer-Encoding", encoding},
 	} {
 		_, _ = fmt.Fprintf(&b, "%s: %s\r\n", h[0], h[1])
 	}
 	b.WriteString("\r\n")
-	q := quotedprintable.NewWriter(&b)
-	if _, err := q.Write([]byte(m.Text)); err != nil {
-		return nil, err
+	b.Write(body.Bytes())
+	return b.Bytes(), nil
+}
+
+// quote writes text as quoted-printable, so that no line is too long and no
+// content can pass for a part of the message.
+func quote(w io.Writer, text string) error {
+	q := quotedprintable.NewWriter(w)
+	if _, err := q.Write([]byte(text)); err != nil {
+		return err
 	}
-	err := q.Close()
-	return b.Bytes(), err
+	return q.Close()
 }

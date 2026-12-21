@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -124,8 +125,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		}
 	}
 	signingKeys := keys.NewStore(pool, box)
+	emails := mail.NewQueue(mail.QueueOptions{
+		Pool: pool, Store: smtp, Box: box, PublicURL: cfg.PublicURL, Logger: logger, Observe: meter.Email,
+	})
 	// Every stored secret is in this list, so that a key rotation moves it.
-	secrets := []secretStore{signingKeys, smtp}
+	secrets := []secretStore{signingKeys, smtp, emails}
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
@@ -149,6 +153,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
+	var background sync.WaitGroup
+	background.Go(func() { emails.Run(maintenanceCtx) })
 	go func() {
 		defer close(maintained)
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
@@ -157,6 +163,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "sign-in requests", Run: func(ctx context.Context) error { return login.Purge(ctx, pool) }},
 			maintenance.Task{Name: "authorization codes", Run: func(ctx context.Context) error { return oauth.PurgeCodes(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
+			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
 			maintenance.Task{Name: "re-encryption", Run: reencrypt(len(cfg.DecryptKeys) > 0, logger, secrets...)},
@@ -165,6 +172,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	defer func() {
 		stopMaintenance()
 		<-maintained
+		background.Wait()
 	}()
 	l, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {

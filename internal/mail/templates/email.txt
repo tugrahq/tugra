@@ -1,0 +1,9 @@
+{{with .Brand}}{{.}}
+
+{{end}}{{range .Paragraphs}}{{.}}
+
+{{end}}{{.Action}}:
+{{.Link}}
+{{with .Footnote}}
+{{.}}
+{{end}}

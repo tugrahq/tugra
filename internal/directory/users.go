@@ -133,7 +133,7 @@ func GetUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype
 
 // UpdateUser replaces the profile of a user. A new email address ends the
 // unused one-time tokens of the user, such as a verification or a reset link,
-// because they were sent to the old one.
+// and drops the queued messages, because they were sent to the old one.
 func UpdateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype.UUID, profile Profile) (User, error) {
 	fields, err := profile.fields()
 	if err != nil {
@@ -153,6 +153,10 @@ func UpdateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgt
 			return err
 		}
 		if before.Email != row.Email {
+			// Messages that wait for the old address are not sent either.
+			if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: id}); err != nil {
+				return err
+			}
 			return onetime.Invalidate(ctx, q, tenantID, UUIDString(id))
 		}
 		return nil

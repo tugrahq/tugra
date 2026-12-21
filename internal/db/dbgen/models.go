@@ -87,6 +87,17 @@ type ConfigState struct {
 	AppliedAt pgtype.Timestamptz
 }
 
+type EmailQueue struct {
+	TenantID      string
+	ID            string
+	UserID        pgtype.UUID
+	Kind          string
+	Payload       []byte
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+}
+
 type LoginRequest struct {
 	TenantID  string
 	IDHash    []byte
