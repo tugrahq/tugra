@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/tugrahq/tugra/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* rotate the encryption key with more than one key ([#124](https://github.com/tugrahq/tugra/issues/124)) ([5eebd46](https://github.com/tugrahq/tugra/commit/5eebd466b628af5c4c77a9c5da51e1fa98d89eb8))
+
 ## [0.4.0](https://github.com/tugrahq/tugra/compare/v0.3.0...v0.4.0) (2026-12-21)
 
 
