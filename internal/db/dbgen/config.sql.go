@@ -94,6 +94,38 @@ func (q *Queries) LockConfigShared(ctx context.Context) error {
 	return err
 }
 
+const ownedConfigIDs = `-- name: OwnedConfigIDs :many
+SELECT id FROM config_objects
+WHERE tenant_id = $1 AND kind = $2 AND state = 'owned' AND id = ANY($3::text[])
+`
+
+type OwnedConfigIDsParams struct {
+	TenantID string
+	Kind     string
+	Ids      []string
+}
+
+// Which of these objects of one kind the configuration file owns now.
+func (q *Queries) OwnedConfigIDs(ctx context.Context, arg OwnedConfigIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, ownedConfigIDs, arg.TenantID, arg.Kind, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownedConfigObjects = `-- name: OwnedConfigObjects :many
 SELECT tenant_id, kind, id FROM config_objects WHERE state = 'owned'
 `
@@ -117,6 +149,33 @@ func (q *Queries) OwnedConfigObjects(ctx context.Context) ([]OwnedConfigObjectsR
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ownedConfigTenants = `-- name: OwnedConfigTenants :many
+SELECT tenant_id FROM config_objects
+WHERE kind = 'tenant' AND state = 'owned' AND id = tenant_id AND tenant_id = ANY($1::text[])
+`
+
+// Which of these tenants the configuration file owns now. The file owns a
+// tenant under the id of the tenant itself.
+func (q *Queries) OwnedConfigTenants(ctx context.Context, tenantIds []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, ownedConfigTenants, tenantIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var tenant_id string
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,6 +37,8 @@ const (
 	maxBody      = 64 << 10
 	defaultLimit = 100
 	maxLimit     = 500
+	// maxSearch is the longest search text, in characters.
+	maxSearch = 100
 )
 
 // lockWait is how long a change waits for the management lock.
@@ -101,6 +105,11 @@ type route struct {
 	status            int
 	// paged adds the query parameters limit and after.
 	paged bool
+	// searches adds the query parameter q.
+	searches bool
+	// self is a request about the caller: any valid management token, from the
+	// system realm or a tenant, and no permission.
+	self bool
 	// sends adds the errors of sending a message.
 	sends bool
 	// limited adds the error of a rate limit.
@@ -142,7 +151,15 @@ func (c *call) param(name string) string { return c.r.PathValue(name) }
 func (a *API) serve(rt route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tenant := r.PathValue("tenant")
-		p, ok := a.auth.AuthorizeTenant(w, r, tenant, a.publicURL, rt.permission)
+		var (
+			p  management.Principal
+			ok bool
+		)
+		if rt.self {
+			p, ok = a.auth.AuthorizeSelf(w, r, a.publicURL)
+		} else {
+			p, ok = a.auth.AuthorizeTenant(w, r, tenant, a.publicURL, rt.permission)
+		}
 		if !ok {
 			return
 		}
@@ -379,6 +396,17 @@ func trim[T any](items []T, limit int, key func(T) string) ([]T, string) {
 		return items, ""
 	}
 	return items[:limit], key(items[limit-1])
+}
+
+// searchOf reads the search text q from the query. Leading and trailing spaces
+// do not count. The text must be valid and short: PostgreSQL refuses a NUL in
+// a text, and a long text only makes the scan slower.
+func (c *call) searchOf() (string, error) {
+	q := strings.TrimSpace(c.r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) > maxSearch || !utf8.ValidString(q) || strings.ContainsFunc(q, unicode.IsControl) {
+		return "", invalid("q is text of at most %d characters without control characters", maxSearch)
+	}
+	return q, nil
 }
 
 // userID reads a user id from the path.

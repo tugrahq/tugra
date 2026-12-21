@@ -3,9 +3,14 @@ package api
 // The bodies of requests and responses. The OpenAPI document is generated from
 // these types.
 
-type tenantBody struct {
+type tenantInput struct {
 	ID   string `json:"id" doc:"1 to 63 lower case letters, digits or inner hyphens; never system"`
 	Name string `json:"name"`
+}
+
+type tenantBody struct {
+	tenantInput
+	Locked bool `json:"locked" doc:"the configuration file defines the tenant with its settings, so they cannot be changed here"`
 }
 
 type tenantList struct {
@@ -26,6 +31,8 @@ type settingsBody struct {
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out"`
 	Logo      string `json:"logo,omitempty" doc:"logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out"`
+
+	Locked bool `json:"locked" doc:"read only: the configuration file defines the settings, for a tenant with the tenant, so they cannot be changed here. A request may send it back, as it was read, and it is ignored"`
 }
 
 type smtpBody struct {
@@ -115,10 +122,15 @@ type passwordBody struct {
 	Password string `json:"password"`
 }
 
-type roleBody struct {
+type roleInput struct {
 	ID          string   `json:"id" doc:"1 to 64 lower case letters, digits and inner _.-"`
 	Name        string   `json:"name,omitempty"`
 	Permissions []string `json:"permissions"`
+}
+
+type roleBody struct {
+	roleInput
+	Locked bool `json:"locked" doc:"the configuration file defines the role, so it cannot be changed or deleted here"`
 }
 
 type roleList struct {
@@ -131,8 +143,13 @@ type updateRoleBody struct {
 	Permissions []string `json:"permissions" doc:"replaces the permissions of the role"`
 }
 
-type permissionBody struct {
+type permissionInput struct {
 	Name string `json:"name" doc:"lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix"`
+}
+
+type permissionBody struct {
+	permissionInput
+	Locked bool `json:"locked" doc:"the configuration file defines the permission, so it cannot be deleted here"`
 }
 
 type permissionList struct {
@@ -156,6 +173,7 @@ type clientBody struct {
 	LoginURL               string   `json:"login_url,omitempty" doc:"sends the browser to this application to sign in instead of the built-in page; needs login_client; only a system administrator can change it"`
 	LoginClient            string   `json:"login_client,omitempty" doc:"the confidential client of the tenant that completes a sign-in started at login_url"`
 	PKCERequired           bool     `json:"pkce_required" doc:"true for a public client: its authorization code needs a PKCE code challenge"`
+	Locked                 bool     `json:"locked" doc:"the configuration file defines the client, so it cannot be changed or deleted here"`
 }
 
 type clientList struct {
@@ -223,4 +241,12 @@ type invitationBody struct {
 type invitationList struct {
 	Items []invitationBody `json:"items"`
 	Next  string           `json:"next,omitempty" doc:"pass it as after to get the next page; absent on the last page"`
+}
+
+type meBody struct {
+	Realm       string   `json:"realm" doc:"the tenant that issued the token, or system"`
+	Subject     string   `json:"subject" doc:"the user id or the client id"`
+	Type        string   `json:"type" enum:"user,client"`
+	System      bool     `json:"system" doc:"the caller belongs to the system realm and manages every tenant and the instance"`
+	Permissions []string `json:"permissions" doc:"the tugra: permissions the caller holds now, read from the database, not from the token; a system caller holds all of them"`
 }

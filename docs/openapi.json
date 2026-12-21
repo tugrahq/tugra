@@ -103,6 +103,10 @@
           "id": {
             "type": "string"
           },
+          "locked": {
+            "description": "the configuration file defines the client, so it cannot be changed or deleted here",
+            "type": "boolean"
+          },
           "login_client": {
             "description": "the confidential client of the tenant that completes a sign-in started at login_url",
             "type": "string"
@@ -163,7 +167,8 @@
           "redirect_uris",
           "post_logout_redirect_uris",
           "scopes",
-          "pkce_required"
+          "pkce_required",
+          "locked"
         ],
         "type": "object"
       },
@@ -364,6 +369,45 @@
         ],
         "type": "object"
       },
+      "meBody": {
+        "additionalProperties": false,
+        "properties": {
+          "permissions": {
+            "description": "the tugra: permissions the caller holds now, read from the database, not from the token; a system caller holds all of them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "realm": {
+            "description": "the tenant that issued the token, or system",
+            "type": "string"
+          },
+          "subject": {
+            "description": "the user id or the client id",
+            "type": "string"
+          },
+          "system": {
+            "description": "the caller belongs to the system realm and manages every tenant and the instance",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "client"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "realm",
+          "subject",
+          "type",
+          "system",
+          "permissions"
+        ],
+        "type": "object"
+      },
       "passwordBody": {
         "additionalProperties": false,
         "properties": {
@@ -377,6 +421,24 @@
         "type": "object"
       },
       "permissionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "locked": {
+            "description": "the configuration file defines the permission, so it cannot be deleted here",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "locked"
+        ],
+        "type": "object"
+      },
+      "permissionInput": {
         "additionalProperties": false,
         "properties": {
           "name": {
@@ -427,6 +489,34 @@
         "type": "object"
       },
       "roleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "1 to 64 lower case letters, digits and inner _.-",
+            "type": "string"
+          },
+          "locked": {
+            "description": "the configuration file defines the role, so it cannot be changed or deleted here",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "permissions",
+          "locked"
+        ],
+        "type": "object"
+      },
+      "roleInput": {
         "additionalProperties": false,
         "properties": {
           "id": {
@@ -559,6 +649,10 @@
             "description": "how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out",
             "type": "integer"
           },
+          "locked": {
+            "description": "read only: the configuration file defines the settings, for a tenant with the tenant, so they cannot be changed here. A request may send it back, as it was read, and it is ignored",
+            "type": "boolean"
+          },
           "logo": {
             "description": "logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out",
             "type": "string"
@@ -603,7 +697,8 @@
         "required": [
           "refresh_idle_seconds",
           "refresh_max_seconds",
-          "token_metadata_claims"
+          "token_metadata_claims",
+          "locked"
         ],
         "type": "object"
       },
@@ -737,6 +832,28 @@
         "type": "object"
       },
       "tenantBody": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "1 to 63 lower case letters, digits or inner hyphens; never system",
+            "type": "string"
+          },
+          "locked": {
+            "description": "the configuration file defines the tenant with its settings, so they cannot be changed here",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "locked"
+        ],
+        "type": "object"
+      },
+      "tenantInput": {
         "additionalProperties": false,
         "properties": {
           "id": {
@@ -945,6 +1062,43 @@
   },
   "openapi": "3.0.3",
   "paths": {
+    "/me": {
+      "get": {
+        "operationId": "getMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/meBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read who the token is and what it may do; any management token, no permission",
+        "tags": [
+          "Caller"
+        ],
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
     "/tenants": {
       "get": {
         "operationId": "listTenants",
@@ -1011,7 +1165,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/tenantBody"
+                "$ref": "#/components/schemas/tenantInput"
               }
             }
           },
@@ -2040,7 +2194,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/permissionBody"
+                "$ref": "#/components/schemas/permissionInput"
               }
             }
           },
@@ -2235,7 +2389,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/roleBody"
+                "$ref": "#/components/schemas/roleInput"
               }
             }
           },
@@ -2907,6 +3061,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only the users whose email, username or name holds this text, in any case. It is plain text: `%` and `_` match themselves. At most 100 characters. Combines with `limit` and `after`.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2941,7 +3104,7 @@
             "bearer": []
           }
         ],
-        "summary": "List users",
+        "summary": "List users, or search them with q",
         "tags": [
           "Users"
         ],

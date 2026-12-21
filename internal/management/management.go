@@ -242,7 +242,7 @@ func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm,
 	case err != nil:
 		a.logger.Error("cannot check the management token", "realm", realm, "error", err.Error())
 		reply(w, http.StatusInternalServerError, "server_error")
-	case !p.Has(permission):
+	case permission != "" && !p.Has(permission):
 		reply(w, http.StatusForbidden, "insufficient_permission")
 	default:
 		return p, true
@@ -273,6 +273,33 @@ func (a *Authenticator) AuthorizeTenant(w http.ResponseWriter, r *http.Request, 
 		return Principal{}, false
 	}
 	return p, true
+}
+
+// AuthorizeSelf authenticates the caller of a request that is about the caller
+// and needs no permission: any valid management token will do, from the system
+// realm or from a tenant. The issuer of the token, read before it is verified,
+// picks the realm, and verification then requires that issuer, so the choice
+// grants nothing. A token of an unknown realm is as invalid as a bad one. If it
+// returns false it has answered the request.
+func (a *Authenticator) AuthorizeSelf(w http.ResponseWriter, r *http.Request, publicURL string) (Principal, bool) {
+	realm, issuer := directory.SystemTenant, publicURL+"/system"
+	if iss := unverifiedIssuer(r); iss != issuer {
+		id, ok := strings.CutPrefix(iss, publicURL+"/t/")
+		if _, err := directory.GetTenant(r.Context(), a.pool, id); !ok || id == directory.SystemTenant || err != nil {
+			if err != nil && !errors.Is(err, directory.ErrNotFound) {
+				a.logger.Error("cannot check the management token", "error", err.Error())
+				w.Header().Set("Cache-Control", "no-store")
+				reply(w, http.StatusInternalServerError, "server_error")
+				return Principal{}, false
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("WWW-Authenticate", `Bearer realm="tugra"`)
+			reply(w, http.StatusUnauthorized, "invalid_token")
+			return Principal{}, false
+		}
+		realm, issuer = id, iss
+	}
+	return a.Authorize(w, r, realm, issuer, "")
 }
 
 // unverifiedIssuer returns the iss claim of the bearer token, or "".

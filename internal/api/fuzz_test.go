@@ -4,8 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tugrahq/tugra/internal/directory"
 )
@@ -35,13 +37,34 @@ func FuzzDecode(f *testing.F) {
 				t.Fatalf("a bad body is not reported as invalid: %v", err)
 			}
 		}
-		_, err := decode[tenantBody](newCall())
+		_, err := decode[tenantInput](newCall())
 		check(err)
 		_, err = decode[createUserBody](newCall())
 		check(err)
-		_, err = decode[roleBody](newCall())
+		_, err = decode[roleInput](newCall())
 		check(err)
 		_, err = decode[settingsBody](newCall())
 		check(err)
+	})
+}
+
+func FuzzSearchText(f *testing.F) {
+	for _, seed := range []string{"ada", " ada ", "%", "_", `\`, "a\x00b", "\xff", strings.Repeat("é", 101), "' OR 1=1 --", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, q string) {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.URL.RawQuery = url.Values{"q": {q}}.Encode()
+		got, err := (&call{r: r}).searchOf()
+		if err != nil {
+			if !errors.Is(err, directory.ErrInvalid) {
+				t.Fatalf("a bad text is not reported as invalid: %v", err)
+			}
+			return
+		}
+		// What is accepted is what PostgreSQL takes: valid text without NUL.
+		if !utf8.ValidString(got) || strings.ContainsRune(got, 0) || utf8.RuneCountInString(got) > maxSearch || got != strings.TrimSpace(got) {
+			t.Fatalf("accepted %q", got)
+		}
 	})
 }

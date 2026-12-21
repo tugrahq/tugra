@@ -63,7 +63,8 @@ func TestOpenAPIDescribesEveryEndpoint(t *testing.T) {
 				t.Errorf("%s %s: operation id %q is missing or repeated", method, path, op.OperationID)
 			}
 			ids[op.OperationID] = true
-			if len(op.Security) != 1 || !strings.HasPrefix(op.Permission, "tugra:") {
+			// The caller reads about itself with any management token.
+			if len(op.Security) != 1 || !strings.HasPrefix(op.Permission, "tugra:") && path != "/me" {
 				t.Errorf("%s %s: security %v permission %q", method, path, op.Security, op.Permission)
 			}
 			if op.Responses["401"] == nil || op.Responses["403"] == nil || op.Responses["500"] == nil {
