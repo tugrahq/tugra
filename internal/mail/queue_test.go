@@ -402,3 +402,47 @@ func TestPayloadIsBoundToItsRow(t *testing.T) {
 		t.Errorf("%d sent", len(r.server.Messages()))
 	}
 }
+
+// A payload of a key that is gone is reported and left until it expires.
+func TestPayloadWithoutItsKeyIsReported(t *testing.T) {
+	r := newRig(t, mailtest.Options{})
+	r.enqueue(t, email("acme", r.user(t, "acme", "ada@example.net")))
+	moved, err := r.newQueue(t, 1).Reencrypt(ctx)
+	if moved != 0 || err == nil || strings.Contains(err.Error(), "ada@") {
+		t.Errorf("moved %d, %v", moved, err)
+	}
+	if r.queued(t) != 1 {
+		t.Error("the row is gone")
+	}
+}
+
+func TestQueueReportsDatabaseFailures(t *testing.T) {
+	r := newRig(t, mailtest.Options{})
+	ada := r.user(t, "acme", "ada@example.net")
+	q := mail.NewQueue(mail.QueueOptions{Pool: r.pool, Store: r.store, Box: box(t, 0), PublicURL: "https://id.example.com", Logger: slog.New(slog.NewTextHandler(r.log, nil))})
+
+	r.exec(t, "ALTER TABLE email_queue RENAME TO email_queue_gone")
+	if err := q.Enqueue(ctx, email("acme", ada)); err == nil {
+		t.Error("enqueue")
+	}
+	if err := q.DeliverDue(ctx); err == nil {
+		t.Error("deliver")
+	}
+	if err := q.Purge(ctx); err == nil {
+		t.Error("purge")
+	}
+	if _, err := q.Reencrypt(ctx); err == nil {
+		t.Error("reencrypt")
+	}
+	if _, err := q.Pending(ctx); err == nil {
+		t.Error("pending")
+	}
+
+	// Run logs the failure and goes on until it is stopped.
+	running, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	q.Run(running)
+	if !strings.Contains(r.log.String(), "email queue failed") {
+		t.Errorf("log: %s", r.log)
+	}
+}
