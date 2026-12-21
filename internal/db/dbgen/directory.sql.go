@@ -117,7 +117,7 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) erro
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (tenant_id, email, username, password_hash, name, metadata, state)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified
 `
 
 type CreateUserParams struct {
@@ -152,6 +152,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UpdatedAt,
 		&i.Name,
 		&i.Metadata,
+		&i.EmailVerified,
 	)
 	return i, err
 }
@@ -228,7 +229,7 @@ func (q *Queries) GetTenant(ctx context.Context, id string) (GetTenantRow, error
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified FROM users WHERE tenant_id = $1 AND id = $2
 `
 
 type GetUserParams struct {
@@ -250,12 +251,13 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 		&i.UpdatedAt,
 		&i.Name,
 		&i.Metadata,
+		&i.EmailVerified,
 	)
 	return i, err
 }
 
 const getUserForUpdate = `-- name: GetUserForUpdate :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetUserForUpdateParams struct {
@@ -277,6 +279,7 @@ func (q *Queries) GetUserForUpdate(ctx context.Context, arg GetUserForUpdatePara
 		&i.UpdatedAt,
 		&i.Name,
 		&i.Metadata,
+		&i.EmailVerified,
 	)
 	return i, err
 }
@@ -445,7 +448,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Lis
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified FROM users
 WHERE tenant_id = $1 AND id > $2 AND state <> 'deleted'
 ORDER BY id LIMIT $3::int
 `
@@ -476,6 +479,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 			&i.UpdatedAt,
 			&i.Name,
 			&i.Metadata,
+			&i.EmailVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -546,6 +550,25 @@ func (q *Queries) LockUser(ctx context.Context, arg LockUserParams) (string, err
 	var state string
 	err := row.Scan(&state)
 	return state, err
+}
+
+const markEmailVerified = `-- name: MarkEmailVerified :execrows
+UPDATE users SET email_verified = true, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted' AND email IS NOT NULL
+`
+
+type MarkEmailVerifiedParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// An administrator states that the address of the user is verified.
+func (q *Queries) MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markEmailVerified, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const removeAllRoles = `-- name: RemoveAllRoles :exec
@@ -646,7 +669,7 @@ func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) (int64, 
 const updateUser = `-- name: UpdateUser :one
 UPDATE users SET email = $3, username = $4, name = $5, metadata = $6, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted'
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified
 `
 
 type UpdateUserParams struct {
@@ -679,6 +702,7 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.UpdatedAt,
 		&i.Name,
 		&i.Metadata,
+		&i.EmailVerified,
 	)
 	return i, err
 }
@@ -744,4 +768,26 @@ func (q *Queries) UserRoles(ctx context.Context, arg UserRolesParams) ([]string,
 		return nil, err
 	}
 	return items, nil
+}
+
+const verifyEmailAddress = `-- name: VerifyEmailAddress :execrows
+UPDATE users SET email_verified = true, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND state IN ('invited', 'active')
+  AND sha256(convert_to(email, 'UTF8')) = $3::bytea
+`
+
+type VerifyEmailAddressParams struct {
+	TenantID    string
+	ID          pgtype.UUID
+	AddressHash []byte
+}
+
+// The user followed a link that was sent to the address with this hash. It does
+// nothing if the user has another address by now or may not sign in.
+func (q *Queries) VerifyEmailAddress(ctx context.Context, arg VerifyEmailAddressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, verifyEmailAddress, arg.TenantID, arg.ID, arg.AddressHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

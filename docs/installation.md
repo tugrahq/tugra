@@ -179,9 +179,9 @@ Notes:
 
 ## Email (SMTP)
 
-Tugra stores one SMTP server for the system and, if wanted, one for each tenant. A tenant without its own uses the one of the system. Set them in the [configuration file](declarative-config.md#smtp) or with the [management API](management-api.md#smtp). For now Tugra only sends the test message of the API; the email flows come later.
+Tugra stores one SMTP server for the system and, if wanted, one for each tenant. A tenant without its own uses the one of the system. Set them in the [configuration file](declarative-config.md#smtp) or with the [management API](management-api.md#smtp). Tugra sends the test message of the API and the links of [email verification](tokens.md#email-verification).
 
-The emails of those flows are not sent during a request. They wait in a queue in the database, encrypted, and every replica sends from it. A message that fails is tried again after 30 seconds, 2, 10 and 30 minutes and 2 hours, then given up. It is never tried for more than 24 hours. A replica that stops while it sends leaves the message to the others, so a message can arrive twice. Queued messages of a user are dropped when the user is suspended or deleted or gets a new email address. Failures are logged without the recipient and the content, and counted in `tugra_emails_total`.
+The emails of the flows are not sent during a request. They wait in a queue in the database, encrypted, and every replica sends from it. A message that fails is tried again after 30 seconds, 2, 10 and 30 minutes and 2 hours, then given up. It is never tried for more than 24 hours. A replica that stops while it sends leaves the message to the others, so a message can arrive twice. Queued messages of a user are dropped when the user is suspended or deleted or gets a new email address. Failures are logged without the recipient and the content, and counted in `tugra_emails_total`.
 
 - Every connection uses TLS: STARTTLS (the default) or implicit TLS (`security: tls`, usually port 465). The certificate of the server is verified. A server without STARTTLS is not used.
 - Authentication is AUTH PLAIN. Leave `username` and `password` out for a relay without it.

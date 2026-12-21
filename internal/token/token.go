@@ -92,9 +92,8 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 // Profile is what the claims of an ID token and of UserInfo say about a user.
 type Profile struct {
 	Subject, Email, Username, Name string
-	// EmailVerified is false until Tugra verifies email addresses.
-	EmailVerified      bool
-	Roles, Permissions []string
+	EmailVerified                  bool
+	Roles, Permissions             []string
 	// Metadata is the part of the user's metadata that the tenant puts into
 	// tokens.
 	Metadata map[string]any

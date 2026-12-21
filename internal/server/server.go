@@ -51,6 +51,9 @@ type Options struct {
 	// Logout is the end session endpoint of tenants. It may be nil, and then
 	// discovery does not name the endpoint.
 	Logout IssuerHandler
+	// VerifyEmailPage and VerifyEmailSubmit are the page that the link of a
+	// verification email opens. Both are needed, or neither is served.
+	VerifyEmailPage, VerifyEmailSubmit IssuerHandler
 	// Branding is what the built-in pages of a tenant show. It may be nil.
 	Branding func(ctx context.Context, tenant string) (page.Brand, error)
 	// AllowOrigin tells whether a page at origin may read the public documents

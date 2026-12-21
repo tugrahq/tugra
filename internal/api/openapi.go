@@ -95,6 +95,9 @@ func errorCodes(rt route) []string {
 	if rt.sends {
 		codes = append(codes, "422", "429")
 	}
+	if rt.limited {
+		codes = append(codes, "429")
+	}
 	if rt.method != "GET" {
 		codes = append(codes, "409")
 	}

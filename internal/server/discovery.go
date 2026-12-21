@@ -11,6 +11,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
@@ -237,6 +238,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		if o.Revoke != nil {
 			tenantOnly(http.MethodOptions, oauth.RevokePath, o.TokenPreflight)
 		}
+	}
+	if o.VerifyEmailPage != nil && o.VerifyEmailSubmit != nil {
+		tenantOnly(http.MethodGet, emailverify.Path, pages(o.VerifyEmailPage))
+		tenantOnly(http.MethodPost, emailverify.Path, pages(o.VerifyEmailSubmit))
 	}
 	// The pages of the browser flow belong to tenants. The system realm has none.
 	if o.LoginPage != nil && o.LoginSubmit != nil {

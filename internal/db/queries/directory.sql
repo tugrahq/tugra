@@ -116,3 +116,15 @@ SELECT * FROM clients WHERE tenant_id = @tenant_id AND id COLLATE "C" > @after::
 -- Held until the transaction ends. Management changes that check the escalation
 -- rules take turns per tenant, so the rules are checked against what they change.
 SELECT pg_advisory_xact_lock(hashtextextended('tugra.management.' || @tenant_id::text, 0));
+
+-- name: MarkEmailVerified :execrows
+-- An administrator states that the address of the user is verified.
+UPDATE users SET email_verified = true, updated_at = now()
+WHERE tenant_id = @tenant_id AND id = @id AND state <> 'deleted' AND email IS NOT NULL;
+
+-- name: VerifyEmailAddress :execrows
+-- The user followed a link that was sent to the address with this hash. It does
+-- nothing if the user has another address by now or may not sign in.
+UPDATE users SET email_verified = true, updated_at = now()
+WHERE tenant_id = @tenant_id AND id = @id AND state IN ('invited', 'active')
+  AND sha256(convert_to(email, 'UTF8')) = @address_hash::bytea;

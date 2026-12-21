@@ -220,16 +220,17 @@ type Tenant struct {
 }
 
 type User struct {
-	ID           pgtype.UUID
-	TenantID     string
-	Email        pgtype.Text
-	Username     pgtype.Text
-	PasswordHash pgtype.Text
-	State        string
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	Name         string
-	Metadata     []byte
+	ID            pgtype.UUID
+	TenantID      string
+	Email         pgtype.Text
+	Username      pgtype.Text
+	PasswordHash  pgtype.Text
+	State         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	Name          string
+	Metadata      []byte
+	EmailVerified bool
 }
 
 type UserRole struct {

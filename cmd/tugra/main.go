@@ -21,6 +21,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/declarative"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
@@ -151,6 +152,13 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		Continue: authorize.Continue,
 	})
+	verification, err := emailverify.New(emailverify.Options{
+		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("verify-email-csrf"), Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintained := make(chan struct{})
 	var background sync.WaitGroup
@@ -193,7 +201,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
 		API: api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter}, cfg.PublicURL, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification}, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -222,6 +230,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
+
+		VerifyEmailPage:   verification.Show,
+		VerifyEmailSubmit: verification.Submit,
 	}, logger)), logger)
 }
 

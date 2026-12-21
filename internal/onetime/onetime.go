@@ -92,11 +92,17 @@ type Consumed struct {
 // at the same moment and on different replicas, one succeeds and the others
 // return ErrInvalid.
 func (s *Store) Consume(ctx context.Context, tenant, purpose, token string) (Consumed, error) {
+	return Consume(ctx, dbgen.New(s.pool), tenant, purpose, token)
+}
+
+// Consume is Store.Consume inside a transaction of the caller, so that the token
+// stays unused if what it is for cannot be written.
+func Consume(ctx context.Context, q *dbgen.Queries, tenant, purpose, token string) (Consumed, error) {
 	h, ok := parse(token)
 	if !ok {
 		return Consumed{}, ErrInvalid
 	}
-	row, err := dbgen.New(s.pool).ConsumeOneTimeToken(ctx, dbgen.ConsumeOneTimeTokenParams{TenantID: tenant, Hash: h, Purpose: purpose})
+	row, err := q.ConsumeOneTimeToken(ctx, dbgen.ConsumeOneTimeTokenParams{TenantID: tenant, Hash: h, Purpose: purpose})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Consumed{}, ErrInvalid
 	}
@@ -162,6 +168,13 @@ func newToken() string {
 	b := make([]byte, tokenBytes)
 	_, _ = rand.Read(b) // never fails since Go 1.24
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// WellFormed reports whether token has the form of an issued token. It says
+// nothing about whether it works.
+func WellFormed(token string) bool {
+	_, ok := parse(token)
+	return ok
 }
 
 // parse returns the hash of a token of the form that newToken makes, and false

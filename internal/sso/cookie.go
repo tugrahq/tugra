@@ -105,6 +105,16 @@ func (c Cookies) BindingName(id string) string {
 	return strings.TrimSuffix(name, "sso") + "login_" + id
 }
 
+// Link is the cookie that holds the token of a link of an email while the page
+// at path below the issuer of the tenant is shown. It has the attributes of the
+// session cookie, its own name, and is sent to that page only.
+func (c Cookies) Link(tenant, name, path, value string, maxAge int) *http.Cookie {
+	cookie := c.cookie(tenant, value, maxAge)
+	cookie.Name = strings.TrimSuffix(c.Name(), "sso") + "link_" + name
+	cookie.Path += path
+	return cookie
+}
+
 // Token returns the token in the request, or an empty string if there is none
 // or it cannot be one of ours.
 func (c Cookies) Token(r *http.Request) string {
