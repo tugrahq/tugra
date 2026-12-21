@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/tugrahq/tugra/compare/v0.5.1...v0.6.0) (2026-12-21)
+
+
+### Features
+
+* add SMTP settings, their API and configuration ([#128](https://github.com/tugrahq/tugra/issues/128)) ([32178e6](https://github.com/tugrahq/tugra/commit/32178e6567fd7732f758a0fce33d6f97ec7e688f))
+
 ## [0.5.1](https://github.com/tugrahq/tugra/compare/v0.5.0...v0.5.1) (2026-12-21)
 
 
