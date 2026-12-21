@@ -49,7 +49,27 @@
             }
           }
         },
-        "description": "The object already exists, or a client already has two secrets."
+        "description": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), or no SMTP server is configured (`smtp_not_configured`)."
+      },
+      "422": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/errorResponse"
+            }
+          }
+        },
+        "description": "The test message was not sent (`smtp_failed`). The description says at which step."
+      },
+      "429": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/errorResponse"
+            }
+          }
+        },
+        "description": "Too many attempts (`rate_limited`). `Retry-After` says when to try again."
       },
       "500": {
         "content": {
@@ -488,6 +508,119 @@
           "refresh_idle_seconds",
           "refresh_max_seconds",
           "token_metadata_claims"
+        ],
+        "type": "object"
+      },
+      "smtpBody": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_sender_domains": {
+            "description": "only for the tenant system: the domains a tenant administrator may use in from; any if empty",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "address that messages come from",
+            "type": "string"
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "locked": {
+            "description": "defined by the configuration file, so it cannot be changed here",
+            "type": "boolean"
+          },
+          "password_set": {
+            "description": "a password is stored; it is never returned",
+            "type": "boolean"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "security": {
+            "enum": [
+              "starttls",
+              "tls"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "security",
+          "from",
+          "password_set",
+          "locked"
+        ],
+        "type": "object"
+      },
+      "smtpInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_sender_domains": {
+            "description": "only for the tenant system",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "type": "string"
+          },
+          "from_name": {
+            "description": "at most 100 characters",
+            "type": "string"
+          },
+          "host": {
+            "description": "host name or IP address; a private, loopback or link-local address only for a system administrator",
+            "type": "string"
+          },
+          "password": {
+            "description": "write only; left out, the stored password stays if host, port, security and username do",
+            "type": "string"
+          },
+          "port": {
+            "description": "587 if left out, 465 for tls",
+            "type": "integer"
+          },
+          "security": {
+            "description": "starttls if left out, tls if the port is 465",
+            "enum": [
+              "starttls",
+              "tls"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "description": "empty for a server without authentication",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "from"
+        ],
+        "type": "object"
+      },
+      "smtpTestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "to": {
+            "description": "the one address the test message goes to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
         ],
         "type": "object"
       },
@@ -2149,6 +2282,239 @@
         "summary": "Rotate the signing key of a tenant or of the system realm (system only)",
         "tags": [
           "Tenants"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/smtp": {
+      "delete": {
+        "operationId": "deleteSMTP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove the SMTP settings of a tenant, so that those of the system apply",
+        "tags": [
+          "SMTP"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "get": {
+        "operationId": "getSMTP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/smtpBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the SMTP settings of a tenant; system is the server of tenants without their own",
+        "tags": [
+          "SMTP"
+        ],
+        "x-tugra-permission": "tugra:settings:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "put": {
+        "operationId": "putSMTP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/smtpInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/smtpBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replace the SMTP settings of a tenant",
+        "tags": [
+          "SMTP"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/smtp/test": {
+      "post": {
+        "operationId": "testSMTP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/smtpTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "429": {
+            "$ref": "#/components/responses/429"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send a test message with the settings that apply to a tenant",
+        "tags": [
+          "SMTP"
         ],
         "x-tugra-permission": "tugra:settings:write",
         "x-tugra-serializable": false,

@@ -6,7 +6,7 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `token_metadata_claims`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `smtp`, `mfa`, `password_min_length`, and `access_token_ttl`.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `token_metadata_claims`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: system `settings`, `mfa`, `password_min_length`, and `access_token_ttl`.
 
 A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes. Discovery does not advertise the flow yet, see [tokens.md](tokens.md#authorization-code-grant).
 
@@ -26,7 +26,7 @@ The API answers `409 managed_by_configuration` to a change of a config-owned obj
 | Object | YAML | API / panel |
 |---|---|---|
 | Tenant and tenant settings | yes | yes |
-| SMTP | planned | planned |
+| SMTP | yes | yes |
 | Client | yes | yes |
 | Permission | yes | yes |
 | Role and its permissions | yes | yes |
@@ -73,6 +73,25 @@ A released object that nobody has changed since is claimed again if it returns t
 - **References** may point to any existing object of the same tenant, whether it is in the file or not. A missing reference is an error.
 - **Removing is not revoking.** A released client keeps working. To cut its access, set `disabled: true` before removing it, or delete it afterwards.
 - **SMTP:** if an `smtp` block is present, it replaces what was set through the API and is locked. If not, configure SMTP in the panel or through the API. A tenant block overrides the system block.
+
+## SMTP
+
+`system.smtp` is the server of every tenant that has none. `tenants[].smtp` is the server of one tenant.
+
+```yaml
+system:
+  smtp:
+    host: smtp.example.com
+    port: 587                       # 587 if left out, 465 for tls
+    security: starttls              # starttls (default) or tls
+    username: mailer                # optional, together with password
+    password: ${SMTP_PASSWORD}
+    from: no-reply@example.com
+    from_name: Example              # optional
+    allowed_sender_domains: [example.com]   # system only, optional
+```
+
+The file is trusted, so the server can be in a private network, and a tenant can use any sender domain. `allowed_sender_domains` limits what tenant administrators can set through the API. A block replaces the settings of that tenant and locks them. When it leaves the file, the settings stay and can be changed through the API again. No `adopt` is needed. [Email (SMTP)](installation.md#email-smtp) says how Tugra connects.
 
 ## Secrets
 

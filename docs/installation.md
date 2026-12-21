@@ -163,7 +163,7 @@ curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
 A rolling update runs old and new replicas at the same time, so a key must be readable everywhere before it encrypts anything. Do the steps in order, and wait until every replica runs the new settings before the next one. All replicas must first run a release that has `TUGRA_ENCRYPTION_DECRYPT_KEYS`.
 
 1. Make the new key with `openssl rand -base64 32` and back it up. Keep the old key as `TUGRA_ENCRYPTION_KEY` and add the new one: `TUGRA_ENCRYPTION_DECRYPT_KEYS=<new>`. Roll out.
-2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys once a minute. It logs `re-encrypted signing keys with the current encryption key`.
+2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys and SMTP passwords once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
 3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured; the log names it.
 4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
 
@@ -176,6 +176,16 @@ Notes:
 - Forms of the sign-in and sign-out pages are accepted with any configured key, so they keep working during the rotation.
 - Sealed refresh token successors live only a few seconds. They are not re-encrypted.
 - Re-encryption does not change the secrets themselves. If the old key leaked together with the database, also [rotate the signing keys](tokens.md#verifying-access-tokens) and change the other stored secrets.
+
+## Email (SMTP)
+
+Tugra stores one SMTP server for the system and, if wanted, one for each tenant. A tenant without its own uses the one of the system. Set them in the [configuration file](declarative-config.md#smtp) or with the [management API](management-api.md#smtp). For now Tugra only sends the test message of the API; the email flows come later.
+
+- Every connection uses TLS: STARTTLS (the default) or implicit TLS (`security: tls`, usually port 465). The certificate of the server is verified. A server without STARTTLS is not used.
+- Authentication is AUTH PLAIN. Leave `username` and `password` out for a relay without it.
+- A server with a certificate of a private authority needs that authority in the trust store of the system, or in the file that `SSL_CERT_FILE` names.
+- A tenant administrator can use public addresses only. A system administrator and the configuration file can use a server in a private network.
+- A system administrator can limit the domains that tenant administrators may send from, with `allowed_sender_domains` in the system settings.
 
 ## Exposure
 

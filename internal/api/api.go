@@ -22,7 +22,9 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
 const (
@@ -50,6 +52,7 @@ type API struct {
 	publicURL string
 	audit     *audit.Recorder
 	logger    *slog.Logger
+	mail      Mail
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so
 	// without a limit enough waiting changes would take every connection and
@@ -57,9 +60,16 @@ type API struct {
 	guards chan struct{}
 }
 
+// Mail is what the SMTP endpoints need.
+type Mail struct {
+	Store   *mail.Store
+	Sender  mail.Sender
+	Limiter *ratelimit.Limiter
+}
+
 // New returns the management API of the instance served at publicURL.
-func New(pool *pgxpool.Pool, auth *management.Authenticator, signingKeys *keys.Store, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
-	return &API{pool: pool, auth: auth, keys: signingKeys, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
+func New(pool *pgxpool.Pool, auth *management.Authenticator, signingKeys *keys.Store, smtp Mail, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
+	return &API{pool: pool, auth: auth, keys: signingKeys, mail: smtp, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
 }
 
 // Handler serves every route of the table.
@@ -84,6 +94,8 @@ type route struct {
 	status            int
 	// paged adds the query parameters limit and after.
 	paged bool
+	// sends adds the errors of sending a message.
+	sends bool
 	// systemOnly refuses callers that were not issued by the system realm, even
 	// if they hold the permission.
 	systemOnly bool
@@ -147,7 +159,7 @@ func (a *API) serve(rt route) http.HandlerFunc {
 			body, err = rt.handle(c)
 		}
 		if err != nil {
-			c.recordDenied(rt, err)
+			c.recordRefusal(rt, err)
 			c.fail(err)
 			return
 		}
@@ -196,7 +208,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant",
 }
 
 // record stores the audit event of a change. Reads have none.
@@ -226,11 +238,28 @@ func (c *call) record(rt route, outcome string) {
 	})
 }
 
-// recordDenied records a change that the escalation rules refused.
-func (c *call) recordDenied(rt route, err error) {
+// recordRefusal records a change that the escalation rules refused, and a
+// message that was not sent.
+func (c *call) recordRefusal(rt route, err error) {
 	if errors.Is(err, management.ErrEscalation) || errors.Is(err, management.ErrSystemOnly) {
 		c.record(rt, audit.Denied)
+		return
 	}
+	reason := ""
+	var send *mail.SendError
+	var limited *ratelimit.LimitedError
+	switch {
+	case errors.As(err, &send):
+		reason = send.Reason
+	case errors.As(err, &limited):
+		reason = "rate_limited"
+	case errors.Is(err, mail.ErrNotConfigured):
+		reason = "not_configured"
+	default:
+		return
+	}
+	c.details = map[string]any{"reason": reason}
+	c.record(rt, audit.Failure)
 }
 
 type errorBody struct {
@@ -243,7 +272,16 @@ type errorBody struct {
 // and answered with a plain server_error.
 func (c *call) fail(err error) {
 	status, body := http.StatusInternalServerError, errorBody{Error: "server_error"}
+	var send *mail.SendError
+	var limited *ratelimit.LimitedError
 	switch {
+	case errors.As(err, &send):
+		status, body = http.StatusUnprocessableEntity, errorBody{"smtp_failed", send.Reason}
+	case errors.As(err, &limited):
+		status, body = http.StatusTooManyRequests, errorBody{Error: "rate_limited"}
+		c.w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+	case errors.Is(err, mail.ErrNotConfigured):
+		status, body = http.StatusConflict, errorBody{"smtp_not_configured", err.Error()}
 	case errors.Is(err, directory.ErrInvalid):
 		status, body = http.StatusBadRequest, errorBody{"invalid_request", err.Error()}
 	case errors.Is(err, directory.ErrNotFound):

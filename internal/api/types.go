@@ -25,6 +25,36 @@ type settingsBody struct {
 	Logo      string `json:"logo,omitempty" doc:"logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out"`
 }
 
+type smtpBody struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Security string `json:"security" enum:"starttls,tls"`
+	Username string `json:"username,omitempty"`
+	From     string `json:"from" doc:"address that messages come from"`
+	FromName string `json:"from_name,omitempty"`
+
+	AllowedSenderDomains []string `json:"allowed_sender_domains,omitempty" doc:"only for the tenant system: the domains a tenant administrator may use in from; any if empty"`
+
+	PasswordSet bool `json:"password_set" doc:"a password is stored; it is never returned"`
+	Locked      bool `json:"locked" doc:"defined by the configuration file, so it cannot be changed here"`
+}
+
+type smtpInput struct {
+	Host     string `json:"host" doc:"host name or IP address; a private, loopback or link-local address only for a system administrator"`
+	Port     int    `json:"port,omitempty" doc:"587 if left out, 465 for tls"`
+	Security string `json:"security,omitempty" enum:"starttls,tls" doc:"starttls if left out, tls if the port is 465"`
+	Username string `json:"username,omitempty" doc:"empty for a server without authentication"`
+	Password string `json:"password,omitempty" doc:"write only; left out, the stored password stays if host, port, security and username do"`
+	From     string `json:"from"`
+	FromName string `json:"from_name,omitempty" doc:"at most 100 characters"`
+
+	AllowedSenderDomains []string `json:"allowed_sender_domains,omitempty" doc:"only for the tenant system"`
+}
+
+type smtpTestBody struct {
+	To string `json:"to" doc:"the one address the test message goes to"`
+}
+
 type userBody struct {
 	ID       string         `json:"id"`
 	Email    string         `json:"email,omitempty"`

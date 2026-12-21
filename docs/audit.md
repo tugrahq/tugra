@@ -26,7 +26,9 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `tenant.create`, `settings.update` | Management API. |
 | `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
-| `config.create`, `config.update`, `config.claim`, `config.release` | The configuration file, at startup. The target is the tenant, permission, role or client. A change that leaves an object as it was is not recorded. |
+| `config.create`, `config.update`, `config.claim`, `config.release` | The configuration file, at startup. The target is the tenant, permission, role, client or SMTP settings (`smtp`, with the tenant as id). A change that leaves an object as it was is not recorded. |
+| `smtp.update` | Management API: SMTP settings were replaced or removed (`removed: true`). Details: host, port, security, `authenticated` and the allowed sender domains. The username and password are never recorded. |
+| `smtp.test` | Management API: a test message. `failure` has a `reason`: `not_configured`, `rate_limited` or the step that failed. The recipient is not recorded. |
 | `key.rotate` | Management API, system callers only. The target is the tenant whose signing key was rotated, or `system`. The event holds no key material. |
 | `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. A create or update records the grants, the flags, the scopes, how many redirect URIs there are and whether the client has a `login_url`, but not the URIs. |
 

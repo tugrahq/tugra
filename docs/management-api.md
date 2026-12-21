@@ -1,6 +1,6 @@
 # Management API
 
-The management API manages tenants, settings, users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
+The management API manages tenants, settings, SMTP settings, users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
 
 ## Calling it
 
@@ -15,7 +15,7 @@ Send an access token for the audience `tugra` in the `Authorization: Bearer` hea
 - Bodies are JSON with `Content-Type: application/json`, at most 64 KiB. Unknown fields are refused, so a misspelled field fails instead of being ignored.
 - `PUT` replaces the object. Send every field you want to keep.
 - Lists return `{"items": [...], "next": "..."}` in a stable order. Send `next` as `after` to get the next page. `limit` is 1 to 500, 100 by default.
-- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409), `managed_by_configuration` (409), `last_administrator` (409, the last active system administrator cannot be suspended or deleted), `busy` (503) and `server_error` (500). A `server_error` says nothing more. The details are in the log. `busy` means that too many changes wait for the same tenant, and this one gave up after 15 seconds. It carries a `Retry-After` header. The change was not made, so it is safe to send it again after the wait.
+- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409), `managed_by_configuration` (409), `smtp_not_configured` (409), `smtp_failed` (422), `rate_limited` (429), `last_administrator` (409, the last active system administrator cannot be suspended or deleted), `busy` (503) and `server_error` (500). A `server_error` says nothing more. The details are in the log. `busy` means that too many changes wait for the same tenant, and this one gave up after 15 seconds. It carries a `Retry-After` header. The change was not made, so it is safe to send it again after the wait.
 - Responses carry `Cache-Control: no-store`.
 - A deleted user does not exist for the API. Deleting a user removes personal data and ends their sessions.
 - A secret is returned once, when it is added. Tugra keeps only its hash.
@@ -41,6 +41,19 @@ Each entry has `created_at`, `last_used_at`, `auth_time` (when the user signed i
 
 Access tokens that are already issued stay valid until they expire, at most 10 minutes. UserInfo and the management API refuse them at once.
 
+## SMTP
+
+`GET`, `PUT` and `DELETE /api/v1/tenants/{tenant}/smtp` read, replace and remove the SMTP settings of a tenant. Reading needs `tugra:settings:read`, the others `tugra:settings:write`. The tenant `system` holds the server of every tenant that has none, so only a system administrator can reach it. A tenant without its own settings answers `404`.
+
+- The password is write only. A response has `password_set` instead.
+- A `PUT` without `password` keeps the stored one only if `host`, `port`, `security` and `username` stay the same. Otherwise send it again, so that nobody can have a stored password sent to another server. An empty `username` removes the password.
+- `security` is `starttls` (default) or `tls`. `port` is 587, or 465 for `tls`, if left out.
+- A token of a tenant cannot name a private, loopback, link-local or other non-public address. Tugra checks the setting, and again each time it connects: it resolves the name once, refuses it if any address is not public, and connects to an address it checked. Settings written by a system administrator or the configuration file are not limited.
+- If the system settings list `allowed_sender_domains`, a token of a tenant can only set a `from` address of one of them (not of a subdomain). Tugra also checks this when it sends, with the current list.
+- Settings that the configuration file defines have `locked: true` and answer `409 managed_by_configuration` to a change.
+
+`POST .../smtp/test` with `{"to": "..."}` sends one test message to that address, with the settings that apply to the tenant. It answers `204` when the server accepted the message. It answers `409 smtp_not_configured` if there are no settings, `422 smtp_failed` if it was not sent, and `429 rate_limited` with `Retry-After`. The limits are 5 calls of one caller in 15 minutes, 3 to one address in an hour and 20 in one tenant in an hour. The `error_description` of `smtp_failed` names the step, never the answer of the server: `address_not_allowed`, `sender_not_allowed`, `connection_failed`, `tls_failed`, `authentication_failed` or `message_rejected`.
+
 ## Not yet in the API
 
-Tenant deletion, MFA reset, the audit log and SMTP settings come with the features they belong to.
+Tenant deletion, MFA reset and the audit log come with the features they belong to.

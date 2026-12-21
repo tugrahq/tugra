@@ -168,6 +168,20 @@ type SigningKey struct {
 	RetiredAt  pgtype.Timestamptz
 }
 
+type SmtpSetting struct {
+	TenantID             string
+	Host                 string
+	Port                 int32
+	Security             string
+	Username             string
+	Password             []byte
+	FromAddress          string
+	FromName             string
+	AllowedSenderDomains []string
+	Trusted              bool
+	ConfigLocked         bool
+}
+
 type SsoSession struct {
 	TenantID     string
 	ID           pgtype.UUID

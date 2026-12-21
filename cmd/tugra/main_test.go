@@ -19,6 +19,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/version"
 )
 
@@ -135,7 +136,7 @@ func TestRunChecksTheConfigurationFileFirst(t *testing.T) {
 	}
 	const secret = "SECRET-in-the-file-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for name, c := range map[string]struct{ body, want string }{
-		"unsupported key":   {"version: 1\nsystem:\n  smtp: {host: x}\n", `"smtp" is not supported`},
+		"unsupported key":   {"version: 1\nsystem:\n  settings: {mfa: required}\n", `"settings" is not supported`},
 		"missing reference": {"version: 1\nsystem:\n  clients:\n    - id: a\n      secret: ${TUGRA_TEST_UNSET_VARIABLE}\n      grants: []\n", "TUGRA_TEST_UNSET_VARIABLE"},
 		"secret too short":  {"version: 1\nsystem:\n  clients:\n    - id: a\n      secret: short\n      grants: []\n", "a client secret needs"},
 	} {
@@ -282,14 +283,40 @@ func TestReencryptTaskRunsOnlyDuringARotation(t *testing.T) {
 	}
 	var out bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&out, nil))
-	rotated := store(2, 1)
-	if err := reencrypt(rotated, false, logger)(ctx); err != nil || out.Len() != 0 {
+	old, err := encrypt.New(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtp := mail.Settings{Host: "smtp.example.com", Username: "mailer", Password: "a password", From: "no-reply@example.com"}
+	if err := mail.NewStore(pool, old).Put(ctx, directory.SystemTenant, smtp, true); err != nil {
+		t.Fatal(err)
+	}
+	box, err := encrypt.New(bytes.Repeat([]byte{2}, 32), bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := []secretStore{keys.NewStore(pool, box), mail.NewStore(pool, box)}
+	pending := pendingSecrets(secrets...)
+	if n, err := pending(ctx); err != nil || n != 2 {
+		t.Fatalf("pending = %d, %v", n, err)
+	}
+	if err := reencrypt(false, logger, secrets...)(ctx); err != nil || out.Len() != 0 {
 		t.Fatalf("without old keys: %v %s", err, out.String())
 	}
-	if err := reencrypt(rotated, true, logger)(ctx); err != nil || !strings.Contains(out.String(), `"count":1`) {
+	if err := reencrypt(true, logger, secrets...)(ctx); err != nil || !strings.Contains(out.String(), `"count":2`) {
 		t.Fatalf("with old keys: %v %s", err, out.String())
 	}
 	if _, err := store(2).Signing(ctx, directory.SystemTenant); err != nil {
 		t.Fatalf("the key was not moved: %v", err)
+	}
+	newOnly, err := encrypt.New(bytes.Repeat([]byte{2}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := mail.NewStore(pool, newOnly).Effective(ctx, directory.SystemTenant); err != nil || got.Password != "a password" {
+		t.Fatalf("the SMTP password was not moved: %v", err)
+	}
+	if n, err := pending(ctx); err != nil || n != 0 {
+		t.Fatalf("pending = %d, %v", n, err)
 	}
 }

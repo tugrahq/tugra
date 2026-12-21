@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/metrics"
@@ -111,17 +113,20 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	recorder := audit.NewRecorder(pool, logger)
 	meter := metrics.New(pool)
 	recorder.Observe = meter.Event
-	if file != nil {
-		if _, err := declarative.Apply(ctx, pool, *file, recorder, logger); err != nil {
-			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
-		}
-	}
 	box, err := encrypt.New(cfg.EncryptionKey, cfg.DecryptKeys...)
 	if err != nil {
 		return err
 	}
+	smtp := mail.NewStore(pool, box)
+	if file != nil {
+		if _, err := declarative.Apply(ctx, pool, *file, smtp, recorder, logger); err != nil {
+			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
+		}
+	}
 	signingKeys := keys.NewStore(pool, box)
-	meter.ReportPendingReencryption(signingKeys.Pending)
+	// Every stored secret is in this list, so that a key rotation moves it.
+	secrets := []secretStore{signingKeys, smtp}
+	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
@@ -154,7 +159,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
-			maintenance.Task{Name: "re-encryption", Run: reencrypt(signingKeys, len(cfg.DecryptKeys) > 0, logger)},
+			maintenance.Task{Name: "re-encryption", Run: reencrypt(len(cfg.DecryptKeys) > 0, logger, secrets...)},
 		)
 	}()
 	defer func() {
@@ -175,11 +180,12 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
-		Ready:          pool.Ping,
-		Metrics:        meter.Handler(),
-		PublicURL:      cfg.PublicURL,
-		PublicKeys:     signingKeys.Public,
-		API:            api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys, cfg.PublicURL, recorder, logger).Handler(),
+		Ready:      pool.Ping,
+		Metrics:    meter.Handler(),
+		PublicURL:  cfg.PublicURL,
+		PublicKeys: signingKeys.Public,
+		API: api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys,
+			api.Mail{Store: smtp, Limiter: limiter}, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -211,17 +217,44 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}, logger)), logger)
 }
 
+// secretStore holds secrets that are encrypted with the encryption key.
+type secretStore interface {
+	Reencrypt(context.Context) (int, error)
+	Pending(context.Context) (int64, error)
+}
+
+// pendingSecrets counts the secrets that are not under the current key.
+func pendingSecrets(stores ...secretStore) func(context.Context) (int64, error) {
+	return func(ctx context.Context) (int64, error) {
+		var total int64
+		for _, s := range stores {
+			n, err := s.Pending(ctx)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		}
+		return total, nil
+	}
+}
+
 // reencrypt returns the maintenance task that moves the stored secrets to the
 // current encryption key. It has work only while old keys are configured.
-func reencrypt(signingKeys *keys.Store, rotating bool, logger *slog.Logger) func(context.Context) error {
+func reencrypt(rotating bool, logger *slog.Logger, stores ...secretStore) func(context.Context) error {
 	return func(ctx context.Context) error {
 		if !rotating {
 			return nil
 		}
-		moved, err := signingKeys.Reencrypt(ctx)
-		if moved > 0 {
-			logger.Info("re-encrypted signing keys with the current encryption key", "count", moved)
+		moved := 0
+		var failed []error
+		for _, s := range stores {
+			n, err := s.Reencrypt(ctx)
+			moved += n
+			failed = append(failed, err)
 		}
-		return err
+		if moved > 0 {
+			logger.Info("re-encrypted stored secrets with the current encryption key", "count", moved)
+		}
+		return errors.Join(failed...)
 	}
 }

@@ -58,6 +58,14 @@ var (
 		User:   Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 		Source: Rule{Max: 20, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 	}
+	// SMTPTest limits the test messages of the management API: per caller, per
+	// recipient and per tenant. Each one makes a connection and may send mail.
+	SMTPTest = Purpose{
+		Name:    "smtp_test",
+		User:    Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 20, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
 	// AuthorizationFailure limits how many failed requests to the authorization
 	// endpoint are written to the audit log. A request that fails is still
 	// answered; only the event is dropped once an address is over the limit, so

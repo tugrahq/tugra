@@ -80,7 +80,7 @@ System credentials are never given to tenant applications or customers.
 | `tugra:users:read` / `write` | users, their metadata, role assignments, sessions, MFA reset |
 | `tugra:roles:read` / `write` | roles and permissions |
 | `tugra:clients:read` / `write` | clients |
-| `tugra:settings:read` / `write` | tenant settings and SMTP |
+| `tugra:settings:read` / `write` | tenant settings and [SMTP](management-api.md#smtp) |
 | `tugra:audit:read` | the audit log |
 
 Escalation rules:
