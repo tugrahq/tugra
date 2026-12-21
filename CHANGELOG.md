@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/tugrahq/tugra/compare/v0.2.0...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* **api:** add the management API for user sessions ([#116](https://github.com/tugrahq/tugra/issues/116)) ([468d579](https://github.com/tugrahq/tugra/commit/468d579aa57b8c045c642abaa3a3c20df677ced8))
+* **api:** list and end the sessions of a user ([468d579](https://github.com/tugrahq/tugra/commit/468d579aa57b8c045c642abaa3a3c20df677ced8))
+
 ## [0.2.0](https://github.com/tugrahq/tugra/compare/v0.1.1...v0.2.0) (2026-12-19)
 
 
