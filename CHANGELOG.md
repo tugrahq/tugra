@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/tugrahq/tugra/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Features
+
+* add tenant branding to the built-in pages ([#119](https://github.com/tugrahq/tugra/issues/119)) ([2ce35c2](https://github.com/tugrahq/tugra/commit/2ce35c25678e6af90ad008d502e95070196dbdf7))
+* add the custom login URL with a login challenge ([#122](https://github.com/tugrahq/tugra/issues/122)) ([283d620](https://github.com/tugrahq/tugra/commit/283d6204cd153cfa946a72749ed19dce45490e16)), refs [#85](https://github.com/tugrahq/tugra/issues/85)
+
+
+### Bug Fixes
+
+* let offline_access sessions outlive the single sign-on session ([#121](https://github.com/tugrahq/tugra/issues/121)) ([4a5deba](https://github.com/tugrahq/tugra/commit/4a5deba2957c117b4a95815aa8f4243876116e67))
+
 ## [0.3.0](https://github.com/tugrahq/tugra/compare/v0.2.0...v0.3.0) (2026-12-21)
 
 
