@@ -378,3 +378,25 @@ func TestSendFailures(t *testing.T) {
 		}
 	}
 }
+
+// What a server says is read up to a limit, before and under TLS.
+func TestSendBoundsTheRepliesOfTheServer(t *testing.T) {
+	for name, c := range map[string]struct {
+		options  mailtest.Options
+		security string
+	}{
+		"greeting":       {mailtest.Options{Padding: 1 << 20}, mail.STARTTLS},
+		"after STARTTLS": {mailtest.Options{SecurePadding: 1 << 20}, mail.STARTTLS},
+		"implicit TLS":   {mailtest.Options{Implicit: true, Padding: 1 << 20}, mail.ImplicitTLS},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.options.Password = password
+			server := mailtest.Start(t, c.options)
+			sender := mail.Sender{RootCAs: server.Roots, Resolve: resolve("127.0.0.1")}
+			err := sender.Send(ctx, effective(server, c.security), mail.Message{To: "ada@acme.com", Subject: "Hello", Text: "Hi"})
+			if err == nil || len(server.Messages()) != 0 {
+				t.Errorf("a megabyte of replies was read: %v", err)
+			}
+		})
+	}
+}

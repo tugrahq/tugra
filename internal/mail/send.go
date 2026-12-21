@@ -37,6 +37,25 @@ const (
 // It is shorter than the time the server has to answer a request.
 const sendTimeout = 20 * time.Second
 
+// maxReplies bounds what is read from a server in one session, TLS included. A
+// session needs a few kilobytes; without a bound a server could fill memory.
+const maxReplies = 64 << 10
+
+// boundedConn fails once more than left bytes were read.
+type boundedConn struct {
+	net.Conn
+	left int
+}
+
+func (c *boundedConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errors.New("mail: the server says too much")
+	}
+	n, err := c.Conn.Read(p[:min(len(p), c.left)])
+	c.left -= n
+	return n, err
+}
+
 // SendError reports that a message was not sent.
 type SendError struct{ Reason string }
 
@@ -75,7 +94,7 @@ func (s Sender) Send(ctx context.Context, cfg Effective, m Message) error {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return failed(ReasonConnect)
 	}
-	client, reason := s.open(ctx, conn, cfg)
+	client, reason := s.open(ctx, &boundedConn{Conn: conn, left: maxReplies}, cfg)
 	if reason != "" {
 		return failed(reason)
 	}

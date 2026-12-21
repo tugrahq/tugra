@@ -42,7 +42,10 @@ const (
 	// attempt takes. A replica that stops in between leaves it to the others.
 	lease   = time.Minute
 	workers = 4
-	poll    = 5 * time.Second
+	// perTenant is how many messages of one tenant a replica sends at once, so
+	// that a tenant with a slow server leaves the other workers free.
+	perTenant = 2
+	poll      = 5 * time.Second
 )
 
 // retryDelays are the waits after each failed attempt. There is one attempt
@@ -79,6 +82,9 @@ type QueueOptions struct {
 type Queue struct {
 	QueueOptions
 	wake chan struct{}
+
+	mu      sync.Mutex
+	sending map[string]int // messages being sent, by tenant
 }
 
 // NewQueue returns a Queue. Messages are sent only while Run runs.
@@ -86,7 +92,7 @@ func NewQueue(o QueueOptions) *Queue {
 	if o.Observe == nil {
 		o.Observe = func(string, int) {}
 	}
-	return &Queue{QueueOptions: o, wake: make(chan struct{}, workers)}
+	return &Queue{QueueOptions: o, wake: make(chan struct{}, workers), sending: map[string]int{}}
 }
 
 // payloadUse binds an encrypted payload to its row.
@@ -173,18 +179,47 @@ func (q *Queue) Run(ctx context.Context) {
 // one of the database: a message that is not sent is not an error.
 func (q *Queue) DeliverDue(ctx context.Context) error {
 	for ctx.Err() == nil {
-		row, err := dbgen.New(q.Pool).ClaimEmail(ctx, lease.Seconds())
+		row, err := q.claim(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := q.deliver(ctx, row); err != nil {
+		err = q.deliver(ctx, row)
+		q.release(row.TenantID)
+		if err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
+}
+
+// claim takes the next message of a tenant that has not reached perTenant. It
+// holds the lock while it asks, so that two workers cannot both take the last
+// place of a tenant.
+func (q *Queue) claim(ctx context.Context) (dbgen.ClaimEmailRow, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	busy := []string{} // not nil: that would be NULL and match nothing
+	for tenant, n := range q.sending {
+		if n >= perTenant {
+			busy = append(busy, tenant)
+		}
+	}
+	row, err := dbgen.New(q.Pool).ClaimEmail(ctx, dbgen.ClaimEmailParams{LeaseSeconds: lease.Seconds(), BusyTenants: busy})
+	if err == nil {
+		q.sending[row.TenantID]++
+	}
+	return row, err
+}
+
+func (q *Queue) release(tenant string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.sending[tenant]--; q.sending[tenant] <= 0 {
+		delete(q.sending, tenant)
+	}
 }
 
 func (q *Queue) deliver(ctx context.Context, row dbgen.ClaimEmailRow) error {

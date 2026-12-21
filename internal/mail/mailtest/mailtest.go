@@ -52,6 +52,9 @@ type Options struct {
 	Password string
 	// Reject answers every recipient with an error that has this text.
 	Reject string
+	// Padding is how many bytes of continuation lines come before the greeting,
+	// and SecurePadding before the answer to EHLO under TLS.
+	Padding, SecurePadding int
 }
 
 // Start runs a server until the test ends.
@@ -126,6 +129,7 @@ func (s *Server) serve(conn net.Conn, config *tls.Config) {
 	}
 	defer func() { _ = c.conn.Close() }()
 	c.in = bufio.NewReader(c.conn)
+	c.pad("220-", s.Options.Padding)
 	c.say("220 test ESMTP")
 	for {
 		line, err := c.in.ReadString('\n')
@@ -140,6 +144,14 @@ func (s *Server) serve(conn net.Conn, config *tls.Config) {
 }
 
 func (c *session) say(line string) { _, _ = c.conn.Write([]byte(line + "\r\n")) }
+
+// pad says n bytes of lines that a reply goes on after.
+func (c *session) pad(prefix string, n int) {
+	line := prefix + strings.Repeat("x", 500)
+	for ; n > 0; n -= len(line) {
+		c.say(line)
+	}
+}
 
 func (c *session) upgrade() {
 	c.conn = tls.Server(c.conn, c.config)
@@ -179,6 +191,9 @@ func (c *session) answer(verb, rest string) bool {
 }
 
 func (c *session) greet() {
+	if c.secure {
+		c.pad("250-", c.server.Options.SecurePadding)
+	}
 	c.say("250-test")
 	if !c.secure && !c.server.Options.NoSTARTTLS {
 		c.say("250-STARTTLS")
