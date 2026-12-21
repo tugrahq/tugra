@@ -75,6 +75,17 @@ The tenant setting `invitation_ttl_seconds` (300 to 2592000, 7 days if left out)
 
 `POST .../smtp/test` with `{"to": "..."}` sends one test message to that address, with the settings that apply to the tenant. It answers `204` when the server accepted the message. It answers `409 smtp_not_configured` if there are no settings, `422 smtp_failed` if it was not sent, and `429 rate_limited` with `Retry-After`. The limits are 5 calls of one caller in 15 minutes, 3 to one address in an hour and 20 in one tenant in an hour. The `error_description` of `smtp_failed` names the step, never the answer of the server: `address_not_allowed`, `sender_not_allowed`, `connection_failed`, `tls_failed`, `authentication_failed` or `message_rejected`.
 
+## Settings and the MFA policy
+
+`GET` and `PUT /api/v1/tenants/{tenant}/settings` read and replace the settings of a tenant, and with the tenant `system` those of the system realm. Reading needs `tugra:settings:read`, replacing `tugra:settings:write`. `PUT` replaces the settings, so omitted lifetimes and lists have their defaults, with one exception: `mfa`.
+
+`mfa` is `off`, `optional` or `required`, `off` for a new tenant. A request without `mfa` keeps the current value, and the answer shows it, so a caller that does not know the field cannot turn MFA off by replacing the settings. Another value is `400 invalid_request`.
+
+- A tenant administrator with `tugra:settings:write` sets the policy of their tenant only. The system realm needs a token of the system realm: a tenant token for `/tenants/system/...` is `401`.
+- Settings that the configuration file defines answer `409 managed_by_configuration`, `mfa` included.
+- Every change is a `settings.update` event with the policy before and after, see [audit.md](audit.md).
+- What `required` does to open sessions, and how to roll it out, is in [Turn on MFA](installation.md#turn-on-mfa).
+
 ## Second factor
 
 A user answer has `mfa_enabled`: `true` if the user has set up a second factor. A setup that was not confirmed with a code does not count.

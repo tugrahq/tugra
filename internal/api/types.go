@@ -20,6 +20,8 @@ type settingsBody struct {
 	SSOMaxSeconds        int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
 	InvitationTTLSeconds int64 `json:"invitation_ttl_seconds,omitempty" doc:"how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out"`
 
+	MFA string `json:"mfa,omitempty" enum:"off,optional,required" doc:"whether users need a second factor: off, optional or required; a request that leaves it out keeps the current value. With required, a new sign-in of a user without a factor only sets one up; refresh tokens that exist keep working until they expire"`
+
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list"`
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out"`

@@ -680,3 +680,111 @@ func TestApplyBranding(t *testing.T) {
 		t.Errorf("%+v %v", b, err)
 	}
 }
+
+func tenantPolicy(t *testing.T, pool *pgxpool.Pool, tenant string) directory.MFAPolicy {
+	t.Helper()
+	p, err := directory.GetMFAPolicy(context.Background(), pool, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestMFAPolicyOfATenantIsAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	required := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      mfa: required\n", 1)
+	r := mustApply(t, pool, required)
+	if !has(r, "created tenant acme") || tenantPolicy(t, pool, "acme") != directory.MFARequired {
+		t.Fatalf("%v %q", actions(r), tenantPolicy(t, pool, "acme"))
+	}
+	if again := mustApply(t, pool, required); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	// The API cannot change it, with or without a value.
+	for _, mfa := range []directory.MFAPolicy{directory.MFAOff, ""} {
+		s := directory.DefaultSettings
+		s.MFA = mfa
+		if err := directory.UpdateSettings(ctx, pool, "acme", s); !errors.Is(err, directory.ErrManaged) {
+			t.Errorf("%q: %v", mfa, err)
+		}
+	}
+	if tenantPolicy(t, pool, "acme") != directory.MFARequired {
+		t.Error("the policy changed")
+	}
+	// Another value in the file is a change.
+	if r := mustApply(t, pool, strings.Replace(required, "required", "optional", 1)); !has(r, "updated tenant acme") || tenantPolicy(t, pool, "acme") != directory.MFAOptional {
+		t.Errorf("%v %q", actions(r), tenantPolicy(t, pool, "acme"))
+	}
+	// A setting that the file leaves out has the default, which is off.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || tenantPolicy(t, pool, "acme") != directory.MFAOff {
+		t.Errorf("%v %q", actions(r), tenantPolicy(t, pool, "acme"))
+	}
+}
+
+func TestMFAPolicyChangedBehindTheFileNeedsAdopt(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mustApply(t, pool, base)
+	// The tenant leaves the file, an administrator turns MFA on, the tenant comes back.
+	mustApply(t, pool, "version: 1\n")
+	s := directory.DefaultSettings
+	s.MFA = directory.MFARequired
+	if err := directory.UpdateSettings(ctx, pool, "acme", s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(t, pool, base); err == nil || !strings.Contains(err.Error(), "adopt") {
+		t.Fatalf("%v", err)
+	}
+	if tenantPolicy(t, pool, "acme") != directory.MFARequired {
+		t.Error("the policy changed")
+	}
+}
+
+func TestMFAPolicyOfTheSystemRealm(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	// No block: the realm is not owned, and the API sets the policy.
+	mustApply(t, pool, base)
+	s := directory.DefaultSettings
+	s.MFA = directory.MFAOptional
+	if err := directory.UpdateSettings(ctx, pool, directory.SystemTenant, s); err != nil {
+		t.Fatal(err)
+	}
+	if r := mustApply(t, pool, base); len(r.Changes) != 0 || tenantPolicy(t, pool, "system") != directory.MFAOptional {
+		t.Errorf("a file without a block leaves the realm alone: %v %q", actions(r), tenantPolicy(t, pool, "system"))
+	}
+
+	// A block replaces the settings and locks them.
+	withBlock := "version: 1\nsystem:\n  settings:\n    mfa: required\n"
+	r := mustApply(t, pool, withBlock+strings.TrimPrefix(base, "version: 1\n"))
+	if !has(r, "claimed settings system") || tenantPolicy(t, pool, "system") != directory.MFARequired {
+		t.Fatalf("%v %q", actions(r), tenantPolicy(t, pool, "system"))
+	}
+	if again := mustApply(t, pool, withBlock+strings.TrimPrefix(base, "version: 1\n")); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	if err := directory.UpdateSettings(ctx, pool, directory.SystemTenant, directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("the API changes the system settings: %v", err)
+	}
+	// The settings of a tenant are not locked by the block of the system.
+	if err := directory.UpdateSettings(ctx, pool, "globex", directory.DefaultSettings); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+	if r := mustApply(t, pool, strings.Replace(withBlock, "required", "off", 1)); !has(r, "updated settings system") || tenantPolicy(t, pool, "system") != directory.MFAOff {
+		t.Errorf("%v %q", actions(r), tenantPolicy(t, pool, "system"))
+	}
+
+	// The block leaves the file: the value stays and the API may change it.
+	if r := mustApply(t, pool, strings.Replace(withBlock, "off", "required", 1)); !has(r, "updated settings system") {
+		t.Fatalf("%v", actions(r))
+	}
+	r = mustApply(t, pool, base)
+	if !has(r, "released settings system") || tenantPolicy(t, pool, "system") != directory.MFARequired {
+		t.Fatalf("%v %q", actions(r), tenantPolicy(t, pool, "system"))
+	}
+	s.MFA = directory.MFAOff
+	if err := directory.UpdateSettings(ctx, pool, directory.SystemTenant, s); err != nil {
+		t.Errorf("after the release: %v", err)
+	}
+}

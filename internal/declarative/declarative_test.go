@@ -130,8 +130,11 @@ func TestWrongFiles(t *testing.T) {
 		"not a mapping":                 {"- a\n- b\n", "must be a YAML mapping"},
 		"not yaml":                      {"version: [1\n", "not valid YAML"},
 		"empty":                         {"", "must be a YAML mapping"},
-		"system settings":               {header + "system:\n  settings: {mfa: off}\n", `"settings" is not supported`},
-		"mfa":                           {tenant("settings:\n  mfa: optional\n"), `"mfa" is not supported`},
+		"system mfa value":              {header + "system:\n  settings: {mfa: sometimes}\n", "system.settings.mfa: mfa is off, optional or required"},
+		"system ttl":                    {header + "system:\n  settings: {refresh_token_idle_ttl: 1s}\n", "system.settings"},
+		"mfa value":                     {tenant("settings:\n  mfa: sometimes\n"), "settings.mfa: mfa is off, optional or required"},
+		"mfa empty":                     {tenant("settings:\n  mfa: \"\"\n"), "settings.mfa: mfa is off, optional or required"},
+		"mfa list":                      {tenant("settings:\n  mfa: [required]\n"), "into string"},
 		"access token ttl":              {tenant("settings:\n  access_token_ttl: 10m\n"), `"access_token_ttl" is not supported`},
 		"password min length":           {tenant("settings:\n  password_min_length: 12\n"), `"password_min_length" is not supported`},
 		"redirect uri http":             {oidcClient("        redirect_uris: [http://a.example/cb]\n"), "uses http"},
@@ -438,5 +441,25 @@ func TestFileAndAPIAgreeOnOpenIDSettings(t *testing.T) {
 		if (err == nil) != c.ok || (apiErr == nil) != c.ok {
 			t.Errorf("%s: file %v, API %v, want ok=%v", name, err, apiErr, c.ok)
 		}
+	}
+}
+
+func TestMFAPolicyInTheFile(t *testing.T) {
+	file, err := parse(t, header+"system:\n  settings:\n    mfa: required\ntenants:\n  - id: acme\n    settings:\n      mfa: optional\n  - id: globex\n    settings:\n      sso_session_idle_ttl: 1h\n  - id: initech\n", declarative.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !file.System.SettingsDefined || file.System.Settings.MFA != directory.MFARequired {
+		t.Errorf("system %+v", file.System)
+	}
+	want := map[string]directory.MFAPolicy{"acme": directory.MFAOptional, "globex": directory.MFAOff, "initech": directory.MFAOff}
+	for _, tenant := range file.Tenants {
+		if tenant.Settings.MFA != want[tenant.ID] {
+			t.Errorf("%s: %q", tenant.ID, tenant.Settings.MFA)
+		}
+	}
+	// Without a block the system realm is not defined, so the file does not own it.
+	if file, err := parse(t, header+"system:\n  clients: []\n", declarative.Env{}); err != nil || file.System.SettingsDefined {
+		t.Errorf("%+v %v", file.System, err)
 	}
 }

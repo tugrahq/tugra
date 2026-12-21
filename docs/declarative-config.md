@@ -6,7 +6,7 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: system `settings`, `mfa`, `password_min_length`, and `access_token_ttl`.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
 
 A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes.
 
@@ -31,7 +31,7 @@ The API answers `409 managed_by_configuration` to a change of a config-owned obj
 | Permission | yes | yes |
 | Role and its permissions | yes | yes |
 | System client | yes | yes |
-| System settings | planned | planned |
+| System settings (`system.settings`) | yes | yes |
 | User | no | yes |
 | Role assignment to a user | no | yes |
 | Initial administrator | no, environment variables | yes |
@@ -73,6 +73,25 @@ A released object that nobody has changed since is claimed again if it returns t
 - **References** may point to any existing object of the same tenant, whether it is in the file or not. A missing reference is an error.
 - **Removing is not revoking.** A released client keeps working. To cut its access, set `disabled: true` before removing it, or delete it afterwards.
 - **SMTP:** if an `smtp` block is present, it replaces what was set through the API and is locked. If not, configure SMTP in the panel or through the API. A tenant block overrides the system block.
+
+## MFA policy and system settings
+
+`mfa` is `off` (the default), `optional` or `required`. It is a setting of a tenant, and of the system realm in `system.settings`, which takes the same keys as the settings of a tenant. [Turn on MFA](installation.md#turn-on-mfa) says what each value does and how to roll out `required`.
+
+```yaml
+system:
+  settings:
+    mfa: required        # for system administrators
+tenants:
+  - id: acme
+    settings:
+      mfa: optional
+```
+
+- A tenant is owned with its settings, as before: while the tenant is in the file, the API answers `409 managed_by_configuration` to a change of its settings, `mfa` included.
+- A `system.settings` block replaces the settings of the system realm and locks them as a whole, like an `smtp` block. What the block leaves out has its default, so `mfa` is `off` again if you remove the key. No `adopt` is needed. When the block leaves the file, the settings stay as they are and the API can change them again.
+- A value that is not `off`, `optional` or `required` stops startup.
+- While a value is locked, only the file changes it. If everybody is locked out, edit the file and restart.
 
 ## SMTP
 

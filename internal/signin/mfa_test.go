@@ -767,3 +767,45 @@ func toStrings(v any) []string {
 	}
 	return out
 }
+
+// The owner decided: when a tenant turns MFA to required, refresh tokens that
+// exist keep working until they expire, and the next sign-in asks for MFA.
+func TestRequiredPolicyKeepsRefreshTokensAndAsksAtTheNextSignIn(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	before := f.backend(t, login("ada", "correct horse battery"))
+	token, _ := before.body["refresh_token"].(string)
+	if before.status != 200 || token == "" {
+		t.Fatalf("%d %s", before.status, before.raw)
+	}
+	// Set through the settings, as the API does, with a body that has no other change.
+	settings, err := directory.GetSettings(ctx, f.pool, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.MFA = directory.MFARequired
+	if _, err := directory.ReplaceSettings(ctx, f.pool, "acme", settings); err != nil {
+		t.Fatal(err)
+	}
+	refreshed := f.refresh(t, "backend", token)
+	if refreshed.status != 200 || refreshed.body["access_token"] == nil || !slices.Equal(amrOf(t, refreshed), []any{"pwd"}) {
+		t.Fatalf("refresh after required: %d %s", refreshed.status, refreshed.raw)
+	}
+	// The refreshed token goes on working.
+	if res := f.refresh(t, "backend", refreshed.body["refresh_token"].(string)); res.status != 200 {
+		t.Errorf("second refresh: %d %s", res.status, res.raw)
+	}
+	res := f.backend(t, login("ada", "correct horse battery"))
+	if res.body["status"] != "mfa_enrollment_required" {
+		t.Errorf("new sign-in: %s", res.raw)
+	}
+	noTokens(t, "new sign-in", res)
+	// A request that leaves the policy out does not turn it off.
+	settings.MFA = ""
+	if _, err := directory.ReplaceSettings(ctx, f.pool, "acme", settings); err != nil {
+		t.Fatal(err)
+	}
+	if policy, err := directory.GetMFAPolicy(ctx, f.pool, "acme"); err != nil || policy != directory.MFARequired {
+		t.Errorf("%q %v", policy, err)
+	}
+}

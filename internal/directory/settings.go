@@ -48,6 +48,10 @@ type Settings struct {
 	// access tokens, ID tokens and UserInfo. It is empty unless the tenant sets
 	// it, and then no metadata goes into tokens.
 	TokenMetadataClaims []string
+	// MFA says whether the users need a second factor. It is off unless the
+	// tenant sets it. Empty is only valid when settings are replaced: the
+	// current policy then stays.
+	MFA MFAPolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -55,7 +59,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -75,7 +79,21 @@ func (s Settings) Validate() error {
 	if err := validateMetadataKeys(s.TokenMetadataClaims); err != nil {
 		return err
 	}
+	if s.MFA != "" {
+		if err := ValidMFAPolicy(s.MFA); err != nil {
+			return err
+		}
+	}
 	return validateBranding(s.Branding)
+}
+
+// ValidMFAPolicy checks the name of a policy.
+func ValidMFAPolicy(p MFAPolicy) error {
+	switch p {
+	case MFAOff, MFAOptional, MFARequired:
+		return nil
+	}
+	return fmt.Errorf("%w: mfa is off, optional or required", ErrInvalid)
 }
 
 // ValidInvitationTTL checks the lifetime of an invitation.
@@ -153,6 +171,7 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		SSOMax:      time.Duration(row.SsoMaxSeconds) * time.Second,
 
 		InvitationTTL: time.Duration(row.InvitationTtlSeconds) * time.Second,
+		MFA:           MFAPolicy(row.MfaPolicy),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -160,18 +179,37 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 	return s, nil
 }
 
-// UpdateSettings replaces the settings of a tenant.
+// UpdateSettings is ReplaceSettings without the previous policy.
 func UpdateSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s Settings) error {
+	_, err := ReplaceSettings(ctx, pool, tenantID, s)
+	return err
+}
+
+// ReplaceSettings replaces the settings of a tenant or of the system realm. An
+// empty MFA policy keeps the current one. It returns the policy that was
+// replaced, for the audit log.
+func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s Settings) (MFAPolicy, error) {
 	if err := s.Validate(); err != nil {
-		return err
+		return "", err
 	}
-	return mutate(ctx, pool, tenantID, KindTenant, tenantID, func(q *dbgen.Queries) error {
-		return affected(q.UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
+	// The file owns the tenant with its settings, but the settings of the system
+	// realm on their own.
+	kind, id := KindTenant, tenantID
+	if tenantID == SystemTenant {
+		kind = KindSettings
+	}
+	var previous string
+	err := mutate(ctx, pool, tenantID, kind, id, func(q *dbgen.Queries) error {
+		var err error
+		previous, err = q.UpdateTenantSettings(ctx, dbgen.UpdateTenantSettingsParams{
 			ID: tenantID, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
 			SsoIdleSeconds: int32(s.SSOIdle / time.Second), SsoMaxSeconds: int32(s.SSOMax / time.Second),
 			TokenMetadataClaims: append([]string{}, s.TokenMetadataClaims...),
 			PageTitle:           s.PageTitle, Logo: s.Logo,
 			InvitationTtlSeconds: invitationSeconds(s.InvitationTTL),
-		}))
+			MfaPolicy:            string(s.MFA),
+		})
+		return translate(err)
 	})
+	return MFAPolicy(previous), err
 }

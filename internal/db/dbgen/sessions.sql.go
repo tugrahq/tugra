@@ -487,7 +487,7 @@ func (q *Queries) TenantMFAPolicy(ctx context.Context, id string) (string, error
 }
 
 const tenantSettings = `-- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds FROM tenants WHERE id = $1
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds, mfa_policy FROM tenants WHERE id = $1
 `
 
 type TenantSettingsRow struct {
@@ -497,6 +497,7 @@ type TenantSettingsRow struct {
 	SsoMaxSeconds        int32
 	TokenMetadataClaims  []string
 	InvitationTtlSeconds int32
+	MfaPolicy            string
 }
 
 func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettingsRow, error) {
@@ -509,12 +510,16 @@ func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettings
 		&i.SsoMaxSeconds,
 		&i.TokenMetadataClaims,
 		&i.InvitationTtlSeconds,
+		&i.MfaPolicy,
 	)
 	return i, err
 }
 
-const updateTenantSettings = `-- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, updated_at = now() WHERE id = $1
+const updateTenantSettings = `-- name: UpdateTenantSettings :one
+UPDATE tenants t SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, mfa_policy = COALESCE(NULLIF($10::text, ''), t.mfa_policy), updated_at = now()
+FROM (SELECT o.id, o.mfa_policy FROM tenants o WHERE o.id = $1) old
+WHERE t.id = old.id AND t.id = $1
+RETURNING old.mfa_policy AS previous_mfa_policy
 `
 
 type UpdateTenantSettingsParams struct {
@@ -527,10 +532,12 @@ type UpdateTenantSettingsParams struct {
 	PageTitle            string
 	Logo                 string
 	InvitationTtlSeconds int32
+	MfaPolicy            string
 }
 
-func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateTenantSettings,
+// An empty mfa_policy keeps the MFA policy. The previous policy comes back, for the audit log.
+func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (string, error) {
+	row := q.db.QueryRow(ctx, updateTenantSettings,
 		arg.ID,
 		arg.RefreshIdleSeconds,
 		arg.RefreshMaxSeconds,
@@ -540,11 +547,11 @@ func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSett
 		arg.PageTitle,
 		arg.Logo,
 		arg.InvitationTtlSeconds,
+		arg.MfaPolicy,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var previous_mfa_policy string
+	err := row.Scan(&previous_mfa_policy)
+	return previous_mfa_policy, err
 }
 
 const useRefreshToken = `-- name: UseRefreshToken :exec

@@ -20,6 +20,9 @@ const (
 	KindPermission = "permission"
 	KindRole       = "role"
 	KindClient     = "client"
+	// KindSettings is the settings block of the system realm. The file owns
+	// it as a whole. The settings of a tenant are owned with the tenant.
+	KindSettings = "settings"
 )
 
 // mutate runs fn in a transaction for a change to one object. The change is

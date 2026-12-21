@@ -563,6 +563,15 @@
             "description": "logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out",
             "type": "string"
           },
+          "mfa": {
+            "description": "whether users need a second factor: off, optional or required; a request that leaves it out keeps the current value. With required, a new sign-in of a user without a factor only sets one up; refresh tokens that exist keep working until they expire",
+            "enum": [
+              "off",
+              "optional",
+              "required"
+            ],
+            "type": "string"
+          },
           "page_title": {
             "description": "title shown on the built-in pages; at most 100 characters; none if left out",
             "type": "string"

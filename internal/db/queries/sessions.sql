@@ -24,10 +24,14 @@ UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND client
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL;
 
 -- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds FROM tenants WHERE id = $1;
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds, mfa_policy FROM tenants WHERE id = $1;
 
--- name: UpdateTenantSettings :execrows
-UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, updated_at = now() WHERE id = $1;
+-- name: UpdateTenantSettings :one
+-- An empty mfa_policy keeps the MFA policy. The previous policy comes back, for the audit log.
+UPDATE tenants t SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, mfa_policy = COALESCE(NULLIF(sqlc.arg(mfa_policy)::text, ''), t.mfa_policy), updated_at = now()
+FROM (SELECT o.id, o.mfa_policy FROM tenants o WHERE o.id = $1) old
+WHERE t.id = old.id AND t.id = $1
+RETURNING old.mfa_policy AS previous_mfa_policy;
 
 -- name: TenantMFAPolicy :one
 SELECT mfa_policy FROM tenants WHERE id = $1;
