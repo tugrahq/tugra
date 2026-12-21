@@ -48,6 +48,20 @@ A user has `email_verified` in every answer that describes them. Changing the em
 - `POST /api/v1/tenants/{tenant}/users/{user}/email-verification` sends the user a link. It answers `204` when the message is queued, not when it is delivered. It answers `409 conflict` if the address is already verified or the user cannot get email (no address, suspended), `409 smtp_not_configured` without SMTP settings, `429 rate_limited` with `Retry-After` over the limit, and `400` for the tenant `system`.
 - `PUT /api/v1/tenants/{tenant}/users/{user}/email-verified` marks the address as verified without a message. It answers `409 conflict` for a user without an email address.
 
+## Invitations
+
+An [invitation](tokens.md#invitations) is an invited user with a link that still works. Reading needs `tugra:users:read`, the rest `tugra:users:write`.
+
+- `POST /api/v1/tenants/{tenant}/invitations` with `{"email": "...", "name": "...", "roles": ["..."], "expires_in_seconds": 3600}` creates an invited user with the roles and sends the link. All but `email` is optional. It answers `204` with no body, whether it sent something or not: for an address that already belongs to a user who is not invited, nothing happens, so the answer does not tell whether there is one. Find the user in the list or with the users endpoints. For a user who is invited already, the roles are added and a new link is sent.
+- You can only invite with roles that you could [assign](#escalation) yourself. For an invited user who holds `tugra:` permissions that you do not, nothing happens.
+- `GET .../invitations` lists the invitations whose link still works, with `user_id`, `email`, `name`, `roles`, `created_at` and `expires_at`. An expired one is not listed; the user stays `invited`.
+- `POST .../invitations/{user}/resend` sends an invited user a new link with the lifetime of the tenant setting and ends the older ones. It answers `409 conflict` for a user who is not invited or has no email address.
+- `DELETE .../invitations/{user}` revokes the link and drops messages of the user that still wait. The user stays `invited`, with the roles; delete the user with `DELETE .../users/{user}` to remove them. It answers `404` if there is no invitation.
+
+`POST` and `resend` answer `409 smtp_not_configured` without SMTP settings, `429 rate_limited` with `Retry-After` over the limit, and `400` for the tenant `system`.
+
+The tenant setting `invitation_ttl_seconds` (300 to 2592000, 7 days if left out) is how long a link works.
+
 ## SMTP
 
 `GET`, `PUT` and `DELETE /api/v1/tenants/{tenant}/smtp` read, replace and remove the SMTP settings of a tenant. Reading needs `tugra:settings:read`, the others `tugra:settings:write`. The tenant `system` holds the server of every tenant that has none, so only a system administrator can reach it. A tenant without its own settings answers `404`.

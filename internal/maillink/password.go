@@ -1,0 +1,140 @@
+package maillink
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/signin"
+)
+
+const maxForm = 16 << 10
+
+// PasswordTexts are the words of a PasswordPage.
+type PasswordTexts struct {
+	// Title is the heading of the form, Note the sentence below it and Button
+	// its button.
+	Title, Note, Button string
+	// DoneTitle and Done are what is shown when the password is set.
+	DoneTitle, Done string
+	// Refused is the heading of the error pages, Invalid the text for a link
+	// that does not work.
+	Refused, Invalid string
+}
+
+// PasswordPage is the page of a link that lets its receiver choose a password:
+// a password reset or an invitation. All fields are required.
+type PasswordPage struct {
+	Links  Links
+	Tokens *onetime.Store
+	// Purpose is the purpose of the one-time tokens of the links.
+	Purpose string
+	CSRF    page.CSRF
+	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
+	PublicURL string
+	// Set uses the token up and sets the password. It returns
+	// directory.ErrInvalid for a password that the policy refuses and
+	// onetime.ErrInvalid for a token that does not work.
+	Set    func(ctx context.Context, tenant, token, password string) error
+	Texts  PasswordTexts
+	Logger *slog.Logger
+}
+
+var (
+	passwordForm = page.MustParse(`{{define "content"}}<h1>{{.Title}}</h1>
+{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+{{end}}<p class="muted">{{.Note}}</p>
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="password">New password</label>
+<input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required autofocus{{if .Error}} aria-describedby="error"{{end}}>
+<button type="submit">{{.Button}}</button>
+</form>{{end}}`)
+
+	passwordDone = page.MustParse(`{{define "content"}}<h1>{{.DoneTitle}}</h1>
+<p>{{.Done}}</p>{{end}}`)
+)
+
+type passwordData struct {
+	PasswordTexts
+	// Action is the address of the page, relative to itself.
+	Action, CSRF, Error string
+}
+
+const lengthRule = "Use at least 8 characters and at most 1024 bytes."
+
+// Show serves GET. A link moves its token out of the address first; the page
+// itself uses nothing up.
+func (p *PasswordPage) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	if p.Links.Moved(w, r, tenant, issuerURL) {
+		return
+	}
+	token := p.Links.Token(r, tenant)
+	if !p.pending(w, r, tenant, token) {
+		return
+	}
+	p.form(w, http.StatusOK, tenant, token, "")
+}
+
+// Submit serves POST: it uses the token up and sets the password.
+func (p *PasswordPage) Submit(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	token := p.Links.Token(r, tenant)
+	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+	if !page.SameOrigin(r, p.PublicURL) || !p.CSRF.Valid(tenant, token, r.PostFormValue("csrf")) {
+		page.Error(w, http.StatusForbidden, p.Texts.Refused, "The form is not valid. Open the link in the email again.")
+		return
+	}
+	// Before the password is hashed, which is costly on purpose.
+	if !p.pending(w, r, tenant, token) {
+		return
+	}
+	password := r.PostFormValue("password")
+	if !signin.ValidPassword(password) {
+		p.form(w, http.StatusBadRequest, tenant, token, lengthRule)
+		return
+	}
+	err := p.Set(r.Context(), tenant, token, password)
+	switch {
+	case errors.Is(err, directory.ErrInvalid):
+		p.form(w, http.StatusBadRequest, tenant, token, lengthRule)
+	case errors.Is(err, onetime.ErrInvalid):
+		p.invalid(w, tenant)
+	case err != nil:
+		p.serverError(w, tenant, err)
+	default:
+		p.Links.Forget(w, tenant)
+		passwordDone.Render(w, http.StatusOK, p.Texts.DoneTitle, p.Texts)
+	}
+}
+
+// pending answers and returns false unless the token can still be used.
+func (p *PasswordPage) pending(w http.ResponseWriter, r *http.Request, tenant, token string) bool {
+	_, err := p.Tokens.Peek(r.Context(), tenant, p.Purpose, token)
+	switch {
+	case errors.Is(err, onetime.ErrInvalid):
+		p.invalid(w, tenant)
+	case err != nil:
+		p.serverError(w, tenant, err)
+	}
+	return err == nil
+}
+
+func (p *PasswordPage) form(w http.ResponseWriter, status int, tenant, token, message string) {
+	passwordForm.Render(w, status, p.Texts.Title, passwordData{
+		PasswordTexts: p.Texts, Action: p.Links.path[1:], CSRF: p.CSRF.Token(tenant, token), Error: message,
+	})
+}
+
+func (p *PasswordPage) invalid(w http.ResponseWriter, tenant string) {
+	p.Links.Forget(w, tenant)
+	page.Error(w, http.StatusBadRequest, p.Texts.Refused, p.Texts.Invalid)
+}
+
+func (p *PasswordPage) serverError(w http.ResponseWriter, tenant string, err error) {
+	p.Logger.Error("cannot set a password through a link", "tenant", tenant, "purpose", p.Purpose, "error", err.Error())
+	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+}

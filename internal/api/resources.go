@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"time"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/management"
 )
 
@@ -28,6 +31,8 @@ func (a *API) routes() []route {
 		roles       = tenant + "/roles"
 		role        = roles + "/{role}"
 		sessions    = user + "/sessions"
+		invitations = tenant + "/invitations"
+		invitee     = invitations + "/{user}"
 		permissions = tenant + "/permissions"
 		clients     = tenant + "/clients"
 		client      = clients + "/{client}"
@@ -61,6 +66,11 @@ func (a *API) routes() []route {
 		{method: "GET", path: sessions, permission: usersRead, tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
+
+		{method: "GET", path: invitations, permission: usersRead, tag: "Invitations", summary: "List the invitations whose link still works", response: invitationList{}, status: ok, paged: true, handle: listInvitations},
+		{method: "POST", path: invitations, permission: usersWrite, tag: "Invitations", summary: "Invite a person by email; the answer is the same if the address belongs to a user already", request: invitationInput{}, status: 204, guarded: true, limited: true, audit: "invitation.create", handle: createInvitation},
+		{method: "POST", path: invitee + "/resend", permission: usersWrite, tag: "Invitations", summary: "Send an invited user a new link, which ends the older ones", status: 204, guarded: true, limited: true, audit: "invitation.resend", handle: resendInvitation},
+		{method: "DELETE", path: invitee, permission: usersWrite, tag: "Invitations", summary: "Revoke an invitation; the user stays invited", status: 204, guarded: true, audit: "invitation.revoke", handle: revokeInvitation},
 
 		{method: "GET", path: roles, permission: rolesRead, tag: "Roles", summary: "List roles with their permissions", response: roleList{}, status: ok, paged: true, handle: listRoles},
 		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleBody{}, response: roleBody{}, status: created, guarded: true, audit: "role.create", handle: createRole},
@@ -140,8 +150,9 @@ func getSettings(c *call) (any, error) {
 	return settingsBody{
 		RefreshIdleSeconds: int64(s.RefreshIdle.Seconds()), RefreshMaxSeconds: int64(s.RefreshMax.Seconds()),
 		SSOIdleSeconds: int64(s.SSOIdle.Seconds()), SSOMaxSeconds: int64(s.SSOMax.Seconds()),
-		TokenMetadataClaims: list(s.TokenMetadataClaims),
-		PageTitle:           s.PageTitle, Logo: s.Logo,
+		InvitationTTLSeconds: int64(s.InvitationTTL.Seconds()),
+		TokenMetadataClaims:  list(s.TokenMetadataClaims),
+		PageTitle:            s.PageTitle, Logo: s.Logo,
 	}, nil
 }
 
@@ -157,8 +168,12 @@ func putSettings(c *call) (any, error) {
 	if in.SSOMaxSeconds == 0 {
 		in.SSOMaxSeconds = int64(directory.DefaultSettings.SSOMax.Seconds())
 	}
+	if in.InvitationTTLSeconds == 0 {
+		in.InvitationTTLSeconds = int64(directory.DefaultSettings.InvitationTTL.Seconds())
+	}
 	c.details = map[string]any{
-		"refresh_idle_seconds": in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds,
+		"invitation_ttl_seconds": in.InvitationTTLSeconds,
+		"refresh_idle_seconds":   in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds,
 		"sso_idle_seconds": in.SSOIdleSeconds, "sso_max_seconds": in.SSOMaxSeconds,
 		"token_metadata_claims": list(in.TokenMetadataClaims),
 		// The logo itself is too large for an audit event.
@@ -167,6 +182,7 @@ func putSettings(c *call) (any, error) {
 	err = directory.UpdateSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
 		RefreshIdle: secondsToDuration(in.RefreshIdleSeconds), RefreshMax: secondsToDuration(in.RefreshMaxSeconds),
 		SSOIdle: secondsToDuration(in.SSOIdleSeconds), SSOMax: secondsToDuration(in.SSOMaxSeconds),
+		InvitationTTL:       secondsToDuration(in.InvitationTTLSeconds),
 		TokenMetadataClaims: in.TokenMetadataClaims,
 		Branding:            directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
 	})
@@ -349,6 +365,99 @@ func markEmailVerified(c *call) (any, error) {
 	}
 	c.details = map[string]any{"via": "management"}
 	return nil, directory.MarkEmailVerified(c.ctx(), c.pool, c.tenant, id)
+}
+
+// Invitations
+
+func listInvitations(c *call) (any, error) {
+	limit, after, err := c.pageOf()
+	if err != nil {
+		return nil, err
+	}
+	from := pgtype.UUID{Valid: true}
+	if after != "" {
+		if err := from.Scan(after); err != nil {
+			return nil, invalid("after is not a cursor of this list")
+		}
+	}
+	found, err := directory.ListInvitations(c.ctx(), c.pool, c.tenant, from, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	out := invitationList{Items: []invitationBody{}}
+	for _, i := range found {
+		out.Items = append(out.Items, invitationBody{
+			UserID: directory.UUIDString(i.UserID), Email: i.Email, Name: i.Name, Roles: nonNil(i.Roles),
+			CreatedAt: i.Created.UTC().Format(time.RFC3339), ExpiresAt: i.ExpiresAt.UTC().Format(time.RFC3339),
+		})
+	}
+	out.Items, out.Next = trim(out.Items, limit, func(i invitationBody) string { return i.UserID })
+	return out, nil
+}
+
+func createInvitation(c *call) (any, error) {
+	in, err := decode[invitationInput](c)
+	if err != nil {
+		return nil, err
+	}
+	c.details = map[string]any{"roles": list(in.Roles)}
+	var ttl time.Duration
+	if in.ExpiresIn != 0 {
+		ttl = secondsToDuration(in.ExpiresIn)
+		if err := directory.ValidInvitationTTL(ttl); err != nil {
+			return nil, err
+		}
+	}
+	// Before anything about the address is looked at.
+	for _, role := range in.Roles {
+		permissions, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, role)
+		if errors.Is(err, directory.ErrNotFound) {
+			return nil, invalid("there is no role %q", role)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := c.p.MayHandleRole(permissions, permissions); err != nil {
+			return nil, err
+		}
+	}
+	result, err := c.mail.Invitations.Invite(c.ctx(), c.tenant, invitation.Invite{
+		Email: in.Email, Name: in.Name, Roles: in.Roles, TTL: ttl,
+		// An invited user who holds more than the caller is left alone, and the
+		// answer does not tell.
+		May: func(ctx context.Context, id pgtype.UUID) (bool, error) {
+			access, err := directory.UserAccess(ctx, c.pool, c.tenant, id)
+			return c.p.MayManageSubject(access.Permissions) == nil, err
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.target = result.UserID
+	if !result.Sent {
+		c.failure = "no_recipient"
+	}
+	return nil, nil
+}
+
+func resendInvitation(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	u, err := c.user(id)
+	if err != nil {
+		return nil, err
+	}
+	return nil, c.mail.Invitations.Resend(c.ctx(), c.tenant, u)
+}
+
+func revokeInvitation(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	return nil, directory.RevokeInvitation(c.ctx(), c.pool, c.tenant, id)
 }
 
 // Sessions

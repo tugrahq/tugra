@@ -202,6 +202,7 @@ func (a *applier) tenant(t Tenant) error {
 			SsoIdleSeconds: int32(t.Settings.SSOIdle / time.Second), SsoMaxSeconds: int32(t.Settings.SSOMax / time.Second),
 			TokenMetadataClaims: append([]string{}, t.Settings.TokenMetadataClaims...),
 			PageTitle:           t.Settings.PageTitle, Logo: t.Settings.Logo,
+			InvitationTtlSeconds: int32(t.Settings.InvitationTTL / time.Second),
 		})
 		return err
 	})
@@ -525,6 +526,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out when empty, so the digests of tenants without it stay.
 		if b.PageTitle != "" || b.Logo != "" {
 			field(b.PageTitle, b.Logo)
+		}
+		// Left out at the default, for the same reason.
+		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {
+			field("invitation_ttl", s.InvitationTtlSeconds)
 		}
 	case directory.KindPermission:
 		ok, err := a.q.PermissionExists(a.ctx, dbgen.PermissionExistsParams{TenantID: o.tenant, Name: o.id})

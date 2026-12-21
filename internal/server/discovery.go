@@ -13,6 +13,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/logsafe"
@@ -249,6 +250,13 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		tenantOnly(http.MethodPost, passwordreset.RequestPath, pages(o.ForgotPasswordSubmit))
 		tenantOnly(http.MethodGet, passwordreset.Path, pages(o.ResetPasswordPage))
 		tenantOnly(http.MethodPost, passwordreset.Path, pages(o.ResetPasswordSubmit))
+	}
+	if o.InvitationPage != nil && o.InvitationSubmit != nil {
+		tenantOnly(http.MethodGet, invitation.Path, pages(o.InvitationPage))
+		tenantOnly(http.MethodPost, invitation.Path, pages(o.InvitationSubmit))
+	}
+	if o.AcceptInvitation != nil {
+		tenantOnly(http.MethodPost, signin.AcceptInvitationPath, o.AcceptInvitation)
 	}
 	// The system realm has no email flows.
 	if o.PasswordReset != nil {

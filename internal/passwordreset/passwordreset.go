@@ -25,7 +25,6 @@ import (
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
-	"github.com/tugrahq/tugra/internal/signin"
 )
 
 // Paths of the pages below the issuer of a tenant.
@@ -62,10 +61,10 @@ type Options struct {
 
 // Service sends reset links and serves their pages.
 type Service struct {
-	o      Options
-	tokens *onetime.Store
-	links  maillink.Links
-	csrf   page.CSRF
+	o        Options
+	tokens   *onetime.Store
+	links    maillink.Links
+	password *maillink.PasswordPage
 	// pending counts the requests that were answered and are still worked on.
 	pending sync.WaitGroup
 }
@@ -76,7 +75,17 @@ func New(o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{o: o, tokens: onetime.New(o.Pool), links: links, csrf: page.NewCSRF(o.CSRFKeys...)}, nil
+	s := &Service{o: o, tokens: onetime.New(o.Pool), links: links}
+	s.password = &maillink.PasswordPage{
+		Links: links, Tokens: s.tokens, Purpose: directory.PurposePasswordReset, CSRF: page.NewCSRF(o.CSRFKeys...),
+		PublicURL: o.PublicURL, Set: s.reset, Logger: o.Logger,
+		Texts: maillink.PasswordTexts{
+			Title: "Choose a new password", Note: "You are signed out everywhere when the password changes.", Button: "Change password",
+			DoneTitle: "Password changed", Done: "Go back to the application and sign in with your new password.",
+			Refused: "Cannot reset the password", Invalid: "This link is not valid, has expired or was used. Ask for a new one.",
+		},
+	}
+	return s, nil
 }
 
 // Request asks for a reset link to the address, from the end user at ip, which
@@ -194,26 +203,7 @@ var (
 
 	sentPage = page.MustParse(`{{define "content"}}<h1>Check your email</h1>
 <p>If an account has this email address, a link to choose a new password is on its way. It works for one hour.</p>{{end}}`)
-
-	passwordPage = page.MustParse(`{{define "content"}}<h1>Choose a new password</h1>
-{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
-{{end}}<p class="muted">You are signed out everywhere when the password changes.</p>
-<form method="post" action="reset-password">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="password">New password</label>
-<input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required autofocus{{if .Error}} aria-describedby="error"{{end}}>
-<button type="submit">Change password</button>
-</form>{{end}}`)
-
-	donePage = page.MustParse(`{{define "content"}}<h1>Password changed</h1>
-<p>Go back to the application and sign in with your new password.</p>{{end}}`)
 )
-
-type passwordForm struct {
-	CSRF, Error string
-}
-
-const lengthRule = "Use at least 8 characters and at most 1024 bytes."
 
 // ShowRequest serves GET of the page that asks for a link.
 func (s *Service) ShowRequest(w http.ResponseWriter, r *http.Request, tenant, _ string) {
@@ -249,85 +239,37 @@ func (s *Service) SubmitRequest(w http.ResponseWriter, r *http.Request, tenant, 
 	}
 }
 
-// Show serves GET of the page of a link. A link moves its token out of the
-// address first; the page itself uses nothing up.
+// Show serves GET of the page of a link.
 func (s *Service) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
-	if s.links.Moved(w, r, tenant, issuerURL) {
-		return
-	}
-	token := s.links.Token(r, tenant)
-	if !s.pendingToken(w, r, tenant, token) {
-		return
-	}
-	s.form(w, http.StatusOK, tenant, token, "")
+	s.password.Show(w, r, tenant, issuerURL)
 }
 
 // Submit serves POST of that page: it uses the token up and sets the password.
-func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ string) {
-	token := s.links.Token(r, tenant)
-	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
-	if !page.SameOrigin(r, s.o.PublicURL) || !s.csrf.Valid(tenant, token, r.PostFormValue("csrf")) {
-		page.Error(w, http.StatusForbidden, "Cannot reset the password", "The form is not valid. Open the link in the email again.")
-		return
-	}
-	// Before the password is hashed, which is costly on purpose.
-	if !s.pendingToken(w, r, tenant, token) {
-		return
-	}
-	password := r.PostFormValue("password")
-	if !signin.ValidPassword(password) {
-		s.form(w, http.StatusBadRequest, tenant, token, lengthRule)
-		return
-	}
-	user, err := directory.ResetPassword(r.Context(), s.o.Pool, tenant, token, password)
-	switch {
-	case errors.Is(err, directory.ErrInvalid):
-		s.form(w, http.StatusBadRequest, tenant, token, lengthRule)
-		return
-	case errors.Is(err, onetime.ErrInvalid):
-		s.invalid(w, tenant)
-		return
-	case err != nil:
-		s.serverError(w, tenant, err)
-		return
+func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	s.password.Submit(w, r, tenant, issuerURL)
+}
+
+// reset is the Set of the page of a link.
+func (s *Service) reset(ctx context.Context, tenant, token, password string) error {
+	user, err := directory.ResetPassword(ctx, s.o.Pool, tenant, token, password)
+	if err != nil {
+		return err
 	}
 	// Whoever reads the email of the account may try to sign in again.
 	for _, login := range []string{user.Email, user.Username} {
 		if login == "" {
 			continue
 		}
-		if err := s.o.Limiter.ClearAccount(r.Context(), ratelimit.SignIn, tenant, login); err != nil {
+		if err := s.o.Limiter.ClearAccount(ctx, ratelimit.SignIn, tenant, login); err != nil {
 			s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
 		}
 	}
-	s.o.Audit.Record(r.Context(), audit.Event{
+	s.o.Audit.Record(ctx, audit.Event{
 		Tenant: tenant, Action: "user.password_reset", Outcome: audit.Success,
 		Actor:  audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
 		Target: audit.Target{Type: "user", ID: user.Subject()},
 	})
-	s.links.Forget(w, tenant)
-	donePage.Render(w, http.StatusOK, "Password changed", nil)
-}
-
-// pendingToken answers and returns false unless the token can still be used.
-func (s *Service) pendingToken(w http.ResponseWriter, r *http.Request, tenant, token string) bool {
-	_, err := s.tokens.Peek(r.Context(), tenant, directory.PurposePasswordReset, token)
-	switch {
-	case errors.Is(err, onetime.ErrInvalid):
-		s.invalid(w, tenant)
-	case err != nil:
-		s.serverError(w, tenant, err)
-	}
-	return err == nil
-}
-
-func (s *Service) form(w http.ResponseWriter, status int, tenant, token, message string) {
-	passwordPage.Render(w, status, "Choose a new password", passwordForm{CSRF: s.csrf.Token(tenant, token), Error: message})
-}
-
-func (s *Service) invalid(w http.ResponseWriter, tenant string) {
-	s.links.Forget(w, tenant)
-	page.Error(w, http.StatusBadRequest, "Cannot reset the password", "This link is not valid, has expired or was used. Ask for a new one.")
+	return nil
 }
 
 func (s *Service) serverError(w http.ResponseWriter, tenant string, err error) {

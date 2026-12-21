@@ -27,6 +27,7 @@ tenants:
       refresh_token_max_ttl: 90d
       sso_session_idle_ttl: 8h   # browser sign-in: idle time
       sso_session_max_ttl: 24h   # and longest lifetime
+      invitation_ttl: 7d         # how long an invitation link works
       token_metadata_claims: [department]   # user metadata keys that go into tokens
       page_title: Acme Inc                  # title of the built-in pages
       # logo: ${file:/etc/tugra/logo.uri}   # data:image/png;base64,... (PNG or JPEG, at most 32 KiB)

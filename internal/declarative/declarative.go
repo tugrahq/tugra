@@ -221,6 +221,7 @@ type rawSettings struct {
 	RefreshMax  *string `yaml:"refresh_token_max_ttl"`
 	SSOIdle     *string `yaml:"sso_session_idle_ttl"`
 	SSOMax      *string `yaml:"sso_session_max_ttl"`
+	Invitation  *string `yaml:"invitation_ttl"`
 
 	TokenMetadataClaims []string `yaml:"token_metadata_claims"`
 
@@ -424,7 +425,8 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 		raw *string
 		to  *time.Duration
 	}{{"refresh_token_idle_ttl", s.RefreshIdle, &out.RefreshIdle}, {"refresh_token_max_ttl", s.RefreshMax, &out.RefreshMax},
-		{"sso_session_idle_ttl", s.SSOIdle, &out.SSOIdle}, {"sso_session_max_ttl", s.SSOMax, &out.SSOMax}} {
+		{"sso_session_idle_ttl", s.SSOIdle, &out.SSOIdle}, {"sso_session_max_ttl", s.SSOMax, &out.SSOMax},
+		{"invitation_ttl", s.Invitation, &out.InvitationTTL}} {
 		if f.raw == nil {
 			continue
 		}
@@ -434,6 +436,10 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 			continue
 		}
 		*f.to = d
+	}
+	if s.Invitation != nil {
+		// Zero means the default elsewhere, which is not what the file says.
+		v.check(path+".invitation_ttl", directory.ValidInvitationTTL(out.InvitationTTL))
 	}
 	v.check(path, out.Validate())
 	return out

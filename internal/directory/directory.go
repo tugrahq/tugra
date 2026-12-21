@@ -102,6 +102,11 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 		if err != nil {
 			return err
 		}
+		// A change of the state ends an invitation: the user no longer accepts
+		// it, or has another state.
+		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeInvitation); err != nil {
+			return err
+		}
 		if state != stateActive {
 			// Sessions end with the access that made them.
 			if err := endSessions(ctx, q, tenantID, userID); err != nil {

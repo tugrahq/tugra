@@ -11,6 +11,47 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acceptInvitation = `-- name: AcceptInvitation :one
+UPDATE users SET password_hash = $1, state = 'active', email_verified = true, updated_at = now()
+WHERE tenant_id = $2 AND id = $3 AND state = 'invited'
+  AND sha256(convert_to(email, 'UTF8')) = $4::bytea
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified
+`
+
+type AcceptInvitationParams struct {
+	PasswordHash pgtype.Text
+	TenantID     string
+	ID           pgtype.UUID
+	AddressHash  []byte
+}
+
+// The invited user chose a password through the link that was sent to the
+// address with this hash, which also verifies it. It does nothing if the user
+// has another address by now or is not invited anymore.
+func (q *Queries) AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) (User, error) {
+	row := q.db.QueryRow(ctx, acceptInvitation,
+		arg.PasswordHash,
+		arg.TenantID,
+		arg.ID,
+		arg.AddressHash,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+		&i.EmailVerified,
+	)
+	return i, err
+}
+
 const addRolePermission = `-- name: AddRolePermission :exec
 INSERT INTO role_permissions (tenant_id, role_id, permission) VALUES ($1, $2, $3)
 `
@@ -330,6 +371,65 @@ func (q *Queries) ListClients(ctx context.Context, arg ListClientsParams) ([]Cli
 			&i.Scopes,
 			&i.LoginUrl,
 			&i.LoginClient,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInvitations = `-- name: ListInvitations :many
+SELECT u.id, u.email::text AS email, u.name, t.created_at, t.expires_at,
+       ARRAY(SELECT r.role_id FROM user_roles r WHERE r.tenant_id = u.tenant_id AND r.user_id = u.id ORDER BY r.role_id COLLATE "C")::text[] AS roles
+FROM users u
+JOIN one_time_tokens t ON t.tenant_id = u.tenant_id AND t.subject = u.id::text AND t.purpose = $1
+WHERE u.tenant_id = $2 AND u.id > $3 AND u.state = 'invited'
+  AND t.consumed_at IS NULL AND t.expires_at > now()
+ORDER BY u.id LIMIT $4::int
+`
+
+type ListInvitationsParams struct {
+	Purpose  string
+	TenantID string
+	After    pgtype.UUID
+	MaxRows  int32
+}
+
+type ListInvitationsRow struct {
+	ID        pgtype.UUID
+	Email     string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	Roles     []string
+}
+
+// The invited users who have a link that still works, in the order of their ids.
+func (q *Queries) ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]ListInvitationsRow, error) {
+	rows, err := q.db.Query(ctx, listInvitations,
+		arg.Purpose,
+		arg.TenantID,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvitationsRow
+	for rows.Next() {
+		var i ListInvitationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Name,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.Roles,
 		); err != nil {
 			return nil, err
 		}

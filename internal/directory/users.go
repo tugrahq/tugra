@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -140,6 +141,102 @@ func ResetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID, token, sec
 		return User{}, err
 	}
 	return toUser(row)
+}
+
+// PurposeInvitation is the purpose of the one-time token of an invitation. The
+// token holds the EmailAddressHash of the address that got it.
+const PurposeInvitation = "invitation"
+
+// AcceptInvitation uses up the token of an invitation, gives its user the
+// password and makes the user active, in one transaction. It returns ErrInvalid
+// for a password that the policy refuses, which leaves the token unused, and
+// onetime.ErrInvalid for a token that does not work, including one of a user who
+// is not invited anymore or has another address by now.
+func AcceptInvitation(ctx context.Context, pool *pgxpool.Pool, tenantID, token, secret string) (User, error) {
+	hash, err := hashPassword(ctx, tenantID, secret)
+	if err != nil {
+		return User{}, err
+	}
+	var row dbgen.User
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		used, err := onetime.Consume(ctx, q, tenantID, PurposeInvitation, token)
+		if err != nil {
+			return err
+		}
+		var id pgtype.UUID
+		if err := id.Scan(used.Subject); err != nil {
+			return onetime.ErrInvalid
+		}
+		row, err = q.AcceptInvitation(ctx, dbgen.AcceptInvitationParams{TenantID: tenantID, ID: id, PasswordHash: text(hash), AddressHash: used.Data})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return onetime.ErrInvalid
+		}
+		return err
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return toUser(row)
+}
+
+// CreateInvitedUser adds an invited user with the roles, all or nothing.
+func CreateInvitedUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, profile Profile, roles []string) (User, error) {
+	var user User
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		var err error
+		if user, err = insertUser(ctx, q, tenantID, NewUser{Profile: profile}); err != nil {
+			return err
+		}
+		for _, role := range roles {
+			if err := q.AssignRole(ctx, dbgen.AssignRoleParams{TenantID: tenantID, UserID: user.ID, RoleID: role}); err != nil {
+				return translate(err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
+// Invitation is an invited user who has a link that still works.
+type Invitation struct {
+	UserID             pgtype.UUID
+	Email, Name        string
+	Roles              []string
+	Created, ExpiresAt time.Time
+}
+
+// ListInvitations returns up to limit invitations after the user id after, in id
+// order. The zero UUID starts at the beginning.
+func ListInvitations(ctx context.Context, pool *pgxpool.Pool, tenantID string, after pgtype.UUID, limit int) ([]Invitation, error) {
+	rows, err := dbgen.New(pool).ListInvitations(ctx, dbgen.ListInvitationsParams{TenantID: tenantID, Purpose: PurposeInvitation, After: after, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Invitation, len(rows))
+	for i, row := range rows {
+		out[i] = Invitation{UserID: row.ID, Email: row.Email, Name: row.Name, Roles: row.Roles, Created: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time}
+	}
+	return out, nil
+}
+
+// RevokeInvitation ends the link of the user's invitation and drops the queued
+// messages. The user stays invited. It returns ErrNotFound if the user has no
+// invitation.
+func RevokeInvitation(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if err := affected(q.DeleteSubjectOneTimeTokens(ctx, dbgen.DeleteSubjectOneTimeTokensParams{
+			TenantID: tenantID, Subject: UUIDString(userID), Purposes: []string{PurposeInvitation},
+		})); err != nil {
+			return err
+		}
+		return q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID})
+	})
 }
 
 // UserByEmail returns the user of the tenant with the email address, or

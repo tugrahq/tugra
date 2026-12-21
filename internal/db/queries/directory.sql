@@ -137,3 +137,22 @@ RETURNING *;
 UPDATE users SET email_verified = true, updated_at = now()
 WHERE tenant_id = @tenant_id AND id = @id AND state IN ('invited', 'active')
   AND sha256(convert_to(email, 'UTF8')) = @address_hash::bytea;
+
+-- name: AcceptInvitation :one
+-- The invited user chose a password through the link that was sent to the
+-- address with this hash, which also verifies it. It does nothing if the user
+-- has another address by now or is not invited anymore.
+UPDATE users SET password_hash = @password_hash, state = 'active', email_verified = true, updated_at = now()
+WHERE tenant_id = @tenant_id AND id = @id AND state = 'invited'
+  AND sha256(convert_to(email, 'UTF8')) = @address_hash::bytea
+RETURNING *;
+
+-- name: ListInvitations :many
+-- The invited users who have a link that still works, in the order of their ids.
+SELECT u.id, u.email::text AS email, u.name, t.created_at, t.expires_at,
+       ARRAY(SELECT r.role_id FROM user_roles r WHERE r.tenant_id = u.tenant_id AND r.user_id = u.id ORDER BY r.role_id COLLATE "C")::text[] AS roles
+FROM users u
+JOIN one_time_tokens t ON t.tenant_id = u.tenant_id AND t.subject = u.id::text AND t.purpose = @purpose
+WHERE u.tenant_id = @tenant_id AND u.id > @after AND u.state = 'invited'
+  AND t.consumed_at IS NULL AND t.expires_at > now()
+ORDER BY u.id LIMIT @max_rows::int;

@@ -21,6 +21,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
+	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -67,6 +68,8 @@ type Mail struct {
 	Sender  mail.Sender
 	Limiter *ratelimit.Limiter
 	Verify  *emailverify.Service
+
+	Invitations *invitation.Service
 }
 
 // New returns the management API of the instance served at publicURL.
@@ -125,6 +128,9 @@ type call struct {
 	details map[string]any
 	// targetType replaces the type that the audit action names, if set.
 	targetType string
+	// failure marks the audit event of a change that answers as usual but did
+	// nothing, with the reason.
+	failure string
 }
 
 func (c *call) ctx() context.Context { return c.r.Context() }
@@ -167,7 +173,12 @@ func (a *API) serve(rt route) http.HandlerFunc {
 			c.fail(err)
 			return
 		}
-		c.record(rt, audit.Success)
+		if c.failure != "" {
+			c.details = map[string]any{"reason": c.failure}
+			c.record(rt, audit.Failure)
+		} else {
+			c.record(rt, audit.Success)
+		}
 		if body == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -212,7 +223,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user",
 }
 
 // record stores the audit event of a change. Reads have none.
@@ -263,6 +274,8 @@ func (c *call) recordRefusal(rt route, err error) {
 		reason = "no_recipient"
 	case errors.Is(err, emailverify.ErrAlreadyVerified):
 		reason = "already_verified"
+	case errors.Is(err, invitation.ErrNotInvited):
+		reason = "not_invited"
 	default:
 		return
 	}
@@ -290,7 +303,7 @@ func (c *call) fail(err error) {
 		c.w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 	case errors.Is(err, mail.ErrNotConfigured):
 		status, body = http.StatusConflict, errorBody{"smtp_not_configured", err.Error()}
-	case errors.Is(err, mail.ErrNoRecipient), errors.Is(err, directory.ErrNoEmail), errors.Is(err, emailverify.ErrAlreadyVerified):
+	case errors.Is(err, mail.ErrNoRecipient), errors.Is(err, directory.ErrNoEmail), errors.Is(err, emailverify.ErrAlreadyVerified), errors.Is(err, invitation.ErrNotInvited):
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
 	case errors.Is(err, directory.ErrInvalid):
 		status, body = http.StatusBadRequest, errorBody{"invalid_request", err.Error()}

@@ -178,6 +178,8 @@ func TestWrongFiles(t *testing.T) {
 		"metadata key empty":            {tenant("settings:\n  token_metadata_claims: ['']\n"), "a key of token_metadata_claims"},
 		"metadata key twice":            {tenant("settings:\n  token_metadata_claims: [a, a]\n"), `lists "a" twice`},
 		"metadata claims not a list":    {tenant("settings:\n  token_metadata_claims: department\n"), "cannot construct"},
+		"invitation lifetime too short": {tenant("settings:\n  invitation_ttl: 1m\n"), "5 minutes to 30 days"},
+		"invitation lifetime too long":  {tenant("settings:\n  invitation_ttl: 31d\n"), "5 minutes to 30 days"},
 		"sso duration":                  {tenant("settings:\n  sso_session_max_ttl: soon\n"), "is not a duration"},
 		"max shorter than default idle": {tenant("settings:\n  refresh_token_max_ttl: 5d\n"), "not shorter"},
 		"missing variable":              {strings.Replace(client(""), "${S}", "${NOPE}", 1), "the environment variable NOPE is not set or empty"},
@@ -296,6 +298,7 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 		"settings: {sso_session_idle_ttl: 30m, sso_session_max_ttl: 12h}\n": with(func(s *directory.Settings) {
 			s.SSOIdle, s.SSOMax = 30*time.Minute, 12*time.Hour
 		}),
+		"settings: {invitation_ttl: 2d}\n":       with(func(s *directory.Settings) { s.InvitationTTL = 48 * time.Hour }),
 		"settings: {sso_session_max_ttl: 48h}\n": with(func(s *directory.Settings) { s.SSOMax = 48 * time.Hour }),
 		"settings: {token_metadata_claims: [department, team]}\n": with(func(s *directory.Settings) {
 			s.TokenMetadataClaims = []string{"department", "team"}

@@ -14,10 +14,11 @@ type tenantList struct {
 }
 
 type settingsBody struct {
-	RefreshIdleSeconds int64 `json:"refresh_idle_seconds" doc:"how long a refresh token stays valid without use; at least 60"`
-	RefreshMaxSeconds  int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days"`
-	SSOIdleSeconds     int64 `json:"sso_idle_seconds,omitempty" doc:"how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out"`
-	SSOMaxSeconds      int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
+	RefreshIdleSeconds   int64 `json:"refresh_idle_seconds" doc:"how long a refresh token stays valid without use; at least 60"`
+	RefreshMaxSeconds    int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days"`
+	SSOIdleSeconds       int64 `json:"sso_idle_seconds,omitempty" doc:"how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out"`
+	SSOMaxSeconds        int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
+	InvitationTTLSeconds int64 `json:"invitation_ttl_seconds,omitempty" doc:"how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out"`
 
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list"`
 
@@ -198,4 +199,25 @@ type secretBody struct {
 type errorResponse struct {
 	Error       string `json:"error"`
 	Description string `json:"error_description,omitempty"`
+}
+
+type invitationInput struct {
+	Email     string   `json:"email"`
+	Name      string   `json:"name,omitempty" doc:"only for a user that the invitation creates"`
+	Roles     []string `json:"roles,omitempty" doc:"ids of the roles that the user gets; the caller must be able to assign each of them"`
+	ExpiresIn int64    `json:"expires_in_seconds,omitempty" doc:"how long the link works; 5 minutes to 30 days; the setting of the tenant if left out"`
+}
+
+type invitationBody struct {
+	UserID    string   `json:"user_id"`
+	Email     string   `json:"email"`
+	Name      string   `json:"name"`
+	Roles     []string `json:"roles"`
+	CreatedAt string   `json:"created_at" doc:"when the link was sent, RFC 3339"`
+	ExpiresAt string   `json:"expires_at" doc:"until when the link works, RFC 3339"`
+}
+
+type invitationList struct {
+	Items []invitationBody `json:"items"`
+	Next  string           `json:"next,omitempty" doc:"pass it as after to get the next page; absent on the last page"`
 }
