@@ -57,6 +57,7 @@ func TestRecordKeepsOrdinaryDetailsAndDropsSecrets(t *testing.T) {
 	// An event that cannot be stored is logged without its details, and nothing panics.
 	logs.Reset()
 	bad := event
+	bad.Tenant = "nobody"
 	bad.Details = map[string]any{"big": strings.Repeat("x", 5000), "note": "secret-free"}
 	recorder.Record(ctx, bad)
 	bad = event
@@ -68,5 +69,49 @@ func TestRecordKeepsOrdinaryDetailsAndDropsSecrets(t *testing.T) {
 	}
 	if after, _ := audit.List(ctx, pool, "acme", 0, 10); len(after) != 2 {
 		t.Errorf("%d events", len(after))
+	}
+}
+
+// Details that cannot be stored do not take the event with them: what a caller
+// sends must not decide whether it is recorded.
+func TestRecordStoresTheEventWhateverTheDetailsAre(t *testing.T) {
+	pool, err := db.Open(ctx, dbtest.New(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateTenant(ctx, pool, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	recorder := audit.NewRecorder(pool, slog.New(slog.DiscardHandler))
+	for name, c := range map[string]struct {
+		target  string
+		details map[string]any
+	}{
+		"too large":            {"r", map[string]any{"role": "admin", "permissions": []string{strings.Repeat("x", 5000)}}},
+		"a NUL in the details": {"r", map[string]any{"role": "admin", "permissions": []string{"a\x00b"}}},
+		"a NUL in the target":  {"r\x00\xff", map[string]any{"role": "admin"}},
+	} {
+		recorder.Record(ctx, audit.Event{
+			Tenant: "acme", Action: "role.create", Outcome: audit.Denied,
+			Actor: audit.Actor{Type: audit.User, ID: "u1", Realm: "acme"}, Target: audit.Target{Type: "role", ID: c.target},
+			Details: c.details,
+		})
+		events, err := audit.List(ctx, pool, "acme", 0, 1)
+		if err != nil || len(events) != 1 || events[0].Outcome != audit.Denied || events[0].Details["role"] != "admin" {
+			t.Fatalf("%s: %+v %v", name, events, err)
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM audit_events"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(name, "a NUL in the target") {
+			continue
+		}
+		if events[0].Details["truncated"] != true || events[0].Details["permissions"] != nil {
+			t.Errorf("%s: %+v", name, events[0].Details)
+		}
 	}
 }

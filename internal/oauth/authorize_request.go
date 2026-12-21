@@ -237,6 +237,10 @@ func parsePrompt(prompt string, req *authRequest) *authError {
 	return nil
 }
 
+// hintedUser names, in a stored request, the user that the id_token_hint
+// expects to sign in. It is not a parameter of the endpoint.
+const hintedUser = "hinted_user"
+
 // stored returns the request in the form that waits for a sign-in. It holds only
 // what is needed to issue the code, and no secret.
 func (r authRequest) stored() []byte {

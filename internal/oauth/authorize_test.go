@@ -1217,3 +1217,33 @@ func TestCodeStore(t *testing.T) {
 }
 
 func newValidCode() string { return strings.Repeat("A", 43) }
+
+// The built-in sign-in page holds the user to the id_token_hint as well.
+func TestSignInPageKeepsToTheIDTokenHint(t *testing.T) {
+	f := newAuthFixture(t)
+	for name, c := range map[string]struct {
+		hinted directory.User
+		want   bool
+	}{"another user": {f.bob, false}, "the same user": {f.ada, true}} {
+		page := f.get(t, "acme", valid("id_token_hint", f.idToken(t, "acme", directory.UUIDString(c.hinted.ID), "web"))).location(t)
+		req, _ := http.NewRequest(http.MethodGet, f.url+page.Path+"?"+page.RawQuery, nil)
+		shown := send(t, req)
+		form := url.Values{"login": {"ada@acme.com"}, "password": {password}}
+		for _, m := range hidden.FindAllStringSubmatch(shown.body, -1) {
+			form.Set(m[1], m[2])
+		}
+		req, _ = http.NewRequest(http.MethodPost, f.url+page.Path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", publicURL)
+		for _, cookie := range shown.Cookies() {
+			req.AddCookie(cookie)
+		}
+		res := send(t, req)
+		t.Log(name)
+		if c.want {
+			_ = codeOf(t, res)
+		} else {
+			wantError(t, res, "login_required")
+		}
+	}
+}

@@ -115,3 +115,25 @@ func TestEmailsAreCounted(t *testing.T) {
 		}
 	}
 }
+
+// A client chooses the method, so only the known ones become a label.
+func TestUnknownMethodsShareOneSeries(t *testing.T) {
+	m := metrics.New(nil)
+	h := m.Middleware(http.NotFoundHandler())
+	for i := range 20 {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(fmt.Sprintf("MADEUP%d", i), "/x", nil))
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/x", nil))
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_http_requests_total{code="404",method="other",route="unmatched"} 20`,
+		`tugra_http_requests_total{code="404",method="DELETE",route="unmatched"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+	if strings.Contains(out, "MADEUP") {
+		t.Error("a requested method became a label")
+	}
+}

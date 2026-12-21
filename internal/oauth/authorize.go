@@ -137,7 +137,7 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 	case client.LoginURL != "":
 		e.startCustomLogin(w, r, tenant, client, req, hinted)
 	default:
-		e.signIn(w, r, tenant, issuerURL, req)
+		e.signIn(w, r, tenant, issuerURL, req, hinted)
 	}
 }
 
@@ -145,9 +145,17 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 // in. It is the continuation of the page. The request waited in the store, so it
 // is checked again against the client as it is now.
 func (e *AuthorizeEndpoint) Continue(w http.ResponseWriter, r *http.Request, c login.Completed) {
-	if req, ok := e.resume(w, r, c.Tenant, c.Request.ClientID, c.Request.Data); ok {
-		e.issue(w, r, c.Tenant, req, c.Session)
+	req, ok := e.resume(w, r, c.Tenant, c.Request.ClientID, c.Request.Data)
+	if !ok {
+		return
 	}
+	// It parsed in resume.
+	stored, _ := url.ParseQuery(string(c.Request.Data))
+	if hinted := stored.Get(hintedUser); hinted != "" && hinted != directory.UUIDString(c.Session.UserID) {
+		e.refuse(w, r, c.Tenant, req, &authError{Code: "login_required", Description: "another user signed in than the id_token_hint names"})
+		return
+	}
+	e.issue(w, r, c.Tenant, req, c.Session)
 }
 
 // resume reads a request that waited for a sign-in and checks it against the
@@ -197,8 +205,12 @@ func (e *AuthorizeEndpoint) issue(w http.ResponseWriter, r *http.Request, tenant
 }
 
 // signIn keeps the request and sends the browser to the sign-in page.
-func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, req authRequest) {
-	id, err := e.o.Logins.Create(r.Context(), tenant, login.Request{ClientID: req.ClientID, LoginHint: req.LoginHint, Data: req.stored()})
+func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, req authRequest, hinted string) {
+	data := req.stored()
+	if hinted != "" {
+		data = append(data, "&"+url.Values{hintedUser: {hinted}}.Encode()...)
+	}
+	id, err := e.o.Logins.Create(r.Context(), tenant, login.Request{ClientID: req.ClientID, LoginHint: req.LoginHint, Data: data})
 	if err != nil {
 		e.fail(w, r, tenant, req, "cannot store the sign-in request", err)
 		return

@@ -175,7 +175,7 @@ func putSettings(c *call) (any, error) {
 		"invitation_ttl_seconds": in.InvitationTTLSeconds,
 		"refresh_idle_seconds":   in.RefreshIdleSeconds, "refresh_max_seconds": in.RefreshMaxSeconds,
 		"sso_idle_seconds": in.SSOIdleSeconds, "sso_max_seconds": in.SSOMaxSeconds,
-		"token_metadata_claims": list(in.TokenMetadataClaims),
+		"token_metadata_claims": normalised(in.TokenMetadataClaims),
 		// The logo itself is too large for an audit event.
 		"page_title": in.PageTitle, "logo": in.Logo != "",
 	}
@@ -199,6 +199,12 @@ func list(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// normalised returns the values sorted and each once, as they are stored, for
+// the audit log.
+func normalised(s []string) []string {
+	return list(slices.Compact(slices.Sorted(slices.Values(s))))
 }
 
 // Users
@@ -400,7 +406,7 @@ func createInvitation(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.details = map[string]any{"roles": list(in.Roles)}
+	c.details = map[string]any{"roles": normalised(in.Roles)}
 	var ttl time.Duration
 	if in.ExpiresIn != 0 {
 		ttl = secondsToDuration(in.ExpiresIn)
@@ -605,7 +611,7 @@ func createRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.target, c.details = in.ID, map[string]any{"permissions": in.Permissions}
+	c.target, c.details = in.ID, map[string]any{"permissions": normalised(in.Permissions)}
 	if err := c.p.MayHandleRole(nil, in.Permissions); err != nil {
 		return nil, err
 	}
@@ -630,7 +636,7 @@ func putRole(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.details = map[string]any{"permissions_before": before, "permissions": in.Permissions}
+	c.details = map[string]any{"permissions_before": before, "permissions": normalised(in.Permissions)}
 	if err := c.p.MayHandleRole(before, in.Permissions); err != nil {
 		return nil, err
 	}
@@ -873,8 +879,8 @@ func removeClientRole(c *call) (any, error) {
 
 func clientDetails(cl directory.Client) map[string]any {
 	return map[string]any{
-		"grants": nonNil(cl.Grants), "public": cl.Public, "management_api": cl.ManagementAPI, "disabled": cl.Disabled,
+		"grants": normalised(cl.Grants), "public": cl.Public, "management_api": cl.ManagementAPI, "disabled": cl.Disabled,
 		"redirect_uris": len(cl.RedirectURIs), "post_logout_redirect_uris": len(cl.PostLogoutRedirectURIs),
-		"scopes": nonNil(cl.Scopes), "login_url": cl.LoginURL != "",
+		"scopes": normalised(cl.Scopes), "login_url": cl.LoginURL != "",
 	}
 }

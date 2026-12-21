@@ -110,3 +110,27 @@ func TestAdministratorEventsHoldNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Repeating a value does not push an event out of the log, and the log holds
+// the lists as they are stored.
+func TestAuditRecordsNormalisedLists(t *testing.T) {
+	f := newFixture(t)
+	acme := "/tenants/acme"
+	repeat := func(v string) []string { return slices.Repeat([]string{v}, 500) }
+	f.expect(t, 201, f.root, "POST", acme+"/permissions", map[string]any{"name": "invoice:read"})
+	f.expect(t, 201, f.root, "POST", acme+"/roles", map[string]any{"id": "helper", "permissions": repeat("invoice:read")})
+	f.expectError(t, 403, "escalation", f.limited, "PUT", acme+"/roles/helper", map[string]any{"permissions": repeat("tugra:settings:write")})
+	f.expect(t, 201, f.root, "POST", acme+"/clients", map[string]any{"id": "job", "grants": repeat("client_credentials")})
+	want := map[string]string{"role.create": "permissions", "role.update": "permissions", "client.create": "grants"}
+	for _, e := range f.events(t, "acme") {
+		if key, ok := want[e.Action]; ok {
+			if values, _ := e.Details[key].([]any); len(values) != 1 {
+				t.Errorf("%s: %v", e.Action, e.Details)
+			}
+			delete(want, e.Action)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("not recorded: %v", want)
+	}
+}
