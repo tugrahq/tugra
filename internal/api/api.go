@@ -27,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 const (
@@ -55,6 +56,7 @@ type API struct {
 	audit     *audit.Recorder
 	logger    *slog.Logger
 	mail      Mail
+	factors   *totp.Store
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so
 	// without a limit enough waiting changes would take every connection and
@@ -73,8 +75,8 @@ type Mail struct {
 }
 
 // New returns the management API of the instance served at publicURL.
-func New(pool *pgxpool.Pool, auth *management.Authenticator, signingKeys *keys.Store, smtp Mail, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
-	return &API{pool: pool, auth: auth, keys: signingKeys, mail: smtp, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
+func New(pool *pgxpool.Pool, auth *management.Authenticator, signingKeys *keys.Store, smtp Mail, factors *totp.Store, publicURL string, recorder *audit.Recorder, logger *slog.Logger) *API {
+	return &API{pool: pool, auth: auth, keys: signingKeys, mail: smtp, factors: factors, publicURL: publicURL, audit: recorder, logger: logger, guards: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
 }
 
 // Handler serves every route of the table.
@@ -201,6 +203,10 @@ func (systemRealmError) Error() string { return "only a system administrator may
 
 func (systemRealmError) Is(target error) bool { return target == management.ErrSystemOnly }
 
+// errCommandLine refuses to reset the second factor of a system administrator,
+// which only the command line of the binary does.
+var errCommandLine = errors.New("the second factor of a user of the system realm is reset from the command line: tugra mfa reset <login>")
+
 // lock takes the management lock of the tenant, or gives up after lockWait.
 func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, lockWait)
@@ -256,7 +262,7 @@ func (c *call) record(rt route, outcome string) {
 // recordRefusal records a change that the escalation rules refused, and a
 // message that was not sent.
 func (c *call) recordRefusal(rt route, err error) {
-	if errors.Is(err, management.ErrEscalation) || errors.Is(err, management.ErrSystemOnly) {
+	if errors.Is(err, management.ErrEscalation) || errors.Is(err, management.ErrSystemOnly) || errors.Is(err, errCommandLine) {
 		c.record(rt, audit.Denied)
 		return
 	}
@@ -307,7 +313,9 @@ func (c *call) fail(err error) {
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
 	case errors.Is(err, directory.ErrInvalid):
 		status, body = http.StatusBadRequest, errorBody{"invalid_request", err.Error()}
-	case errors.Is(err, directory.ErrNotFound):
+	case errors.Is(err, errCommandLine):
+		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
+	case errors.Is(err, directory.ErrNotFound), errors.Is(err, totp.ErrNoFactor), errors.Is(err, totp.ErrNoUser):
 		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
 	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets):
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}

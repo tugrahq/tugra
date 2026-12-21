@@ -89,7 +89,7 @@ func newFixture(t *testing.T) *fixture {
 	srv.Config.Handler = server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: f.url, PublicKeys: signing.Public,
 		API: api.New(pool, management.NewAuthenticator(pool, signing, logger), signing,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: service}, f.url, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: service}, nil, f.url, recorder, logger).Handler(),
 		VerifyEmailPage: service.Show, VerifyEmailSubmit: service.Submit,
 	}, logger)
 	srv.Start()

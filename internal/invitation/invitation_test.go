@@ -98,7 +98,7 @@ func newFixture(t *testing.T) *fixture {
 	srv.Config.Handler = server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: f.url, PublicKeys: signing.Public,
 		API: api.New(pool, management.NewAuthenticator(pool, signing, logger), signing,
-			api.Mail{Store: smtp, Limiter: limiter, Invitations: service}, f.url, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Invitations: service}, nil, f.url, recorder, logger).Handler(),
 		SignIn:           direct.Serve,
 		AcceptInvitation: direct.AcceptInvitation(service.Accept),
 		InvitationPage:   service.Show, InvitationSubmit: service.Submit,

@@ -53,3 +53,8 @@ WHERE substring(secret FROM 1 FOR octet_length(@current_prefix::bytea)) <> @curr
 -- Writes only over the value that was read.
 UPDATE totp_factors SET secret = @secret
 WHERE tenant_id = @tenant_id AND user_id = @user_id AND secret = @previous;
+
+-- name: ConfirmedTOTPUsers :many
+-- Which of the users have a factor.
+SELECT user_id FROM totp_factors
+WHERE tenant_id = @tenant_id AND user_id = ANY(@user_ids::uuid[]) AND confirmed_at IS NOT NULL;

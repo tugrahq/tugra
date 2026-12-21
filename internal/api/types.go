@@ -65,6 +65,7 @@ type userBody struct {
 	State    string         `json:"state" enum:"invited,active,suspended,deleted"`
 	// EmailVerified is false again after the address changes.
 	EmailVerified bool     `json:"email_verified"`
+	MFAEnabled    bool     `json:"mfa_enabled" doc:"the user has set up a second factor"`
 	Roles         []string `json:"roles,omitempty" doc:"only when a single user is read"`
 }
 

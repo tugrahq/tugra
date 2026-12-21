@@ -38,6 +38,7 @@ import (
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 const publicURL = "https://id.example.com"
@@ -114,7 +115,7 @@ func newFixture(t *testing.T) fixture {
 		serve(smtp)
 	}
 	serve = func(smtp api.Mail) {
-		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, publicURL, audit.NewRecorder(pool, discard), discard).Handler())
+		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, audit.NewRecorder(pool, discard), discard).Handler())
 	}
 	serve(smtp)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,

@@ -50,6 +50,9 @@ func main() {
 
 // execute runs the program and returns its exit code.
 func execute(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "mfa" {
+		return executeMFA(args[1:], getenv, stdout, stderr)
+	}
 	done, err := handleArgs(args, stdout)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "tugra:", err)
@@ -70,9 +73,9 @@ func execute(args []string, getenv func(string) string, stdout, stderr io.Writer
 	return 0
 }
 
-// handleArgs answers the command line. Tugra is configured through the
-// environment, so --version is the only argument. It reports whether the
-// program has finished its work.
+// handleArgs answers the command line of the server. Tugra is configured through
+// the environment, so --version is the only argument besides the commands that
+// execute takes first. It reports whether the program has finished its work.
 func handleArgs(args []string, stdout io.Writer) (bool, error) {
 	for _, arg := range args {
 		switch arg {
@@ -222,7 +225,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
 		API: api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations}, cfg.PublicURL, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations}, factors, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,

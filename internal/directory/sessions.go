@@ -77,6 +77,16 @@ func AuthenticateUser(ctx context.Context, pool *pgxpool.Pool, tenantID, login, 
 	return toUser(row)
 }
 
+// UserByLogin returns the user that a login stands for: an email address, or a
+// username if it has no "@". It returns ErrNotFound if the tenant has none.
+func UserByLogin(ctx context.Context, pool *pgxpool.Pool, tenantID, login string) (User, error) {
+	row, err := findByLogin(ctx, dbgen.New(pool), tenantID, login)
+	if err != nil {
+		return User{}, err
+	}
+	return toUser(row)
+}
+
 // findByLogin looks a user up by email address, or by username when login has no "@".
 func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) (dbgen.User, error) {
 	var row dbgen.User
@@ -97,9 +107,9 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 	return row, translate(err)
 }
 
-// endSessions ends every open session of the user, in the browser and of the
-// clients.
-func endSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
+// EndSessions ends every open session of the user, in the browser and of the
+// clients, as part of the transaction of q.
+func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
 	if err := q.EndUserSSOSessions(ctx, dbgen.EndUserSSOSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {
 		return err
 	}
@@ -229,6 +239,6 @@ func EndUserSession(ctx context.Context, pool *pgxpool.Pool, tenantID string, us
 // clients.
 func EndUserSessions(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return endSessions(ctx, dbgen.New(tx), tenantID, userID)
+		return EndSessions(ctx, dbgen.New(tx), tenantID, userID)
 	})
 }

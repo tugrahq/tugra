@@ -166,6 +166,24 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. If a stored value was encrypted with a key that is not configured, Tugra still starts, because it checks a key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with a key that is not configured`. Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
 
+## Reset the second factor of a system administrator
+
+A system administrator who lost the device cannot be reset through the management API, which refuses users of the system realm. Run the command instead, on the host or in the container, with the environment of the server:
+
+```bash
+tugra mfa reset <login>
+# in a container (the image has no shell, so give the command directly):
+docker exec tugra /tugra mfa reset admin
+kubectl exec deploy/tugra -- /tugra mfa reset admin
+```
+
+`<login>` is the email address or username of a user of the system realm. A user of a tenant is not found; reset them with `DELETE /api/v1/tenants/{tenant}/users/{user}/mfa`.
+
+- The command removes the second factor, clears the lockout of wrong codes and ends every session of the user. It prints the user id, never a secret.
+- It reads `TUGRA_DATABASE_URL` and `TUGRA_ENCRYPTION_KEY` (and the decrypt keys), like the server. It runs no migrations and does not apply the configuration file, so run it against a database that the server has migrated.
+- It writes the event `user.mfa_reset` with the actor type `command_line`. Whoever can run it can reach the database, so protect that access as you protect the database.
+- Exit code `1` with a message: no such user, the user has no second factor, or the database cannot be reached. Exit code `2`: wrong arguments.
+
 ## Rotating the encryption key
 
 `TUGRA_ENCRYPTION_KEY` encrypts. `TUGRA_ENCRYPTION_DECRYPT_KEYS` is a list of further keys, separated by commas, that only decrypt. Each stored value records which key encrypted it.

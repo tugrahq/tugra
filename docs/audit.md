@@ -5,7 +5,7 @@ Tugra records who did what, in the table `audit_events`, one log per tenant. An 
 An event has a time, an `action`, an `outcome`, the actor, the target, and a few `details`.
 
 - **Outcome:** `success`, `failure` (an attempt that did not work, such as a wrong password) or `denied` (a change that the escalation rules refused).
-- **Actor:** `user` or `client` with its id and the realm where it is known, or `configuration` (id `file`) when the configuration file is applied at startup. A failed sign-in has the actor `anonymous`, because nobody is known.
+- **Actor:** `user` or `client` with its id and the realm where it is known, `configuration` (id `file`) when the configuration file is applied at startup, or `command_line` when someone runs a command of the binary, such as `tugra mfa reset`. A failed sign-in has the actor `anonymous`, because nobody is known.
 - **Target:** the type and id of what it was done to.
 - A system administrator who acts in a tenant is in that tenant's log with the realm `system`. Creating a tenant is in the log of the system realm.
 
@@ -31,6 +31,7 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `token.issue` | A client gets a token for the management API. |
 | `token.revoke` | A client revokes a refresh token at the revocation endpoint. `success`: the session of the token ended (the target is the `session`, the details name the user and the `kind`, `refresh_token`). `failure`: the client presented a token that belongs to another client, nothing ended (the target is the session of that token). A token that does not exist, or whose session has ended, leaves no event. The token is never stored. At most 60 requests per IP address and 300 per client in 5 minutes are answered. |
 | `tenant.create`, `settings.update` | Management API. |
+| `user.mfa_reset` | The second factor of a user was removed and their sessions ended. Management API: the actor is the caller; a user who holds a `tugra:` permission that the caller does not hold, or of the system realm, gives `denied`. Command line (`tugra mfa reset`): the actor type is `command_line` with the id `mfa reset`, the realm is `system`, and nothing in the event says who ran it, because Tugra does not know. Both target the `user`. A user without a factor leaves no event. |
 | `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
 | `config.create`, `config.update`, `config.claim`, `config.release` | The configuration file, at startup. The target is the tenant, permission, role, client or SMTP settings (`smtp`, with the tenant as id). A change that leaves an object as it was is not recorded. |

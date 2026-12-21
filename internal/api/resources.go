@@ -13,6 +13,7 @@ import (
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 const (
@@ -63,6 +64,7 @@ func (a *API) routes() []route {
 		{method: "PUT", path: user + "/email-verified", permission: usersWrite, tag: "Users", summary: "Mark the email address of a user as verified, without a message", status: 204, guarded: true, audit: "user.email_verify", handle: markEmailVerified},
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
+		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user, which ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
 		{method: "GET", path: sessions, permission: usersRead, tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
@@ -237,6 +239,9 @@ func listUsers(c *call) (any, error) {
 	for i, u := range rows {
 		out.Items[i] = toUserBody(u)
 	}
+	if err := c.addFactors(rows, out.Items); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -269,9 +274,41 @@ func getUser(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	body := toUserBody(u)
+	body, err := c.userBody(u)
 	body.Roles = access.Roles
-	return body, nil
+	return body, err
+}
+
+// userBody is the answer about one user.
+func (c *call) userBody(u directory.User) (userBody, error) {
+	out := []userBody{toUserBody(u)}
+	err := c.addFactors([]directory.User{u}, out)
+	return out[0], err
+}
+
+// addFactors says in the answers about the users who has a second factor.
+func (c *call) addFactors(users []directory.User, out []userBody) error {
+	ids := make([]pgtype.UUID, len(users))
+	for i, u := range users {
+		ids[i] = u.ID
+	}
+	enabled, err := totp.ConfirmedUsers(c.ctx(), c.pool, c.tenant, ids)
+	for i, u := range users {
+		out[i].MFAEnabled = enabled[u.ID]
+	}
+	return err
+}
+
+// resetMFA removes the factor of a user who lost the device.
+func resetMFA(c *call) (any, error) {
+	if c.tenant == directory.SystemTenant {
+		return nil, errCommandLine
+	}
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	return nil, c.factors.Reset(c.ctx(), c.tenant, id)
 }
 
 // user reads a user. A deleted user does not exist for the API.
@@ -313,7 +350,7 @@ func putUser(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toUserBody(u), nil
+	return c.userBody(u)
 }
 
 func deleteUser(c *call) (any, error) {

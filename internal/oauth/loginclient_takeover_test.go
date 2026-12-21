@@ -32,7 +32,7 @@ func TestLoginClientCannotBeTakenOver(t *testing.T) {
 	must(directory.CreateClient(ctx, f.pool, "acme", directory.Client{ID: "admin", Grants: []string{directory.GrantClientCredentials}, ManagementAPI: true}))
 	must(directory.AssignClientRole(ctx, f.pool, "acme", "admin", "client-admin"))
 	discard := slog.New(slog.DiscardHandler)
-	srv := httptest.NewServer(api.New(f.pool, management.NewAuthenticator(f.pool, f.keys, discard), f.keys, api.Mail{}, publicURL, audit.NewRecorder(f.pool, discard), discard).Handler())
+	srv := httptest.NewServer(api.New(f.pool, management.NewAuthenticator(f.pool, f.keys, discard), f.keys, api.Mail{}, nil, publicURL, audit.NewRecorder(f.pool, discard), discard).Handler())
 	t.Cleanup(srv.Close)
 	bearer, err := token.NewIssuer(f.keys).Access(ctx, "acme", f.issuer, token.Access{Subject: "admin", Audience: "tugra", ClientID: "admin"})
 	must(err)
