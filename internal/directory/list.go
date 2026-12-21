@@ -51,6 +51,23 @@ func ListUsers(ctx context.Context, pool *pgxpool.Pool, tenantID string, after p
 	return out, nil
 }
 
+// SearchUsers is ListUsers for the users whose email, username or name holds
+// the text q, in any case. The text is compared as it is: % and _ are no
+// wildcards.
+func SearchUsers(ctx context.Context, pool *pgxpool.Pool, tenantID, q string, after pgtype.UUID, limit int) ([]User, error) {
+	rows, err := dbgen.New(pool).SearchUsers(ctx, dbgen.SearchUsersParams{TenantID: tenantID, After: after, Q: q, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]User, len(rows))
+	for i, row := range rows {
+		if out[i], err = toUser(row); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // GetRole returns a role with its permissions.
 func GetRole(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) (Role, error) {
 	row, err := dbgen.New(pool).GetRole(ctx, dbgen.GetRoleParams{TenantID: tenantID, ID: id})

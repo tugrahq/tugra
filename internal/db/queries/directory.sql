@@ -97,6 +97,18 @@ SELECT * FROM users
 WHERE tenant_id = @tenant_id AND id > @after AND state <> 'deleted'
 ORDER BY id LIMIT @max_rows::int;
 
+-- name: SearchUsers :many
+-- Users whose email, username or name holds the text, in any case. strpos
+-- compares plain text, so % and _ in the text are not wildcards. The tenant
+-- narrows the scan through the index on (tenant_id, id); a substring has no
+-- index of its own.
+SELECT * FROM users
+WHERE tenant_id = @tenant_id AND id > @after AND state <> 'deleted'
+  AND (strpos(lower(COALESCE(email, '')), lower(@q::text)) > 0
+    OR strpos(lower(COALESCE(username, '')), lower(@q::text)) > 0
+    OR strpos(lower(name), lower(@q::text)) > 0)
+ORDER BY id LIMIT @max_rows::int;
+
 -- name: ListRoles :many
 SELECT r.id, r.name,
        COALESCE(array_agg(rp.permission ORDER BY rp.permission COLLATE "C") FILTER (WHERE rp.permission IS NOT NULL), '{}')::text[] AS permissions

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -52,9 +53,11 @@ func operation(rt route, schemas map[string]any) map[string]any {
 		"summary":              rt.summary,
 		"tags":                 []string{rt.tag},
 		"security":             []any{map[string]any{"bearer": []string{}}},
-		"x-tugra-permission":   rt.permission,
-		"x-tugra-system-only":  !strings.Contains(rt.path, "{tenant}"),
+		"x-tugra-system-only":  !strings.Contains(rt.path, "{tenant}") && !rt.self,
 		"x-tugra-serializable": rt.guarded,
+	}
+	if rt.permission != "" {
+		op["x-tugra-permission"] = rt.permission
 	}
 	var params []any
 	for _, m := range pathParam.FindAllStringSubmatch(rt.path, -1) {
@@ -64,6 +67,9 @@ func operation(rt route, schemas map[string]any) map[string]any {
 		params = append(params,
 			map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
 			map[string]any{"name": "after", "in": "query", "description": "The `next` of the previous page.", "schema": map[string]any{"type": "string"}})
+	}
+	if rt.searches {
+		params = append(params, map[string]any{"name": "q", "in": "query", "description": "Only the users whose email, username or name holds this text, in any case. It is plain text: `%` and `_` match themselves. At most 100 characters. Combines with `limit` and `after`.", "schema": map[string]any{"type": "string", "maxLength": maxSearch}})
 	}
 	if len(params) > 0 {
 		op["parameters"] = params
@@ -144,7 +150,15 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 	case reflect.Struct:
 		properties := map[string]any{}
 		var required []string
-		for f := range t.Fields() {
+		fields := slices.Collect(t.Fields())
+		// An embedded struct stands for its fields, as in the JSON.
+		for i := 0; i < len(fields); i++ {
+			if fields[i].Anonymous {
+				fields = slices.Concat(fields[:i], slices.Collect(fields[i].Type.Fields()), fields[i+1:])
+				i--
+			}
+		}
+		for _, f := range fields {
 			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 			var prop map[string]any
 			if f.Type.Kind() == reflect.Struct {

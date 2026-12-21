@@ -46,3 +46,14 @@ SELECT EXISTS (SELECT 1 FROM permissions WHERE tenant_id = $1 AND name = $2);
 
 -- name: RenameTenant :execrows
 UPDATE tenants SET name = $2 WHERE id = $1;
+
+-- name: OwnedConfigIDs :many
+-- Which of these objects of one kind the configuration file owns now.
+SELECT id FROM config_objects
+WHERE tenant_id = @tenant_id AND kind = @kind AND state = 'owned' AND id = ANY(@ids::text[]);
+
+-- name: OwnedConfigTenants :many
+-- Which of these tenants the configuration file owns now. The file owns a
+-- tenant under the id of the tenant itself.
+SELECT tenant_id FROM config_objects
+WHERE kind = 'tenant' AND state = 'owned' AND id = tenant_id AND tenant_id = ANY(@tenant_ids::text[]);

@@ -773,6 +773,63 @@ func (q *Queries) RolePermissions(ctx context.Context, arg RolePermissionsParams
 	return items, nil
 }
 
+const searchUsers = `-- name: SearchUsers :many
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified FROM users
+WHERE tenant_id = $1 AND id > $2 AND state <> 'deleted'
+  AND (strpos(lower(COALESCE(email, '')), lower($3::text)) > 0
+    OR strpos(lower(COALESCE(username, '')), lower($3::text)) > 0
+    OR strpos(lower(name), lower($3::text)) > 0)
+ORDER BY id LIMIT $4::int
+`
+
+type SearchUsersParams struct {
+	TenantID string
+	After    pgtype.UUID
+	Q        string
+	MaxRows  int32
+}
+
+// Users whose email, username or name holds the text, in any case. strpos
+// compares plain text, so % and _ in the text are not wildcards. The tenant
+// narrows the scan through the index on (tenant_id, id); a substring has no
+// index of its own.
+func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, searchUsers,
+		arg.TenantID,
+		arg.After,
+		arg.Q,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Email,
+			&i.Username,
+			&i.PasswordHash,
+			&i.State,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Name,
+			&i.Metadata,
+			&i.EmailVerified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setUserState = `-- name: SetUserState :exec
 UPDATE users SET state = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2
 `

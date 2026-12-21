@@ -96,6 +96,16 @@ A user answer has `mfa_enabled`: `true` if the user has set up a second factor. 
 - It answers `404 not_found` for a user without a second factor, a deleted user and a user of another tenant. Nothing ends then.
 - It answers `409 conflict` for the tenant `system`, also to a system administrator. A system administrator who lost the device is reset from the command line, see [Reset the second factor of a system administrator](installation.md#reset-the-second-factor-of-a-system-administrator).
 
+## Caller, search and configuration ownership
+
+These help a user interface, and other callers too.
+
+- `GET /api/v1/me` says who the token is: `realm` (a tenant id, or `system`), `subject` (the user or client id), `type` (`user` or `client`), `system` (the caller belongs to the system realm) and `permissions`, the `tugra:` permissions that the caller holds now. Any valid management token will do, from a tenant or from the system realm, and no permission is needed. The permissions are read from the database, not from the token, so a role that was changed shows at once. A system caller holds all of them, so all are listed. A token that is not valid, or whose user is suspended or deleted, or whose session ended, or whose client is disabled, is `401 invalid_token`. The answer is about the caller only.
+- `GET .../users?q=text` lists only the users whose email, username or name holds the text, in any case. It is plain text: `%` and `_` match themselves, and the text goes to the database as a parameter. It is trimmed, at most 100 characters, with no control characters, else `400 invalid_request`. It needs `tugra:users:read`, stays in the tenant of the path and never finds a deleted user, whose personal data is gone. `limit` and `after` work as without `q`, and the order is by id. Without `q`, or with an empty one, the list is as before.
+- Objects that the configuration file defines have `locked: true` when they are read: tenants (with their settings), the settings of the system realm, permissions, roles and clients, and the SMTP settings. A change of such an object answers `409 managed_by_configuration`. An object that left the file has `locked: false`. `locked` is read-only. The settings of a tenant can be sent back to `PUT` as they were read, and the flag is ignored.
+
+Search has no index of its own. A substring match cannot use a b-tree index, and a trigram index would need the `pg_trgm` extension, which a database user without the right to create extensions cannot add. The query reads the users of one tenant in id order through the index on `(tenant_id, id)` and stops at the page size, so a page costs a scan of the tenant at worst. That is a few milliseconds for tens of thousands of users per tenant. If a tenant grows far beyond that and search is slow, add the extension and a `gin (lower(email) gin_trgm_ops)` index, and the query can use it with `ILIKE`.
+
 ## Not yet in the API
 
 Tenant deletion and the audit log come with the features they belong to.

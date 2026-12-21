@@ -40,8 +40,10 @@ func (a *API) routes() []route {
 	)
 	created, ok := 201, 200
 	return []route{
+		{method: "GET", path: "/me", tag: "Caller", summary: "Read who the token is and what it may do; any management token, no permission", response: meBody{}, status: ok, self: true, handle: getMe},
+
 		{method: "GET", path: tenants, permission: settingsRead, tag: "Tenants", summary: "List tenants (system only)", response: tenantList{}, status: ok, paged: true, handle: listTenants},
-		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantBody{}, response: tenantBody{}, status: created, audit: "tenant.create", handle: createTenant},
+		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantInput{}, response: tenantBody{}, status: created, audit: "tenant.create", handle: createTenant},
 		{method: "GET", path: tenant, permission: settingsRead, tag: "Tenants", summary: "Read a tenant", response: tenantBody{}, status: ok, handle: getTenant},
 		{method: "POST", path: tenant + "/signing-keys/rotate", permission: settingsWrite, tag: "Tenants", summary: "Rotate the signing key of a tenant or of the system realm (system only)", status: 204, systemOnly: true, audit: "key.rotate", handle: rotateSigningKey},
 
@@ -53,7 +55,7 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Remove the SMTP settings of a tenant, so that those of the system apply", status: 204, audit: "smtp.update", handle: deleteSMTP},
 		{method: "POST", path: tenant + "/smtp/test", permission: settingsWrite, tag: "SMTP", summary: "Send a test message with the settings that apply to a tenant", request: smtpTestBody{}, status: 204, sends: true, audit: "smtp.test", handle: testSMTP},
 
-		{method: "GET", path: users, permission: usersRead, tag: "Users", summary: "List users", response: userList{}, status: ok, paged: true, handle: listUsers},
+		{method: "GET", path: users, permission: usersRead, tag: "Users", summary: "List users, or search them with q", response: userList{}, status: ok, paged: true, searches: true, handle: listUsers},
 		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, audit: "user.create", handle: createUser},
 		{method: "GET", path: user, permission: usersRead, tag: "Users", summary: "Read a user with their roles", response: userBody{}, status: ok, handle: getUser},
 		{method: "PUT", path: user, permission: usersWrite, tag: "Users", summary: "Replace the profile of a user", request: profileBody{}, response: userBody{}, status: ok, guarded: true, audit: "user.update", handle: putUser},
@@ -75,13 +77,13 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: invitee, permission: usersWrite, tag: "Invitations", summary: "Revoke an invitation; the user stays invited", status: 204, guarded: true, audit: "invitation.revoke", handle: revokeInvitation},
 
 		{method: "GET", path: roles, permission: rolesRead, tag: "Roles", summary: "List roles with their permissions", response: roleList{}, status: ok, paged: true, handle: listRoles},
-		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleBody{}, response: roleBody{}, status: created, guarded: true, audit: "role.create", handle: createRole},
+		{method: "POST", path: roles, permission: rolesWrite, tag: "Roles", summary: "Create a role", request: roleInput{}, response: roleBody{}, status: created, guarded: true, audit: "role.create", handle: createRole},
 		{method: "GET", path: role, permission: rolesRead, tag: "Roles", summary: "Read a role", response: roleBody{}, status: ok, handle: getRole},
 		{method: "PUT", path: role, permission: rolesWrite, tag: "Roles", summary: "Replace the name and permissions of a role", request: updateRoleBody{}, response: roleBody{}, status: ok, guarded: true, audit: "role.update", handle: putRole},
 		{method: "DELETE", path: role, permission: rolesWrite, tag: "Roles", summary: "Delete a role, taking it from its users and clients", status: 204, guarded: true, audit: "role.delete", handle: deleteRole},
 
 		{method: "GET", path: permissions, permission: rolesRead, tag: "Permissions", summary: "List application permissions", response: permissionList{}, status: ok, paged: true, handle: listPermissions},
-		{method: "POST", path: permissions, permission: rolesWrite, tag: "Permissions", summary: "Create an application permission", request: permissionBody{}, response: permissionBody{}, status: created, audit: "permission.create", handle: createPermission},
+		{method: "POST", path: permissions, permission: rolesWrite, tag: "Permissions", summary: "Create an application permission", request: permissionInput{}, response: permissionBody{}, status: created, audit: "permission.create", handle: createPermission},
 		{method: "DELETE", path: permissions + "/{permission}", permission: rolesWrite, tag: "Permissions", summary: "Delete a permission, taking it from the roles that hold it", status: 204, audit: "permission.delete", handle: deletePermission},
 
 		{method: "GET", path: clients, permission: clientsRead, tag: "Clients", summary: "List clients", response: clientList{}, status: ok, paged: true, handle: listClients},
@@ -108,15 +110,23 @@ func listTenants(c *call) (any, error) {
 		return nil, err
 	}
 	rows, next := trim(rows, limit, func(t directory.Tenant) string { return t.ID })
+	ids := make([]string, len(rows))
+	for i, t := range rows {
+		ids[i] = t.ID
+	}
+	owned, err := directory.Owned(c.ctx(), c.pool, "", directory.KindTenant, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := tenantList{Items: make([]tenantBody, len(rows)), Next: next}
 	for i, t := range rows {
-		out.Items[i] = tenantBody{ID: t.ID, Name: t.Name}
+		out.Items[i] = tenantBody{tenantInput: tenantInput{ID: t.ID, Name: t.Name}, Locked: owned[t.ID]}
 	}
 	return out, nil
 }
 
 func createTenant(c *call) (any, error) {
-	in, err := decode[tenantBody](c)
+	in, err := decode[tenantInput](c)
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +137,18 @@ func createTenant(c *call) (any, error) {
 		return nil, err
 	}
 	c.target = in.ID
-	return in, nil
+	return tenantBody{tenantInput: in}, nil
 }
 
 func getTenant(c *call) (any, error) {
 	t, err := directory.GetTenant(c.ctx(), c.pool, c.tenant)
-	return tenantBody{ID: t.ID, Name: t.Name}, err
+	if err != nil {
+		return nil, err
+	}
+	// The file owns the system realm only through its settings, so it is never
+	// owned as a tenant.
+	owned, err := directory.Owned(c.ctx(), c.pool, "", directory.KindTenant, []string{t.ID})
+	return tenantBody{tenantInput: tenantInput{ID: t.ID, Name: t.Name}, Locked: owned[t.ID]}, err
 }
 
 func rotateSigningKey(c *call) (any, error) {
@@ -149,6 +165,10 @@ func getSettings(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	locked, err := directory.SettingsOwned(c.ctx(), c.pool, c.tenant)
+	if err != nil {
+		return nil, err
+	}
 	return settingsBody{
 		RefreshIdleSeconds: int64(s.RefreshIdle.Seconds()), RefreshMaxSeconds: int64(s.RefreshMax.Seconds()),
 		SSOIdleSeconds: int64(s.SSOIdle.Seconds()), SSOMaxSeconds: int64(s.SSOMax.Seconds()),
@@ -156,6 +176,7 @@ func getSettings(c *call) (any, error) {
 		TokenMetadataClaims:  list(s.TokenMetadataClaims),
 		MFA:                  string(s.MFA),
 		PageTitle:            s.PageTitle, Logo: s.Logo,
+		Locked: locked,
 	}, nil
 }
 
@@ -199,6 +220,7 @@ func putSettings(c *call) (any, error) {
 	}
 	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
+	in.Locked = false
 	return in, nil
 }
 
@@ -237,7 +259,16 @@ func listUsers(c *call) (any, error) {
 	} else if cursor, err = userID(after); err != nil {
 		return nil, invalid("after is not a user id")
 	}
-	rows, err := directory.ListUsers(c.ctx(), c.pool, c.tenant, cursor, limit+1)
+	q, err := c.searchOf()
+	if err != nil {
+		return nil, err
+	}
+	var rows []directory.User
+	if q == "" {
+		rows, err = directory.ListUsers(c.ctx(), c.pool, c.tenant, cursor, limit+1)
+	} else {
+		rows, err = directory.SearchUsers(c.ctx(), c.pool, c.tenant, q, cursor, limit+1)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -625,7 +656,7 @@ func removeUserRole(c *call) (any, error) {
 // Roles and permissions
 
 func toRoleBody(r directory.Role) roleBody {
-	return roleBody{ID: r.ID, Name: r.Name, Permissions: nonNil(r.Permissions)}
+	return roleBody{roleInput: roleInput{ID: r.ID, Name: r.Name, Permissions: nonNil(r.Permissions)}}
 }
 
 func listRoles(c *call) (any, error) {
@@ -638,20 +669,35 @@ func listRoles(c *call) (any, error) {
 		return nil, err
 	}
 	rows, next := trim(rows, limit, func(r directory.Role) string { return r.ID })
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	owned, err := directory.Owned(c.ctx(), c.pool, c.tenant, directory.KindRole, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := roleList{Items: make([]roleBody, len(rows)), Next: next}
 	for i, r := range rows {
 		out.Items[i] = toRoleBody(r)
+		out.Items[i].Locked = owned[r.ID]
 	}
 	return out, nil
 }
 
 func getRole(c *call) (any, error) {
 	r, err := directory.GetRole(c.ctx(), c.pool, c.tenant, c.param("role"))
-	return toRoleBody(r), err
+	if err != nil {
+		return nil, err
+	}
+	owned, err := directory.Owned(c.ctx(), c.pool, c.tenant, directory.KindRole, []string{r.ID})
+	body := toRoleBody(r)
+	body.Locked = owned[r.ID]
+	return body, err
 }
 
 func createRole(c *call) (any, error) {
-	in, err := decode[roleBody](c)
+	in, err := decode[roleInput](c)
 	if err != nil {
 		return nil, err
 	}
@@ -713,20 +759,24 @@ func listPermissions(c *call) (any, error) {
 		return nil, err
 	}
 	rows, next := trim(rows, limit, func(s string) string { return s })
+	owned, err := directory.Owned(c.ctx(), c.pool, c.tenant, directory.KindPermission, rows)
+	if err != nil {
+		return nil, err
+	}
 	out := permissionList{Items: make([]permissionBody, len(rows)), Next: next}
 	for i, name := range rows {
-		out.Items[i] = permissionBody{Name: name}
+		out.Items[i] = permissionBody{permissionInput: permissionInput{Name: name}, Locked: owned[name]}
 	}
 	return out, nil
 }
 
 func createPermission(c *call) (any, error) {
-	in, err := decode[permissionBody](c)
+	in, err := decode[permissionInput](c)
 	if err != nil {
 		return nil, err
 	}
 	c.target = in.Name
-	return in, directory.CreatePermission(c.ctx(), c.pool, c.tenant, in.Name)
+	return permissionBody{permissionInput: in}, directory.CreatePermission(c.ctx(), c.pool, c.tenant, in.Name)
 }
 
 func deletePermission(c *call) (any, error) {
@@ -754,9 +804,18 @@ func listClients(c *call) (any, error) {
 		return nil, err
 	}
 	rows, next := trim(rows, limit, func(cl directory.Client) string { return cl.ID })
+	ids := make([]string, len(rows))
+	for i, cl := range rows {
+		ids[i] = cl.ID
+	}
+	owned, err := directory.Owned(c.ctx(), c.pool, c.tenant, directory.KindClient, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := clientList{Items: make([]clientBody, len(rows)), Next: next}
 	for i, cl := range rows {
 		out.Items[i] = toClientBody(cl)
+		out.Items[i].Locked = owned[cl.ID]
 	}
 	return out, nil
 }
@@ -770,8 +829,12 @@ func getClient(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	owned, err := directory.Owned(c.ctx(), c.pool, c.tenant, directory.KindClient, []string{cl.ID})
+	if err != nil {
+		return nil, err
+	}
 	body := toClientBody(cl)
-	body.Roles = access.Roles
+	body.Roles, body.Locked = access.Roles, owned[cl.ID]
 	return body, nil
 }
 
@@ -927,4 +990,26 @@ func clientDetails(cl directory.Client) map[string]any {
 		"redirect_uris": len(cl.RedirectURIs), "post_logout_redirect_uris": len(cl.PostLogoutRedirectURIs),
 		"scopes": normalised(cl.Scopes), "login_url": cl.LoginURL != "",
 	}
+}
+
+// Caller
+
+// getMe says who the token is. The permissions come from the database, which
+// Authenticate read for this request, and only those of Tugra are returned.
+// A system caller holds all of them.
+func getMe(c *call) (any, error) {
+	held := directory.ManagementPermissions
+	if !c.p.System() {
+		held = nil
+		for _, p := range c.p.Permissions {
+			if slices.Contains(directory.ManagementPermissions, p) {
+				held = append(held, p)
+			}
+		}
+	}
+	kind := "user"
+	if c.p.Client {
+		kind = "client"
+	}
+	return meBody{Realm: c.p.Realm, Subject: c.p.Subject, Type: kind, System: c.p.System(), Permissions: normalised(held)}, nil
 }
