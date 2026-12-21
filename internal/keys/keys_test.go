@@ -39,9 +39,15 @@ func setup(t *testing.T) (*keys.Store, *pgxpool.Pool) {
 	return store(t, pool, 1), pool
 }
 
-func store(t *testing.T, pool *pgxpool.Pool, fill byte) *keys.Store {
+// store returns a Store as a replica with these keys would have it: the first
+// one encrypts, the others only decrypt.
+func store(t *testing.T, pool *pgxpool.Pool, fill byte, others ...byte) *keys.Store {
 	t.Helper()
-	box, err := encrypt.New(bytes.Repeat([]byte{fill}, 32))
+	var old [][]byte
+	for _, o := range others {
+		old = append(old, bytes.Repeat([]byte{o}, 32))
+	}
+	box, err := encrypt.New(bytes.Repeat([]byte{fill}, 32), old...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +291,9 @@ func TestDatabaseFailureIsNotAnUnknownTenant(t *testing.T) {
 	pool.Close()
 	_, signing := s.Signing(ctx, "acme")
 	_, public := s.Public(ctx, "acme")
-	for name, err := range map[string]error{"Signing": signing, "Public": public, "Rotate": s.Rotate(ctx, "acme"), "DeleteExpired": s.DeleteExpired(ctx)} {
+	_, reencrypted := s.Reencrypt(ctx)
+	_, pending := s.Pending(ctx)
+	for name, err := range map[string]error{"Signing": signing, "Public": public, "Rotate": s.Rotate(ctx, "acme"), "DeleteExpired": s.DeleteExpired(ctx), "Reencrypt": reencrypted, "Pending": pending} {
 		if err == nil || errors.Is(err, keys.ErrNotFound) {
 			t.Errorf("%s = %v", name, err)
 		}
@@ -297,8 +305,8 @@ func TestWrongEncryptionKeyIsReportedWithoutKeyMaterial(t *testing.T) {
 	ctx := context.Background()
 	sign(t, s, "acme")
 	_, err := store(t, pool, 2).Signing(ctx, "acme")
-	if err == nil || !strings.Contains(err.Error(), "another TUGRA_ENCRYPTION_KEY") {
-		t.Fatalf("err = %v, want a message about another TUGRA_ENCRYPTION_KEY", err)
+	if err == nil || !strings.Contains(err.Error(), "TUGRA_ENCRYPTION_DECRYPT_KEYS") {
+		t.Fatalf("err = %v, want a message that names the settings of the keys", err)
 	}
 	for _, secret := range []string{string(bytes.Repeat([]byte{2}, 32)), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))} {
 		if strings.Contains(err.Error(), secret) {
@@ -309,4 +317,96 @@ func TestWrongEncryptionKeyIsReportedWithoutKeyMaterial(t *testing.T) {
 	if _, err := store(t, pool, 2).Public(ctx, "acme"); err != nil {
 		t.Errorf("Public with another key: %v", err)
 	}
+}
+
+// The documented rotation, with replicas of two consecutive steps running at
+// the same time.
+func TestEncryptionKeyRotationWithTwoReplicas(t *testing.T) {
+	original, pool := setup(t)
+	ctx := context.Background()
+	before := sign(t, original, "acme")
+	sign(t, original, "globex")
+	if err := original.Rotate(ctx, "globex"); err != nil { // a retired key as well
+		t.Fatal(err)
+	}
+	pending := func(s *keys.Store) int64 {
+		t.Helper()
+		n, err := s.Pending(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	reencrypt := func(s *keys.Store) int {
+		t.Helper()
+		n, err := s.Reencrypt(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Step 1: every replica can read the new key, the old one still encrypts.
+	step1 := store(t, pool, 1, 2)
+	if n := reencrypt(step1); n != 0 || pending(step1) != 0 {
+		t.Fatalf("step 1 moved %d values", n)
+	}
+	sign(t, original, "acme")
+	sign(t, step1, "acme")
+
+	// Step 2: the new key encrypts, while step 1 replicas still run.
+	step2 := store(t, pool, 2, 1)
+	sign(t, step2, "acme") // before anything is re-encrypted
+	if n := pending(step2); n != 3 {
+		t.Fatalf("pending = %d, want 3", n)
+	}
+	// Replicas re-encrypt at the same time.
+	var moved sync.Map
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			n, err := store(t, pool, 2, 1).Reencrypt(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			moved.Store(i, n)
+		})
+	}
+	wg.Wait()
+	total := 0
+	moved.Range(func(_, n any) bool { total += n.(int); return true })
+	if total != 3 || pending(step2) != 0 {
+		t.Fatalf("moved %d values with %d left, want 3 and 0", total, pending(step2))
+	}
+	sign(t, step1, "acme") // a replica of step 1 still signs
+
+	// Step 4: the old key is gone.
+	done := store(t, pool, 2)
+	current := sign(t, done, "acme")
+	sign(t, done, "globex")
+	if !verifies(t, done, "acme", before) || !verifies(t, done, "acme", current) {
+		t.Fatal("tokens must verify across the rotation: the signing keys themselves do not change")
+	}
+}
+
+func TestReencryptReportsValuesOfAnUnknownKey(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	sign(t, s, "acme")
+	sign(t, store(t, pool, 3), "globex") // a key that the rotation does not know
+
+	rotated := store(t, pool, 2, 1)
+	n, err := rotated.Reencrypt(ctx)
+	if n != 1 || err == nil || !strings.Contains(err.Error(), "globex") || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("Reencrypt = %d, %v", n, err)
+	}
+	for _, fill := range []byte{1, 2, 3} {
+		if key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{fill}, 32)); strings.Contains(err.Error(), key) {
+			t.Fatal("the error holds a key")
+		}
+	}
+	if left, err := rotated.Pending(ctx); err != nil || left != 1 {
+		t.Fatalf("Pending = %d, %v", left, err)
+	}
+	sign(t, rotated, "acme")
 }

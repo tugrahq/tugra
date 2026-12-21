@@ -153,8 +153,29 @@ curl -s -H "Authorization: Bearer $ACCESS" localhost:9000/invoices
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
 - **Replicas:** run as many as you need against the same database. Migrations and the configuration file are applied by one replica at a time.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` with it, separately.
-- **Encryption key:** `TUGRA_ENCRYPTION_KEY` must stay the same for the life of the database. Rotating it is not supported yet, and there is no step that re-encrypts stored data. Store it in a secret manager and in your backups. Every replica must use the same value. If you lose it or change it, the stored signing keys and the sealed refresh token successors cannot be read. Tugra still starts, because it checks the key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with another TUGRA_ENCRYPTION_KEY`. The rate limit counters no longer match and are dropped within 15 minutes. Put the old value back to recover.
+- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. If a stored value was encrypted with a key that is not configured, Tugra still starts, because it checks a key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with a key that is not configured`. Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
+
+## Rotating the encryption key
+
+`TUGRA_ENCRYPTION_KEY` encrypts. `TUGRA_ENCRYPTION_DECRYPT_KEYS` is a list of further keys, separated by commas, that only decrypt. Each stored value records which key encrypted it.
+
+A rolling update runs old and new replicas at the same time, so a key must be readable everywhere before it encrypts anything. Do the steps in order, and wait until every replica runs the new settings before the next one. All replicas must first run a release that has `TUGRA_ENCRYPTION_DECRYPT_KEYS`.
+
+1. Make the new key with `openssl rand -base64 32` and back it up. Keep the old key as `TUGRA_ENCRYPTION_KEY` and add the new one: `TUGRA_ENCRYPTION_DECRYPT_KEYS=<new>`. Roll out.
+2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys once a minute. It logs `re-encrypted signing keys with the current encryption key`.
+3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured; the log names it.
+4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
+
+Notes:
+
+- After step 2, a replica that knows only the old key cannot read the stored values. To go back, keep both keys and swap them again.
+- Do not skip step 1, also with one replica: during a rolling update the old replica still runs while the new one starts.
+- Database backups made before step 3 need the old key. Keep it as long as you keep them.
+- The rate limit counters are keyed with the current key. Step 2 resets them: lockouts in effect end, and while replicas of step 1 and step 2 run together, each group counts on its own.
+- Forms of the sign-in and sign-out pages are accepted with any configured key, so they keep working during the rotation.
+- Sealed refresh token successors live only a few seconds. They are not re-encrypted.
+- Re-encryption does not change the secrets themselves. If the old key leaked together with the database, also [rotate the signing keys](tokens.md#verifying-access-tokens) and change the other stored secrets.
 
 ## Exposure
 
@@ -212,6 +233,7 @@ Whether a cookie is `Secure`, and every link in redirects and emails, come from 
 | `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, sign-outs, authorization codes, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detect` is worth an alert. |
 | `tugra_db_connections{state}` | Database connections: `in_use`, `idle`, `max`. |
 | `tugra_db_acquires_total`, `tugra_db_acquires_waited_total` | Connections taken, and taken only after a wait. Many waits mean the pool is too small. |
+| `tugra_encryption_values_pending` | Stored values that are not encrypted with `TUGRA_ENCRYPTION_KEY`. Above `0` only during a [key rotation](#rotating-the-encryption-key), or when a key is missing. Absent when the database does not answer. |
 | `go_*`, `process_*` | The Go runtime and the process. |
 
 Counters start at zero when a replica starts. They count what that replica did.

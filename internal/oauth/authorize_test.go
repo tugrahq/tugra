@@ -164,7 +164,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	})
 	pages := login.NewPages(login.Options{
 		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: f.sso, Audit: recorder,
-		ClientIP: resolver, PublicURL: publicURL, CSRFKey: box.Derive("login-csrf"), Logger: logger, Continue: authorize.Continue,
+		ClientIP: resolver, PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger, Continue: authorize.Continue,
 	})
 	issuer := token.NewIssuer(f.keys)
 	f.sessions = session.NewService(pool, box, issuer)
@@ -178,7 +178,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		return f.keys.Public(ctx, tenant)
 	}})
 	logout := oauth.NewLogoutEndpoint(oauth.LogoutOptions{
-		Pool: pool, SSO: f.sso, Sessions: f.sessions, Audit: recorder, PublicURL: publicURL, CSRFKey: box.Derive("logout-csrf"), Logger: logger,
+		Pool: pool, SSO: f.sso, Sessions: f.sessions, Audit: recorder, PublicURL: publicURL, CSRFKeys: box.DeriveAll("logout-csrf"), Logger: logger,
 		Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
 			if f.keysDown.Load() {
 				return jose.JSONWebKeySet{}, errors.New("keys are down")

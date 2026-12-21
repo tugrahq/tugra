@@ -2,6 +2,7 @@ package metrics_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,6 +81,25 @@ func TestAStatusIsTheFirstOneWritten(t *testing.T) {
 	}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/x", nil))
 	if out := scrape(t, m); !strings.Contains(out, `code="201"`) || strings.Contains(out, `code="500"`) {
+		t.Error(out)
+	}
+}
+
+func TestPendingReencryption(t *testing.T) {
+	m := metrics.New(nil)
+	var fail bool
+	m.ReportPendingReencryption(func(context.Context) (int64, error) {
+		if fail {
+			return 0, errors.New("the database is gone")
+		}
+		return 3, nil
+	})
+	if out := scrape(t, m); !strings.Contains(out, "tugra_encryption_values_pending 3") {
+		t.Error(out)
+	}
+	// Without the number the rest is still served, and no false zero.
+	fail = true
+	if out := scrape(t, m); strings.Contains(out, "tugra_encryption_values_pending") || !strings.Contains(out, "go_goroutines") {
 		t.Error(out)
 	}
 }

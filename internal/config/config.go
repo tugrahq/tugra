@@ -20,6 +20,9 @@ type Config struct {
 	DatabaseURL   string
 	PublicURL     string // without a trailing slash
 	EncryptionKey []byte
+	// DecryptKeys are further encryption keys that only decrypt, used while the
+	// encryption key is rotated.
+	DecryptKeys [][]byte
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is
 	// believed. It is empty by default.
 	TrustedProxies []netip.Prefix
@@ -74,6 +77,19 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("TUGRA_ENCRYPTION_KEY must be %d random bytes in base64", keySize))
 		}
 		c.EncryptionKey = key
+	}
+
+	n := 0
+	for v := range strings.SplitSeq(getenv("TUGRA_ENCRYPTION_DECRYPT_KEYS"), ",") {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		n++
+		key, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(key) != keySize {
+			errs = append(errs, fmt.Errorf("TUGRA_ENCRYPTION_DECRYPT_KEYS: key %d must be %d random bytes in base64", n, keySize))
+		}
+		c.DecryptKeys = append(c.DecryptKeys, key)
 	}
 
 	if err := errors.Join(errs...); err != nil {

@@ -42,9 +42,10 @@ type LogoutOptions struct {
 	Keys PublicKeys
 	// PublicURL is TUGRA_PUBLIC_URL, where the confirmation form must come from.
 	PublicURL string
-	// CSRFKey signs the token of the confirmation form.
-	CSRFKey []byte
-	Logger  *slog.Logger
+	// CSRFKeys sign the token of the confirmation form. The first one signs, all of
+	// them are accepted.
+	CSRFKeys [][]byte
+	Logger   *slog.Logger
 }
 
 // LogoutEndpoint is RP-initiated logout of OpenID Connect for every tenant. The
@@ -56,7 +57,7 @@ type LogoutEndpoint struct {
 
 // NewLogoutEndpoint returns the end session endpoint.
 func NewLogoutEndpoint(o LogoutOptions) *LogoutEndpoint {
-	return &LogoutEndpoint{o: o, csrf: page.NewCSRF(o.CSRFKey)}
+	return &LogoutEndpoint{o: o, csrf: page.NewCSRF(o.CSRFKeys...)}
 }
 
 var (
