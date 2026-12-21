@@ -119,6 +119,9 @@ func (a *applier) run() (Result, error) {
 	if err := a.defineSMTP(systemRealm, a.file.System.SMTP); err != nil {
 		return Result{}, err
 	}
+	if err := a.systemSettings(); err != nil {
+		return Result{}, err
+	}
 	for _, t := range a.file.Tenants {
 		if err := a.tenant(t); err != nil {
 			return Result{}, err
@@ -187,6 +190,61 @@ func (a *applier) object(o object, adopt bool, write func(exists bool) error) er
 	return a.q.SetConfigObject(a.ctx, dbgen.SetConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id, State: "owned", Digest: []byte{}})
 }
 
+// systemSettings writes the settings block of the system realm. The block
+// replaces the settings and locks them, as an smtp block does. The system realm
+// exists always, so the block needs no adopt.
+func (a *applier) systemSettings() error {
+	o := object{systemRealm, directory.KindSettings, systemRealm}
+	if !a.file.System.SettingsDefined {
+		return nil
+	}
+	a.want[o] = true
+	s := a.file.System.Settings
+	before, err := a.q.TenantSettings(a.ctx, systemRealm)
+	if err != nil {
+		return err
+	}
+	beforeBranding, err := a.q.TenantBranding(a.ctx, systemRealm)
+	if err != nil {
+		return err
+	}
+	row, err := a.q.GetConfigObject(a.ctx, dbgen.GetConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	owned := err == nil && row.State == "owned"
+	if _, err := a.q.UpdateTenantSettings(a.ctx, tenantSettingsParams(systemRealm, s)); err != nil {
+		return fmt.Errorf("settings of %s: %w", systemRealm, err)
+	}
+	after, err := a.q.TenantSettings(a.ctx, systemRealm)
+	if err != nil {
+		return err
+	}
+	afterBranding, err := a.q.TenantBranding(a.ctx, systemRealm)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !owned:
+		a.changes = append(a.changes, Change{Tenant: o.tenant, Kind: "settings", ID: o.id, Action: "claimed"})
+	case fmt.Sprint(before, beforeBranding) != fmt.Sprint(after, afterBranding):
+		a.changes = append(a.changes, Change{Tenant: o.tenant, Kind: "settings", ID: o.id, Action: "updated"})
+	}
+	return a.q.SetConfigObject(a.ctx, dbgen.SetConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id, State: "owned", Digest: []byte{}})
+}
+
+// tenantSettingsParams are the settings of a tenant as the query takes them.
+func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSettingsParams {
+	return dbgen.UpdateTenantSettingsParams{
+		ID: id, RefreshIdleSeconds: int32(s.RefreshIdle / time.Second), RefreshMaxSeconds: int32(s.RefreshMax / time.Second),
+		SsoIdleSeconds: int32(s.SSOIdle / time.Second), SsoMaxSeconds: int32(s.SSOMax / time.Second),
+		TokenMetadataClaims: append([]string{}, s.TokenMetadataClaims...),
+		PageTitle:           s.PageTitle, Logo: s.Logo,
+		InvitationTtlSeconds: int32(s.InvitationTTL / time.Second),
+		MfaPolicy:            string(s.MFA),
+	}
+}
+
 func (a *applier) tenant(t Tenant) error {
 	o := object{t.ID, directory.KindTenant, t.ID}
 	err := a.object(o, t.Adopt, func(exists bool) error {
@@ -197,13 +255,7 @@ func (a *applier) tenant(t Tenant) error {
 		} else if _, err := a.q.RenameTenant(a.ctx, dbgen.RenameTenantParams{ID: t.ID, Name: t.Name}); err != nil {
 			return err
 		}
-		_, err := a.q.UpdateTenantSettings(a.ctx, dbgen.UpdateTenantSettingsParams{
-			ID: t.ID, RefreshIdleSeconds: int32(t.Settings.RefreshIdle / time.Second), RefreshMaxSeconds: int32(t.Settings.RefreshMax / time.Second),
-			SsoIdleSeconds: int32(t.Settings.SSOIdle / time.Second), SsoMaxSeconds: int32(t.Settings.SSOMax / time.Second),
-			TokenMetadataClaims: append([]string{}, t.Settings.TokenMetadataClaims...),
-			PageTitle:           t.Settings.PageTitle, Logo: t.Settings.Logo,
-			InvitationTtlSeconds: int32(t.Settings.InvitationTTL / time.Second),
-		})
+		_, err := a.q.UpdateTenantSettings(a.ctx, tenantSettingsParams(t.ID, t.Settings))
 		return err
 	})
 	if err != nil {
@@ -484,6 +536,15 @@ func (a *applier) release() error {
 		if a.want[o] {
 			continue
 		}
+		if o.kind == directory.KindSettings {
+			// The settings stay as they are. There is no digest to keep: the
+			// settings of the system realm exist always.
+			if err := a.q.DeleteConfigObject(a.ctx, dbgen.DeleteConfigObjectParams{TenantID: o.tenant, Kind: o.kind, ID: o.id}); err != nil {
+				return err
+			}
+			a.changes = append(a.changes, Change{Tenant: o.tenant, Kind: o.kind, ID: o.id, Action: "released"})
+			continue
+		}
 		sum, exists, err := a.digest(o)
 		if err != nil {
 			return err
@@ -526,6 +587,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out when empty, so the digests of tenants without it stay.
 		if b.PageTitle != "" || b.Logo != "" {
 			field(b.PageTitle, b.Logo)
+		}
+		// Left out when off, for the same reason.
+		if s.MfaPolicy != string(directory.MFAOff) {
+			field("mfa", s.MfaPolicy)
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {

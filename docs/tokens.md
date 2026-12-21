@@ -58,6 +58,8 @@ The challenge is 256 random bits, only its hash is stored, and it works once. It
 1. `POST <issuer>/sign-in/mfa/enroll` with `challenge` answers `{"secret": "...", "uri": "otpauth://..."}`: the key in base32 and the URI for a QR code. The label has the page title of the tenant (`Tugra` in the system realm) and the email address or username of the user. A second call makes a new secret and ends the first, as long as no code was confirmed. Neither value is stored in a form that can be read back, so show them once.
 2. `POST <issuer>/sign-in/mfa/confirm` with `challenge` and `code` confirms the factor and, because the code proves it, answers with the tokens. The challenge is used up.
 
+**The policy.** `mfa` is a setting of the tenant and of the system realm ([management API](management-api.md#settings-and-the-mfa-policy), [file](declarative-config.md#mfa-policy-and-system-settings)). When it becomes `required`, refresh tokens that exist keep working until they expire, with the `amr` they have; only a new sign-in asks for the second factor. Access tokens are not touched either.
+
 **Setting up or removing a factor when the user is signed in.** When the policy is `optional` (or `required`, for a user who signed in before it was), the application offers this in its settings. Each request carries the `login` and `password` of the user, as `change-password` does, and `session_id`, the `sid` of an open session of this user at this client. All answer `401 invalid_session` if the session is unknown, ended, of another user or of another client.
 
 - `POST <issuer>/mfa/enroll` answers like the call above. It answers `409 mfa_disabled` while the policy is `off` and `409 mfa_already_enrolled` if the user has a confirmed factor.

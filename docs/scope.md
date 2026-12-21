@@ -64,7 +64,7 @@ Status: implemented, in the 0.x releases. See the guides for [Grafana](guides/gr
 
 Result: the first public release, `v1.0`.
 
-The sign-in API is designed for additional challenge steps from Phase 1, so MFA does not change it. Until Phase 3, any `mfa` value other than `off` is rejected.
+The sign-in API is designed for additional challenge steps from Phase 1, so MFA does not change it. The policy `mfa` (`off`, `optional` or `required`) is a setting of each tenant and of the system realm, in the management API and in the configuration file. It is `off` by default. [Turn on MFA](installation.md#turn-on-mfa) says how to roll it out.
 
 ### Later
 

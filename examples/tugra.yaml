@@ -6,6 +6,8 @@ version: 1
 revision: 1                      # raise it when you change the file
 
 system:
+  # settings:                      # same keys as a tenant; replaces the settings of the system realm and locks them
+  #   mfa: optional                # off | optional | required, see docs/installation.md#turn-on-mfa
   # smtp:                          # sends the mail of every tenant without its own
   #   host: smtp.example.com
   #   port: 587                    # STARTTLS; 465 means implicit TLS
@@ -29,6 +31,7 @@ tenants:
       sso_session_max_ttl: 24h   # and longest lifetime
       invitation_ttl: 7d         # how long an invitation link works
       token_metadata_claims: [department]   # user metadata keys that go into tokens
+      mfa: optional              # off (default) | optional | required; see docs/installation.md#turn-on-mfa
       page_title: Acme Inc                  # title of the built-in pages
       # logo: ${file:/etc/tugra/logo.uri}   # data:image/png;base64,... (PNG or JPEG, at most 32 KiB)
 
@@ -90,9 +93,6 @@ tenants:
 
 # Not supported yet. Using any of these is an error until a later version.
 #
-# system:
-#   settings: {mfa: required}                   # off | optional | required
 # tenants[].settings:
 #   password_min_length: 12
-#   mfa: optional
 #   access_token_ttl: 10m

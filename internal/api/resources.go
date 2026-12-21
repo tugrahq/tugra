@@ -154,6 +154,7 @@ func getSettings(c *call) (any, error) {
 		SSOIdleSeconds: int64(s.SSOIdle.Seconds()), SSOMaxSeconds: int64(s.SSOMax.Seconds()),
 		InvitationTTLSeconds: int64(s.InvitationTTL.Seconds()),
 		TokenMetadataClaims:  list(s.TokenMetadataClaims),
+		MFA:                  string(s.MFA),
 		PageTitle:            s.PageTitle, Logo: s.Logo,
 	}, nil
 }
@@ -181,16 +182,22 @@ func putSettings(c *call) (any, error) {
 		// The logo itself is too large for an audit event.
 		"page_title": in.PageTitle, "logo": in.Logo != "",
 	}
-	err = directory.UpdateSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
+	previous, err := directory.ReplaceSettings(c.ctx(), c.pool, c.tenant, directory.Settings{
 		RefreshIdle: secondsToDuration(in.RefreshIdleSeconds), RefreshMax: secondsToDuration(in.RefreshMaxSeconds),
 		SSOIdle: secondsToDuration(in.SSOIdleSeconds), SSOMax: secondsToDuration(in.SSOMaxSeconds),
 		InvitationTTL:       secondsToDuration(in.InvitationTTLSeconds),
 		TokenMetadataClaims: in.TokenMetadataClaims,
+		MFA:                 directory.MFAPolicy(in.MFA),
 		Branding:            directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
 	})
 	if err != nil {
 		return nil, err
 	}
+	// A request without mfa keeps the policy, so an older caller cannot turn it off.
+	if in.MFA == "" {
+		in.MFA = string(previous)
+	}
+	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
 	return in, nil
 }

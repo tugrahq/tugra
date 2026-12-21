@@ -18,6 +18,7 @@ You are building an application and need users, sign-in, roles and permissions, 
 - **Simple to configure.** Define tenants, roles, permissions and clients in one YAML file, or manage them in the admin panel.
 - **Your UI or ours.** Call the HTTP API from your backend, or redirect to a minimal sign-in page with OpenID Connect.
 - **Multi-tenant.** Each tenant has its own users, roles and signing keys.
+- **Second factor.** Optional or required TOTP per tenant and for system administrators.
 - **No call per request.** Your services verify access tokens with the tenant's public keys.
 
 ## How it fits

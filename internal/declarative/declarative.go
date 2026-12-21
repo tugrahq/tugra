@@ -42,7 +42,11 @@ type File struct {
 
 // System holds what is defined in the system realm.
 type System struct {
-	Clients []Client
+	// Settings are complete, as those of a tenant. Defined is false if the file
+	// has no settings block for the system realm: they are then not owned.
+	Settings        directory.Settings
+	SettingsDefined bool
+	Clients         []Client
 	// SMTP is nil if the file does not define it.
 	SMTP *SMTP
 }
@@ -200,9 +204,9 @@ type rawFile struct {
 }
 
 type rawSystem struct {
-	Settings yaml.Node   `yaml:"settings"`
-	SMTP     *rawSMTP    `yaml:"smtp"`
-	Clients  []rawClient `yaml:"clients"`
+	Settings *rawSettings `yaml:"settings"`
+	SMTP     *rawSMTP     `yaml:"smtp"`
+	Clients  []rawClient  `yaml:"clients"`
 }
 
 type rawTenant struct {
@@ -229,7 +233,7 @@ type rawSettings struct {
 	Logo      string `yaml:"logo"`
 
 	PasswordMinLength yaml.Node `yaml:"password_min_length"`
-	MFA               yaml.Node `yaml:"mfa"`
+	MFA               *string   `yaml:"mfa"`
 	AccessTokenTTL    yaml.Node `yaml:"access_token_ttl"`
 }
 
@@ -334,7 +338,10 @@ func (v *validator) file(raw rawFile) File {
 	}
 	out := File{Revision: raw.Revision}
 	if raw.System != nil {
-		v.unsupported("system", "settings", raw.System.Settings)
+		out.System.Settings = directory.DefaultSettings
+		if raw.System.Settings != nil {
+			out.System.Settings, out.System.SettingsDefined = v.settings("system.settings", *raw.System.Settings), true
+		}
 		out.System.SMTP = v.smtp("system.smtp", directory.SystemTenant, raw.System.SMTP)
 		out.System.Clients = v.clients("system.clients", directory.SystemTenant, raw.System.Clients)
 	}
@@ -413,12 +420,15 @@ func (v *validator) smtp(path, tenant string, raw *rawSMTP) *SMTP {
 
 func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	v.unsupported(path, "password_min_length", s.PasswordMinLength)
-	v.unsupported(path, "mfa", s.MFA)
 	v.unsupported(path, "access_token_ttl", s.AccessTokenTTL)
 	out := directory.DefaultSettings
 	out.Branding = directory.Branding{PageTitle: s.PageTitle, Logo: s.Logo}
 	if len(s.TokenMetadataClaims) > 0 {
 		out.TokenMetadataClaims = slices.Clone(s.TokenMetadataClaims)
+	}
+	if s.MFA != nil {
+		v.check(path+".mfa", directory.ValidMFAPolicy(directory.MFAPolicy(*s.MFA)))
+		out.MFA = directory.MFAPolicy(*s.MFA)
 	}
 	for _, f := range []struct {
 		key string

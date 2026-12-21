@@ -136,7 +136,7 @@ func TestRunChecksTheConfigurationFileFirst(t *testing.T) {
 	}
 	const secret = "SECRET-in-the-file-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for name, c := range map[string]struct{ body, want string }{
-		"unsupported key":   {"version: 1\nsystem:\n  settings: {mfa: required}\n", `"settings" is not supported`},
+		"unsupported key":   {"version: 1\ntenants:\n  - id: acme\n    settings: {access_token_ttl: 10m}\n", `"access_token_ttl" is not supported`},
 		"missing reference": {"version: 1\nsystem:\n  clients:\n    - id: a\n      secret: ${TUGRA_TEST_UNSET_VARIABLE}\n      grants: []\n", "TUGRA_TEST_UNSET_VARIABLE"},
 		"secret too short":  {"version: 1\nsystem:\n  clients:\n    - id: a\n      secret: short\n      grants: []\n", "a client secret needs"},
 	} {
