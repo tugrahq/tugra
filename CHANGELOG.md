@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/tugrahq/tugra/compare/v0.7.2...v0.7.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* ignore acr_values and claims in authorization requests ([#144](https://github.com/tugrahq/tugra/issues/144)) ([b187c46](https://github.com/tugrahq/tugra/commit/b187c46b9a44997d4a0184139f926a470cad0f69))
+
 ## [0.7.2](https://github.com/tugrahq/tugra/compare/v0.7.1...v0.7.2) (2026-12-21)
 
 
