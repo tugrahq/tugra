@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.0](https://github.com/tugrahq/tugra/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* add email verification ([#132](https://github.com/tugrahq/tugra/issues/132)) ([4e32679](https://github.com/tugrahq/tugra/commit/4e3267946d42a2a8211d65f7030cd2afff195d94))
+* add invitations ([#134](https://github.com/tugrahq/tugra/issues/134)) ([ee443a1](https://github.com/tugrahq/tugra/commit/ee443a14f56f02a81d6ebdd4a60203cf3a86bb6c)), refs [#90](https://github.com/tugrahq/tugra/issues/90)
+* add password reset by email ([#133](https://github.com/tugrahq/tugra/issues/133)) ([e4b2d11](https://github.com/tugrahq/tugra/commit/e4b2d11680b491135408b1532f7f532e6e8ad4d2))
+* add the email queue and message templates ([#130](https://github.com/tugrahq/tugra/issues/130)) ([3d83575](https://github.com/tugrahq/tugra/commit/3d835752b5ba7f4e5572b57caa8cad3ee23a55a0))
+
 ## [0.6.0](https://github.com/tugrahq/tugra/compare/v0.5.1...v0.6.0) (2026-12-21)
 
 
