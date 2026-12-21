@@ -181,7 +181,7 @@ func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		Details: map[string]any{"client": req.ClientID, "via": "browser"},
 	})
 	if before.ID.Valid {
-		if err := p.o.SSO.End(ctx, tenant, before.ID); err != nil {
+		if err := p.o.SSO.Replace(ctx, tenant, before.ID, session.ID); err != nil {
 			p.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", tenant, "error", err.Error())
 		}
 	}

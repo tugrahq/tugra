@@ -529,7 +529,7 @@ func (e *AuthorizeEndpoint) establish(w http.ResponseWriter, r *http.Request, te
 		return sso.Session{}, "", err
 	}
 	if before.ID.Valid {
-		if err := e.o.SSO.End(ctx, tenant, before.ID); err != nil {
+		if err := e.o.SSO.Replace(ctx, tenant, before.ID, session.ID); err != nil {
 			e.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
 	}
