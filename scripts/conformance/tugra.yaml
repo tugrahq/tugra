@@ -1,0 +1,36 @@
+# The tenant of a conformance run. run.sh makes the secrets for each run.
+version: 1
+revision: 1
+
+tenants:
+  - id: conf
+    name: Conformance
+    roles:
+      - id: user-manager
+        permissions: [tugra:users:read, tugra:users:write]
+    clients:
+      - id: one
+        name: First conformance client
+        secret: ${CLIENT_ONE_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: &redirects
+          - https://localhost.emobix.co.uk:8443/test/a/tugra/callback
+          - https://localhost.emobix.co.uk:8443/test/a/tugra/callback?dummy1=lorem&dummy2=ipsum
+        scopes: &scopes [openid, profile, email, offline_access]
+      - id: two
+        name: Second conformance client
+        secret: ${CLIENT_TWO_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: *redirects
+        scopes: *scopes
+      - id: post
+        name: Client that sends its secret in the body
+        secret: ${CLIENT_POST_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: *redirects
+        scopes: *scopes
+      - id: setup # run.py creates the user with it
+        secret: ${SETUP_SECRET}
+        grants: [client_credentials]
+        management_api: true
+        roles: [user-manager]

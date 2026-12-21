@@ -1,0 +1,38 @@
+{
+  "oidcc-scope-profile": {
+    "result": "WARNING",
+    "conditions": ["VerifyScopesReturnedInUserInfoClaims"],
+    "reason": "Tugra has no profile claims beyond name and preferred_username. The others are optional."
+  },
+  "oidcc-scope-email": {
+    "result": "WARNING",
+    "conditions": ["EnsureIdTokenDoesNotContainEmailForScopeEmail"],
+    "reason": "The ID token holds the email claims too, on purpose: applications such as Grafana read them there."
+  },
+  "oidcc-alternate-happy-flow": {
+    "result": "WARNING",
+    "conditions": ["EnsureIdTokenDoesNotContainEmailForScopeEmail"],
+    "reason": "As oidcc-scope-email."
+  },
+  "oidcc-scope-address": {"result": "SKIPPED", "reason": "The scope address is not supported."},
+  "oidcc-scope-phone": {"result": "SKIPPED", "reason": "The scope phone is not supported."},
+  "oidcc-scope-all": {"result": "SKIPPED", "reason": "The scopes address and phone are not supported."},
+  "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported": {
+    "result": "SKIPPED",
+    "reason": "Request objects are refused as unsupported, which the test allows."
+  },
+  "oidcc-prompt-login": {"result": "REVIEW", "reason": "A person looks at the screenshot of the second sign-in page."},
+  "oidcc-max-age-1": {"result": "REVIEW", "reason": "A person looks at the screenshot of the second sign-in page."},
+  "oidcc-ensure-registered-redirect-uri": {"result": "REVIEW", "reason": "A person looks at the screenshot of the error page."},
+  "oidcc-ensure-request-object-with-redirect-uri": {"result": "REVIEW", "reason": "A person looks at the screenshot of the error page."},
+  "oidcc-ensure-request-with-acr-values-succeeds": {
+    "result": "INTERRUPTED/FAILED",
+    "conditions": ["CheckIfAuthorizationEndpointError"],
+    "reason": "acr_values is refused, by the decision in issue 93."
+  },
+  "oidcc-claims-essential": {
+    "result": "INTERRUPTED/FAILED",
+    "conditions": ["CheckIfAuthorizationEndpointError"],
+    "reason": "claims is refused and discovery says claims_parameter_supported is false, by the decision in issue 93."
+  }
+}

@@ -82,15 +82,42 @@ The library does not guarantee these. Each one needs a test that runs in CI, add
 - Token responses carry `Cache-Control: no-store`.
 - Nothing issued by one tenant is accepted by another.
 
-In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz tests cover the parsers of untrusted input (the configuration file and its references, the JSON bodies of the sign-in and management APIs, password input, and token verification in the example backend), and run for 20 seconds each on every pull request. Still to come: the OpenID conformance tests in Phase 2, and a security review before `v1.0`.
+The tests that hold them:
 
-### Trial results
+| Requirement | Tests |
+|---|---|
+| Code works once, also across replicas | `TestCodeGrantConcurrentUse`, `TestCodeReuseEndsTheSession`, `TestTwoReplicas` |
+| `code_challenge` makes the verifier mandatory | `TestCodeGrantPKCE` |
+| Concurrent refresh, use after the grace period | `TestRepeatInGraceReturnsTheSameSuccessor`, `TestReuseAfterGraceEndsTheSession`, `TestTwoReplicas` |
+| Refresh tokens hashed, successor encrypted | `TestRefreshTokensAreStoredHashed` |
+| Only the owner revokes a token | `TestRevokeGivesAnotherClientNothing` |
+| Sign-out ends the session named by `sid` | `TestSignOutEndsTheSessionNamedBySid`, `TestTwoReplicas` |
+| Access token `typ`, ID token audience | `TestMachineToken`, `TestIDTokenAudienceIsTheClientOnly` |
+| `Cache-Control: no-store` | `TestTokenResponsesAreNotStored` |
+| Tenant isolation | `TestNothingCrossesTenants` |
 
-The library was tried with PostgreSQL, two replicas, sign-out, revocation and key rotation. The OpenID Foundation conformance suite was run against that trial server on 2026-12-17:
+In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz tests cover the parsers of untrusted input (the configuration file and its references, the JSON bodies of the sign-in and management APIs, password input, token verification in the example backend, and the parameters of the authorization, sign-in and sign-out endpoints), and run for 20 seconds each on every pull request. Still to come: a security review before `v1.0`.
+
+### Conformance results
+
+`scripts/conformance/run.sh` runs the OpenID Foundation conformance suite (release-v5.3.5) against Tugra built from the checkout, every week in CI. Run of 2026-12-21:
 
 | Plan | Result |
 |---|---|
 | Config OP | passed |
-| Basic OP, 35 tests | 25 passed, 4 warnings, 5 not concluded, 1 skipped |
+| Basic OP, 35 tests | 22 passed, 3 warnings, 4 to review, 4 skipped, 2 failed |
 
-The five open tests need screenshots uploaded by hand or a real browser session, which the trial server does not have. This is not a certification. Phase 2 has to cover `prompt`, `max_age`, single sign-on, and UserInfo rejecting tokens of an ended session.
+This is not a certification, and nothing was sent to the certification service. What did not pass, all of it listed in `scripts/conformance/expected.json`:
+
+| Test | Result | Reason |
+|---|---|---|
+| `oidcc-ensure-request-with-acr-values-succeeds` | failed | `acr_values` is refused |
+| `oidcc-claims-essential` | failed | `claims` is refused, and discovery says `claims_parameter_supported` is `false` |
+| `oidcc-scope-profile` | warning | no profile claims beyond `name` and `preferred_username` |
+| `oidcc-scope-email`, `oidcc-alternate-happy-flow` | warning | the ID token holds the email claims too, on purpose: applications read them there |
+| `oidcc-scope-address`, `-phone`, `-all` | skipped | the scopes `address` and `phone` are not supported |
+| `oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported` | skipped | request objects are refused, which is allowed |
+| `oidcc-prompt-login`, `oidcc-max-age-1` | review | a person looks at the screenshot of the second sign-in page |
+| `oidcc-ensure-registered-redirect-uri`, `oidcc-ensure-request-object-with-redirect-uri` | review | a person looks at the screenshot of the error page |
+
+The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=consent` to ask for `offline_access`, and repeats the scope in the refresh request. Tugra refused both and now accepts both. `prompt`, `max_age` and single sign-on are covered by the suite; that UserInfo refuses the token of an ended session by `TestUserInfoStopsWhenTheSignInEnds` and `TestTwoReplicas`.

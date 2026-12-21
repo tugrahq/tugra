@@ -250,3 +250,33 @@ func FuzzParseLogout(f *testing.F) {
 		}
 	})
 }
+
+// A redirect URI that is accepted is the requested string, and it goes where a
+// registered one goes: only the port of a loopback URI may differ.
+func FuzzRegisteredRedirect(f *testing.F) {
+	const registered = "https://app.example.com/cb?x=1"
+	const loopback = "http://127.0.0.1/cb"
+	for _, seed := range []string{
+		"", registered, loopback, "http://127.0.0.1:5123/cb", "http://127.0.0.1:0/cb", "http://127.0.0.1@evil.example.com/cb",
+		"http://127.0.0.1:1@evil.example.com/cb", "http://127.0.0.1/cb#f", "http://127.0.0.1/cb?", "http://127.0.0.1/%63b",
+		"https://app.example.com.evil.com/cb?x=1", "https://app.example.com/cb/../x", "http://[::1]:5/cb", "HTTP://127.0.0.1:5/cb",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, requested string) {
+		got, ok := registeredRedirect([]string{registered, loopback}, requested)
+		if !ok {
+			return
+		}
+		if got != requested {
+			t.Fatalf("accepted %q as %q", requested, got)
+		}
+		u, err := url.Parse(got)
+		if err != nil || u.User != nil || u.Fragment != "" {
+			t.Fatalf("accepted %q: %v", got, err)
+		}
+		if got != registered && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.EscapedPath() != "/cb" || u.RawQuery != "") {
+			t.Fatalf("accepted %q, which is not registered", got)
+		}
+	})
+}

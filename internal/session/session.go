@@ -31,6 +31,10 @@ const (
 // ErrInvalidGrant covers every reason a refresh token is refused.
 var ErrInvalidGrant = errors.New("invalid refresh token")
 
+// ErrInvalidScope is returned for a refresh that asks for other scopes than the
+// session has. Nothing is used up.
+var ErrInvalidScope = errors.New("a refresh keeps the scope of the session")
+
 // ReuseError is an ErrInvalidGrant for a refresh token that was used before.
 // The session is ended. It names the session and its user for the audit log.
 type ReuseError struct{ SessionID, UserID string }
@@ -137,8 +141,9 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 
 // Refresh exchanges a refresh token for new tokens. The old token stops
 // working, except that for a few seconds it returns the same new token.
-// Presenting it after that ends the session.
-func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client directory.Client, presented string) (Tokens, error) {
+// Presenting it after that ends the session. The new tokens keep the scopes of
+// the session: scopes, if any are asked for, have to be exactly those.
+func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client directory.Client, presented string, scopes ...string) (Tokens, error) {
 	var (
 		row   dbgen.LockRefreshTokenRow
 		next  string
@@ -162,6 +167,9 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 		if row.ClientID != client.ID || row.EndedAt.Valid || row.UserState != "active" || !row.SignInAlive ||
 			now.After(row.CreatedAt.Time.Add(idle)) || now.After(row.SessionCreatedAt.Time.Add(maximum)) {
 			return ErrInvalidGrant
+		}
+		if len(scopes) > 0 && !slices.Equal(slices.Sorted(slices.Values(scopes)), slices.Sorted(slices.Values(row.Scopes))) {
+			return ErrInvalidScope
 		}
 		if !row.UsedAt.Valid {
 			next = newToken()

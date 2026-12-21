@@ -49,6 +49,15 @@ The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in it
 
 The checks also run every week, and a failure opens an issue.
 
+The `test` job includes `TestTwoReplicas` (`cmd/tugra`), which races two instances on one database. The `conformance` job runs the OpenID conformance suite, only every week and when the workflow is started by hand (`gh workflow run ci.yml --ref <branch>`), so it is not a required check. Run it locally with Docker, openssl and Python 3:
+
+```sh
+scripts/conformance/run.sh          # Config OP and Basic OP, a few minutes
+scripts/conformance/run.sh oidcc-refresh-token   # one test
+```
+
+Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release.
+
 Container images are pulled through `mirror.gcr.io`, because Docker Hub rejects pulls from CI runners at times.
 
 Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto --squash`); only release pull requests are merged by hand.

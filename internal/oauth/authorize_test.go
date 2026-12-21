@@ -398,9 +398,10 @@ func TestRequestValidation(t *testing.T) {
 		{"empty prompt value", valid("prompt", "login  none"), "invalid_request"},
 		{"prompt none with login", valid("prompt", "none login"), "invalid_request"},
 		{"prompt none with consent", valid("prompt", "none consent"), "invalid_request"},
-		{"prompt consent", valid("prompt", "consent"), "interaction_required"},
+		// There is no consent screen: an administrator registers every client.
+		{"prompt consent", valid("prompt", "consent"), ""},
 		{"prompt select_account", valid("prompt", "select_account"), "interaction_required"},
-		{"prompt login consent", valid("prompt", "login consent"), "interaction_required"},
+		{"prompt consent and select_account", valid("prompt", "consent select_account"), "interaction_required"},
 		{"max_age", valid("max_age", "3600"), ""},
 		{"max_age beyond a duration", valid("max_age", "9999999999"), ""},
 		{"negative max_age", valid("max_age", "-1"), "invalid_request"},
