@@ -142,7 +142,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, limiter, recorder, logger)
+	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger)
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
 	if err != nil {
 		return err
@@ -248,6 +248,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		SignOut:           direct.SignOut,
 
 		ChangePassword: direct.ChangePassword,
+		SignInMFA:      direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
+		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove,
 		LoginChallenge: authorize.LoginChallenge,
 		AcceptLogin:    authorize.AcceptLogin,
 		RejectLogin:    authorize.RejectLogin,

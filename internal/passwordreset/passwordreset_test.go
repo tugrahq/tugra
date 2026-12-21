@@ -37,6 +37,7 @@ import (
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 var ctx = context.Background()
@@ -120,7 +121,7 @@ func newFixture(t *testing.T) *fixture {
 	must(err)
 	issuer := token.NewIssuer(signing)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, limiter, recorder, logger)
+	direct := signin.NewEndpoint(pool, sessions, limiter, totp.NewStore(pool, box, limiter, logger), recorder, logger)
 	srv.Config.Handler = server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: f.url, PublicKeys: signing.Public,
 		Token: oauth.NewTokenEndpoint(oauth.TokenOptions{

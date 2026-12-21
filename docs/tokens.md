@@ -11,7 +11,7 @@ browser -> your backend -> Tugra
 Your application renders its own forms. Your backend sends the credentials to Tugra and receives tokens. There are no redirects.
 
 - Only a confidential client with the `direct_sign_in` grant can call it.
-- The response either contains tokens or a challenge naming the next step, such as MFA. New challenge types can be added without breaking the API.
+- The response either contains tokens or a challenge naming the next step, such as a second factor. New challenge types can be added without breaking the API.
 - The backend forwards the end user's IP address in the `ip` field of the request, otherwise rate limiting sees only the backend. Tugra accepts it only from clients with the `direct_sign_in` grant, and a request without it is limited per account only.
 
 ```bash
@@ -25,9 +25,52 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
 { "status": "authenticated", "access_token": "eyJ...", "token_type": "Bearer", "expires_in": 600 }
 ```
 
-A client has to check `status`. Other values will name a next step, such as `mfa_required`, and the response will then carry what the next request needs. A client that does not know a status treats it as a failure.
+A client has to check `status`. Other values name a next step, see [Second factor](#second-factor), and the response then carries what the next request needs and no tokens. A client that does not know a status treats it as a failure.
 
-`POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. `POST <issuer>/password-reset` sends a link for a forgotten password, see [Password reset](#password-reset). All need the same client authentication.
+`POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. A user who has a [second factor](#second-factor) also sends `code`. `POST <issuer>/password-reset` sends a link for a forgotten password, see [Password reset](#password-reset). All need the same client authentication.
+
+### Second factor
+
+A user can have one second factor: a time-based one-time password (TOTP, RFC 6238) from an authenticator app. All endpoints below are called by the backend with the same client authentication as `sign-in`, answer with `Cache-Control: no-store`, and work for tenants and for the system realm (`/system/...`) alike. The `ip` field of `sign-in` counts for the password only: codes are limited per user, see below.
+
+**When a code is asked for.** After the password is right, `sign-in` looks at the user:
+
+| The user | The tenant policy | `sign-in` answers |
+|---|---|---|
+| has a confirmed factor | any | `mfa_required` |
+| has none | `required` | `mfa_enrollment_required` |
+| has none | `off` or `optional` | the tokens |
+
+The policy is a tenant setting, and the system realm has its own. It is `off` for every tenant and for the system realm, and nothing sets it yet: the management API gets the setting in a later release. So no sign-in asks for a second factor until a user has one, and no user can set one up through these endpoints while the policy is `off`. A wrong password answers as before, `401 invalid_credentials`, and gives no challenge.
+
+The answer has no tokens, but a short-lived challenge:
+
+```json
+{ "status": "mfa_required", "challenge": "kM3...", "expires_in": 300 }
+```
+
+The challenge is 256 random bits, only its hash is stored, and it works once. It is bound to the tenant, the user, the client and the audience that the sign-in asked for: another client, another tenant, or a client that lost the right to the audience gets `400 invalid_challenge`, the same answer as for an unknown, expired or used challenge. A user has one open challenge, so a new sign-in replaces the earlier one. A password change, a suspension, a deletion, a reset of the factor and ending the sessions of the user all end open challenges. A challenge lives 5 minutes (`mfa_required`) or 15 minutes (`mfa_enrollment_required`).
+
+**Checking a code.** `POST <issuer>/sign-in/mfa` with `challenge` and `code` answers like a sign-in that worked, with `"status": "authenticated"`. A wrong code answers `401 invalid_code` and leaves the challenge as it is. A user is locked out of codes after 5 wrong ones for an hour (`429 too_many_attempts`, with `Retry-After`), also for the right code. This limit counts per user across challenges and all endpoints here, and a right password does not lift it. Anybody who has the password can therefore use up the codes of a user and block their sign-in for an hour, but cannot sign in. A code works once: a replayed code is refused.
+
+**Setting up a factor at sign-in.** After `mfa_enrollment_required`:
+
+1. `POST <issuer>/sign-in/mfa/enroll` with `challenge` answers `{"secret": "...", "uri": "otpauth://..."}`: the key in base32 and the URI for a QR code. The label has the page title of the tenant (`Tugra` in the system realm) and the email address or username of the user. A second call makes a new secret and ends the first, as long as no code was confirmed. Neither value is stored in a form that can be read back, so show them once.
+2. `POST <issuer>/sign-in/mfa/confirm` with `challenge` and `code` confirms the factor and, because the code proves it, answers with the tokens. The challenge is used up.
+
+**Setting up or removing a factor when the user is signed in.** When the policy is `optional` (or `required`, for a user who signed in before it was), the application offers this in its settings. Each request carries the `login` and `password` of the user, as `change-password` does, and `session_id`, the `sid` of an open session of this user at this client. All answer `401 invalid_session` if the session is unknown, ended, of another user or of another client.
+
+- `POST <issuer>/mfa/enroll` answers like the call above. It answers `409 mfa_disabled` while the policy is `off` and `409 mfa_already_enrolled` if the user has a confirmed factor.
+- `POST <issuer>/mfa/confirm` with `code` confirms it and answers `204`. The session stays open.
+- `POST <issuer>/mfa/remove` with `code` removes the factor and answers `204`. It answers `409 mfa_mandatory` while the policy is `required`: then only an administrator resets the factor, see the [management API](management-api.md). Without a factor it answers `409 mfa_not_enrolled`.
+
+The session is the proof that the person is signed in: the backend vouches for it, and a password on its own sets up or removes nothing. What this does not stop: under `optional`, whoever holds the password of a user without a factor can sign in, and then plant a factor of their own, which locks the user out of sign-in until an administrator resets it. Under `required` the stolen password gives only the enrollment challenge, so the first person who enrols wins; set up the factor of users before the policy turns to `required`, or let them do it at once. In both cases `user.mfa_enroll` is in the audit log with the client, so an application can mail the user when it sees one, and an application can ask for the password again before it calls these endpoints.
+
+**Changing the password.** A user who has a factor sends the code with the `change-password` request. Without `code` the answer is `401 mfa_required`, and with a wrong one `401 invalid_code`. The password is checked first, so a wrong password answers `invalid_credentials` as it does for everybody. Nothing changes and no session ends before the code is right.
+
+**Errors.** `invalid_challenge` (400), `invalid_code` (401), `invalid_session` (401), `mfa_required` (401, change-password without a code), `mfa_disabled`, `mfa_mandatory`, `mfa_already_enrolled` and `mfa_not_enrolled` (409), `too_many_attempts` (429). A client that does not know the statuses treats them as a failure.
+
+**Audit.** `user.mfa_enroll`, `user.mfa_remove`, `user.mfa_verify` for wrong codes, and `user.sign_in` with the methods in `amr`, see [audit.md](audit.md).
 
 ### Audience
 
@@ -291,6 +334,7 @@ Access tokens follow the JWT profile of RFC 9068.
   "iat": 1800000000,
   "exp": 1800000600,
   "scope": "openid profile email",
+  "amr": ["pwd"],
   "email": "ada@acme.com",
   "email_verified": true,
   "name": "Ada",
@@ -301,6 +345,7 @@ Access tokens follow the JWT profile of RFC 9068.
 }
 ```
 
+- `amr` says how the user signed in, with the values of RFC 8176: `["pwd"]` for a password, `["pwd", "otp", "mfa"]` for a password and a code of an authenticator app. A backend that wants a second factor for a sensitive action checks for `mfa`. The method belongs to the session, so a refresh repeats it. A session of an earlier release counts as `pwd`. Machine tokens have no `amr`. The claim is in access tokens only, not in ID tokens or UserInfo. A sign-in in the browser says `pwd` until the second factor works there too.
 - `aud` names the API that will receive the token. It is the client's `audience` setting, or its own `id`.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys of the user's metadata that the tenant setting `token_metadata_claims` lists, and it is left out if none of them is set. A tenant that lists no keys puts no metadata into tokens. The setting is a list of at most 50 keys of at most 128 characters. A key holds its whole value, so keep values small. Changes apply to the next token, also on a refresh.

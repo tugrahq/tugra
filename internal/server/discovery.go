@@ -213,6 +213,14 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	handle(http.MethodPost, signin.Path, o.SignIn)
 	handle(http.MethodPost, signin.SignOutPath, o.SignOut)
 	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
+	for path, h := range map[string]IssuerHandler{
+		signin.MFAPath: o.SignInMFA, signin.MFAEnrollPath: o.SignInMFAEnroll, signin.MFAConfirmPath: o.SignInMFAConfirm,
+		signin.SelfEnrollPath: o.MFAEnroll, signin.SelfConfirmPath: o.MFAConfirm, signin.SelfRemovePath: o.MFARemove,
+	} {
+		if h != nil {
+			handle(http.MethodPost, path, h)
+		}
+	}
 	if o.Authorize != nil {
 		tenantOnly(http.MethodGet, oauth.AuthorizePath, pages(o.Authorize))
 		tenantOnly(http.MethodPost, oauth.AuthorizePath, pages(o.Authorize))

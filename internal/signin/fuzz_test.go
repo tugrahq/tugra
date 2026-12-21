@@ -20,7 +20,7 @@ func FuzzReadJSON(f *testing.F) {
 	f.Add(`{}`, "text/plain")
 	f.Add(`{}`, "application/json; charset=\x00")
 	f.Fuzz(func(t *testing.T, body, contentType string) {
-		for _, into := range []any{new(signInRequest), new(signOutRequest), new(changePasswordRequest)} {
+		for _, into := range []any{new(signInRequest), new(signOutRequest), new(changePasswordRequest), new(challengeRequest), new(selfRequest)} {
 			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 			r.Header.Set("Content-Type", contentType)
 			w := httptest.NewRecorder()

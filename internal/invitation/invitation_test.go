@@ -36,6 +36,7 @@ import (
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 var ctx = context.Background()
@@ -94,7 +95,7 @@ func newFixture(t *testing.T) *fixture {
 		PublicURL: f.url, CSRFKeys: box.DeriveAll("invitation-csrf"), Logger: logger,
 	})
 	must(err)
-	direct := signin.NewEndpoint(pool, session.NewService(pool, box, token.NewIssuer(signing)), limiter, recorder, logger)
+	direct := signin.NewEndpoint(pool, session.NewService(pool, box, token.NewIssuer(signing)), limiter, totp.NewStore(pool, box, limiter, logger), recorder, logger)
 	srv.Config.Handler = server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: f.url, PublicKeys: signing.Public,
 		API: api.New(pool, management.NewAuthenticator(pool, signing, logger), signing,

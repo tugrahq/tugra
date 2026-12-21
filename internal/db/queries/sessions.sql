@@ -10,8 +10,8 @@ SELECT * FROM users WHERE tenant_id = $1 AND username = $2;
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id)
-SELECT @tenant_id, active.id, @client_id FROM active
+INSERT INTO sessions (tenant_id, user_id, client_id, amr)
+SELECT @tenant_id, active.id, @client_id, @amr::text[] FROM active
 RETURNING id;
 
 -- name: EndUserSessions :exec
@@ -29,6 +29,9 @@ SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seco
 -- name: UpdateTenantSettings :execrows
 UPDATE tenants SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, updated_at = now() WHERE id = $1;
 
+-- name: TenantMFAPolicy :one
+SELECT mfa_policy FROM tenants WHERE id = $1;
+
 -- name: TenantBranding :one
 -- Kept apart from TenantSettings: every token issue reads that one, and a logo
 -- can be large.
@@ -40,7 +43,7 @@ INSERT INTO refresh_tokens (tenant_id, hash, session_id) VALUES ($1, $2, $3);
 -- name: LockRefreshToken :one
 -- The row lock makes concurrent uses of one token take turns.
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
-       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.auth_time, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
+       s.client_id, s.scopes, s.amr, s.user_id, s.created_at AS session_created_at, s.auth_time, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
        -- A session without offline_access ends with the sign-in in the browser
        -- that it came from, also before the maintenance task has ended that.
        (s.sso_session_id IS NULL OR 'offline_access' = ANY (s.scopes) OR EXISTS (

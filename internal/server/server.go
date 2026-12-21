@@ -26,6 +26,10 @@ type Options struct {
 	PublicKeys PublicKeys
 	// These answer requests below an issuer.
 	Token, SignIn, SignOut, ChangePassword IssuerHandler
+	// The second factor of the direct API. All of them may be nil, and then
+	// the path is not served.
+	SignInMFA, SignInMFAEnroll, SignInMFAConfirm IssuerHandler
+	MFAEnroll, MFAConfirm, MFARemove             IssuerHandler
 	// Revoke is the revocation endpoint of every issuer. It may be nil, and then
 	// discovery does not name the endpoint. TokenPreflight answers its preflight
 	// requests too.

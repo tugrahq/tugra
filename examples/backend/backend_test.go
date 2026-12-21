@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,5 +122,56 @@ func TestKeysAreCachedAndNotFetchedOnEveryUnknownID(t *testing.T) {
 	}
 	if n := i.fetches.Load(); n != 1 {
 		t.Errorf("the keys were fetched %d times", n)
+	}
+}
+
+func TestLoginWithASecondFactor(t *testing.T) {
+	var paths []string
+	tugra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		switch {
+		case r.URL.Path == "/sign-in" && in["password"] == "right":
+			_, _ = w.Write([]byte(`{"status":"mfa_required","challenge":"c1","expires_in":300}`))
+		case r.URL.Path == "/sign-in" && in["password"] == "enrol":
+			_, _ = w.Write([]byte(`{"status":"mfa_enrollment_required","challenge":"c2"}`))
+		case r.URL.Path == "/sign-in/mfa" && in["code"] == "123456":
+			_, _ = w.Write([]byte(`{"status":"authenticated","access_token":"tok","expires_in":600}`))
+		case r.URL.Path == "/sign-in/mfa":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_code"}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_credentials"}`))
+		}
+	}))
+	t.Cleanup(tugra.Close)
+	app := httptest.NewServer(backend.New(backend.Config{Issuer: tugra.URL, ClientID: "backend", ClientSecret: "s"}).Handler())
+	t.Cleanup(app.Close)
+
+	post := func(path, body string) (int, map[string]any) {
+		t.Helper()
+		res, err := http.Post(app.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	if code, out := post("/login", `{"login":"ada","password":"right"}`); code != 200 || out["status"] != "mfa_required" || out["challenge"] != "c1" || out["access_token"] != nil {
+		t.Errorf("first step: %d %v", code, out)
+	}
+	if code, out := post("/login/mfa", `{"challenge":"c1","code":"000000"}`); code != 401 || out["error"] != "invalid_code" {
+		t.Errorf("wrong code: %d %v", code, out)
+	}
+	if code, out := post("/login/mfa", `{"challenge":"c1","code":"123456"}`); code != 200 || out["access_token"] != "tok" {
+		t.Errorf("second step: %d %v", code, out)
+	}
+	// A step that the example does not have is a failure.
+	if code, out := post("/login", `{"login":"ada","password":"enrol"}`); code != 401 || out["error"] != "invalid_credentials" || out["challenge"] != nil {
+		t.Errorf("enrollment: %d %v", code, out)
 	}
 }
