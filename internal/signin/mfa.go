@@ -1,0 +1,455 @@
+package signin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/session"
+	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
+)
+
+// Paths of the second factor below an issuer.
+const (
+	// MFAPath finishes a sign-in that answered mfa_required.
+	MFAPath = "/sign-in/mfa"
+	// MFAEnrollPath and MFAConfirmPath set up a factor in a sign-in that
+	// answered mfa_enrollment_required.
+	MFAEnrollPath  = "/sign-in/mfa/enroll"
+	MFAConfirmPath = "/sign-in/mfa/confirm"
+	// The paths below are for a user who is signed in already.
+	SelfEnrollPath  = "/mfa/enroll"
+	SelfConfirmPath = "/mfa/confirm"
+	SelfRemovePath  = "/mfa/remove"
+)
+
+// The statuses of a sign-in that is not finished.
+const (
+	statusMFARequired           = "mfa_required"
+	statusMFAEnrollmentRequired = "mfa_enrollment_required"
+)
+
+// How long a challenge works. Setting up an app takes longer than typing a code.
+const (
+	verifyTTL = 5 * time.Minute
+	enrollTTL = 15 * time.Minute
+)
+
+// The kinds of a challenge.
+const (
+	kindVerify = "verify"
+	kindEnroll = "enroll"
+)
+
+// challenge is what a challenge is bound to, besides the tenant and the user,
+// which are the tenant and the subject of the one-time token. The audience is
+// the one that the request named, checked again when the sign-in ends.
+type challenge struct {
+	Kind     string `json:"kind"`
+	Client   string `json:"client"`
+	Audience string `json:"audience"`
+}
+
+type challengeResponse struct {
+	Status    string `json:"status"`
+	Challenge string `json:"challenge"`
+	ExpiresIn int    `json:"expires_in"`
+}
+
+type enrollmentResponse struct {
+	// Secret is the key for typing it into an app, URI the otpauth URI for a QR
+	// code. Neither is kept anywhere that can be read back.
+	Secret string `json:"secret"`
+	URI    string `json:"uri"`
+}
+
+type challengeRequest struct {
+	Challenge string `json:"challenge"`
+	Code      string `json:"code"`
+}
+
+// selfRequest is a request of a user who is signed in. Like change-password
+// it carries the login and password, and the id of an open session of the same
+// user and client.
+type selfRequest struct {
+	Login     string `json:"login"`
+	Password  string `json:"password"`
+	SessionID string `json:"session_id"`
+	Code      string `json:"code"`
+	IP        string `json:"ip"`
+}
+
+// challenged answers a sign-in whose password was right but that needs a
+// second step, and returns true. It returns false if the user needs none.
+func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user directory.User, audience string) bool {
+	confirmed, err := e.factors.Confirmed(r.Context(), tenant, user.ID)
+	var policy directory.MFAPolicy
+	if err == nil && !confirmed {
+		policy, err = directory.GetMFAPolicy(r.Context(), e.pool, tenant)
+	}
+	if err != nil {
+		e.serverError(w, "cannot read the second factor", tenant, err)
+		return true
+	}
+	kind, status, ttl := kindVerify, statusMFARequired, verifyTTL
+	switch {
+	case confirmed:
+	case policy == directory.MFARequired:
+		kind, status, ttl = kindEnroll, statusMFAEnrollmentRequired, enrollTTL
+	default:
+		return false
+	}
+	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience})
+	// Replace: one open challenge per user, so that repeated sign-ins leave
+	// nothing behind.
+	value, err := e.challenges.Issue(r.Context(), onetime.Params{
+		Tenant: tenant, Purpose: directory.PurposeMFAChallenge, Subject: directory.UUIDString(user.ID), TTL: ttl, Data: data, Replace: true,
+	})
+	if err != nil {
+		e.serverError(w, "cannot issue a challenge", tenant, err)
+		return true
+	}
+	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds())})
+	return true
+}
+
+// open returns what the challenge of the request is bound to, without using it
+// up. It answers and returns false unless the challenge works for this client
+// and has the kind. Every reason gives the same answer.
+func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, value, kind string) (challenge, pgtype.UUID, bool) {
+	if value == "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "challenge is required")
+		return challenge{}, pgtype.UUID{}, false
+	}
+	pending, err := e.challenges.Peek(r.Context(), tenant, directory.PurposeMFAChallenge, value)
+	var data challenge
+	var user pgtype.UUID
+	switch {
+	case errors.Is(err, onetime.ErrInvalid):
+	case err != nil:
+		e.serverError(w, "cannot read a challenge", tenant, err)
+		return challenge{}, user, false
+	case json.Unmarshal(pending.Data, &data) != nil || user.Scan(pending.Subject) != nil,
+		data.Kind != kind || data.Client != client.ID:
+		err = onetime.ErrInvalid
+	}
+	if err != nil {
+		e.recordFailure(r, tenant, "user.sign_in", client, "invalid_challenge")
+		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
+		return challenge{}, user, false
+	}
+	return data, user, true
+}
+
+// finish uses up the challenge and starts the session. The audience is checked
+// again, as the client may have changed since the password was.
+func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, user pgtype.UUID, value string, data challenge) {
+	audience, err := client.AudienceFor(data.Audience)
+	if err == nil {
+		_, err = e.challenges.Consume(r.Context(), tenant, directory.PurposeMFAChallenge, value)
+	}
+	if err != nil { // used meanwhile, or the client lost the audience
+		e.recordFailure(r, tenant, "user.sign_in", client, "invalid_challenge")
+		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
+		return
+	}
+	tokens, err := e.sessions.StartWith(r.Context(), tenant, issuerURL, directory.User{ID: user}, client, audience, session.PasswordAndTOTP)
+	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
+		e.recordFailure(r, tenant, "user.sign_in", client, "invalid_challenge")
+		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
+		return
+	}
+	if err != nil {
+		e.serverError(w, "cannot start the session", tenant, err)
+		return
+	}
+	subject := directory.UUIDString(user)
+	e.record(r, tenant, "user.sign_in", audit.Success, audit.Actor{Type: audit.User, ID: subject, Realm: tenant},
+		audit.Target{Type: "user", ID: subject}, map[string]any{"client": client.ID, "audience": audience, "amr": session.PasswordAndTOTP})
+	reply(w, http.StatusOK, signInResponse{
+		Status: "authenticated", AccessToken: tokens.Access, RefreshToken: tokens.Refresh,
+		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),
+	})
+}
+
+// MFA finishes a sign-in that answered mfa_required: it checks the code and
+// answers with the tokens.
+func (e *Endpoint) MFA(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	client, req, ok := begin[challengeRequest](e, w, r, tenant)
+	if !ok {
+		return
+	}
+	data, user, ok := e.open(w, r, tenant, client, req.Challenge, kindVerify)
+	if !ok || !e.codeGiven(w, req.Code) {
+		return
+	}
+	// A wrong code leaves the challenge as it is, and counts against the limit
+	// of the user.
+	if err := e.factors.Verify(r.Context(), tenant, user, req.Code); err != nil {
+		e.codeRefused(w, r, tenant, "user.mfa_verify", client, user, err)
+		return
+	}
+	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data)
+}
+
+// MFAEnroll starts the setup of a factor in a sign-in that answered
+// mfa_enrollment_required. It can be repeated: each answer has a new secret and
+// ends the one before, as long as no code was confirmed.
+func (e *Endpoint) MFAEnroll(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	client, req, ok := begin[challengeRequest](e, w, r, tenant)
+	if !ok {
+		return
+	}
+	_, user, ok := e.open(w, r, tenant, client, req.Challenge, kindEnroll)
+	if !ok {
+		return
+	}
+	e.enroll(w, r, tenant, client, user)
+}
+
+// MFAConfirm confirms the new factor with a code of it and, as the code proves
+// the factor, finishes the sign-in with the tokens.
+func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	client, req, ok := begin[challengeRequest](e, w, r, tenant)
+	if !ok {
+		return
+	}
+	data, user, ok := e.open(w, r, tenant, client, req.Challenge, kindEnroll)
+	if !ok || !e.codeGiven(w, req.Code) {
+		return
+	}
+	if !e.confirm(w, r, tenant, client, user, req.Code, "challenge") {
+		return
+	}
+	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data)
+}
+
+// enroll answers with a new secret for the user.
+func (e *Endpoint) enroll(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, userID pgtype.UUID) {
+	user, err := directory.GetUser(r.Context(), e.pool, tenant, userID)
+	var enrolment totp.Enrolment
+	if err == nil {
+		enrolment, err = e.factors.Enroll(r.Context(), tenant, userID, e.label(r.Context(), tenant), account(user))
+	}
+	switch {
+	case errors.Is(err, totp.ErrEnrolled), errors.Is(err, totp.ErrNoUser), errors.Is(err, directory.ErrNotFound):
+		fail(w, http.StatusConflict, "mfa_already_enrolled", "the user has a second factor already, or is not active")
+	case err != nil:
+		e.serverError(w, "cannot start an enrolment", tenant, err)
+	default:
+		reply(w, http.StatusOK, enrollmentResponse{Secret: enrolment.Secret, URI: enrolment.URI})
+	}
+}
+
+// confirm checks the code of the new factor. It answers and returns false
+// unless the factor is confirmed now.
+func (e *Endpoint) confirm(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user pgtype.UUID, code, via string) bool {
+	switch err := e.factors.Confirm(r.Context(), tenant, user, code); {
+	case err == nil:
+		subject := directory.UUIDString(user)
+		e.record(r, tenant, "user.mfa_enroll", audit.Success, audit.Actor{Type: audit.User, ID: subject, Realm: tenant},
+			audit.Target{Type: "user", ID: subject}, map[string]any{"client": client.ID, "via": via})
+		return true
+	case errors.Is(err, totp.ErrNoFactor):
+		fail(w, http.StatusConflict, "mfa_not_enrolled", "start the enrollment first")
+	case errors.Is(err, totp.ErrEnrolled):
+		fail(w, http.StatusConflict, "mfa_already_enrolled", "the user has a second factor already")
+	default:
+		e.codeRefused(w, r, tenant, "user.mfa_enroll", client, user, err)
+	}
+	return false
+}
+
+// codeGiven answers and returns false if the request has no code.
+func (e *Endpoint) codeGiven(w http.ResponseWriter, code string) bool {
+	if code == "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "code is required")
+		return false
+	}
+	return true
+}
+
+// codeRefused answers an error of a check of a code. A wrong code and a limit
+// are in the audit log with the user, who is known by now: the password or the
+// challenge was right.
+func (e *Endpoint) codeRefused(w http.ResponseWriter, r *http.Request, tenant, action string, client directory.Client, user pgtype.UUID, err error) {
+	subject := directory.UUIDString(user)
+	failure := func(reason string) {
+		e.record(r, tenant, action, audit.Failure, audit.Actor{Type: audit.User, ID: subject, Realm: tenant},
+			audit.Target{Type: "user", ID: subject}, map[string]any{"client": client.ID, "reason": reason})
+	}
+	var limited *ratelimit.LimitedError
+	switch {
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		failure("rate_limited")
+		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
+	case errors.Is(err, totp.ErrInvalidCode):
+		failure("invalid_code")
+		fail(w, http.StatusUnauthorized, "invalid_code", "")
+	case errors.Is(err, totp.ErrNoFactor):
+		fail(w, http.StatusConflict, "mfa_not_enrolled", "the user has no second factor")
+	default:
+		e.serverError(w, "cannot check a code", tenant, err)
+	}
+}
+
+// signedIn checks the login, the password and the session of a request of a
+// user who is signed in. The session has to be open and of this user and
+// client: a password is not enough to set up or remove a factor, because
+// whoever has the password alone could otherwise plant a factor of their own.
+// It answers and returns false if one is wrong.
+func (e *Endpoint) signedIn(w http.ResponseWriter, r *http.Request, tenant, action string, client directory.Client, req selfRequest) (directory.User, bool) {
+	if req.Login == "" || !validPassword(req.Password) || req.SessionID == "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "login, password and session_id are required")
+		return directory.User{}, false
+	}
+	user, ok := e.authenticateUser(w, r, client, action, tenant, req.Login, req.Password, req.IP)
+	if !ok {
+		return directory.User{}, false
+	}
+	open, err := directory.GetOpenSession(r.Context(), e.pool, tenant, req.SessionID)
+	if err == nil && (open.UserID != user.ID || open.ClientID != client.ID) {
+		err = directory.ErrNotFound
+	}
+	if errors.Is(err, directory.ErrNotFound) {
+		e.record(r, tenant, action, audit.Failure, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
+			audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "reason": "invalid_session"})
+		fail(w, http.StatusUnauthorized, "invalid_session", "the session is not open, or not of this user and client")
+		return directory.User{}, false
+	}
+	if err != nil {
+		e.serverError(w, "cannot read the session", tenant, err)
+		return directory.User{}, false
+	}
+	return user, true
+}
+
+// policy answers and returns false if the policy of the tenant cannot be read.
+func (e *Endpoint) policy(w http.ResponseWriter, r *http.Request, tenant string) (directory.MFAPolicy, bool) {
+	policy, err := directory.GetMFAPolicy(r.Context(), e.pool, tenant)
+	if err != nil {
+		e.serverError(w, "cannot read the second factor policy", tenant, err)
+	}
+	return policy, err == nil
+}
+
+// SelfEnroll starts the setup of a factor of a user who is signed in. It is
+// refused while the policy is off.
+func (e *Endpoint) SelfEnroll(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	client, req, ok := begin[selfRequest](e, w, r, tenant)
+	if !ok {
+		return
+	}
+	user, ok := e.signedIn(w, r, tenant, "user.mfa_enroll", client, req)
+	if !ok {
+		return
+	}
+	if policy, ok := e.policy(w, r, tenant); !ok {
+		return
+	} else if policy == directory.MFAOff {
+		fail(w, http.StatusConflict, "mfa_disabled", "the tenant does not offer a second factor")
+		return
+	}
+	e.enroll(w, r, tenant, client, user.ID)
+}
+
+// SelfConfirm confirms the new factor of a user who is signed in.
+func (e *Endpoint) SelfConfirm(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	client, req, ok := begin[selfRequest](e, w, r, tenant)
+	if !ok || !e.codeGiven(w, req.Code) {
+		return
+	}
+	user, ok := e.signedIn(w, r, tenant, "user.mfa_enroll", client, req)
+	if !ok || !e.confirm(w, r, tenant, client, user.ID, req.Code, "session") {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SelfRemove removes the factor of a user who is signed in and proves it with a
+// code. A tenant that requires the factor does not allow it.
+func (e *Endpoint) SelfRemove(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	client, req, ok := begin[selfRequest](e, w, r, tenant)
+	if !ok || !e.codeGiven(w, req.Code) {
+		return
+	}
+	user, ok := e.signedIn(w, r, tenant, "user.mfa_remove", client, req)
+	if !ok {
+		return
+	}
+	if policy, ok := e.policy(w, r, tenant); !ok {
+		return
+	} else if policy == directory.MFARequired {
+		fail(w, http.StatusConflict, "mfa_mandatory", "the tenant requires a second factor; an administrator resets it")
+		return
+	}
+	if err := e.factors.Verify(r.Context(), tenant, user.ID, req.Code); err != nil {
+		e.codeRefused(w, r, tenant, "user.mfa_remove", client, user.ID, err)
+		return
+	}
+	err := e.factors.Remove(r.Context(), tenant, user.ID)
+	if err != nil && !errors.Is(err, totp.ErrNoFactor) { // removed meanwhile
+		e.serverError(w, "cannot remove the second factor", tenant, err)
+		return
+	}
+	e.record(r, tenant, "user.mfa_remove", audit.Success, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
+		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// secondFactor checks the code that a request of a user who has a factor has to
+// carry. It answers and returns false unless the code is right, or the user has
+// no factor.
+func (e *Endpoint) secondFactor(w http.ResponseWriter, r *http.Request, tenant, action string, client directory.Client, user directory.User, code string) bool {
+	confirmed, err := e.factors.Confirmed(r.Context(), tenant, user.ID)
+	if err != nil {
+		e.serverError(w, "cannot read the second factor", tenant, err)
+		return false
+	}
+	if !confirmed {
+		return true
+	}
+	if code == "" {
+		e.record(r, tenant, action, audit.Failure, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
+			audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "reason": "mfa_required"})
+		fail(w, http.StatusUnauthorized, "mfa_required", "the user has a second factor: send its code as code")
+		return false
+	}
+	if err := e.factors.Verify(r.Context(), tenant, user.ID, code); err != nil {
+		e.codeRefused(w, r, tenant, action, client, user.ID, err)
+		return false
+	}
+	return true
+}
+
+// label is what the authenticator app shows as the name of the service.
+func (e *Endpoint) label(ctx context.Context, tenant string) string {
+	if tenant == directory.SystemTenant {
+		return "Tugra"
+	}
+	if b, err := directory.GetBranding(ctx, e.pool, tenant); err == nil && b.PageTitle != "" {
+		return b.PageTitle
+	}
+	return tenant
+}
+
+// account is what the app shows as the name of the user.
+func account(u directory.User) string {
+	for _, name := range []string{u.Email, u.Username, u.Name} {
+		if name != "" {
+			return name
+		}
+	}
+	return u.Subject()
+}

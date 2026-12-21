@@ -50,6 +50,10 @@ type Access struct {
 	// Metadata is the part of the user's metadata that the tenant puts into
 	// tokens. It is left out if empty.
 	Metadata map[string]any
+
+	// AMR is how the user signed in (RFC 8176), such as pwd, or pwd, otp and
+	// mfa. It is left out for a machine token.
+	AMR []string
 }
 
 // Issuer signs access tokens with the keys of an issuer.
@@ -85,6 +89,9 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 	}
 	if len(a.Metadata) > 0 {
 		claims["metadata"] = a.Metadata
+	}
+	if len(a.AMR) > 0 {
+		claims["amr"] = a.AMR
 	}
 	return i.sign(ctx, tenant, "at+jwt", claims)
 }

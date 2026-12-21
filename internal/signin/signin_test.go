@@ -34,6 +34,7 @@ import (
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 const publicURL = "https://id.example.com"
@@ -67,6 +68,7 @@ type fixture struct {
 	ada     directory.User
 
 	sessionService *session.Service
+	factors        *totp.Store
 	logs           *syncBuffer
 }
 
@@ -130,7 +132,8 @@ func newFixture(t *testing.T) fixture {
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
-	direct := signin.NewEndpoint(pool, sessions, limiter, audit.NewRecorder(pool, logger), logger)
+	f.factors = totp.NewStore(pool, box, limiter, logger)
+	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, audit.NewRecorder(pool, logger), logger)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
@@ -139,6 +142,8 @@ func newFixture(t *testing.T) fixture {
 			Audit: audit.NewRecorder(pool, logger), Logger: logger,
 		}).Serve,
 		SignIn: direct.Serve, SignOut: direct.SignOut, ChangePassword: direct.ChangePassword,
+		SignInMFA: direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
+		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove,
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

@@ -169,6 +169,7 @@ type Session struct {
 	SsoSessionID pgtype.UUID
 	AuthTime     pgtype.Timestamptz
 	Scopes       []string
+	Amr          []string
 }
 
 type SigningKey struct {
@@ -219,6 +220,7 @@ type Tenant struct {
 	PageTitle            string
 	Logo                 string
 	InvitationTtlSeconds int32
+	MfaPolicy            string
 }
 
 type TotpFactor struct {

@@ -184,6 +184,10 @@ func TestIDTokenIsValidForAnOpenIDConnectClient(t *testing.T) {
 		t.Errorf("iat %v exp %v", iat, exp)
 	}
 	// The access token is not an ID token and the ID token is not an access token.
+	// The access token says how the user signed in; the ID token does not.
+	if got := f.claims(t, "acme", accessToken); !reflect.DeepEqual(got["amr"], []any{"pwd"}) {
+		t.Errorf("amr = %v", got["amr"])
+	}
 	if got := f.claims(t, "acme", accessToken); got["aud"] != "web" || got["metadata"] == nil {
 		t.Errorf("access token %v", got)
 	}

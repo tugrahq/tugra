@@ -24,6 +24,7 @@ import (
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 // Paths of the endpoints below an issuer.
@@ -46,13 +47,18 @@ type Endpoint struct {
 	pool          *pgxpool.Pool
 	sessions      *session.Service
 	authenticator *Authenticator
+	factors       *totp.Store
+	challenges    *onetime.Store
 	audit         *audit.Recorder
 	logger        *slog.Logger
 }
 
-// NewEndpoint returns the direct API.
-func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, recorder *audit.Recorder, logger *slog.Logger) *Endpoint {
-	return &Endpoint{pool: pool, sessions: sessions, authenticator: NewAuthenticator(pool, limiter, logger), audit: recorder, logger: logger}
+// NewEndpoint returns the direct API. factors checks the second factor.
+func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, factors *totp.Store, recorder *audit.Recorder, logger *slog.Logger) *Endpoint {
+	return &Endpoint{
+		pool: pool, sessions: sessions, authenticator: NewAuthenticator(pool, limiter, logger),
+		factors: factors, challenges: onetime.New(pool), audit: recorder, logger: logger,
+	}
 }
 
 type signInRequest struct {
@@ -71,11 +77,13 @@ type changePasswordRequest struct {
 	Login       string `json:"login"`
 	Password    string `json:"password"`
 	NewPassword string `json:"new_password"`
-	IP          string `json:"ip"`
+	// Code is a code of the second factor, needed if the user has one.
+	Code string `json:"code"`
+	IP   string `json:"ip"`
 }
 
 // signInResponse is the answer to a sign-in that succeeded. A client has to
-// check Status: other values will name a next step, such as a second factor.
+// check Status: other answers name a next step, see challengeResponse.
 type signInResponse struct {
 	Status       string `json:"status"`
 	AccessToken  string `json:"access_token"`
@@ -103,7 +111,7 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		return
 	}
 	user, ok := e.authenticateUser(w, r, client, "user.sign_in", tenant, req.Login, req.Password, req.IP)
-	if !ok {
+	if !ok || e.challenged(w, r, tenant, client, user, req.Audience) {
 		return
 	}
 	tokens, err := e.sessions.Start(r.Context(), tenant, issuerURL, user, client, audience)
@@ -116,7 +124,7 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		return
 	}
 	e.record(r, tenant, "user.sign_in", audit.Success, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
-		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "audience": audience})
+		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "audience": audience, "amr": session.Password})
 	reply(w, http.StatusOK, signInResponse{
 		Status: "authenticated", AccessToken: tokens.Access, RefreshToken: tokens.Refresh,
 		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),
@@ -144,7 +152,8 @@ func (e *Endpoint) SignOut(w http.ResponseWriter, r *http.Request, tenant, _ str
 }
 
 // ChangePassword replaces the password of a user who knows the current one and
-// ends all of the user's sessions.
+// ends all of the user's sessions. A user who has a second factor sends a code
+// as well.
 func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	client, req, ok := begin[changePasswordRequest](e, w, r, tenant)
 	if !ok {
@@ -156,6 +165,9 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 	}
 	user, ok := e.authenticateUser(w, r, client, "user.password_change", tenant, req.Login, req.Password, req.IP)
 	if !ok {
+		return
+	}
+	if !e.secondFactor(w, r, tenant, "user.password_change", client, user, req.Code) {
 		return
 	}
 	err := directory.SetPassword(r.Context(), e.pool, tenant, user.ID, req.NewPassword)

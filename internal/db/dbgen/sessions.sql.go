@@ -298,7 +298,7 @@ func (q *Queries) ListUserSessions(ctx context.Context, arg ListUserSessionsPara
 
 const lockRefreshToken = `-- name: LockRefreshToken :one
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
-       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.auth_time, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
+       s.client_id, s.scopes, s.amr, s.user_id, s.created_at AS session_created_at, s.auth_time, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
        -- A session without offline_access ends with the sign-in in the browser
        -- that it came from, also before the maintenance task has ended that.
        (s.sso_session_id IS NULL OR 'offline_access' = ANY (s.scopes) OR EXISTS (
@@ -327,6 +327,7 @@ type LockRefreshTokenRow struct {
 	SuccessorSealed  []byte
 	ClientID         string
 	Scopes           []string
+	Amr              []string
 	UserID           pgtype.UUID
 	SessionCreatedAt pgtype.Timestamptz
 	AuthTime         pgtype.Timestamptz
@@ -347,6 +348,7 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 		&i.SuccessorSealed,
 		&i.ClientID,
 		&i.Scopes,
+		&i.Amr,
 		&i.UserID,
 		&i.SessionCreatedAt,
 		&i.AuthTime,
@@ -427,23 +429,29 @@ func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHa
 
 const startSession = `-- name: StartSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $3 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $4 AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id)
-SELECT $1, active.id, $2 FROM active
+INSERT INTO sessions (tenant_id, user_id, client_id, amr)
+SELECT $1, active.id, $2, $3::text[] FROM active
 RETURNING id
 `
 
 type StartSessionParams struct {
 	TenantID string
 	ClientID string
+	Amr      []string
 	UserID   pgtype.UUID
 }
 
 // The share lock waits for a concurrent change of the user's state, so a user
 // who has just been suspended gets no session.
 func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, startSession, arg.TenantID, arg.ClientID, arg.UserID)
+	row := q.db.QueryRow(ctx, startSession,
+		arg.TenantID,
+		arg.ClientID,
+		arg.Amr,
+		arg.UserID,
+	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -465,6 +473,17 @@ func (q *Queries) TenantBranding(ctx context.Context, id string) (TenantBranding
 	var i TenantBrandingRow
 	err := row.Scan(&i.PageTitle, &i.Logo)
 	return i, err
+}
+
+const tenantMFAPolicy = `-- name: TenantMFAPolicy :one
+SELECT mfa_policy FROM tenants WHERE id = $1
+`
+
+func (q *Queries) TenantMFAPolicy(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, tenantMFAPolicy, id)
+	var mfa_policy string
+	err := row.Scan(&mfa_policy)
+	return mfa_policy, err
 }
 
 const tenantSettings = `-- name: TenantSettings :one

@@ -14,6 +14,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/password"
 )
 
@@ -108,8 +109,13 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 }
 
 // EndSessions ends every open session of the user, in the browser and of the
-// clients, as part of the transaction of q.
+// clients, and the open second-factor challenges, as part of the transaction of
+// q. So a password change, a suspension and a reset of the factor all leave
+// nothing behind that a sign-in started earlier could finish.
 func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
+	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge); err != nil {
+		return err
+	}
 	if err := q.EndUserSSOSessions(ctx, dbgen.EndUserSSOSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {
 		return err
 	}

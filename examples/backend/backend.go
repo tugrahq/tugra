@@ -51,7 +51,7 @@ type Config struct {
 	HTTP *http.Client
 }
 
-// Backend serves POST /login and GET /invoices.
+// Backend serves POST /login, POST /login/mfa and GET /invoices.
 type Backend struct {
 	cfg  Config
 	http *http.Client
@@ -75,6 +75,7 @@ func New(cfg Config) *Backend {
 func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", b.login)
+	mux.HandleFunc("POST /login/mfa", b.loginMFA)
 	mux.Handle("GET /invoices", b.require("invoice:read", func(w http.ResponseWriter, _ *http.Request, c *Claims) {
 		writeJSON(w, http.StatusOK, map[string]any{"user": c.Subject, "invoices": []string{"INV-1", "INV-2"}})
 	}))
@@ -87,8 +88,24 @@ func (b *Backend) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 		return
 	}
-	body, _ := json.Marshal(map[string]string{"login": in.Login, "password": in.Password, "ip": clientIP(r)})
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, b.cfg.Issuer+"/sign-in", strings.NewReader(string(body)))
+	b.signIn(w, r, "/sign-in", map[string]string{"login": in.Login, "password": in.Password, "ip": clientIP(r)})
+}
+
+// loginMFA is the second step of a sign-in that answered mfa_required: the user
+// sends the code of the authenticator app.
+func (b *Backend) loginMFA(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Challenge, Code string }
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
+	b.signIn(w, r, "/sign-in/mfa", map[string]string{"challenge": in.Challenge, "code": in.Code})
+}
+
+// signIn sends a step of the sign-in to Tugra and answers with its result.
+func (b *Backend) signIn(w http.ResponseWriter, r *http.Request, path string, fields map[string]string) {
+	body, _ := json.Marshal(fields)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, b.cfg.Issuer+path, strings.NewReader(string(body)))
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
@@ -106,18 +123,29 @@ func (b *Backend) login(w http.ResponseWriter, r *http.Request) {
 		Status      string `json:"status"`
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
+		Challenge   string `json:"challenge"`
+		Error       string `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&out); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "identity_unavailable"})
 		return
 	}
-	// A status other than "authenticated" names a step that this example does not have.
-	if resp.StatusCode != http.StatusOK || out.Status != "authenticated" {
-		// What went wrong is not passed on: a sign-in tells nothing about which part was wrong.
+	switch {
+	case resp.StatusCode == http.StatusOK && out.Status == "authenticated":
+		writeJSON(w, http.StatusOK, map[string]any{"access_token": out.AccessToken, "expires_in": out.ExpiresIn})
+	case resp.StatusCode == http.StatusOK && out.Status == "mfa_required" && out.Challenge != "":
+		// The user has a second factor. Ask for the code and send it to /login/mfa
+		// with the challenge. A real application keeps the challenge on the server.
+		writeJSON(w, http.StatusOK, map[string]any{"status": "mfa_required", "challenge": out.Challenge})
+	case out.Error == "invalid_code" || out.Error == "too_many_attempts":
+		// Only after the password was right, so it tells nothing about accounts.
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": out.Error})
+	default:
+		// Any other status names a step that this example does not have, such as
+		// mfa_enrollment_required. What went wrong is not passed on: a sign-in
+		// tells nothing about which part was wrong.
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
-		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": out.AccessToken, "expires_in": out.ExpiresIn})
 }
 
 // clientIP is the address of the user, which Tugra uses for rate limiting. Put
