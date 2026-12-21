@@ -40,6 +40,7 @@ import (
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 	"github.com/tugrahq/tugra/internal/version"
 )
 
@@ -131,12 +132,13 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	emails := mail.NewQueue(mail.QueueOptions{
 		Pool: pool, Store: smtp, Box: box, PublicURL: cfg.PublicURL, Logger: logger, Observe: meter.Email,
 	})
+	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
+	factors := totp.NewStore(pool, box, limiter, logger)
 	// Every stored secret is in this list, so that a key rotation moves it.
-	secrets := []secretStore{signingKeys, smtp, emails}
+	secrets := []secretStore{signingKeys, smtp, emails, factors}
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	direct := signin.NewEndpoint(pool, sessions, limiter, recorder, logger)
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
 	if err != nil {
@@ -190,6 +192,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "authorization codes", Run: func(ctx context.Context) error { return oauth.PurgeCodes(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
+			maintenance.Task{Name: "second factors", Run: factors.Purge},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
 			maintenance.Task{Name: "re-encryption", Run: reencrypt(len(cfg.DecryptKeys) > 0, logger, secrets...)},
