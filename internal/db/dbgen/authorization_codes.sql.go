@@ -89,17 +89,40 @@ func (q *Queries) ConsumeAuthorizationCode(ctx context.Context, arg ConsumeAutho
 	return i, err
 }
 
-const getUsedAuthorizationCode = `-- name: GetUsedAuthorizationCode :one
-SELECT client_id, user_id, sso_session_id, redirect_uri, scopes, nonce, code_challenge, auth_time, session_id FROM authorization_codes
-WHERE tenant_id = $1 AND hash = $2 AND consumed_at IS NOT NULL
+const linkAuthorizationCode = `-- name: LinkAuthorizationCode :one
+UPDATE authorization_codes SET session_id = $1
+WHERE tenant_id = $2 AND hash = $3 AND consumed_at IS NOT NULL AND session_id IS NULL
+RETURNING (reused_at IS NOT NULL)::boolean AS reused
 `
 
-type GetUsedAuthorizationCodeParams struct {
+type LinkAuthorizationCodeParams struct {
+	SessionID pgtype.UUID
+	TenantID  string
+	Hash      []byte
+}
+
+// Records the client session that the use of the code started, and says whether
+// the code was presented again meanwhile. Only a used code takes it, and only
+// once.
+func (q *Queries) LinkAuthorizationCode(ctx context.Context, arg LinkAuthorizationCodeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, linkAuthorizationCode, arg.SessionID, arg.TenantID, arg.Hash)
+	var reused bool
+	err := row.Scan(&reused)
+	return reused, err
+}
+
+const markAuthorizationCodeReused = `-- name: MarkAuthorizationCodeReused :one
+UPDATE authorization_codes SET reused_at = COALESCE(reused_at, now())
+WHERE tenant_id = $1 AND hash = $2 AND consumed_at IS NOT NULL
+RETURNING client_id, user_id, sso_session_id, redirect_uri, scopes, nonce, code_challenge, auth_time, session_id
+`
+
+type MarkAuthorizationCodeReusedParams struct {
 	TenantID string
 	Hash     []byte
 }
 
-type GetUsedAuthorizationCodeRow struct {
+type MarkAuthorizationCodeReusedRow struct {
 	ClientID      string
 	UserID        pgtype.UUID
 	SsoSessionID  pgtype.UUID
@@ -111,10 +134,13 @@ type GetUsedAuthorizationCodeRow struct {
 	SessionID     pgtype.UUID
 }
 
-// Finds a code that was used before, to tell a second use from an unknown code.
-func (q *Queries) GetUsedAuthorizationCode(ctx context.Context, arg GetUsedAuthorizationCodeParams) (GetUsedAuthorizationCodeRow, error) {
-	row := q.db.QueryRow(ctx, getUsedAuthorizationCode, arg.TenantID, arg.Hash)
-	var i GetUsedAuthorizationCodeRow
+// Marks a used code as presented again and returns it, which tells a second use
+// from an unknown code. This and LinkAuthorizationCode update the same row, so
+// one of them sees what the other wrote: either the session is returned here, or
+// the mark is returned there.
+func (q *Queries) MarkAuthorizationCodeReused(ctx context.Context, arg MarkAuthorizationCodeReusedParams) (MarkAuthorizationCodeReusedRow, error) {
+	row := q.db.QueryRow(ctx, markAuthorizationCodeReused, arg.TenantID, arg.Hash)
+	var i MarkAuthorizationCodeReusedRow
 	err := row.Scan(
 		&i.ClientID,
 		&i.UserID,
@@ -127,27 +153,6 @@ func (q *Queries) GetUsedAuthorizationCode(ctx context.Context, arg GetUsedAutho
 		&i.SessionID,
 	)
 	return i, err
-}
-
-const linkAuthorizationCode = `-- name: LinkAuthorizationCode :execrows
-UPDATE authorization_codes SET session_id = $1
-WHERE tenant_id = $2 AND hash = $3 AND consumed_at IS NOT NULL AND session_id IS NULL
-`
-
-type LinkAuthorizationCodeParams struct {
-	SessionID pgtype.UUID
-	TenantID  string
-	Hash      []byte
-}
-
-// Records the client session that the use of the code started. Only a used code
-// takes it, and only once.
-func (q *Queries) LinkAuthorizationCode(ctx context.Context, arg LinkAuthorizationCodeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, linkAuthorizationCode, arg.SessionID, arg.TenantID, arg.Hash)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const purgeAuthorizationCodes = `-- name: PurgeAuthorizationCodes :execrows

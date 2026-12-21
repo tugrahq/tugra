@@ -327,9 +327,14 @@ func (s *tokenServer) CodeExchange(ctx context.Context, r *op.ClientRequest[oidc
 		return nil, s.fail("cannot start the session", rl.tenant, err)
 	}
 	if err := s.codes.Link(ctx, rl.tenant, r.Data.Code, sid); err != nil {
-		// Without the link a replay of the code could not end the session.
-		if rerr := s.sessions.Revoke(ctx, rl.tenant, sid); rerr != nil {
+		// The code was presented again while this request ran, or the link
+		// failed, without which a replay could not end the session. Nobody gets
+		// the tokens, also if the caller has gone.
+		if rerr := s.sessions.Revoke(context.WithoutCancel(ctx), rl.tenant, sid); rerr != nil {
 			s.logger.Error("cannot end the session", "tenant", logsafe.Clean(rl.tenant), "error", rerr.Error())
+		}
+		if errors.Is(err, ErrCodeReused) {
+			return nil, oidc.ErrInvalidGrant()
 		}
 		return nil, s.fail("cannot link the code to its session", rl.tenant, err)
 	}

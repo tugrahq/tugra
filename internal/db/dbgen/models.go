@@ -37,6 +37,7 @@ type AuthorizationCode struct {
 	ExpiresAt     pgtype.Timestamptz
 	ConsumedAt    pgtype.Timestamptz
 	SessionID     pgtype.UUID
+	ReusedAt      pgtype.Timestamptz
 }
 
 type Client struct {
