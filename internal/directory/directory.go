@@ -109,7 +109,7 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 		}
 		if state != stateActive {
 			// Sessions end with the access that made them.
-			if err := endSessions(ctx, q, tenantID, userID); err != nil {
+			if err := EndSessions(ctx, q, tenantID, userID); err != nil {
 				return err
 			}
 			if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID}); err != nil {

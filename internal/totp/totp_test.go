@@ -431,3 +431,38 @@ func TestKeyRotation(t *testing.T) {
 		t.Fatalf("moved = %d, %v", n, err)
 	}
 }
+
+func TestReset(t *testing.T) {
+	f := setup(t)
+	if err := f.store.Reset(ctx, "acme", f.ada); !errors.Is(err, ErrNoFactor) {
+		t.Fatalf("no factor: %v", err)
+	}
+	if err := f.store.Reset(ctx, "acme", pgtype.UUID{Valid: true}); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("no user: %v", err)
+	}
+	secret := f.enrol(t)
+	// The lockout ends with the reset, a user of another tenant is left alone.
+	wrong := "000000"
+	for _, offset := range []int64{-1, 0, 1} {
+		if wrong == f.codeAt(t, secret, offset) {
+			wrong = "111111"
+		}
+	}
+	for range ratelimit.TOTP.User.Max {
+		_ = f.store.Verify(ctx, "acme", f.ada, wrong)
+	}
+	if _, err := f.pool.Exec(ctx, "INSERT INTO sso_sessions (tenant_id, user_id, token_hash) VALUES ('acme', $1, 'a'), ('globex', $2, 'a')", f.ada, f.globex); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Reset(ctx, "acme", f.ada); err != nil {
+		t.Fatal(err)
+	}
+	if f.confirmed(t, "acme", f.ada) {
+		t.Error("the factor is still there")
+	}
+	var open int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM sso_sessions WHERE ended_at IS NULL").Scan(&open); err != nil || open != 1 {
+		t.Errorf("%d sessions open, want the one of the other tenant: %v", open, err)
+	}
+	f.enrol(t) // not locked out
+}

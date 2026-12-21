@@ -204,6 +204,52 @@ func (s *Store) Remove(ctx context.Context, tenant string, user pgtype.UUID) err
 	return s.limiter.ClearUser(ctx, ratelimit.TOTP, tenant, directory.UUIDString(user))
 }
 
+// Reset is Remove for a user who lost the device: it also ends every session of
+// the user, in one transaction. The caller has to be allowed to reset the user.
+// It returns ErrNoFactor, and ends nothing, if there is nothing to remove, and
+// ErrNoUser if the user does not exist.
+func (s *Store) Reset(ctx context.Context, tenant string, user pgtype.UUID) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if _, err := q.LockUser(ctx, dbgen.LockUserParams{TenantID: tenant, ID: user}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNoUser
+			}
+			return err
+		}
+		n, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: user})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNoFactor
+		}
+		return directory.EndSessions(ctx, q, tenant, user)
+	})
+	if err != nil {
+		return err
+	}
+	// The reset is done, so failing now would only hide it from the audit log.
+	if err := s.limiter.ClearUser(ctx, ratelimit.TOTP, tenant, directory.UUIDString(user)); err != nil {
+		s.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
+	}
+	return nil
+}
+
+// ConfirmedUsers returns those of the users who have a second factor, as
+// Confirmed reports it for one.
+func ConfirmedUsers(ctx context.Context, pool *pgxpool.Pool, tenant string, users []pgtype.UUID) (map[pgtype.UUID]bool, error) {
+	found, err := dbgen.New(pool).ConfirmedTOTPUsers(ctx, dbgen.ConfirmedTOTPUsersParams{TenantID: tenant, UserIds: users})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[pgtype.UUID]bool, len(found))
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // Purge deletes enrolments that nobody confirmed and the factors of deleted
 // users, which a replica of the previous release leaves behind.
 func (s *Store) Purge(ctx context.Context) error {

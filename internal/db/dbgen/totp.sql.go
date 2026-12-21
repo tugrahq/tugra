@@ -37,6 +37,37 @@ func (q *Queries) ConfirmTOTPFactor(ctx context.Context, arg ConfirmTOTPFactorPa
 	return result.RowsAffected(), nil
 }
 
+const confirmedTOTPUsers = `-- name: ConfirmedTOTPUsers :many
+SELECT user_id FROM totp_factors
+WHERE tenant_id = $1 AND user_id = ANY($2::uuid[]) AND confirmed_at IS NOT NULL
+`
+
+type ConfirmedTOTPUsersParams struct {
+	TenantID string
+	UserIds  []pgtype.UUID
+}
+
+// Which of the users have a factor.
+func (q *Queries) ConfirmedTOTPUsers(ctx context.Context, arg ConfirmedTOTPUsersParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, confirmedTOTPUsers, arg.TenantID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var user_id pgtype.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countTOTPSecretsToReencrypt = `-- name: CountTOTPSecretsToReencrypt :one
 SELECT count(*) FROM totp_factors
 WHERE substring(secret FROM 1 FOR octet_length($1::bytea)) <> $1::bytea

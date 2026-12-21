@@ -75,6 +75,16 @@ The tenant setting `invitation_ttl_seconds` (300 to 2592000, 7 days if left out)
 
 `POST .../smtp/test` with `{"to": "..."}` sends one test message to that address, with the settings that apply to the tenant. It answers `204` when the server accepted the message. It answers `409 smtp_not_configured` if there are no settings, `422 smtp_failed` if it was not sent, and `429 rate_limited` with `Retry-After`. The limits are 5 calls of one caller in 15 minutes, 3 to one address in an hour and 20 in one tenant in an hour. The `error_description` of `smtp_failed` names the step, never the answer of the server: `address_not_allowed`, `sender_not_allowed`, `connection_failed`, `tls_failed`, `authentication_failed` or `message_rejected`.
 
+## Second factor
+
+A user answer has `mfa_enabled`: `true` if the user has set up a second factor. A setup that was not confirmed with a code does not count.
+
+`DELETE /api/v1/tenants/{tenant}/users/{user}/mfa` resets it, for a user who lost the device. It needs `tugra:users:write` and answers `204`. Like a password change by an administrator, it ends every session of the user, so the user signs in again and can set up a new factor.
+
+- The escalation rules apply: nobody resets a user who holds a `tugra:` permission that they do not hold. The answer is `403 escalation`, and a `user.mfa_reset` event with the outcome `denied` is recorded.
+- It answers `404 not_found` for a user without a second factor, a deleted user and a user of another tenant. Nothing ends then.
+- It answers `409 conflict` for the tenant `system`, also to a system administrator. A system administrator who lost the device is reset from the command line, see [Reset the second factor of a system administrator](installation.md#reset-the-second-factor-of-a-system-administrator).
+
 ## Not yet in the API
 
-Tenant deletion, MFA reset and the audit log come with the features they belong to.
+Tenant deletion and the audit log come with the features they belong to.

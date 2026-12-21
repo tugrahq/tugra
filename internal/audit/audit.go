@@ -36,6 +36,8 @@ const (
 	Anonymous = "anonymous"
 	// Configuration is the configuration file, applied at startup.
 	Configuration = "configuration"
+	// CommandLine is a command of the binary, run by whoever operates it.
+	CommandLine = "command_line"
 )
 
 const (
