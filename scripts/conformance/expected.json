@@ -26,13 +26,13 @@
   "oidcc-ensure-registered-redirect-uri": {"result": "REVIEW", "reason": "A person looks at the screenshot of the error page."},
   "oidcc-ensure-request-object-with-redirect-uri": {"result": "REVIEW", "reason": "A person looks at the screenshot of the error page."},
   "oidcc-ensure-request-with-acr-values-succeeds": {
-    "result": "INTERRUPTED/FAILED",
-    "conditions": ["CheckIfAuthorizationEndpointError"],
-    "reason": "acr_values is refused, by the decision in issue 93."
+    "result": "WARNING",
+    "conditions": ["ValidateIdTokenACRClaimAgainstAcrValuesRequest"],
+    "reason": "acr_values is ignored, so the ID token has no acr claim."
   },
   "oidcc-claims-essential": {
-    "result": "INTERRUPTED/FAILED",
-    "conditions": ["CheckIfAuthorizationEndpointError"],
-    "reason": "claims is refused and discovery says claims_parameter_supported is false, by the decision in issue 93."
+    "result": "WARNING",
+    "conditions": ["EnsureUserInfoContainsName"],
+    "reason": "claims is ignored, so name is not returned without the profile scope."
   }
 }

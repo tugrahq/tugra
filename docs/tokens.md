@@ -149,7 +149,7 @@ Your application checks the password, so its own rate limits and lockout protect
 | `login_hint` | shown in the login field of the sign-in page |
 | `id_token_hint` | an ID token of this issuer for this client, expired or not. If it names another user than the one who is signed in, the session is not used |
 
-`request`, `request_uri`, `registration`, `claims` and `acr_values` are refused, and discovery says `request_parameter_supported`, `request_uri_parameter_supported` and `claims_parameter_supported` are `false`. A parameter that is sent twice is refused. Other parameters, such as `ui_locales`, are ignored.
+`request`, `request_uri` and `registration` are refused, and discovery says `request_parameter_supported`, `request_uri_parameter_supported` and `claims_parameter_supported` are `false`. A parameter that is sent twice is refused. Other parameters, such as `ui_locales`, are ignored. So are `claims` and `acr_values`, which OpenID Connect makes voluntary: the tokens and UserInfo are the same as without them, and there is no `acr` claim.
 
 What happens:
 

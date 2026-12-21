@@ -55,7 +55,7 @@ Phase 2 added these. Details are in [tokens.md](tokens.md).
 
 - A browser sign-in makes one single sign-on session. The client sessions started from it point to it; `sid` stays the id of the client session.
 - The system realm has no authorization endpoint, sign-in pages or email flows.
-- `request`, `request_uri`, `claims`, `registration` and `acr_values` are refused, and discovery says so.
+- `request`, `request_uri` and `registration` are refused, and discovery says so. `claims` and `acr_values` are ignored, as OpenID Connect makes them voluntary. Discovery says `claims_parameter_supported` is `false`, and there is no `acr` claim.
 - There is no consent screen, because an administrator registers every client. `prompt=consent` asks for nothing.
 - The built-in pages cannot be framed, so `prompt=none` in a hidden frame does not work. CORS is limited to the origins of the redirect URIs of the client.
 - Cookies and every link in redirects and emails come from `TUGRA_PUBLIC_URL`, never from the request.
@@ -119,14 +119,14 @@ In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz t
 | Plan | Result |
 |---|---|
 | Config OP | passed |
-| Basic OP, 35 tests | 22 passed, 3 warnings, 4 to review, 4 skipped, 2 failed |
+| Basic OP, 35 tests | 22 passed, 5 warnings, 4 to review, 4 skipped, none failed |
 
 This is not a certification, and nothing was sent to the certification service. What did not pass, all of it listed in `scripts/conformance/expected.json`:
 
 | Test | Result | Reason |
 |---|---|---|
-| `oidcc-ensure-request-with-acr-values-succeeds` | failed | `acr_values` is refused |
-| `oidcc-claims-essential` | failed | `claims` is refused, and discovery says `claims_parameter_supported` is `false` |
+| `oidcc-ensure-request-with-acr-values-succeeds` | warning | `acr_values` is ignored, so the ID token has no `acr` claim |
+| `oidcc-claims-essential` | warning | `claims` is ignored, so `name` is not returned without the `profile` scope |
 | `oidcc-scope-profile` | warning | no profile claims beyond `name` and `preferred_username` |
 | `oidcc-scope-email`, `oidcc-alternate-happy-flow` | warning | the ID token holds the email claims too, on purpose: applications read them there |
 | `oidcc-scope-address`, `-phone`, `-all` | skipped | the scopes `address` and `phone` are not supported |
@@ -134,4 +134,4 @@ This is not a certification, and nothing was sent to the certification service. 
 | `oidcc-prompt-login`, `oidcc-max-age-1` | review | a person looks at the screenshot of the second sign-in page |
 | `oidcc-ensure-registered-redirect-uri`, `oidcc-ensure-request-object-with-redirect-uri` | review | a person looks at the screenshot of the error page |
 
-The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=consent` to ask for `offline_access`, and repeats the scope in the refresh request. Tugra refused both and now accepts both. `prompt`, `max_age` and single sign-on are covered by the suite; that UserInfo refuses the token of an ended session by `TestUserInfoStopsWhenTheSignInEnds` and `TestTwoReplicas`.
+The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=consent` to ask for `offline_access`, and repeats the scope in the refresh request. Tugra refused both and now accepts both. `acr_values` and `claims` were refused too, and two tests failed; they are ignored now. `prompt`, `max_age` and single sign-on are covered by the suite; that UserInfo refuses the token of an ended session by `TestUserInfoStopsWhenTheSignInEnds` and `TestTwoReplicas`.

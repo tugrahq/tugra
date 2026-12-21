@@ -37,13 +37,12 @@ var known = []string{
 }
 
 // refused are the parameters the endpoint does not support, with the error that
-// answers them. Discovery says so as well.
+// answers them. Discovery says so as well. claims and acr_values are not here:
+// OpenID Connect makes them voluntary, so they are ignored.
 var refused = []struct{ name, code, description string }{
 	{"request", "request_not_supported", "request objects are not supported"},
 	{"request_uri", "request_uri_not_supported", "request_uri is not supported"},
 	{"registration", "registration_not_supported", "registration is not supported"},
-	{"claims", "invalid_request", "claims is not supported"},
-	{"acr_values", "invalid_request", "acr_values is not supported"},
 }
 
 // authError is a reason to refuse an authorization request. With Page set the
