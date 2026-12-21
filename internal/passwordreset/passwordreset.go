@@ -213,7 +213,7 @@ type passwordForm struct {
 	CSRF, Error string
 }
 
-const passwordRule = "Use at least 8 characters and at most 1024 bytes."
+const lengthRule = "Use at least 8 characters and at most 1024 bytes."
 
 // ShowRequest serves GET of the page that asks for a link.
 func (s *Service) ShowRequest(w http.ResponseWriter, r *http.Request, tenant, _ string) {
@@ -276,13 +276,13 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 	}
 	password := r.PostFormValue("password")
 	if !signin.ValidPassword(password) {
-		s.form(w, http.StatusBadRequest, tenant, token, passwordRule)
+		s.form(w, http.StatusBadRequest, tenant, token, lengthRule)
 		return
 	}
 	user, err := directory.ResetPassword(r.Context(), s.o.Pool, tenant, token, password)
 	switch {
 	case errors.Is(err, directory.ErrInvalid):
-		s.form(w, http.StatusBadRequest, tenant, token, passwordRule)
+		s.form(w, http.StatusBadRequest, tenant, token, lengthRule)
 		return
 	case errors.Is(err, onetime.ErrInvalid):
 		s.invalid(w, tenant)
