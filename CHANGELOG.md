@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.4](https://github.com/tugrahq/tugra/compare/v0.7.3...v0.7.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* add limits to email delivery ([#150](https://github.com/tugrahq/tugra/issues/150)) ([7e165a4](https://github.com/tugrahq/tugra/commit/7e165a41136d35dd19a49a329639ce7682932d20))
+* bound metric labels, keep audit events and check id_token_hint after sign-in ([#148](https://github.com/tugrahq/tugra/issues/148)) ([264e9d9](https://github.com/tugrahq/tugra/commit/264e9d91880b9a9c8ebd52ea6a1f3952c5f0a512))
+* limit SMTP replies and the concurrent mail of one tenant ([7e165a4](https://github.com/tugrahq/tugra/commit/7e165a41136d35dd19a49a329639ce7682932d20))
+* only a system administrator can change a login_client ([#146](https://github.com/tugrahq/tugra/issues/146)) ([de2410f](https://github.com/tugrahq/tugra/commit/de2410f9b6c370bb9629c1c8ad6507fbd6cc3fa6))
+* tighten how rate limits count attempts ([#149](https://github.com/tugrahq/tugra/issues/149)) ([b1e0813](https://github.com/tugrahq/tugra/commit/b1e0813dae0423c2f64f07768108f6b02fb87693))
+
 ## [0.7.3](https://github.com/tugrahq/tugra/compare/v0.7.2...v0.7.3) (2026-12-21)
 
 
