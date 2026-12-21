@@ -250,7 +250,7 @@ Whether a cookie is `Secure`, and every link in redirects and emails, come from 
 
 | Metric | Meaning |
 |---|---|
-| `tugra_http_requests_total{route,method,code}` | Requests. `route` is the pattern of the router, such as `POST /t/{tenant}/sign-in`, and `unmatched` for paths that do not exist, so the number of series stays small. |
+| `tugra_http_requests_total{route,method,code}` | Requests. `route` is the pattern of the router, such as `POST /t/{tenant}/sign-in`, and `unmatched` for paths that do not exist, so the number of series stays small. A `method` that is not a standard one is `other`. |
 | `tugra_http_request_duration_seconds{route}` | Histogram of the time to answer. |
 | `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, sign-outs, authorization codes, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detect` is worth an alert. |
 | `tugra_emails_total{outcome}` | [Queued emails](#email-smtp): `sent`, `retried` (an attempt failed), `failed` (given up) and `expired`. A rise of `retried` or `failed` means the SMTP server refuses or cannot be reached. |

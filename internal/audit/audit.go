@@ -3,10 +3,13 @@
 package audit
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +49,8 @@ type Event struct {
 	Actor                   Actor
 	Target                  Target
 	// Details are small facts such as the permissions of a role. Keys that name
-	// a secret are dropped.
+	// a secret are dropped, and so is what cannot be stored, which adds
+	// truncated to the rest.
 	Details map[string]any
 }
 
@@ -84,7 +88,7 @@ func (r *Recorder) Record(ctx context.Context, e Event) {
 		err = dbgen.New(r.pool).InsertAuditEvent(ctx, dbgen.InsertAuditEventParams{
 			TenantID: e.Tenant, Action: e.Action, Outcome: e.Outcome,
 			ActorType: e.Actor.Type, ActorID: e.Actor.ID, ActorRealm: e.Actor.Realm,
-			TargetType: e.Target.Type, TargetID: e.Target.ID, Details: details,
+			TargetType: e.Target.Type, TargetID: storable(e.Target.ID), Details: details,
 		})
 	}
 	if err != nil {
@@ -109,10 +113,40 @@ func encode(details map[string]any) ([]byte, error) {
 		}
 	}
 	raw, err := json.Marshal(kept)
-	if err == nil && len(raw) > maxDetails {
-		err = fmt.Errorf("details are %d bytes, at most %d", len(raw), maxDetails)
+	if err != nil || fits(raw) {
+		return raw, err
 	}
-	return raw, err
+	return truncate(kept)
+}
+
+// fits reports whether the database keeps raw as details. jsonb refuses NUL.
+func fits(raw []byte) bool {
+	return len(raw) <= maxDetails && !bytes.Contains(raw, []byte(`\u0000`))
+}
+
+// truncate keeps the details that fit, the smallest first. A caller chooses
+// some of them, and must not be able to keep an event out of the log.
+func truncate(details map[string]any) ([]byte, error) {
+	sizes := make(map[string]int, len(details))
+	for k, v := range details {
+		raw, _ := json.Marshal(v) // the caller has encoded all of them
+		sizes[k] = len(raw)
+	}
+	kept := map[string]any{"truncated": true}
+	for _, k := range slices.SortedFunc(maps.Keys(details), func(a, b string) int {
+		return cmp.Or(cmp.Compare(sizes[a], sizes[b]), cmp.Compare(a, b))
+	}) {
+		kept[k] = details[k]
+		if raw, _ := json.Marshal(kept); !fits(raw) {
+			delete(kept, k)
+		}
+	}
+	return json.Marshal(kept)
+}
+
+// storable removes what a text column refuses.
+func storable(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }
 
 // Stored is an event as it was stored.

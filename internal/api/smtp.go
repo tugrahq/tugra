@@ -31,7 +31,7 @@ func putSMTP(c *call) (any, error) {
 	// The username is left out: it is often somebody's address.
 	c.details = map[string]any{"host": s.Host, "port": s.Port, "security": s.Security, "authenticated": s.Username != ""}
 	if len(s.AllowedSenderDomains) > 0 {
-		c.details["allowed_sender_domains"] = s.AllowedSenderDomains
+		c.details["allowed_sender_domains"] = normalised(s.AllowedSenderDomains)
 	}
 	return getSMTP(c)
 }
