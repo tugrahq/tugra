@@ -10,12 +10,14 @@ INSERT INTO email_queue (tenant_id, id, user_id, kind, payload, expires_at)
 VALUES (@tenant_id, @id, @user_id, @kind, @payload, now() + make_interval(secs => @ttl_seconds::float8));
 
 -- name: ClaimEmail :one
--- Across all tenants: takes the message that is due the longest and keeps the
--- others off it for the lease, also on other replicas.
+-- Across all tenants: takes the message that is due the longest, of a tenant
+-- that is not in busy_tenants, and keeps the others off it for the lease, also
+-- on other replicas.
 UPDATE email_queue SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => @lease_seconds::float8)
 WHERE (tenant_id, id) = (
     SELECT q.tenant_id, q.id FROM email_queue q
     WHERE q.next_attempt_at <= now() AND q.expires_at > now()
+      AND NOT q.tenant_id = ANY(@busy_tenants::text[])
     ORDER BY q.next_attempt_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED)

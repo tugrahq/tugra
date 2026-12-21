@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"mime/multipart"
+	"net"
 	netmail "net/mail"
 	"net/url"
 	"strings"
@@ -444,5 +445,35 @@ func TestQueueReportsDatabaseFailures(t *testing.T) {
 	q.Run(running)
 	if !strings.Contains(r.log.String(), "email queue failed") {
 		t.Errorf("log: %s", r.log)
+	}
+}
+
+// A tenant whose server does not answer holds only a part of the workers.
+func TestASilentServerDoesNotHoldUpOtherTenants(t *testing.T) {
+	r := newRig(t, mailtest.Options{})
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := settings(mailtest.Host)
+	own.Port = silent.Addr().(*net.TCPAddr).Port
+	if err := r.store.Put(ctx, "acme", own, true); err != nil {
+		t.Fatal(err)
+	}
+	slow := r.user(t, "acme", "ada@acme.com")
+	for range 8 {
+		r.enqueue(t, email("acme", slow))
+	}
+	r.enqueue(t, email("globex", r.user(t, "globex", "grace@globex.com")))
+
+	running, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); r.queue.Run(running) }()
+	// Closing the listener first ends the sends that wait on it.
+	defer func() { _ = silent.Close(); stop(); <-done }()
+	for deadline := time.Now().Add(10 * time.Second); len(r.server.Messages()) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the message of another tenant was not sent")
+		}
 	}
 }

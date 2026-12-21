@@ -42,11 +42,17 @@ UPDATE email_queue SET attempts = attempts + 1, next_attempt_at = now() + make_i
 WHERE (tenant_id, id) = (
     SELECT q.tenant_id, q.id FROM email_queue q
     WHERE q.next_attempt_at <= now() AND q.expires_at > now()
+      AND NOT q.tenant_id = ANY($2::text[])
     ORDER BY q.next_attempt_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED)
 RETURNING tenant_id, id, kind, payload, attempts
 `
+
+type ClaimEmailParams struct {
+	LeaseSeconds float64
+	BusyTenants  []string
+}
 
 type ClaimEmailRow struct {
 	TenantID string
@@ -56,10 +62,11 @@ type ClaimEmailRow struct {
 	Attempts int32
 }
 
-// Across all tenants: takes the message that is due the longest and keeps the
-// others off it for the lease, also on other replicas.
-func (q *Queries) ClaimEmail(ctx context.Context, leaseSeconds float64) (ClaimEmailRow, error) {
-	row := q.db.QueryRow(ctx, claimEmail, leaseSeconds)
+// Across all tenants: takes the message that is due the longest, of a tenant
+// that is not in busy_tenants, and keeps the others off it for the lease, also
+// on other replicas.
+func (q *Queries) ClaimEmail(ctx context.Context, arg ClaimEmailParams) (ClaimEmailRow, error) {
+	row := q.db.QueryRow(ctx, claimEmail, arg.LeaseSeconds, arg.BusyTenants)
 	var i ClaimEmailRow
 	err := row.Scan(
 		&i.TenantID,

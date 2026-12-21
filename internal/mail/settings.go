@@ -142,12 +142,12 @@ func internalHost(h string) bool {
 var (
 	// reserved4 are ranges of IPv4 that are not the public internet, besides
 	// what netip knows as private, loopback, link local and multicast.
-	reserved4 = prefixes("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
-		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4")
+	reserved4 = prefixes("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", // NOSONAR: a range that is refused, not an address to connect to
+		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4") // NOSONAR: a range that is refused, not an address to connect to
 	// Only global unicast of IPv6 is public, without the ranges that are for
 	// protocols and documentation or carry an IPv4 address.
-	global6   = netip.MustParsePrefix("2000::/3")
-	reserved6 = prefixes("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")
+	global6   = netip.MustParsePrefix("2000::/3")                                // NOSONAR: a range that is refused, not an address to connect to
+	reserved6 = prefixes("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20") // NOSONAR: a range that is refused, not an address to connect to
 )
 
 func prefixes(list ...string) []netip.Prefix {
