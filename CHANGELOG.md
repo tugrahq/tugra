@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/tugrahq/tugra/compare/v0.5.0...v0.5.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* keep offline_access sessions when the same user signs in again ([#126](https://github.com/tugrahq/tugra/issues/126)) ([a1f1f33](https://github.com/tugrahq/tugra/commit/a1f1f33835f89e17d770946dde4e2116d77847e6))
+
 ## [0.5.0](https://github.com/tugrahq/tugra/compare/v0.4.0...v0.5.0) (2026-12-21)
 
 
