@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -239,7 +240,7 @@ func (e *Endpoint) enroll(w http.ResponseWriter, r *http.Request, tenant string,
 	user, err := directory.GetUser(r.Context(), e.pool, tenant, userID)
 	var enrolment totp.Enrolment
 	if err == nil {
-		enrolment, err = e.factors.Enroll(r.Context(), tenant, userID, e.label(r.Context(), tenant), account(user))
+		enrolment, err = e.factors.Enroll(r.Context(), tenant, userID, Label(r.Context(), e.pool, tenant), Account(user))
 	}
 	switch {
 	case errors.Is(err, totp.ErrEnrolled), errors.Is(err, totp.ErrNoUser), errors.Is(err, directory.ErrNotFound):
@@ -433,19 +434,19 @@ func (e *Endpoint) secondFactor(w http.ResponseWriter, r *http.Request, tenant, 
 	return true
 }
 
-// label is what the authenticator app shows as the name of the service.
-func (e *Endpoint) label(ctx context.Context, tenant string) string {
+// Label is what the authenticator app shows as the name of the service.
+func Label(ctx context.Context, pool *pgxpool.Pool, tenant string) string {
 	if tenant == directory.SystemTenant {
 		return "Tugra"
 	}
-	if b, err := directory.GetBranding(ctx, e.pool, tenant); err == nil && b.PageTitle != "" {
+	if b, err := directory.GetBranding(ctx, pool, tenant); err == nil && b.PageTitle != "" {
 		return b.PageTitle
 	}
 	return tenant
 }
 
-// account is what the app shows as the name of the user.
-func account(u directory.User) string {
+// Account is what the app shows as the name of the user.
+func Account(u directory.User) string {
 	for _, name := range []string{u.Email, u.Username, u.Name} {
 		if name != "" {
 			return name

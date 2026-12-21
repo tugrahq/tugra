@@ -34,6 +34,9 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline
 .muted{color:var(--muted)}
 a{color:var(--accent)}
 .after{margin:1rem 0 0;text-align:center}
+.qr{text-align:center}
+.qr img{width:100%;max-width:14rem;height:auto;border:1px solid var(--line)}
+.secret{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.0625rem;letter-spacing:.05em}
 .brand{margin:0 0 1rem;text-align:center;font-weight:600}
 .brand img{max-width:100%;max-height:4rem}
 .brand p{margin:.5rem 0 0}
@@ -108,6 +111,16 @@ type frame struct {
 // Render sends the page with the status. The page is rendered before anything
 // is written, so an error in the template never sends half a page.
 func (t *Template) Render(w http.ResponseWriter, status int, title string, data any) {
+	t.render(w, status, title, data, false)
+}
+
+// RenderWithImages is Render for a page that shows images that are part of the
+// page itself, as data URIs, such as a QR code.
+func (t *Template) RenderWithImages(w http.ResponseWriter, status int, title string, data any) {
+	t.render(w, status, title, data, true)
+}
+
+func (t *Template) render(w http.ResponseWriter, status int, title string, data any, images bool) {
 	brand := brandOf(w)
 	logo := logoURL(brand.Logo)
 	var buf bytes.Buffer
@@ -117,8 +130,8 @@ func (t *Template) Render(w http.ResponseWriter, status int, title string, data 
 		return
 	}
 	Headers(w)
-	if logo != "" {
-		// The logo is part of the page itself; nothing loads from elsewhere.
+	if logo != "" || images {
+		// The images are part of the page itself; nothing loads from elsewhere.
 		w.Header().Set("Content-Security-Policy", policy+"; img-src data:")
 	}
 	w.WriteHeader(status)

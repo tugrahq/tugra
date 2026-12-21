@@ -11,6 +11,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/text v0.45.0
+	rsc.io/qr v0.2.0
 )
 
 require (

@@ -43,6 +43,10 @@ type Options struct {
 	// LoginPage and LoginSubmit are the built-in sign-in page of tenants. Both
 	// are needed, or neither is served.
 	LoginPage, LoginSubmit IssuerHandler
+	// LoginMFAPage and LoginMFASubmit are the second step of that sign-in, and
+	// AccountMFAPage and AccountMFASubmit the page where a user who is signed in
+	// manages the second factor. Each pair is needed, or neither is served.
+	LoginMFAPage, LoginMFASubmit, AccountMFAPage, AccountMFASubmit IssuerHandler
 	// Authorize is the authorization endpoint of tenants. It may be nil.
 	Authorize IssuerHandler
 	// LoginChallenge, AcceptLogin and RejectLogin are the API for the custom

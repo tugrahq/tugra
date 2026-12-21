@@ -150,9 +150,14 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	logins := login.NewStore(pool)
 	resolver := clientip.New(cfg.TrustedProxies)
 	codes := oauth.NewCodes(pool)
+	oneTime := onetime.New(pool)
+	secondFactor := login.NewSecondFactor(login.SecondOptions{
+		Pool: pool, Factors: factors, Steps: oneTime, SSO: ssoSessions, Audit: recorder,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
+	})
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
 		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter,
-		ClientIP: resolver, Keys: signingKeys.Public, Challenges: onetime.New(pool), Logger: logger,
+		ClientIP: resolver, Keys: signingKeys.Public, Challenges: oneTime, Second: secondFactor, Logger: logger,
 	})
 	resets, err := passwordreset.New(passwordreset.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder, ClientIP: resolver,
@@ -163,10 +168,15 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	// Requests that were answered already still queue their message.
 	defer resets.Wait()
+	authenticator := signin.NewAuthenticator(pool, limiter, logger)
 	pages := login.NewPages(login.Options{
-		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: ssoSessions, Audit: recorder,
+		Pool: pool, Store: logins, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
-		Continue: authorize.Continue, ResetAvailable: resets.Available,
+		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available,
+	})
+	account := login.NewAccount(login.AccountOptions{
+		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	verification, err := emailverify.New(emailverify.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
@@ -256,6 +266,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
+		LoginMFAPage:   secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
+		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
 
 		VerifyEmailPage:   verification.Show,
 		VerifyEmailSubmit: verification.Submit,

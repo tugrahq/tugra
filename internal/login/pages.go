@@ -10,11 +10,14 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
 )
@@ -44,6 +47,7 @@ type Continuation func(w http.ResponseWriter, r *http.Request, c Completed)
 
 // Options are what the pages need.
 type Options struct {
+	Pool          *pgxpool.Pool
 	Store         *Store
 	Authenticator *signin.Authenticator
 	SSO           *sso.Service
@@ -58,6 +62,9 @@ type Options struct {
 	// ResetAvailable says whether users of the tenant can reset their password
 	// by email, so that the page links to it. It may be nil.
 	ResetAvailable func(ctx context.Context, tenant string) bool
+	// Second is the second step of a sign-in. Pages registers itself as the
+	// source of its sign-ins.
+	Second *SecondFactor
 	// Continue is the authorization endpoint. Without it the pages are not
 	// available: there is nothing to continue with.
 	Continue Continuation
@@ -71,7 +78,11 @@ type Pages struct {
 
 // NewPages returns the pages.
 func NewPages(o Options) *Pages {
-	return &Pages{o: o, csrf: page.NewCSRF(o.CSRFKeys...)}
+	p := &Pages{o: o, csrf: page.NewCSRF(o.CSRFKeys...)}
+	if o.Second != nil {
+		o.Second.Handle(SourcePassword, p.passed)
+	}
+	return p
 }
 
 var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>
@@ -158,23 +169,67 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		p.serverError(w, "cannot check the credentials", tenant, err)
 		return
 	}
+	step, err := p.o.Second.Needs(r.Context(), tenant, account.ID)
+	if err != nil {
+		p.serverError(w, "cannot read the second factor", tenant, err)
+		return
+	}
+	if step != StepNone {
+		// No session and no cookie yet: the sign-in is not complete.
+		ref, _ := parse(id) // the request was read, so the id is one
+		p.o.Second.Begin(w, r, tenant, issuerURL, account.ID, step, SourcePassword, req.ClientID, ref)
+		return
+	}
 	p.finish(w, r, tenant, issuerURL, id, req, user, account)
+}
+
+// passed goes on with a sign-in whose second factor worked.
+func (p *Pages) passed(w http.ResponseWriter, r *http.Request, pass Passed) {
+	account, err := directory.GetUser(r.Context(), p.o.Pool, pass.Tenant, pass.User)
+	if errors.Is(err, directory.ErrNotFound) {
+		expired(w)
+		return
+	}
+	if err != nil {
+		p.serverError(w, "cannot read the user", pass.Tenant, err)
+		return
+	}
+	req, err := p.o.Store.getRef(r.Context(), pass.Tenant, pass.Payload)
+	if errors.Is(err, ErrNotFound) {
+		expired(w)
+		return
+	}
+	if err != nil {
+		p.serverError(w, "cannot read the sign-in request", pass.Tenant, err)
+		return
+	}
+	p.complete(w, r, pass.Tenant, pass.IssuerURL, pass.Payload, req, account, session.PasswordAndTOTP, expired)
 }
 
 const wrongMessage = "The email address, username or password is not right."
 
 // finish signs the user in and goes on with the request.
 func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL, id string, req Request, typed string, account directory.User) {
+	ref, _ := parse(id) // the request was read, so the id is one
+	p.complete(w, r, tenant, issuerURL, ref, req, account, session.Password, func(w http.ResponseWriter) {
+		p.failed(r, tenant, req, "invalid_credentials")
+		p.render(w, r, http.StatusUnauthorized, tenant, id, typed, wrongMessage)
+	})
+}
+
+// complete starts the single sign-on session of a user who has proved all that
+// is needed and goes on with the request. suspended answers if the user cannot
+// sign in any more.
+func (p *Pages) complete(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, ref []byte, req Request, account directory.User, amr []string, suspended func(http.ResponseWriter)) {
 	ctx := r.Context()
 	// The session that the browser had is replaced, not kept beside the new one.
 	before, err := p.o.SSO.FromRequest(ctx, r, tenant)
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
 		p.o.Logger.Error("cannot read the single sign-on session", "tenant", tenant, "error", err.Error())
 	}
-	session, err := p.o.SSO.Establish(ctx, w, tenant, account.ID)
+	established, err := p.o.SSO.EstablishFor(ctx, w, tenant, account.ID, sso.SignIn{AMR: amr})
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
-		p.failed(r, tenant, req, "invalid_credentials")
-		p.render(w, r, http.StatusUnauthorized, tenant, id, typed, wrongMessage)
+		suspended(w)
 		return
 	}
 	if err != nil {
@@ -185,14 +240,14 @@ func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		Tenant: tenant, Action: "user.sign_in", Outcome: audit.Success,
 		Actor:   audit.Actor{Type: audit.User, ID: account.Subject(), Realm: tenant},
 		Target:  audit.Target{Type: "user", ID: account.Subject()},
-		Details: map[string]any{"client": req.ClientID, "via": "browser"},
+		Details: map[string]any{"client": req.ClientID, "via": "browser", "amr": amr},
 	})
 	if before.ID.Valid {
-		if err := p.o.SSO.Replace(ctx, tenant, before.ID, session.ID); err != nil {
+		if err := p.o.SSO.Replace(ctx, tenant, before.ID, established.ID); err != nil {
 			p.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", tenant, "error", err.Error())
 		}
 	}
-	taken, err := p.o.Store.Take(ctx, tenant, id)
+	taken, err := p.o.Store.takeRef(ctx, tenant, ref)
 	if errors.Is(err, ErrNotFound) { // used by a form sent twice
 		expired(w)
 		return
@@ -201,7 +256,7 @@ func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		p.serverError(w, "cannot take the sign-in request", tenant, err)
 		return
 	}
-	p.o.Continue(w, r, Completed{Tenant: tenant, IssuerURL: issuerURL, Request: taken, User: account, Session: session})
+	p.o.Continue(w, r, Completed{Tenant: tenant, IssuerURL: issuerURL, Request: taken, User: account, Session: established})
 }
 
 // failed audits a sign-in that did not work. The login that was typed is not

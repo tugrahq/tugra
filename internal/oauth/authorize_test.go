@@ -42,6 +42,7 @@ import (
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 const (
@@ -82,6 +83,10 @@ type authFixture struct {
 	// secrets are the client secrets by tenant and client id.
 	secrets  map[string]string
 	sessions *session.Service
+	// factors, second and account are the second factor of the sign-in.
+	factors *totp.Store
+	second  *login.SecondFactor
+	account *login.Account
 	// keysDown makes the public keys unreadable.
 	keysDown atomic.Bool
 }
@@ -153,8 +158,17 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	logins := login.NewStore(pool)
 	recorder := audit.NewRecorder(pool, logger)
+	f.factors = totp.NewStore(pool, box, limiter, logger)
+	f.second = login.NewSecondFactor(login.SecondOptions{
+		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), SSO: f.sso, Audit: recorder,
+		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
+	})
+	f.account = login.NewAccount(login.AccountOptions{
+		Pool: pool, Factors: f.factors, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: f.sso, Audit: recorder, ClientIP: resolver,
+		PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
+	})
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
-		Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool),
+		Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool), Second: f.second,
 		Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
 			if f.keysDown.Load() {
 				return jose.JSONWebKeySet{}, errors.New("keys are down")
@@ -163,7 +177,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		},
 	})
 	pages := login.NewPages(login.Options{
-		Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: f.sso, Audit: recorder,
+		Pool: pool, Second: f.second, Store: logins, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: f.sso, Audit: recorder,
 		ClientIP: resolver, PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger, Continue: authorize.Continue,
 	})
 	issuer := token.NewIssuer(f.keys)
@@ -194,7 +208,8 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
 		},
 		LoginChallenge: authorize.LoginChallenge, AcceptLogin: authorize.AcceptLogin, RejectLogin: authorize.RejectLogin, CompleteLogin: authorize.CompleteLogin,
-		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve, TokenPreflight: tokens.Preflight, Revoke: tokens.Revoke,
+		LoginPage: pages.Show, LoginSubmit: pages.Submit, Token: tokens.Serve,
+		LoginMFAPage: f.second.Show, LoginMFASubmit: f.second.Submit, AccountMFAPage: f.account.Show, AccountMFASubmit: f.account.Submit, TokenPreflight: tokens.Preflight, Revoke: tokens.Revoke,
 		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
 		},
@@ -861,7 +876,7 @@ func TestFlowAfterTheClientChanged(t *testing.T) {
 	}
 	endpoint := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
 		Pool: f.pool, Codes: f.codes, Audit: audit.NewRecorder(f.pool, discard), Logger: discard,
-		Limiter: ratelimit.New(f.pool, make([]byte, 32)), ClientIP: clientip.New(nil),
+		Limiter: ratelimit.New(f.pool, make([]byte, 32)), ClientIP: clientip.New(nil), Second: f.second,
 	})
 	resume := func(c login.Completed) reply {
 		w := httptest.NewRecorder()

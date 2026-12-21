@@ -1,0 +1,249 @@
+package login_test
+
+import (
+	"context"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/tugrahq/tugra/internal/audit"
+)
+
+// browser signs ada in to the single sign-on session of the browser, as a sign-in
+// page does, and returns its cookie.
+func (f *fixture) browser(t *testing.T) *http.Cookie {
+	t.Helper()
+	w := httptest.NewRecorder()
+	if _, err := f.sso.Establish(context.Background(), w, "acme", f.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	return w.Result().Cookies()[0]
+}
+
+func (f *fixture) accountPage(t *testing.T, cookie *http.Cookie) response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, f.url+"/t/acme/account/mfa", nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	return send(t, req)
+}
+
+func (f *fixture) accountPost(t *testing.T, cookie *http.Cookie, form url.Values, mods ...func(*http.Request)) response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, f.url+"/t/acme/account/mfa", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	for _, m := range mods {
+		m(req)
+	}
+	return send(t, req)
+}
+
+// accountForm returns the hidden fields of the form on the page.
+func accountForm(t *testing.T, body string) url.Values {
+	t.Helper()
+	v := url.Values{}
+	for _, m := range hidden.FindAllStringSubmatch(body, -1) {
+		v.Set(m[1], html.UnescapeString(m[2]))
+	}
+	if v.Get("csrf") == "" {
+		t.Fatalf("the page has no csrf field:\n%s", body)
+	}
+	return v
+}
+
+func TestAccountPageNeedsASession(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	for name, cookie := range map[string]*http.Cookie{"no cookie": nil, "unknown session": {Name: "__Secure-tugra_sso", Value: strings.Repeat("A", 43)}} {
+		res := f.accountPage(t, cookie)
+		if res.StatusCode != http.StatusUnauthorized || strings.Contains(res.body, "<form") {
+			t.Errorf("%s: %d", name, res.StatusCode)
+		}
+		post := f.accountPost(t, cookie, url.Values{"action": {"setup"}, "password": {password}, "csrf": {"x"}})
+		if post.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: post %d", name, post.StatusCode)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM totp_factors`); n != 0 {
+		t.Errorf("%d factors", n)
+	}
+}
+
+func TestAccountPageWhenThePolicyIsOff(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.browser(t)
+	res := f.accountPage(t, cookie)
+	if res.StatusCode != http.StatusOK || !strings.Contains(res.body, "does not offer") || strings.Contains(res.body, "<form") {
+		t.Fatalf("%d\n%s", res.StatusCode, res.body)
+	}
+	// The form of another state is refused, also with a valid token.
+	f.policy(t, "optional")
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	f.policy(t, "off")
+	form.Set("action", "setup")
+	form.Set("password", password)
+	if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusConflict || strings.Contains(res.body, "<img") {
+		t.Errorf("set-up under off: %d", res.StatusCode)
+	}
+}
+
+func TestAccountPageSetsUpAndRemovesAFactor(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	cookie := f.browser(t)
+
+	shown := f.accountPage(t, cookie)
+	if shown.StatusCode != http.StatusOK || !strings.Contains(shown.body, `name="action" value="setup"`) || !strings.Contains(shown.body, `<label for="password">`) ||
+		!strings.Contains(shown.body, `autocomplete="current-password"`) || shown.Header.Get("Cache-Control") != "no-store" || shown.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("%d\n%s", shown.StatusCode, shown.body)
+	}
+	form := accountForm(t, shown.body)
+
+	// A password is needed, besides the session.
+	form.Set("password", "wrong password here")
+	if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.body, `role="alert"`) || strings.Contains(res.body, "<img") {
+		t.Fatalf("wrong password: %d", res.StatusCode)
+	}
+	if n := f.count(t, `SELECT count(*) FROM totp_factors`); n != 0 {
+		t.Fatalf("a wrong password made a factor")
+	}
+	if got := f.auditOf(t, "user.mfa_enroll", audit.Failure); len(got) != 1 || got[0].Details["reason"] != "invalid_credentials" || got[0].Details["via"] != "account" {
+		t.Errorf("audit %+v", got)
+	}
+	form.Set("password", "")
+	if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no password: %d", res.StatusCode)
+	}
+
+	form.Set("password", password)
+	setup := f.accountPost(t, cookie, form)
+	if setup.StatusCode != http.StatusOK || !strings.Contains(setup.Header.Get("Content-Security-Policy"), "img-src data:") || !strings.Contains(setup.body, "<img") {
+		t.Fatalf("set-up: %d\n%s", setup.StatusCode, setup.body)
+	}
+	secret := keyOf(t, setup.body)
+	confirm := accountForm(t, setup.body)
+	confirm.Set("action", "confirm")
+
+	confirm.Set("code", "000000")
+	bad := f.accountPost(t, cookie, confirm)
+	if bad.StatusCode != http.StatusUnauthorized || keyOf(t, bad.body) == secret {
+		t.Fatalf("wrong code: %d", bad.StatusCode)
+	}
+	secret = keyOf(t, bad.body)
+	confirm = accountForm(t, bad.body)
+	confirm.Set("action", "confirm")
+	confirm.Set("code", totpCode(t, secret, 0))
+	done := f.accountPost(t, cookie, confirm)
+	if done.StatusCode != http.StatusOK || !strings.Contains(done.body, "The second factor is on.") || !strings.Contains(done.body, `value="remove"`) {
+		t.Fatalf("confirm: %d\n%s", done.StatusCode, done.body)
+	}
+	if ok, _ := f.factors.Confirmed(context.Background(), "acme", f.ada.ID); !ok {
+		t.Fatal("the factor is not confirmed")
+	}
+	// The session now counts as signed in with the second factor.
+	var amr string
+	if err := f.pool.QueryRow(context.Background(), `SELECT array_to_string(amr, ',') FROM sso_sessions`).Scan(&amr); err != nil || amr != "pwd,otp,mfa" {
+		t.Errorf("amr %q %v", amr, err)
+	}
+	if got := f.auditOf(t, "user.mfa_enroll", audit.Success); len(got) != 1 || got[0].Details["via"] != "account" {
+		t.Errorf("audit %+v", got)
+	}
+
+	// Removal needs the password and a code.
+	remove := accountForm(t, done.body)
+	remove.Set("action", "remove")
+	for name, v := range map[string][2]string{
+		"wrong password": {"wrong password here", totpCode(t, secret, 1)},
+		"wrong code":     {password, "000000"},
+		"no code":        {password, ""},
+	} {
+		remove.Set("password", v[0])
+		remove.Set("code", v[1])
+		if res := f.accountPost(t, cookie, remove); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: %d", name, res.StatusCode)
+		}
+	}
+	if ok, _ := f.factors.Confirmed(context.Background(), "acme", f.ada.ID); !ok {
+		t.Fatal("the factor was removed by a wrong request")
+	}
+	remove.Set("password", password)
+	remove.Set("code", totpCode(t, secret, 1))
+	gone := f.accountPost(t, cookie, remove)
+	if gone.StatusCode != http.StatusOK || !strings.Contains(gone.body, "is removed") {
+		t.Fatalf("remove: %d\n%s", gone.StatusCode, gone.body)
+	}
+	if ok, _ := f.factors.Confirmed(context.Background(), "acme", f.ada.ID); ok {
+		t.Error("the factor is still there")
+	}
+	if got := f.auditOf(t, "user.mfa_remove", audit.Success); len(got) != 1 {
+		t.Errorf("audit %+v", got)
+	}
+}
+
+func TestAccountPageDoesNotRemoveWhatTheTenantRequires(t *testing.T) {
+	f := newFixture(t)
+	secret := f.withFactor(t)
+	cookie := f.browser(t)
+	f.policy(t, "optional")
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	f.policy(t, "required")
+	if page := f.accountPage(t, cookie); !strings.Contains(page.body, "requires it") || strings.Contains(page.body, `value="remove"`) {
+		t.Errorf("page under required:\n%s", page.body)
+	}
+	form.Set("action", "remove")
+	form.Set("password", password)
+	form.Set("code", totpCode(t, secret, 0))
+	if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusConflict {
+		t.Errorf("remove under required: %d", res.StatusCode)
+	}
+	if ok, _ := f.factors.Confirmed(context.Background(), "acme", f.ada.ID); !ok {
+		t.Error("a required factor was removed")
+	}
+}
+
+func TestAccountFormsAreChecked(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	cookie, other := f.browser(t), f.browser(t)
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	form.Set("action", "setup")
+	form.Set("password", password)
+	for name, check := range map[string]func() response{
+		"no token": func() response {
+			return f.accountPost(t, cookie, url.Values{"action": {"setup"}, "password": {password}})
+		},
+		"token of another session": func() response { return f.accountPost(t, other, form) },
+		"another origin": func() response {
+			return f.accountPost(t, cookie, form, func(r *http.Request) {
+				r.Header.Set("Origin", "https://evil.example.com")
+				r.Header.Del("Sec-Fetch-Site")
+			})
+		},
+		"cross-site": func() response {
+			return f.accountPost(t, cookie, form, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
+		},
+		"no origin": func() response {
+			return f.accountPost(t, cookie, form, func(r *http.Request) { r.Header.Del("Origin"); r.Header.Del("Sec-Fetch-Site") })
+		},
+		"unknown action": func() response {
+			v := url.Values{"csrf": form["csrf"], "action": {"delete"}}
+			return f.accountPost(t, cookie, v)
+		},
+	} {
+		if res := check(); res.StatusCode != http.StatusForbidden && res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, res.StatusCode)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM totp_factors`); n != 0 {
+		t.Errorf("a refused form made a factor")
+	}
+}

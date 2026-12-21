@@ -169,13 +169,14 @@ func TestIDTokenIsValidForAnOpenIDConnectClient(t *testing.T) {
 		"sid": f.claims(t, "acme", accessToken)["sid"], "at_hash": token.AccessTokenHash(accessToken),
 		"name": "Ada", "preferred_username": "ada", "roles": []any{"accountant"}, "permissions": []any{"invoice:read"},
 		"metadata": map[string]any{"department": "finance"}, "email": "ada@acme.com", "email_verified": false,
+		"amr": []any{"pwd"},
 	}
 	for k, v := range want {
 		if !reflect.DeepEqual(claims[k], v) {
 			t.Errorf("%s = %v, want %v", k, claims[k], v)
 		}
 	}
-	for _, k := range []string{"acr", "amr", "azp", "scope", "client_id", "jti"} {
+	for _, k := range []string{"acr", "azp", "scope", "client_id", "jti"} {
 		if _, ok := claims[k]; ok {
 			t.Errorf("the ID token has %s", k)
 		}
@@ -184,7 +185,7 @@ func TestIDTokenIsValidForAnOpenIDConnectClient(t *testing.T) {
 		t.Errorf("iat %v exp %v", iat, exp)
 	}
 	// The access token is not an ID token and the ID token is not an access token.
-	// The access token says how the user signed in; the ID token does not.
+	// The access token and the ID token say how the user signed in.
 	if got := f.claims(t, "acme", accessToken); !reflect.DeepEqual(got["amr"], []any{"pwd"}) {
 		t.Errorf("amr = %v", got["amr"])
 	}

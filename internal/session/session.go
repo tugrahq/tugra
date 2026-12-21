@@ -104,7 +104,8 @@ func (s *Service) StartWith(ctx context.Context, tenant, issuerURL string, user 
 }
 
 // StartInSSO is Start for a sign-in in a browser: the session belongs to the
-// single sign-on session and keeps the granted scopes. Ending that session ends
+// single sign-on session, keeps the granted scopes and has the amr of that
+// session. Ending that session ends
 // it. Without offline_access it also ends when that session runs out. A
 // refresh token is issued only if the client holds the refresh_token grant and
 // the scopes include offline_access. It returns the id of the new session, and
@@ -115,7 +116,7 @@ func (s *Service) StartInSSO(ctx context.Context, tenant, issuerURL string, user
 	if !ssoSessionID.Valid {
 		return Tokens{}, pgtype.UUID{}, directory.ErrNotFound
 	}
-	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID, scopes, login, Password)
+	return s.start(ctx, tenant, issuerURL, user, client, audience, ssoSessionID, scopes, login, nil)
 }
 
 // Revoke ends a session of any client, and so stops its refresh tokens. A
@@ -131,7 +132,10 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 		q := dbgen.New(tx)
 		var err error
 		if ssoSessionID.Valid {
-			sid, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID, Scopes: slices.Concat([]string{}, scopes)})
+			// The session repeats how the user signed in to the browser.
+			var started dbgen.StartSSOClientSessionRow
+			started, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID, Scopes: slices.Concat([]string{}, scopes)})
+			sid, amr = started.ID, started.Amr
 		} else {
 			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, Amr: amr})
 		}
@@ -297,7 +301,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	}
 	out.ID, err = s.issuer.ID(ctx, tenant, issuerURL, token.ID{
 		ClientID: client.ID, SessionID: directory.UUIDString(sid), Nonce: login.Nonce, AuthTime: login.AuthTime,
-		AccessToken: accessToken, Scopes: scopes,
+		AccessToken: accessToken, Scopes: scopes, AMR: amr,
 		Profile: Profile(user, access, settings),
 	})
 	return out, err

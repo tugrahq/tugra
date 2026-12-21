@@ -27,6 +27,10 @@ const (
 // leaves for the second step. EndSessions ends it.
 const PurposeMFAChallenge = "mfa_challenge"
 
+// PurposeMFAStep is the purpose of the one-time token that a sign-in in the
+// browser leaves for the second step. EndSessions ends it.
+const PurposeMFAStep = "mfa_step"
+
 // GetMFAPolicy returns the policy of the tenant. The system realm has its own.
 func GetMFAPolicy(ctx context.Context, pool *pgxpool.Pool, tenantID string) (MFAPolicy, error) {
 	policy, err := dbgen.New(pool).TenantMFAPolicy(ctx, tenantID)

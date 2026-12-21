@@ -3,6 +3,7 @@ package login_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,10 +24,12 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/totp"
 )
 
 const (
@@ -61,8 +64,12 @@ type fixture struct {
 	store *login.Store
 	sso   *sso.Service
 	auth  *signin.Authenticator
-	ada   directory.User
-	logs  *syncBuffer
+	// factors and second are the second factor of the sign-in.
+	factors *totp.Store
+	second  *login.SecondFactor
+	account *login.Account
+	ada     directory.User
+	logs    *syncBuffer
 
 	mu        sync.Mutex
 	continued []login.Completed
@@ -100,9 +107,21 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.auth = signin.NewAuthenticator(pool, ratelimit.New(pool, box.Derive("ratelimit")), logger)
+	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
+	f.auth = signin.NewAuthenticator(pool, limiter, logger)
+	f.factors = totp.NewStore(pool, box, limiter, logger)
+	recorder := audit.NewRecorder(pool, logger)
+	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	f.second = login.NewSecondFactor(login.SecondOptions{
+		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), SSO: f.sso, Audit: recorder,
+		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
+	})
+	f.account = login.NewAccount(login.AccountOptions{
+		Pool: pool, Factors: f.factors, Authenticator: f.auth, SSO: f.sso, Audit: recorder, ClientIP: resolver,
+		PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
+	})
 	pages := login.NewPages(login.Options{
-		Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: audit.NewRecorder(pool, logger),
+		Pool: pool, Second: f.second, Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: audit.NewRecorder(pool, logger),
 		ClientIP:  clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}),
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		ResetAvailable: func(_ context.Context, tenant string) bool { return tenant == "globex" },
@@ -116,6 +135,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, LoginPage: pages.Show, LoginSubmit: pages.Submit,
+		LoginMFAPage: f.second.Show, LoginMFASubmit: f.second.Submit, AccountMFAPage: f.account.Show, AccountMFASubmit: f.account.Submit,
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
@@ -689,7 +709,7 @@ func TestNothingSecretIsLogged(t *testing.T) {
 	for _, e := range f.events(t, "acme") {
 		raw := e.Action + e.Target.ID + e.Actor.ID
 		for k, v := range e.Details {
-			raw += k + ":" + v.(string)
+			raw += k + ":" + fmt.Sprint(v)
 		}
 		for _, secret := range []string{id, form.Get("csrf"), password, "typed.login"} {
 			if strings.Contains(raw, secret) {
@@ -746,6 +766,7 @@ func TestDatabaseFailuresAreAGenericError(t *testing.T) {
 	broken := func(o login.Options) *login.Pages {
 		o.PublicURL, o.CSRFKeys, o.Logger = publicURL, [][]byte{[]byte("0123456789abcdef0123456789abcdef")}, logger
 		o.Authenticator, o.Audit, o.ClientIP = f.auth, audit.NewRecorder(f.pool, logger), clientip.New(nil)
+		o.Pool, o.Second = f.pool, f.second
 		o.Continue = func(http.ResponseWriter, *http.Request, login.Completed) { t.Error("continued") }
 		return login.NewPages(o)
 	}
