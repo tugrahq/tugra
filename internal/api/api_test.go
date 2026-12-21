@@ -926,3 +926,13 @@ func TestManagementLockTimeoutAnswersBusy(t *testing.T) {
 	unlock()
 	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+user+"/state", map[string]any{"state": "suspended"})
 }
+
+// A client is not created if it cannot be checked whether it is named as a
+// login_client.
+func TestCreateClientNeedsTheLoginClientCheck(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.pool.Exec(ctx, `ALTER TABLE clients RENAME COLUMN login_client TO moved`); err != nil {
+		t.Fatal(err)
+	}
+	f.expectError(t, 500, "server_error", f.root, "POST", "/tenants/acme/clients", map[string]any{"id": "job", "grants": []string{"client_credentials"}})
+}
