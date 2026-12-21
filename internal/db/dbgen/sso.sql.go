@@ -191,6 +191,33 @@ func (q *Queries) FindSSOSession(ctx context.Context, arg FindSSOSessionParams) 
 	return i, err
 }
 
+const moveOfflineSessions = `-- name: MoveOfflineSessions :exec
+WITH next AS (
+    SELECT n.id, n.user_id FROM sso_sessions n
+    WHERE n.tenant_id = $1 AND n.id = $3 AND n.ended_at IS NULL FOR SHARE
+)
+UPDATE sessions c SET sso_session_id = next.id
+FROM next, sso_sessions p
+WHERE p.tenant_id = $1 AND p.id = $2 AND p.user_id = next.user_id
+  AND c.tenant_id = p.tenant_id AND c.sso_session_id = p.id AND c.ended_at IS NULL
+  AND 'offline_access' = ANY (c.scopes)
+`
+
+type MoveOfflineSessionsParams struct {
+	TenantID   string
+	PreviousID pgtype.UUID
+	NextID     pgtype.UUID
+}
+
+// For a new sign-in of the same user in a browser: the sessions with
+// offline_access of the earlier sign-in move to the new one, so that signing
+// out of that one ends them. Nothing moves to the sign-in of another user, or to
+// one that has ended. The lock waits for a concurrent end.
+func (q *Queries) MoveOfflineSessions(ctx context.Context, arg MoveOfflineSessionsParams) error {
+	_, err := q.db.Exec(ctx, moveOfflineSessions, arg.TenantID, arg.PreviousID, arg.NextID)
+	return err
+}
+
 const startSSOClientSession = `-- name: StartSSOClientSession :one
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $4 AND u.state = 'active' FOR SHARE

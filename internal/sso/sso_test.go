@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/db"
+	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
@@ -653,6 +654,97 @@ func TestPurge(t *testing.T) {
 	}
 	if n := f.count(t, "SELECT count(*) FROM sessions"); n != 5 {
 		t.Errorf("%d client sessions left, want 5", n)
+	}
+}
+
+// The offline_access session that a new sign-in of the same user keeps is still
+// reached by everything that ends sessions.
+func TestEndAfterReplace(t *testing.T) {
+	ends := map[string]func(f fixture, id pgtype.UUID) error{
+		"sign-out": func(f fixture, id pgtype.UUID) error { return f.sso.End(ctx, "acme", id) },
+		"password set": func(f fixture, _ pgtype.UUID) error {
+			return directory.SetPassword(ctx, f.pool, "acme", f.user.ID, "another long password")
+		},
+		"suspended": func(f fixture, _ pgtype.UUID) error {
+			return directory.SetState(ctx, f.pool, "acme", f.user.ID, "suspended")
+		},
+		"deleted": func(f fixture, _ pgtype.UUID) error {
+			return directory.SetState(ctx, f.pool, "acme", f.user.ID, "deleted")
+		},
+		"every session": func(f fixture, _ pgtype.UUID) error {
+			return directory.EndUserSessions(ctx, f.pool, "acme", f.user.ID)
+		},
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			old, _ := f.signIn(t)
+			tokens := f.clientSession(t, old.ID)
+			next, _ := f.signIn(t)
+			if err := f.sso.Replace(ctx, "acme", old.ID, next.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := end(f, next.ID); err != nil {
+				t.Fatal(err)
+			}
+			if f.refreshWorks(t, tokens.Refresh) {
+				t.Error("the refresh token works")
+			}
+		})
+	}
+}
+
+// The kept session belongs to the new sign-in: it is listed under it, and the
+// maintenance task keeps it while it deletes the old one.
+func TestReplaceMovesTheKeptSession(t *testing.T) {
+	f := newFixture(t)
+	old, _ := f.signIn(t)
+	tokens := f.clientSession(t, old.ID)
+	next, _ := f.signIn(t)
+	if err := f.sso.Replace(ctx, "acme", old.ID, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := dbgen.New(f.pool).ListUserSessions(ctx, dbgen.ListUserSessionsParams{
+		TenantID: "acme", UserID: f.user.ID, After: pgtype.UUID{Valid: true}, MaxRows: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clients int
+	for _, r := range rows {
+		if r.Kind == "client" && r.SsoSessionID == next.ID {
+			clients++
+		}
+	}
+	if len(rows) != 2 || clients != 1 {
+		t.Errorf("listed %+v", rows)
+	}
+	f.exec(t, "UPDATE sso_sessions SET ended_at = now() - interval '31 days' WHERE ended_at IS NOT NULL")
+	f.exec(t, "UPDATE sso_sessions SET created_at = now() - interval '25 hours' WHERE id = $1", next.ID)
+	if err := sso.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM sso_sessions"); n != 1 {
+		t.Errorf("%d sign-ins left, want 1", n)
+	}
+	if !f.refreshWorks(t, tokens.Refresh) {
+		t.Error("maintenance ended the kept session")
+	}
+}
+
+// Nothing moves to a sign-in that has ended in the meantime.
+func TestReplaceByAnEndedSession(t *testing.T) {
+	f := newFixture(t)
+	old, _ := f.signIn(t)
+	f.clientSession(t, old.ID)
+	next, _ := f.signIn(t)
+	if err := f.sso.End(ctx, "acme", next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sso.Replace(ctx, "acme", old.ID, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM sessions WHERE sso_session_id = $1", next.ID); n != 0 {
+		t.Errorf("%d sessions moved to an ended sign-in", n)
 	}
 }
 

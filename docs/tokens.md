@@ -75,7 +75,7 @@ When the browser has no single sign-on session, the authorization endpoint store
 - The page asks for an email address or a username, and a password. It has no self-registration and no "forgot password" link yet.
 - It uses the same check as the direct API: the same limits per account and per IP address, the same lockout (one counter for both, so a lockout holds on both), and the same answer for an unknown account, a wrong password and a user who may not sign in. The IP address is the one of the browser: see [Client IP address](installation.md#client-ip-address).
 - A failed sign-in keeps the request, so the user can try again until it expires. A request works once.
-- A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before, and continues the authorization request.
+- A successful sign-in starts the single sign-on session and sets its cookie, ends the session that the browser had before (see [Sessions and sign-out](#sessions-and-sign-out)), and continues the authorization request.
 - A request that is unknown, expired or used shows an error page. The page never redirects to a URL of the request, because that URL is not trusted yet.
 - The sign-in is in the audit log as `user.sign_in` with `via: browser`. The page is the same for every tenant and has no branding yet.
 
@@ -233,7 +233,10 @@ A use of the refresh token does not renew the idle time of the single sign-on se
 Signing out, suspending or deleting a user and changing or resetting the password end the session: the cookie stops working and the refresh tokens are revoked, those of `offline_access` sessions too, also after the single sign-on session ran out. Access tokens that were already issued stay valid until they expire. Two cases to know:
 
 - A sign-out on the page without a valid `id_token_hint` ends the sign-in that the browser still holds. If it ran out, there is nothing to end, and `offline_access` sessions stay. Applications should send the hint.
-- A new sign-in in a browser ends the single sign-on session that the browser still holds (for example after `prompt=login`), with all its client sessions. A sign-in that already ran out is not touched, so a later sign-out of the new sign-in does not end its `offline_access` sessions.
+- A new sign-in in a browser ends the single sign-on session that the browser still holds (for example after `prompt=login`). This is the same for the sign-in page and for a [custom login page](#custom-login-page).
+  - **The same user** signs in again: client sessions without `offline_access` end. Those with `offline_access` stay and belong to the new sign-in from then on. A sign-out of the new sign-in ends them, also with an ID token of one of them.
+  - **Another user** signs in: all client sessions of the earlier sign-in end.
+- A sign-in that already ran out is not touched by a new sign-in. So a later sign-out of the new sign-in does not end the `offline_access` sessions of the old one.
 
 OpenID Connect RP-initiated logout is supported (see [End session endpoint](#end-session-endpoint)); back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and leaves `offline_access` client sessions open. It deletes a session, with its refresh tokens, 30 days after it ended or passed the longest refresh lifetime of its tenant. A single sign-on session is deleted 30 days after it ended, but not while a client session of it is open.
 

@@ -64,8 +64,8 @@ func NewService(pool *pgxpool.Pool, publicURL string) (*Service, error) {
 
 // Establish records a sign-in of the user and sends the cookie. A new token is
 // made on every sign-in, so a token that was there before is of no use to
-// whoever planted it. Call End for the session that the browser had before, if
-// there was one. It returns directory.ErrNotFound unless the user is active.
+// whoever planted it. Call Replace for the session that the browser had before,
+// if there was one. It returns directory.ErrNotFound unless the user is active.
 func (s *Service) Establish(ctx context.Context, w http.ResponseWriter, tenant string, userID pgtype.UUID) (Session, error) {
 	return s.EstablishFor(ctx, w, tenant, userID, SignIn{})
 }
@@ -135,6 +135,22 @@ func (s *Service) End(ctx context.Context, tenant string, id pgtype.UUID) error 
 			return err
 		}
 		return q.EndSSOClientSessions(ctx, dbgen.EndSSOClientSessionsParams{TenantID: tenant, SsoSessionID: id})
+	})
+}
+
+// Replace ends the session that the browser had before, once next was
+// established in it. If both are of the same user, the client sessions with
+// offline_access stay and belong to next from then on.
+func (s *Service) Replace(ctx context.Context, tenant string, previous, next pgtype.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if _, err := q.EndSSOSession(ctx, dbgen.EndSSOSessionParams{TenantID: tenant, ID: previous}); err != nil {
+			return err
+		}
+		if err := q.MoveOfflineSessions(ctx, dbgen.MoveOfflineSessionsParams{TenantID: tenant, PreviousID: previous, NextID: next}); err != nil {
+			return err
+		}
+		return q.EndSSOClientSessions(ctx, dbgen.EndSSOClientSessionsParams{TenantID: tenant, SsoSessionID: previous})
 	})
 }
 

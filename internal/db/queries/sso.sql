@@ -31,6 +31,21 @@ UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND en
 -- A session that has ended cannot be refreshed any more.
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND sso_session_id = $2 AND ended_at IS NULL;
 
+-- name: MoveOfflineSessions :exec
+-- For a new sign-in of the same user in a browser: the sessions with
+-- offline_access of the earlier sign-in move to the new one, so that signing
+-- out of that one ends them. Nothing moves to the sign-in of another user, or to
+-- one that has ended. The lock waits for a concurrent end.
+WITH next AS (
+    SELECT n.id, n.user_id FROM sso_sessions n
+    WHERE n.tenant_id = @tenant_id AND n.id = @next_id AND n.ended_at IS NULL FOR SHARE
+)
+UPDATE sessions c SET sso_session_id = next.id
+FROM next, sso_sessions p
+WHERE p.tenant_id = @tenant_id AND p.id = @previous_id AND p.user_id = next.user_id
+  AND c.tenant_id = p.tenant_id AND c.sso_session_id = p.id AND c.ended_at IS NULL
+  AND 'offline_access' = ANY (c.scopes);
+
 -- name: EndUserSSOSessions :exec
 UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND ended_at IS NULL;
 
