@@ -180,12 +180,12 @@ data:
 Argo CD uses the ID token as its session, and Tugra's lives for 10 minutes.
 
 - In the web interface, the next page load after that signs in again, without a password as long as the single sign-on session lives (8 hours idle, 24 hours at most by default).
-- The CLI refreshes the token with its refresh token. That needs the `refresh_token` grant and `offline_access` on `argocd-cli`, and a release of Tugra after 0.7.0.
+- The CLI refreshes the token with its refresh token. That needs the `refresh_token` grant and `offline_access` on `argocd-cli`, and a release of Tugra after 0.7.1.
 
 A sign-out or an ended session reaches Argo CD when the ID token expires, at most 10 minutes later.
 
 ## When it does not work
 
 - **The rollout in step 1 times out,** pods stay in `CreateContainerConfigError` or `Init:CrashLoopBackOff`, and `kubectl -n kube-system logs -l k8s-app=kube-proxy` says `too many open files`: the machine has run out of inotify instances. Stop other clusters, or raise the limit as the [known issues of kind](https://kind.sigs.k8s.io/docs/user/known-issues/#pod-errors-due-to-too-many-open-files) describe (`sudo sysctl fs.inotify.max_user_instances=512`, until the next reboot). Then run `kubectl -n kube-system delete pod -l k8s-app=kube-proxy`, `kubectl -n argocd delete pod --all` and the `rollout status` command of step 1 again.
-- **`no id_token in token response`** from the CLI: Tugra is 0.7.0 or older. Run `argocd relogin`.
+- **`no id_token in token response`** from the CLI: Tugra is 0.7.1 or older. Run `argocd relogin`.
 - **`invalid_scope` or an error page at the sign-in:** the client in Tugra has to allow every scope that Argo CD asks for, `offline_access` included.
