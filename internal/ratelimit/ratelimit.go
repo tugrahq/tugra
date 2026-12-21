@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/netip"
 	"time"
@@ -280,18 +281,21 @@ func (a *Attempt) Succeeded(ctx context.Context) error {
 	})
 }
 
-// ClearID forgets the attempts counted by the id of a user, as ClearAccount
-// does for a login.
-func (l *Limiter) ClearID(ctx context.Context, purpose Purpose, tenant, id string) error {
-	return dbgen.New(l.pool).ClearAttempts(ctx, dbgen.ClearAttemptsParams{TenantID: tenant, Key: l.key(purpose.Name, "id", id)})
-}
-
-// ClearAccount forgets the attempts of an account, and with them a lockout of
-// it, for example after a password reset. Counters of IP addresses stay.
-func (l *Limiter) ClearAccount(ctx context.Context, purpose Purpose, tenant, account string) error {
-	return dbgen.New(l.pool).ClearAttempts(ctx, dbgen.ClearAttemptsParams{
-		TenantID: tenant, Key: l.key(purpose.Name, "account", identity.Normalize(account)),
-	})
+// ClearUser forgets the attempts of a user, and with them a lockout, for
+// example after a password reset: those counted by each of the logins and by
+// the id. Empty logins are skipped. Counters of IP addresses stay.
+func (l *Limiter) ClearUser(ctx context.Context, purpose Purpose, tenant, id string, logins ...string) error {
+	keys := [][]byte{l.key(purpose.Name, "id", id)}
+	for _, login := range logins {
+		if login != "" {
+			keys = append(keys, l.key(purpose.Name, "account", identity.Normalize(login)))
+		}
+	}
+	var failed []error
+	for _, key := range keys {
+		failed = append(failed, dbgen.New(l.pool).ClearAttempts(ctx, dbgen.ClearAttemptsParams{TenantID: tenant, Key: key}))
+	}
+	return errors.Join(failed...)
 }
 
 // Purge deletes counters that no longer count.

@@ -256,16 +256,8 @@ func (s *Service) reset(ctx context.Context, tenant, token, password string) err
 		return err
 	}
 	// Whoever reads the email of the account may try to sign in again.
-	if err := s.o.Limiter.ClearID(ctx, ratelimit.SignIn, tenant, user.Subject()); err != nil {
+	if err := s.o.Limiter.ClearUser(ctx, ratelimit.SignIn, tenant, user.Subject(), user.Email, user.Username); err != nil {
 		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
-	}
-	for _, login := range []string{user.Email, user.Username} {
-		if login == "" {
-			continue
-		}
-		if err := s.o.Limiter.ClearAccount(ctx, ratelimit.SignIn, tenant, login); err != nil {
-			s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
-		}
 	}
 	s.o.Audit.Record(ctx, audit.Event{
 		Tenant: tenant, Action: "user.password_reset", Outcome: audit.Success,
