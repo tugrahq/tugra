@@ -748,6 +748,27 @@ func TestReplaceByAnEndedSession(t *testing.T) {
 	}
 }
 
+// Replace does all of it or nothing, so a failure leaves no session that the
+// new sign-in cannot reach.
+func TestReplaceIsAtomic(t *testing.T) {
+	for _, table := range []string{"sso_sessions", "sessions"} {
+		t.Run(table, func(t *testing.T) {
+			f := newFixture(t)
+			old, request := f.signIn(t)
+			f.clientSession(t, old.ID)
+			next, _ := f.signIn(t)
+			f.exec(t, "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''refused''; END'")
+			f.exec(t, "CREATE TRIGGER refuse BEFORE UPDATE ON "+table+" FOR EACH ROW EXECUTE FUNCTION refuse()")
+			if err := f.sso.Replace(ctx, "acme", old.ID, next.ID); err == nil {
+				t.Fatal("no error")
+			}
+			if _, err := f.find(request); err != nil {
+				t.Errorf("the earlier sign-in ended: %v", err)
+			}
+		})
+	}
+}
+
 func TestForgetClearsTheCookie(t *testing.T) {
 	f := newFixture(t)
 	rec := httptest.NewRecorder()
