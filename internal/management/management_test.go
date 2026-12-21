@@ -555,6 +555,7 @@ func TestOnlyASystemAdministratorChangesAClientWithManagementAccess(t *testing.T
 	api := management.ClientState{ManagementAPI: true}
 	viaRole := management.ClientState{Permissions: []string{"tugra:users:read"}}
 	login := management.ClientState{LoginURL: true}
+	loginClient := management.ClientState{LoginClient: true}
 	for name, c := range map[string]struct {
 		caller        management.Principal
 		before, after management.ClientState
@@ -574,6 +575,9 @@ func TestOnlyASystemAdministratorChangesAClientWithManagementAccess(t *testing.T
 		"delete a client with a login_url":    {tenant, login, management.ClientState{}, management.ErrSystemOnly},
 		"create a client with a login_url":    {tenant, management.ClientState{}, login, management.ErrSystemOnly},
 		"system, with a login_url":            {system, plain, login, nil},
+		"a login_client":                      {tenant, loginClient, loginClient, management.ErrSystemOnly},
+		"delete a login_client":               {tenant, loginClient, management.ClientState{}, management.ErrSystemOnly},
+		"system, with a login_client":         {system, loginClient, loginClient, nil},
 		"system, with management_api":         {system, api, api, nil},
 		"system, turn management_api on":      {system, plain, api, nil},
 	} {

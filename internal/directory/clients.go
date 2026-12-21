@@ -183,6 +183,12 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 	return err
 }
 
+// IsLoginClient reports whether another client of the tenant names id as its
+// login_client.
+func IsLoginClient(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) (bool, error) {
+	return dbgen.New(pool).ClientIsLoginClient(ctx, dbgen.ClientIsLoginClientParams{TenantID: tenantID, LoginClient: id})
+}
+
 // notLoginClient refuses a change that would leave another client without its
 // login client.
 func notLoginClient(ctx context.Context, q *dbgen.Queries, tenantID, id string) error {

@@ -668,11 +668,28 @@ func TestClientSettingsForOpenIDConnect(t *testing.T) {
 	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients/portal/secrets", nil)
 	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/spa", update(map[string]any{
 		"public": true, "login_url": "https://login.example.com/start", "login_client": "svc"}))
+	// Nor can it change the login_client, whose secret answers for who signed in.
+	svc := map[string]any{"grants": []string{"client_credentials"}, "public": false, "management_api": false, "disabled": false}
+	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients/svc/secrets", nil)
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/svc/secrets/1", nil)
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/svc", svc)
+	f.expectError(t, 403, "system_only", f.root, "PUT", acme+"/clients/svc/roles/readonly-role", nil)
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/svc/roles/readonly-role", nil)
+	f.expect(t, 201, f.system, "POST", acme+"/clients/svc/secrets", nil)
+	// A login_client that is not there cannot be created in its place.
+	if _, err := f.pool.Exec(ctx, `UPDATE clients SET login_client = 'ghost' WHERE tenant_id = 'acme' AND id = 'portal'`); err != nil {
+		t.Fatal(err)
+	}
+	f.expectError(t, 403, "system_only", f.root, "POST", acme+"/clients", map[string]any{"id": "ghost", "grants": []string{"client_credentials"}})
+	if _, err := f.pool.Exec(ctx, `UPDATE clients SET login_client = 'svc' WHERE tenant_id = 'acme' AND id = 'portal'`); err != nil {
+		t.Fatal(err)
+	}
 	// A tenant administrator can still read it, and cannot remove the login client from under it.
 	if r := f.expect(t, 200, f.root, "GET", acme+"/clients/portal", nil); r.body["login_client"] != "svc" {
 		t.Errorf("%s", r.raw)
 	}
-	f.expectError(t, 400, "invalid_request", f.root, "DELETE", acme+"/clients/svc", nil)
+	f.expectError(t, 403, "system_only", f.root, "DELETE", acme+"/clients/svc", nil)
+	f.expectError(t, 400, "invalid_request", f.system, "DELETE", acme+"/clients/svc", nil)
 	f.expect(t, 200, f.system, "PUT", acme+"/clients/portal", update(map[string]any{"login_url": "https://other.example.com/", "login_client": "svc"}))
 	f.expect(t, 200, f.system, "PUT", acme+"/clients/portal", update(nil))
 	f.expect(t, 200, f.root, "PUT", acme+"/clients/portal", update(map[string]any{"redirect_uris": []string{"https://portal.example.com/cb"}}))
@@ -908,4 +925,21 @@ func TestManagementLockTimeoutAnswersBusy(t *testing.T) {
 	}
 	unlock()
 	f.expect(t, 204, f.root, "PUT", "/tenants/acme/users/"+user+"/state", map[string]any{"state": "suspended"})
+}
+
+// Nothing is changed if it cannot be checked whether a client is named as a
+// login_client.
+func TestClientChangesNeedTheLoginClientCheck(t *testing.T) {
+	f := newFixture(t)
+	// json has no equality, so only the comparison fails: clients can be read.
+	if _, err := f.pool.Exec(ctx, `ALTER TABLE clients DROP CONSTRAINT clients_login_check,
+		ALTER COLUMN login_client DROP DEFAULT, ALTER COLUMN login_client TYPE json USING to_json(login_client)`); err != nil {
+		t.Fatal(err)
+	}
+	f.expectError(t, 500, "server_error", f.root, "POST", "/tenants/acme/clients", map[string]any{"id": "job", "grants": []string{"client_credentials"}})
+	f.expectError(t, 500, "server_error", f.root, "POST", "/tenants/acme/clients/readonly/secrets", nil)
+	var made int
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM clients WHERE id = 'job') + (SELECT count(*) FROM client_secrets)`).Scan(&made); err != nil || made != 0 {
+		t.Errorf("%d clients and secrets made, %v", made, err)
+	}
 }
