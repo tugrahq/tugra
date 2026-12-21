@@ -20,6 +20,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -60,11 +61,12 @@ type API struct {
 	guards chan struct{}
 }
 
-// Mail is what the SMTP endpoints need.
+// Mail is what the endpoints that are about email need.
 type Mail struct {
 	Store   *mail.Store
 	Sender  mail.Sender
 	Limiter *ratelimit.Limiter
+	Verify  *emailverify.Service
 }
 
 // New returns the management API of the instance served at publicURL.
@@ -96,6 +98,8 @@ type route struct {
 	paged bool
 	// sends adds the errors of sending a message.
 	sends bool
+	// limited adds the error of a rate limit.
+	limited bool
 	// systemOnly refuses callers that were not issued by the system realm, even
 	// if they hold the permission.
 	systemOnly bool
@@ -255,6 +259,10 @@ func (c *call) recordRefusal(rt route, err error) {
 		reason = "rate_limited"
 	case errors.Is(err, mail.ErrNotConfigured):
 		reason = "not_configured"
+	case errors.Is(err, mail.ErrNoRecipient), errors.Is(err, directory.ErrNoEmail):
+		reason = "no_recipient"
+	case errors.Is(err, emailverify.ErrAlreadyVerified):
+		reason = "already_verified"
 	default:
 		return
 	}
@@ -282,6 +290,8 @@ func (c *call) fail(err error) {
 		c.w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 	case errors.Is(err, mail.ErrNotConfigured):
 		status, body = http.StatusConflict, errorBody{"smtp_not_configured", err.Error()}
+	case errors.Is(err, mail.ErrNoRecipient), errors.Is(err, directory.ErrNoEmail), errors.Is(err, emailverify.ErrAlreadyVerified):
+		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
 	case errors.Is(err, directory.ErrInvalid):
 		status, body = http.StatusBadRequest, errorBody{"invalid_request", err.Error()}
 	case errors.Is(err, directory.ErrNotFound):

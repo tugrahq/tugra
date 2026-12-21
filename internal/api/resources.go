@@ -54,6 +54,8 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: user, permission: usersWrite, tag: "Users", summary: "Delete a user, removing their personal data", status: 204, guarded: true, audit: "user.delete", handle: deleteUser},
 		{method: "PUT", path: user + "/state", permission: usersWrite, tag: "Users", summary: "Activate or suspend a user", request: stateBody{}, status: 204, guarded: true, audit: "user.state_set", handle: putUserState},
 		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, audit: "user.password_set", handle: putUserPassword},
+		{method: "POST", path: user + "/email-verification", permission: usersWrite, tag: "Users", summary: "Send a user a link that verifies their email address", status: 204, limited: true, audit: "user.email_verify_request", handle: sendEmailVerification},
+		{method: "PUT", path: user + "/email-verified", permission: usersWrite, tag: "Users", summary: "Mark the email address of a user as verified, without a message", status: 204, guarded: true, audit: "user.email_verify", handle: markEmailVerified},
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
 		{method: "GET", path: sessions, permission: usersRead, tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
@@ -190,7 +192,7 @@ func toUserBody(u directory.User) userBody {
 	if meta == nil {
 		meta = map[string]any{}
 	}
-	return userBody{ID: u.Subject(), Email: u.Email, Username: u.Username, Name: u.Name, Metadata: meta, State: u.State}
+	return userBody{ID: u.Subject(), Email: u.Email, Username: u.Username, Name: u.Name, Metadata: meta, State: u.State, EmailVerified: u.EmailVerified}
 }
 
 func listUsers(c *call) (any, error) {
@@ -326,6 +328,27 @@ func putUserPassword(c *call) (any, error) {
 		return nil, err
 	}
 	return nil, directory.SetPassword(c.ctx(), c.pool, c.tenant, id, in.Password)
+}
+
+func sendEmailVerification(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	u, err := c.user(id)
+	if err != nil {
+		return nil, err
+	}
+	return nil, c.mail.Verify.Send(c.ctx(), c.tenant, u)
+}
+
+func markEmailVerified(c *call) (any, error) {
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	c.details = map[string]any{"via": "management"}
+	return nil, directory.MarkEmailVerified(c.ctx(), c.pool, c.tenant, id)
 }
 
 // Sessions

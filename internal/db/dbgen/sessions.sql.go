@@ -538,7 +538,7 @@ func (q *Queries) UseRefreshToken(ctx context.Context, arg UseRefreshTokenParams
 }
 
 const userByEmail = `-- name: UserByEmail :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND email = $2
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified FROM users WHERE tenant_id = $1 AND email = $2
 `
 
 type UserByEmailParams struct {
@@ -560,12 +560,13 @@ func (q *Queries) UserByEmail(ctx context.Context, arg UserByEmailParams) (User,
 		&i.UpdatedAt,
 		&i.Name,
 		&i.Metadata,
+		&i.EmailVerified,
 	)
 	return i, err
 }
 
 const userByUsername = `-- name: UserByUsername :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata FROM users WHERE tenant_id = $1 AND username = $2
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified FROM users WHERE tenant_id = $1 AND username = $2
 `
 
 type UserByUsernameParams struct {
@@ -587,6 +588,7 @@ func (q *Queries) UserByUsername(ctx context.Context, arg UserByUsernameParams) 
 		&i.UpdatedAt,
 		&i.Name,
 		&i.Metadata,
+		&i.EmailVerified,
 	)
 	return i, err
 }

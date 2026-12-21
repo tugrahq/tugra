@@ -90,7 +90,7 @@ Two optional tenant settings change how the built-in pages look. They have the s
 
 The logo is part of the settings, not a link, so the pages load nothing from other hosts. A URL is not accepted, and SVG is not accepted because it can carry scripts. The content has to be a PNG or JPEG image of the type that the URI names. A page with a logo adds `img-src data:` to its `Content-Security-Policy`.
 
-The title is always shown as text, never as markup. The branding is on every page of the tenant: sign-in, sign-out, signed out and the error pages. The system realm has no pages. `PUT` on the settings replaces all of them, so a request that leaves these out removes them.
+The title is always shown as text, never as markup. The branding is on every page of the tenant: sign-in, sign-out, signed out, email verification and the error pages. The system realm has no pages. `PUT` on the settings replaces all of them, so a request that leaves these out removes them.
 
 Make the value from a file:
 
@@ -204,7 +204,7 @@ The limit per client is high on purpose: every user of the application shares it
 
 Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Options: DENY`. A single-page application uses the code flow and refresh tokens.
 
-**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation (see [Revocation endpoint](#revocation-endpoint)) is supported. The email flows come with later issues of the phase. The system realm has no code flow.
+**What this version supports.** The authorization code flow works end to end: authorization endpoint, token endpoint with an ID token, and UserInfo. Discovery of a tenant lists the authorization endpoint, the code flow, `userinfo_endpoint`, `end_session_endpoint`, `scopes_supported` and `claims_supported`, and the method `none` if the tenant has a public client. RP-initiated logout (see [End session endpoint](#end-session-endpoint)) is supported. Token revocation (see [Revocation endpoint](#revocation-endpoint)) is supported. [Email verification](#email-verification) is supported; password reset and invitations come with later issues of the phase. The system realm has no code flow.
 
 ## Sessions and sign-out
 
@@ -303,9 +303,20 @@ Access tokens follow the JWT profile of RFC 9068.
 - `email` is absent for users who have none.
 - `metadata` contains only the keys of the user's metadata that the tenant setting `token_metadata_claims` lists, and it is left out if none of them is set. A tenant that lists no keys puts no metadata into tokens. The setting is a list of at most 50 keys of at most 128 characters. A key holds its whole value, so keep values small. Changes apply to the next token, also on a refresh.
 - `scope` is in tokens of the authorization code flow only, and lists the granted scopes.
-- `email_verified` is not in access tokens. The ID token and UserInfo carry it, and it is always `false` until Tugra verifies email addresses (a later issue of the phase). Do not treat an email address of Tugra as verified before that.
+- `email_verified` is not in access tokens. The ID token and UserInfo carry it, and it is `true` only for an address that is verified, see [Email verification](#email-verification). Treat an address with `false` as not proven.
 - Planned, not available yet: a tenant setting to include only roles, to keep tokens small for tenants with many permissions.
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
+
+### Email verification
+
+Every user has a flag `email_verified`. It starts as `false`. Changing the email address clears it and ends the open links. It becomes `true` in two ways, both through the [management API](management-api.md#email-verification):
+
+- **A link.** `POST .../users/{user}/email-verification` sends the user a message with a link to `<issuer>/verify-email`. The link works once, for 24 hours, and a new message ends the older links. It is bound to the user and to the address that got it, so it cannot verify another address.
+- **By an administrator.** `PUT .../users/{user}/email-verified` marks the address without a message, for an address that was verified elsewhere.
+
+Opening the link uses nothing up, because mail scanners open links too. Tugra moves the token out of the address into a cookie that lasts 15 minutes and applies to this page only, and shows a button. The address is verified when the user presses it. The link therefore needs a browser that accepts cookies. A link that is unknown, expired, used, replaced, of another tenant, or for a user who is suspended or has a new address shows one and the same error page. The system realm has no email flows.
+
+Sending needs [SMTP settings](installation.md#email-smtp). At most 3 messages an hour go to one user or one address, and 300 an hour in one tenant.
 
 ### ID token and scopes
 

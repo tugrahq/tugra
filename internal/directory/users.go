@@ -2,6 +2,7 @@ package directory
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,8 @@ type User struct {
 	Profile
 	ID    pgtype.UUID
 	State string
+	// EmailVerified says that the email address is verified.
+	EmailVerified bool
 }
 
 // CreateUser adds a user to a tenant.
@@ -167,6 +170,26 @@ func UpdateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgt
 	return toUser(row)
 }
 
+// ErrNoEmail reports that the user has no email address to verify.
+var ErrNoEmail = errors.New("the user has no email address")
+
+// MarkEmailVerified states that the email address of a user is verified, without
+// a message to it. It returns ErrNoEmail for a user without an address.
+func MarkEmailVerified(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype.UUID) error {
+	n, err := dbgen.New(pool).MarkEmailVerified(ctx, dbgen.MarkEmailVerifiedParams{TenantID: tenantID, ID: id})
+	if err == nil && n == 0 {
+		err = ErrNoEmail
+	}
+	return err
+}
+
+// EmailAddressHash is what a token holds of the address it was sent to, so that
+// the token is bound to the address without storing it.
+func EmailAddressHash(email string) []byte {
+	sum := sha256.Sum256([]byte(email))
+	return sum[:]
+}
+
 type profileFields struct {
 	email, username pgtype.Text
 	name            string
@@ -212,7 +235,7 @@ func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 
 func toUser(row dbgen.User) (User, error) {
 	u := User{
-		ID: row.ID, State: row.State,
+		ID: row.ID, State: row.State, EmailVerified: row.EmailVerified,
 		Profile: Profile{Email: row.Email.String, Username: row.Username.String, Name: row.Name},
 	}
 	if err := json.Unmarshal(row.Metadata, &u.Metadata); err != nil {

@@ -62,7 +62,9 @@ type userBody struct {
 	Name     string         `json:"name,omitempty"`
 	Metadata map[string]any `json:"metadata" doc:"free-form object for application fields; at most 16 KiB"`
 	State    string         `json:"state" enum:"invited,active,suspended,deleted"`
-	Roles    []string       `json:"roles,omitempty" doc:"only when a single user is read"`
+	// EmailVerified is false again after the address changes.
+	EmailVerified bool     `json:"email_verified"`
+	Roles         []string `json:"roles,omitempty" doc:"only when a single user is read"`
 }
 
 type userList struct {

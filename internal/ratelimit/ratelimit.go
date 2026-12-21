@@ -117,6 +117,7 @@ var (
 	// EmailVerification limits requests for a new verification email.
 	EmailVerification = Purpose{
 		Name:    "email_verification",
+		User:    Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
 		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
 		Source:  Rule{Max: 10, Window: time.Hour, Lockout: time.Hour},
 		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},

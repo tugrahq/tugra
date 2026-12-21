@@ -277,7 +277,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 // Profile returns what the ID token and UserInfo say about the user.
 func Profile(user directory.User, access directory.Access, settings directory.Settings) token.Profile {
 	return token.Profile{
-		Subject: user.Subject(), Email: user.Email, Username: user.Username, Name: user.Name,
+		Subject: user.Subject(), Email: user.Email, Username: user.Username, Name: user.Name, EmailVerified: user.EmailVerified,
 		Roles: access.Roles, Permissions: access.Permissions, Metadata: settings.SelectMetadata(user.Metadata),
 	}
 }

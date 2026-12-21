@@ -632,3 +632,24 @@ func algNone(t *testing.T, claims map[string]any) string {
 }
 
 func nopCloser(r io.Reader) io.ReadCloser { return io.NopCloser(r) }
+
+// email_verified is the stored state, in the ID token and in UserInfo.
+func TestEmailVerifiedClaimComesFromTheUser(t *testing.T) {
+	f := newAuthFixture(t)
+	f.grant(t)
+	check := func(want bool) {
+		t.Helper()
+		res := f.signIn(t, "web", "openid email")
+		if got := claimsOf(t, res.body["id_token"].(string))["email_verified"]; got != want {
+			t.Errorf("ID token: email_verified = %v, want %v", got, want)
+		}
+		if got := f.userinfo(t, "acme", http.MethodGet, bearer(res.body["access_token"].(string))).body["email_verified"]; got != want {
+			t.Errorf("UserInfo: email_verified = %v, want %v", got, want)
+		}
+	}
+	check(false)
+	if err := directory.MarkEmailVerified(context.Background(), f.pool, "acme", f.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}

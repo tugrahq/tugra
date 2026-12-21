@@ -41,6 +41,13 @@ Each entry has `created_at`, `last_used_at`, `auth_time` (when the user signed i
 
 Access tokens that are already issued stay valid until they expire, at most 10 minutes. UserInfo and the management API refuse them at once.
 
+## Email verification
+
+A user has `email_verified` in every answer that describes them. Changing the email address sets it to `false`. It cannot be set with `POST` or `PUT` on the user. Both calls below need `tugra:users:write`, follow the [escalation](#escalation) rules for users and answer `204`. See [Email verification](tokens.md#email-verification) for the link.
+
+- `POST /api/v1/tenants/{tenant}/users/{user}/email-verification` sends the user a link. It answers `204` when the message is queued, not when it is delivered. It answers `409 conflict` if the address is already verified or the user cannot get email (no address, suspended), `409 smtp_not_configured` without SMTP settings, `429 rate_limited` with `Retry-After` over the limit, and `400` for the tenant `system`.
+- `PUT /api/v1/tenants/{tenant}/users/{user}/email-verified` marks the address as verified without a message. It answers `409 conflict` for a user without an email address.
+
 ## SMTP
 
 `GET`, `PUT` and `DELETE /api/v1/tenants/{tenant}/smtp` read, replace and remove the SMTP settings of a tenant. Reading needs `tugra:settings:read`, the others `tugra:settings:write`. The tenant `system` holds the server of every tenant that has none, so only a system administrator can reach it. A tenant without its own settings answers `404`.
