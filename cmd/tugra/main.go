@@ -27,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/metrics"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -185,7 +186,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		},
 		Authorize: authorize.Serve,
 		Logout:    logout.Serve,
-		UserInfo:  userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
+		Branding: func(ctx context.Context, tenant string) (page.Brand, error) {
+			b, err := directory.GetBranding(ctx, pool, tenant)
+			return page.Brand{Title: b.PageTitle, Logo: b.Logo}, err
+		},
+		UserInfo: userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
 		},

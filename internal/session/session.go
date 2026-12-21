@@ -249,7 +249,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	if err != nil {
 		return Tokens{}, err
 	}
-	settings, err := directory.GetSettings(ctx, s.pool, tenant)
+	settings, err := directory.GetSessionSettings(ctx, s.pool, tenant)
 	if err != nil {
 		return Tokens{}, err
 	}

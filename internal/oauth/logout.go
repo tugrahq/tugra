@@ -71,7 +71,7 @@ var (
 </form>{{end}}`)
 
 	signedOutPage = page.MustParse(`{{define "content"}}<h1>Signed out</h1>
-<p>You are signed out.</p>{{end}}`)
+<p>You are signed out. You can close this window.</p>{{end}}`)
 )
 
 // logoutRequest is what the application sent. Nothing in it is trusted yet.

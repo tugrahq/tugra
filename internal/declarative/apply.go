@@ -189,6 +189,7 @@ func (a *applier) tenant(t Tenant) error {
 			ID: t.ID, RefreshIdleSeconds: int32(t.Settings.RefreshIdle / time.Second), RefreshMaxSeconds: int32(t.Settings.RefreshMax / time.Second),
 			SsoIdleSeconds: int32(t.Settings.SSOIdle / time.Second), SsoMaxSeconds: int32(t.Settings.SSOMax / time.Second),
 			TokenMetadataClaims: append([]string{}, t.Settings.TokenMetadataClaims...),
+			PageTitle:           t.Settings.PageTitle, Logo: t.Settings.Logo,
 		})
 		return err
 	})
@@ -466,6 +467,14 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 			return nil, false, err
 		}
 		field(t.Name, s.RefreshIdleSeconds, s.RefreshMaxSeconds, s.SsoIdleSeconds, s.SsoMaxSeconds, s.TokenMetadataClaims)
+		b, err := a.q.TenantBranding(a.ctx, o.id)
+		if err != nil {
+			return nil, false, err
+		}
+		// Left out when empty, so the digests of tenants without it stay.
+		if b.PageTitle != "" || b.Logo != "" {
+			field(b.PageTitle, b.Logo)
+		}
 	case directory.KindPermission:
 		ok, err := a.q.PermissionExists(a.ctx, dbgen.PermissionExistsParams{TenantID: o.tenant, Name: o.id})
 		if err != nil || !ok {

@@ -20,6 +20,9 @@ type settingsBody struct {
 	SSOMaxSeconds      int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
 
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list"`
+
+	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out"`
+	Logo      string `json:"logo,omitempty" doc:"logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out"`
 }
 
 type userBody struct {

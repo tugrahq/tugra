@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"maps"
@@ -300,6 +302,32 @@ func TestSettings(t *testing.T) {
 	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400})
 	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); !reflect.DeepEqual(r.body["token_metadata_claims"], []any{}) {
 		t.Errorf("a replace without the list removes it: %v", r.body)
+	}
+	// Branding of the built-in pages.
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["page_title"] != nil || r.body["logo"] != nil {
+		t.Errorf("default %v", r.body)
+	}
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	logo := "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.Bytes())
+	branded := map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400, "page_title": "Acme <b>", "logo": logo}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", branded)
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["page_title"] != "Acme <b>" || r.body["logo"] != logo {
+		t.Errorf("%v", r.body)
+	}
+	for key, value := range map[string]string{
+		"page_title": strings.Repeat("a", 101),
+		"logo":       "data:image/svg+xml;base64,PHN2Zy8+",
+	} {
+		bad := maps.Clone(branded)
+		bad[key] = value
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/settings", bad)
+	}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400})
+	if r := f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil); r.body["page_title"] != nil || r.body["logo"] != nil {
+		t.Errorf("a replace without the branding removes it: %v", r.body)
 	}
 	// Reading and writing settings are permissions of their own.
 	f.expectError(t, 403, "insufficient_permission", f.limited, "GET", "/tenants/acme/settings", nil)

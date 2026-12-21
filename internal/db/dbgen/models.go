@@ -189,6 +189,8 @@ type Tenant struct {
 	SsoIdleSeconds      int32
 	SsoMaxSeconds       int32
 	TokenMetadataClaims []string
+	PageTitle           string
+	Logo                string
 }
 
 type User struct {

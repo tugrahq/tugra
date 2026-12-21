@@ -34,6 +34,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -195,6 +196,10 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		HasPublicClients: func(ctx context.Context, tenant string) (bool, error) {
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
 		},
+	}
+	opts.Branding = func(ctx context.Context, tenant string) (page.Brand, error) {
+		b, err := directory.GetBranding(ctx, pool, tenant)
+		return page.Brand{Title: b.PageTitle, Logo: b.Logo}, err
 	}
 	for _, m := range mods {
 		m(&opts)

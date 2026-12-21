@@ -16,6 +16,7 @@ import (
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/signin"
 )
 
@@ -104,6 +105,22 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			}
 			serve(w, r, id, publicURL+"/t/"+id)
 		})
+	}
+	// pages puts the branding of the tenant on the pages that serve answers with.
+	pages := func(serve IssuerHandler) IssuerHandler {
+		if o.Branding == nil || serve == nil {
+			return serve
+		}
+		return func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+			serve(page.Branded(w, func() page.Brand {
+				brand, err := o.Branding(r.Context(), tenant)
+				// A page without the branding is better than none.
+				if err != nil && !errors.Is(err, directory.ErrNotFound) {
+					logger.Error("cannot read the branding", "tenant", logsafe.Clean(tenant), "error", err.Error())
+				}
+				return brand
+			}), r, tenant, issuerURL)
+		}
 	}
 	// handle serves path below every issuer.
 	handle := func(method, path string, serve IssuerHandler) {
@@ -194,12 +211,12 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	handle(http.MethodPost, signin.SignOutPath, o.SignOut)
 	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
 	if o.Authorize != nil {
-		tenantOnly(http.MethodGet, oauth.AuthorizePath, o.Authorize)
-		tenantOnly(http.MethodPost, oauth.AuthorizePath, o.Authorize)
+		tenantOnly(http.MethodGet, oauth.AuthorizePath, pages(o.Authorize))
+		tenantOnly(http.MethodPost, oauth.AuthorizePath, pages(o.Authorize))
 	}
 	if o.Logout != nil {
-		tenantOnly(http.MethodGet, oauth.LogoutPath, o.Logout)
-		tenantOnly(http.MethodPost, oauth.LogoutPath, o.Logout)
+		tenantOnly(http.MethodGet, oauth.LogoutPath, pages(o.Logout))
+		tenantOnly(http.MethodPost, oauth.LogoutPath, pages(o.Logout))
 	}
 	if o.UserInfo != nil {
 		tenantOnly(http.MethodGet, oauth.UserInfoPath, o.UserInfo)
@@ -217,7 +234,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	}
 	// The pages of the browser flow belong to tenants. The system realm has none.
 	if o.LoginPage != nil && o.LoginSubmit != nil {
-		tenantOnly(http.MethodGet, login.Path, o.LoginPage)
-		tenantOnly(http.MethodPost, login.Path, o.LoginSubmit)
+		tenantOnly(http.MethodGet, login.Path, pages(o.LoginPage))
+		tenantOnly(http.MethodPost, login.Path, pages(o.LoginSubmit))
 	}
 }
