@@ -158,6 +158,7 @@ func (q *Queries) ForgetSealedSuccessors(ctx context.Context, graceSeconds float
 const getOpenSession = `-- name: GetOpenSession :one
 SELECT s.user_id, s.client_id, s.scopes FROM sessions s
 LEFT JOIN sso_sessions ss ON ss.tenant_id = s.tenant_id AND ss.id = s.sso_session_id
+    AND NOT 'offline_access' = ANY (s.scopes)
 WHERE s.tenant_id = $1 AND s.id = $2 AND s.ended_at IS NULL AND ss.ended_at IS NULL
 `
 
@@ -173,7 +174,7 @@ type GetOpenSessionRow struct {
 }
 
 // A session that was started from a sign-in in a browser is open only while that
-// sign-in is.
+// sign-in is, unless it has offline_access. Signing out ends both kinds.
 func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) (GetOpenSessionRow, error) {
 	row := q.db.QueryRow(ctx, getOpenSession, arg.TenantID, arg.ID)
 	var i GetOpenSessionRow
@@ -225,6 +226,7 @@ SELECT c.id, 'client'::text, c.client_id, c.sso_session_id,
 FROM sessions c
 JOIN tenants t ON t.id = c.tenant_id
 LEFT JOIN sso_sessions ss ON ss.tenant_id = c.tenant_id AND ss.id = c.sso_session_id
+    AND NOT 'offline_access' = ANY (c.scopes)
 CROSS JOIN LATERAL (
     SELECT COALESCE(max(rt.created_at), c.created_at)::timestamptz AS at
     FROM refresh_tokens rt WHERE rt.tenant_id = c.tenant_id AND rt.session_id = c.id
@@ -232,6 +234,8 @@ CROSS JOIN LATERAL (
 WHERE c.tenant_id = $2 AND c.user_id = $3 AND c.ended_at IS NULL AND ss.ended_at IS NULL AND c.id > $4
   AND used.at + make_interval(secs => t.refresh_idle_seconds) > now()
   AND c.created_at + make_interval(secs => t.refresh_max_seconds) > now()
+  AND (ss.id IS NULL OR (ss.last_used_at + make_interval(secs => t.sso_idle_seconds) > now()
+                         AND ss.created_at + make_interval(secs => t.sso_max_seconds) > now()))
 ORDER BY 1 LIMIT $1
 `
 
@@ -254,8 +258,9 @@ type ListUserSessionsRow struct {
 }
 
 // The open sessions of a user, sign-ins in browsers and sessions of clients, in
-// id order. A client session is listed while it can still be refreshed. Its
-// expiry also heeds the sign-in that it belongs to. LEAST skips the values of a
+// id order. A client session is listed while it can still be refreshed. Without
+// offline_access it also ends with the sign-in that it belongs to, so the join
+// leaves that out for offline_access sessions. LEAST skips the values of a
 // missing sign-in.
 func (q *Queries) ListUserSessions(ctx context.Context, arg ListUserSessionsParams) ([]ListUserSessionsRow, error) {
 	rows, err := q.db.Query(ctx, listUserSessions,
@@ -293,7 +298,16 @@ func (q *Queries) ListUserSessions(ctx context.Context, arg ListUserSessionsPara
 
 const lockRefreshToken = `-- name: LockRefreshToken :one
 SELECT rt.session_id, rt.created_at, rt.used_at, rt.successor_sealed,
-       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now
+       s.client_id, s.scopes, s.user_id, s.created_at AS session_created_at, s.ended_at, u.state AS user_state, now()::timestamptz AS now,
+       -- A session without offline_access ends with the sign-in in the browser
+       -- that it came from, also before the maintenance task has ended that.
+       (s.sso_session_id IS NULL OR 'offline_access' = ANY (s.scopes) OR EXISTS (
+           SELECT 1 FROM sso_sessions ss
+           JOIN tenants t ON t.id = ss.tenant_id
+           WHERE ss.tenant_id = s.tenant_id AND ss.id = s.sso_session_id AND ss.ended_at IS NULL
+             AND ss.last_used_at + make_interval(secs => t.sso_idle_seconds) > now()
+             AND ss.created_at + make_interval(secs => t.sso_max_seconds) > now()
+       ))::boolean AS sign_in_alive
 FROM refresh_tokens rt
 JOIN sessions s ON s.tenant_id = rt.tenant_id AND s.id = rt.session_id
 JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
@@ -318,6 +332,7 @@ type LockRefreshTokenRow struct {
 	EndedAt          pgtype.Timestamptz
 	UserState        string
 	Now              pgtype.Timestamptz
+	SignInAlive      bool
 }
 
 // The row lock makes concurrent uses of one token take turns.
@@ -336,6 +351,7 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 		&i.EndedAt,
 		&i.UserState,
 		&i.Now,
+		&i.SignInAlive,
 	)
 	return i, err
 }

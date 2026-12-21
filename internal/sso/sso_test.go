@@ -121,6 +121,19 @@ func (f fixture) clientSession(t *testing.T, id pgtype.UUID) session.Tokens {
 	return tokens
 }
 
+// signInSession starts a client session without offline_access that still has a
+// refresh token, so that the check at refresh time can be seen. The browser flow
+// does not hand one out.
+func (f fixture) signInSession(t *testing.T, id pgtype.UUID) session.Tokens {
+	t.Helper()
+	tokens, sid, err := f.sessions.StartInSSO(ctx, "acme", issuerURL, f.user, f.client, f.client.TokenAudience(), id, []string{"openid", session.OfflineAccess}, session.Login{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, "UPDATE sessions SET scopes = '{openid}' WHERE id = $1", sid)
+	return tokens
+}
+
 func (f fixture) refreshWorks(t *testing.T, refresh string) bool {
 	t.Helper()
 	_, err := f.sessions.Refresh(ctx, "acme", issuerURL, f.client, refresh)
@@ -493,15 +506,105 @@ func TestUserOfAnotherTenantIsUnaffected(t *testing.T) {
 	}
 }
 
+// A refresh token of offline_access outlives the sign-in. A session without it
+// ends with the sign-in, at once and not only when the maintenance task runs.
+func TestRefreshAfterTheSignInRanOut(t *testing.T) {
+	for name, age := range map[string]string{
+		"idle":             "UPDATE sso_sessions SET last_used_at = now() - interval '9 hours'",
+		"longest lifetime": "UPDATE sso_sessions SET created_at = now() - interval '25 hours'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			s, _ := f.signIn(t)
+			offline, bound := f.clientSession(t, s.ID), f.signInSession(t, s.ID)
+			next, err := f.sessions.Refresh(ctx, "acme", issuerURL, f.client, bound.Refresh)
+			if err != nil {
+				t.Fatalf("while the sign-in lives: %v", err)
+			}
+			f.exec(t, age)
+
+			if f.refreshWorks(t, next.Refresh) {
+				t.Error("a session without offline_access outlived the sign-in")
+			}
+			first, err := f.sessions.Refresh(ctx, "acme", issuerURL, f.client, offline.Refresh)
+			if err != nil {
+				t.Fatalf("offline_access before maintenance: %v", err)
+			}
+			if err := sso.Purge(ctx, f.pool); err != nil {
+				t.Fatal(err)
+			}
+			if !f.refreshWorks(t, first.Refresh) {
+				t.Error("maintenance ended an offline_access session")
+			}
+			if n := f.count(t, "SELECT count(*) FROM sessions WHERE ended_at IS NOT NULL AND scopes = '{openid}'"); n != 1 {
+				t.Errorf("%d sessions without offline_access ended, want 1", n)
+			}
+		})
+	}
+}
+
+// Its own lifetimes still limit a session of offline_access.
+func TestOfflineAccessKeepsRefreshLifetimes(t *testing.T) {
+	for name, age := range map[string]string{
+		"idle":             "UPDATE refresh_tokens SET created_at = now() - interval '15 days'",
+		"longest lifetime": "UPDATE sessions SET created_at = now() - interval '91 days'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			s, _ := f.signIn(t)
+			tokens := f.clientSession(t, s.ID)
+			f.exec(t, age)
+			if f.refreshWorks(t, tokens.Refresh) {
+				t.Error("the refresh token works")
+			}
+		})
+	}
+}
+
+// Signing out and changes of the user end offline_access sessions too, also
+// after the sign-in ran out and maintenance ran.
+func TestEndAfterTheSignInRanOut(t *testing.T) {
+	ends := map[string]func(f fixture, id pgtype.UUID) error{
+		"sign-out": func(f fixture, id pgtype.UUID) error { return f.sso.End(ctx, "acme", id) },
+		"password set": func(f fixture, _ pgtype.UUID) error {
+			return directory.SetPassword(ctx, f.pool, "acme", f.user.ID, "another long password")
+		},
+		"suspended": func(f fixture, _ pgtype.UUID) error {
+			return directory.SetState(ctx, f.pool, "acme", f.user.ID, "suspended")
+		},
+		"every session": func(f fixture, _ pgtype.UUID) error {
+			return directory.EndUserSessions(ctx, f.pool, "acme", f.user.ID)
+		},
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			s, _ := f.signIn(t)
+			tokens := f.clientSession(t, s.ID)
+			f.exec(t, "UPDATE sso_sessions SET created_at = now() - interval '25 hours'")
+			if err := sso.Purge(ctx, f.pool); err != nil {
+				t.Fatal(err)
+			}
+			if err := end(f, s.ID); err != nil {
+				t.Fatal(err)
+			}
+			if f.refreshWorks(t, tokens.Refresh) {
+				t.Error("the refresh token works")
+			}
+		})
+	}
+}
+
 func TestPurge(t *testing.T) {
 	f := newFixture(t)
 	idle, _ := f.signIn(t)
 	long, _ := f.signIn(t)
 	live, liveRequest := f.signIn(t)
 	ended, _ := f.signIn(t)
-	idleTokens, longTokens := f.clientSession(t, idle.ID), f.clientSession(t, long.ID)
-	liveTokens := f.clientSession(t, live.ID)
+	idleTokens, longTokens := f.signInSession(t, idle.ID), f.signInSession(t, long.ID)
+	liveTokens := f.signInSession(t, live.ID)
 	f.clientSession(t, ended.ID)
+	offline := f.clientSession(t, long.ID)
 	if err := f.sso.End(ctx, "acme", ended.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -524,19 +627,32 @@ func TestPurge(t *testing.T) {
 		t.Error(err)
 	}
 
-	// Old ones go, their client sessions stay with no link.
-	f.exec(t, "UPDATE sso_sessions SET ended_at = now() - interval '31 days' WHERE id = ANY ($1)", []pgtype.UUID{idle.ID, ended.ID})
+	// Old ones go, their client sessions stay with no link. One that still has an
+	// open client session stays, so that a sign-out can find it.
+	f.exec(t, "UPDATE sso_sessions SET ended_at = now() - interval '31 days' WHERE ended_at IS NOT NULL")
 	if err := sso.Purge(ctx, f.pool); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.count(t, "SELECT count(*) FROM sso_sessions"); n != 2 {
 		t.Errorf("%d sessions left, want 2", n)
 	}
-	if n := f.count(t, "SELECT count(*) FROM sessions"); n != 4 {
-		t.Errorf("%d client sessions left, want 4", n)
-	}
 	if n := f.count(t, "SELECT count(*) FROM sessions WHERE sso_session_id IS NULL"); n != 2 {
 		t.Errorf("%d client sessions lost the link, want 2", n)
+	}
+	if !f.refreshWorks(t, offline.Refresh) {
+		t.Error("the offline_access session ended")
+	}
+	if err := f.sso.End(ctx, "acme", long.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sso.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM sso_sessions"); n != 1 {
+		t.Errorf("%d sessions left, want 1", n)
+	}
+	if n := f.count(t, "SELECT count(*) FROM sessions"); n != 5 {
+		t.Errorf("%d client sessions left, want 5", n)
 	}
 }
 

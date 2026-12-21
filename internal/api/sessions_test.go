@@ -191,9 +191,31 @@ func TestListUserSessions(t *testing.T) {
 	if got, want := ids(f.expect(t, 200, f.root, "GET", s.path(), nil)), sorted(s.ssoID, s.linkedID); !slices.Equal(got, want) {
 		t.Errorf("after the idle timeout %v, want %v", got, want)
 	}
+	// The session of offline_access outlives the sign-in, also after the
+	// maintenance task has ended that, and its expiry ignores it.
 	exec("UPDATE sso_sessions SET last_used_at = now() - interval '9 hours' WHERE id = $1", s.ssoID)
-	if got := ids(f.expect(t, 200, f.root, "GET", s.path(), nil)); slices.Contains(got, s.ssoID) {
-		t.Errorf("an expired sign-in is listed: %v", got)
+	offlineOnly := func() {
+		t.Helper()
+		reply := f.expect(t, 200, f.root, "GET", s.path(), nil)
+		if got, want := ids(reply), []string{s.linkedID}; !slices.Equal(got, want) {
+			t.Fatalf("after the sign-in ran out %v, want %v", got, want)
+		}
+		expires, err := time.Parse(time.RFC3339, items(reply)[0]["expires_at"].(string))
+		if err != nil || time.Until(expires) < 13*24*time.Hour {
+			t.Errorf("expiry %v %v", expires, err)
+		}
+	}
+	offlineOnly()
+	if err := sso.Purge(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	offlineOnly()
+
+	// Without offline_access the session is gone with the sign-in.
+	exec("UPDATE sso_sessions SET ended_at = NULL WHERE id = $1", s.ssoID)
+	exec("UPDATE sessions SET scopes = '{openid}' WHERE id = $1", s.linkedID)
+	if got := ids(f.expect(t, 200, f.root, "GET", s.path(), nil)); len(got) != 0 {
+		t.Errorf("a session without offline_access is listed: %v", got)
 	}
 }
 

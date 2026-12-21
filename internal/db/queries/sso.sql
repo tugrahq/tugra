@@ -35,8 +35,9 @@ UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 A
 
 -- name: EndExpiredSSOSessions :execrows
 -- Runs over all tenants. Ends the sessions that are past their idle or longest
--- lifetime, with the client sessions that belong to them. Returns the number of
--- client sessions.
+-- lifetime, with the client sessions that belong to them. Client sessions with
+-- offline_access stay open: only their refresh lifetimes limit them. Returns the
+-- number of client sessions that ended.
 WITH expired AS (
     UPDATE sso_sessions s SET ended_at = now()
     FROM tenants t
@@ -47,11 +48,16 @@ WITH expired AS (
 )
 UPDATE sessions c SET ended_at = now()
 FROM expired e
-WHERE c.tenant_id = e.tenant_id AND c.sso_session_id = e.id AND c.ended_at IS NULL;
+WHERE c.tenant_id = e.tenant_id AND c.sso_session_id = e.id AND c.ended_at IS NULL
+  AND NOT 'offline_access' = ANY (c.scopes);
 
 -- name: DeleteOldSSOSessions :execrows
--- Runs over all tenants. Client sessions keep their rows and lose the link.
-DELETE FROM sso_sessions WHERE ended_at < now() - make_interval(secs => @retention_seconds::float8);
+-- Runs over all tenants. Client sessions keep their rows and lose the link. A
+-- session with an open client session stays, so that a sign-out with an ID token
+-- of that one still finds every session of the sign-in.
+DELETE FROM sso_sessions s
+WHERE s.ended_at < now() - make_interval(secs => @retention_seconds::float8)
+  AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.tenant_id = s.tenant_id AND c.sso_session_id = s.id AND c.ended_at IS NULL);
 
 -- name: StartSSOClientSession :one
 -- Like StartSession, for a sign-in that belongs to a single sign-on session.
