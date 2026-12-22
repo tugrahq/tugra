@@ -791,6 +791,14 @@ func TestUnknownRoutes(t *testing.T) {
 			t.Errorf("%s %s: %d", c.method, c.path, r.status)
 		}
 	}
+	// A path that no route has is a JSON error like every other, and is not
+	// cached (found by the Schemathesis run, #224).
+	for _, path := range []string{"/nothing", "/tenants/acme/users/", "/tenants/acme/users/x/y/z"} {
+		r := f.expect(t, 404, f.root, "GET", path, nil)
+		if r.body["error"] != "not_found" || r.header.Get("Content-Type") != "application/json" || r.header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %q %v", path, r.raw, r.header)
+		}
+	}
 }
 
 func TestTheLastSystemAdministratorStays(t *testing.T) {
@@ -951,5 +959,32 @@ func TestClientChangesNeedTheLoginClientCheck(t *testing.T) {
 	var made int
 	if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM clients WHERE id = 'job') + (SELECT count(*) FROM client_secrets)`).Scan(&made); err != nil || made != 0 {
 		t.Errorf("%d clients and secrets made, %v", made, err)
+	}
+}
+
+// A NUL byte is valid JSON and valid UTF-8 for Go, but PostgreSQL cannot store
+// it. It must be a 400 from the checks of the input, not a 500 from the
+// database (found by the Schemathesis run of the nightly workflow, #224).
+func TestNulBytesAndControlCharactersAreRefused(t *testing.T) {
+	f := newFixture(t)
+	f.expect(t, 201, f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "named", "name": "Named", "permissions": []string{}})
+	for name, name2 := range map[string]string{"NUL": "a\x00b", "newline": "a\nb", "too long": strings.Repeat("x", 201)} {
+		f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "bad", "name": name2, "permissions": []string{}})
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/roles/named", map[string]any{"name": name2, "permissions": []string{}})
+		t.Log("role name", name)
+	}
+	f.expectError(t, 404, "not_found", f.root, "GET", "/tenants/acme/roles/bad", nil)
+	f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/clients", map[string]any{"id": "a\x00", "grants": []string{}})
+	f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/roles", map[string]any{"id": "perm", "permissions": []string{"a\x00b"}})
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/roles/named", map[string]any{"permissions": []string{"Bad Name"}})
+	for name, metadata := range map[string]any{"value": map[string]any{"k": "a\x00"}, "key": map[string]any{"a\x00": 1}, "nested": map[string]any{"k": []any{map[string]any{"z": "\x00"}}}} {
+		body := map[string]any{"email": "nul@acme.com", "name": "Nul", "password": "correct horse battery", "metadata": metadata}
+		f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/users", body)
+		t.Log("metadata", name)
+	}
+	for _, list := range []string{"roles", "permissions", "clients", "users", "invitations"} {
+		for _, after := range []string{"a%00b", "a%ffb", "a%0ab"} {
+			f.expectError(t, 400, "invalid_request", f.root, "GET", "/tenants/acme/"+list+"?after="+after, nil)
+		}
 	}
 }

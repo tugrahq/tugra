@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -388,12 +389,30 @@ func (p Profile) fields() (profileFields, error) {
 	f.metadata = []byte("{}")
 	if p.Metadata != nil {
 		encoded, err := json.Marshal(p.Metadata)
-		if err != nil || len(encoded) > maxMetadataBytes {
+		if err != nil || len(encoded) > maxMetadataBytes || hasNUL(p.Metadata) {
 			return f, fmt.Errorf("%w: metadata must be JSON of at most %d bytes", ErrInvalid, maxMetadataBytes)
 		}
 		f.metadata = encoded
 	}
 	return f, nil
+}
+
+// hasNUL reports whether a key or a string of the JSON value holds a NUL byte,
+// which a jsonb column cannot store.
+func hasNUL(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.Contains(v, "\x00")
+	case []any:
+		return slices.ContainsFunc(v, hasNUL)
+	case map[string]any:
+		for k, e := range v {
+			if strings.Contains(k, "\x00") || hasNUL(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }

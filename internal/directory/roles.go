@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -62,6 +64,9 @@ func ValidateRole(role Role) error {
 	if !roleID.MatchString(role.ID) {
 		return fmt.Errorf("%w: role id %q: 1 to 64 lower case letters, digits and inner _.-", ErrInvalid, role.ID)
 	}
+	if err := validRoleName(role.Name); err != nil {
+		return err
+	}
 	for _, p := range role.Permissions {
 		if strings.HasPrefix(p, ManagementPrefix) {
 			if !slices.Contains(ManagementPermissions, p) {
@@ -70,6 +75,15 @@ func ValidateRole(role Role) error {
 		} else if err := ValidatePermission(p); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validRoleName limits the name like the name of a client: a NUL byte cannot be
+// stored, and the other control characters break the lists that show the name.
+func validRoleName(name string) error {
+	if utf8.RuneCountInString(name) > maxName || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("%w: the name has more than %d characters or contains control characters", ErrInvalid, maxName)
 	}
 	return nil
 }
@@ -106,6 +120,9 @@ func CreateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role R
 	if !roleID.MatchString(role.ID) {
 		return fmt.Errorf("%w: role id %q: 1 to 64 lower case letters, digits and inner _.-", ErrInvalid, role.ID)
 	}
+	if err := validRoleName(role.Name); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		err := q.CreateRole(ctx, dbgen.CreateRoleParams{TenantID: tenantID, ID: role.ID, Name: role.Name})
@@ -118,6 +135,9 @@ func CreateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role R
 
 // UpdateRole replaces the name and permissions of a role.
 func UpdateRole(ctx context.Context, pool *pgxpool.Pool, tenantID string, role Role) error {
+	if err := validRoleName(role.Name); err != nil {
+		return err
+	}
 	return mutate(ctx, pool, tenantID, KindRole, role.ID, func(q *dbgen.Queries) error {
 		if err := affected(q.UpdateRole(ctx, dbgen.UpdateRoleParams{TenantID: tenantID, ID: role.ID, Name: role.Name})); err != nil {
 			return err
@@ -133,6 +153,11 @@ func addPermissions(ctx context.Context, q *dbgen.Queries, tenantID string, role
 	for _, p := range slices.Compact(slices.Sorted(slices.Values(role.Permissions))) {
 		if strings.HasPrefix(p, ManagementPrefix) && !slices.Contains(ManagementPermissions, p) {
 			return fmt.Errorf("%w: permission %q", ErrNotFound, p)
+		}
+		if !strings.HasPrefix(p, ManagementPrefix) {
+			if err := ValidatePermission(p); err != nil {
+				return err
+			}
 		}
 		err := q.AddRolePermission(ctx, dbgen.AddRolePermissionParams{TenantID: tenantID, RoleID: role.ID, Permission: p})
 		if err != nil {
