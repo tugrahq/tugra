@@ -51,6 +51,8 @@ export type MfaPolicy = "off" | "optional" | "required";
 
 export const mfaPolicies: readonly MfaPolicy[] = ["off", "optional", "required"];
 
+export type Switch = "on" | "off";
+
 export interface TenantSettings {
   refreshIdle: number;
   refreshMax: number;
@@ -58,6 +60,10 @@ export interface TenantSettings {
   ssoMax: number;
   invitationTtl: number;
   mfa: MfaPolicy;
+  /** Email notices for security-relevant changes of an account. */
+  securityNotices: Switch;
+  /** The built-in account page is served. */
+  accountPage: Switch;
   claims: string[];
   pageTitle: string;
   /** As the server sent it. It is shown only after `safeLogo` has accepted it. */
@@ -75,6 +81,9 @@ export function readSettings(o: Raw): TenantSettings {
     ssoMax: whole(o, "sso_max_seconds"),
     invitationTtl: whole(o, "invitation_ttl_seconds"),
     mfa: mfa === "optional" || mfa === "required" ? mfa : "off",
+    // `on` is the default of the server, so an answer without the field reads as on.
+    securityNotices: text(o, "security_notices") === "off" ? "off" : "on",
+    accountPage: text(o, "account_page") === "off" ? "off" : "on",
     claims: strings(o, "token_metadata_claims"),
     pageTitle: text(o, "page_title"),
     logo: text(o, "logo"),
@@ -98,6 +107,8 @@ export function settingsBody(current: TenantSettings, patch: Partial<TenantSetti
     token_metadata_claims: s.claims,
   };
   body.mfa = s.mfa;
+  body.security_notices = s.securityNotices;
+  body.account_page = s.accountPage;
   if (s.pageTitle !== "") {
     body.page_title = s.pageTitle;
   }
