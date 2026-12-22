@@ -14,7 +14,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { asAdmin, newPassword, panelSignIn } from "./support";
+import { asAdmin, codeFor, newPassword, panelSignIn, proveEnrolment } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
@@ -202,6 +202,9 @@ test("the second factor pages", async ({ page, browser }, info) => {
   const context = await browser.newContext(info.project.use);
   const ann = await context.newPage();
   await panelSignIn(ann, realm, "ann@visual.test", password.ann);
+  await expect(ann.getByLabel("Enrolment code")).toBeVisible();
+  await shot(ann, "panel-mfa-proof");
+  await proveEnrolment(ann, await codeFor(browser, info, at("users"), "Ann Support"));
   await expect(ann.getByRole("button", { name: "Turn on and sign in" })).toBeEnabled();
   await shot(ann, "panel-mfa-enrol");
   await context.close();

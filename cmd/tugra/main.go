@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/tugrahq/tugra/internal/api"
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
@@ -25,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
@@ -156,6 +159,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	recorder.Limiter = limiter
 	factors := totp.NewStore(pool, box, limiter, logger)
+	// The second proof for the first second factor under the required policy.
+	enrolStore := enrolcode.NewStore(pool, box.Derive("enrolment-code"))
+	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
 	// Every stored secret is in this list, so that a key rotation moves it.
 	secrets := []secretStore{signingKeys, smtp, emails, factors}
 	// Before anything is written: a key that does not fit the database must not
@@ -175,7 +181,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger)
+	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment)
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
 	if err != nil {
 		return err
@@ -192,7 +198,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	codes := oauth.NewCodes(pool)
 	oneTime := onetime.New(pool)
 	secondFactor := login.NewSecondFactor(login.SecondOptions{
-		Pool: pool, Factors: factors, Steps: oneTime, SSO: ssoSessions, Audit: recorder,
+		Pool: pool, Factors: factors, Steps: oneTime, Enrol: enrolment, SSO: ssoSessions, Audit: recorder,
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 	})
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
@@ -215,7 +221,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available,
 	})
 	account := login.NewAccount(login.AccountOptions{
-		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver,
+		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Enrol: enrolment,
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	verification, err := emailverify.New(emailverify.Options{
@@ -228,6 +234,16 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	invitations, err := invitation.New(invitation.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("invitation-csrf"), Logger: logger,
+		// A tenant that requires a second factor sets up the first one at once:
+		// accepting the invitation proved control of the email address.
+		Then: func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) bool {
+			step, err := secondFactor.Needs(r.Context(), tenant, user)
+			if err != nil || step != login.StepEnroll {
+				return false
+			}
+			secondFactor.BeginEnrolment(w, r, tenant, issuerURL, user)
+			return true
+		},
 	})
 	if err != nil {
 		return err
@@ -247,6 +263,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
+			maintenance.Task{Name: "enrolment codes", Run: enrolStore.Purge},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "audit events", Run: (&audit.Purger{Pool: pool, Logger: logger, Keep: cfg.AuditRetention}).Purge},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
@@ -276,7 +293,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if cfg.Panel {
 		adminPanel = panel.Handler()
 		adminPanelAPI = panelauth.New(panelauth.Options{
-			Pool: pool, Sessions: panelSessions, Authenticator: authenticator, Factors: factors, Challenges: oneTime,
+			Pool: pool, Sessions: panelSessions, Authenticator: authenticator, Factors: factors, Challenges: oneTime, Enrol: enrolment,
 			Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger,
 		}).Handler()
 		// The cookie of the panel is the one thing besides a token that the
@@ -300,7 +317,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL:   cfg.PublicURL,
 		PublicKeys:  signingKeys.Public,
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices}, factors, cfg.PublicURL, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -324,6 +341,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 
 		ChangePassword: direct.ChangePassword,
 		SignInMFA:      direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
+		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
 		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove,
 		LoginChallenge: authorize.LoginChallenge,
 		AcceptLogin:    authorize.AcceptLogin,

@@ -65,6 +65,9 @@ type challengeResponse struct {
 	Status    string `json:"status"`
 	Challenge string `json:"challenge"`
 	ExpiresIn int    `json:"expires_in"`
+	// Proof is set when the user has to prove something besides the password
+	// before the factor is set up: enrolment_code.
+	Proof string `json:"proof,omitempty"`
 }
 
 type enrollmentResponse struct {
@@ -77,6 +80,9 @@ type enrollmentResponse struct {
 type challengeRequest struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	// EnrolmentCode is the one-time code that sets up the first factor under the
+	// required policy.
+	EnrolmentCode string `json:"enrolment_code"`
 }
 
 // selfRequest is a request of a user who is signed in. Like change-password
@@ -88,6 +94,9 @@ type selfRequest struct {
 	SessionID string `json:"session_id"`
 	Code      string `json:"code"`
 	IP        string `json:"ip"`
+	// EnrolmentCode is the one-time code that sets up the first factor under the
+	// required policy.
+	EnrolmentCode string `json:"enrolment_code"`
 }
 
 // challenged answers a sign-in whose password was right but that needs a
@@ -102,11 +111,11 @@ func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant str
 		e.serverError(w, "cannot read the second factor", tenant, err)
 		return true
 	}
-	kind, status, ttl := kindVerify, statusMFARequired, verifyTTL
+	kind, status, ttl, proof := kindVerify, statusMFARequired, verifyTTL, ""
 	switch {
 	case confirmed:
 	case policy == directory.MFARequired:
-		kind, status, ttl = kindEnroll, statusMFAEnrollmentRequired, enrollTTL
+		kind, status, ttl, proof = kindEnroll, statusMFAEnrollmentRequired, enrollTTL, proofEnrolmentCode
 	default:
 		return false
 	}
@@ -120,7 +129,7 @@ func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant str
 		e.serverError(w, "cannot issue a challenge", tenant, err)
 		return true
 	}
-	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds())})
+	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof})
 	return true
 }
 
@@ -212,7 +221,7 @@ func (e *Endpoint) MFAEnroll(w http.ResponseWriter, r *http.Request, tenant, _ s
 		return
 	}
 	_, user, ok := e.open(w, r, tenant, client, req.Challenge, kindEnroll)
-	if !ok {
+	if !ok || !e.proved(w, r, tenant, "user.mfa_enroll", client, user, challengeBinding(req.Challenge), req.EnrolmentCode) {
 		return
 	}
 	e.enroll(w, r, tenant, client, user)
@@ -226,12 +235,13 @@ func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request, tenant, is
 		return
 	}
 	data, user, ok := e.open(w, r, tenant, client, req.Challenge, kindEnroll)
-	if !ok || !e.codeGiven(w, req.Code) {
+	if !ok || !e.proved(w, r, tenant, "user.mfa_enroll", client, user, challengeBinding(req.Challenge), req.EnrolmentCode) || !e.codeGiven(w, req.Code) {
 		return
 	}
 	if !e.confirm(w, r, tenant, client, user, req.Code, "challenge") {
 		return
 	}
+	e.usedUp(r, tenant, user)
 	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data)
 }
 
@@ -362,7 +372,21 @@ func (e *Endpoint) SelfEnroll(w http.ResponseWriter, r *http.Request, tenant, _ 
 		fail(w, http.StatusConflict, "mfa_disabled", "the tenant does not offer a second factor")
 		return
 	}
+	if !e.selfProved(w, r, tenant, client, user.ID, req) {
+		return
+	}
 	e.enroll(w, r, tenant, client, user.ID)
+}
+
+// selfProved checks that a user who is signed in has proved an enrolment code, if
+// the first factor needs one. It answers and returns false if not.
+func (e *Endpoint) selfProved(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user pgtype.UUID, req selfRequest) bool {
+	needs, err := e.needsProof(r, tenant, user)
+	if err != nil {
+		e.serverError(w, "cannot read the second factor", tenant, err)
+		return false
+	}
+	return !needs || e.proved(w, r, tenant, "user.mfa_enroll", client, user, sessionBinding(req.SessionID), req.EnrolmentCode)
 }
 
 // SelfConfirm confirms the new factor of a user who is signed in.
@@ -372,9 +396,10 @@ func (e *Endpoint) SelfConfirm(w http.ResponseWriter, r *http.Request, tenant, _
 		return
 	}
 	user, ok := e.signedIn(w, r, tenant, "user.mfa_enroll", client, req)
-	if !ok || !e.confirm(w, r, tenant, client, user.ID, req.Code, "session") {
+	if !ok || !e.selfProved(w, r, tenant, client, user.ID, req) || !e.confirm(w, r, tenant, client, user.ID, req.Code, "session") {
 		return
 	}
+	e.usedUp(r, tenant, user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

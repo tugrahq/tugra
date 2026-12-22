@@ -150,6 +150,11 @@ func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA); err != nil {
 		return err
 	}
+	// A code that was issued before the password changed, or the user was
+	// suspended or reset, is no proof of the person who holds the account now.
+	if _, err := q.DeleteEnrolmentCode(ctx, dbgen.DeleteEnrolmentCodeParams{TenantID: tenantID, UserID: userID}); err != nil {
+		return err
+	}
 	if err := q.EndUserPanelSessions(ctx, dbgen.EndUserPanelSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {
 		return err
 	}
@@ -163,6 +168,11 @@ func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 // browser keep and the sessions of clients that belong to it.
 func endOtherSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID, keep pgtype.UUID) error {
 	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA); err != nil {
+		return err
+	}
+	// A code that was issued before the password changed, or the user was
+	// suspended or reset, is no proof of the person who holds the account now.
+	if _, err := q.DeleteEnrolmentCode(ctx, dbgen.DeleteEnrolmentCodeParams{TenantID: tenantID, UserID: userID}); err != nil {
 		return err
 	}
 	if err := q.EndUserPanelSessions(ctx, dbgen.EndUserPanelSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {

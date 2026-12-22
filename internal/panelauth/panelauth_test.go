@@ -24,6 +24,7 @@ import (
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
@@ -50,6 +51,7 @@ type fixture struct {
 	sessions *panelsession.Service
 	users    map[string]directory.User
 	keys     *keys.Store
+	kit      *enrolcodetest.Kit
 }
 
 // newFixture serves the panel with two tenants and these users: root, an
@@ -103,9 +105,10 @@ func newFixture(t *testing.T) fixture {
 	f.keys = keys.NewStore(pool, box)
 	managers := management.NewAuthenticator(pool, f.keys, discard)
 	managers.AcceptPanelSessions(f.sessions)
+	f.kit = enrolcodetest.New(t, pool, box, limiter, discard)
 	endpoint := panelauth.New(panelauth.Options{
 		Pool: pool, Sessions: f.sessions, Authenticator: signin.NewAuthenticator(pool, limiter, discard), Factors: factors,
-		Challenges: onetime.New(pool), Audit: recorder, Limiter: limiter, ClientIP: clientip.New(nil), Logger: discard,
+		Challenges: onetime.New(pool), Enrol: f.kit.Service, Audit: recorder, Limiter: limiter, ClientIP: clientip.New(nil), Logger: discard,
 	})
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, PanelAPI: endpoint.Handler(),
@@ -471,7 +474,7 @@ func (f fixture) enrol(t *testing.T, realm, login string) string {
 	if res.status != 200 || res.body["status"] != "mfa_enrollment_required" {
 		t.Fatalf("%d %s", res.status, res.raw)
 	}
-	set := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/enroll", body: map[string]any{"realm": realm, "challenge": challenge}})
+	set := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/enroll", body: map[string]any{"realm": realm, "challenge": challenge, "enrolment_code": f.adminCode(t, realm, login)}})
 	secret, _ := set.body["secret"].(string)
 	if set.status != 200 || secret == "" {
 		t.Fatalf("enroll: %d %s", set.status, set.raw)
@@ -571,7 +574,10 @@ func TestEnrolmentWhenThePolicyIsRequired(t *testing.T) {
 	if res := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa", body: map[string]any{"challenge": challenge, "code": "123456"}}); res.status != 400 {
 		t.Errorf("verify with an enrol challenge: %d %s", res.status, res.raw)
 	}
-	set := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/enroll", body: map[string]any{"challenge": challenge}})
+	if bare := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/enroll", body: map[string]any{"challenge": challenge}}); bare.status != 401 || bare.body["error"] != "enrolment_code_required" || hasCookie(f, bare) {
+		t.Fatalf("without a code: %d %s", bare.status, bare.raw)
+	}
+	set := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/enroll", body: map[string]any{"challenge": challenge, "enrolment_code": f.adminCode(t, "system", "root@system.example")}})
 	secret, _ := set.body["secret"].(string)
 	qr, _ := set.body["qr"].(map[string]any)
 	if set.status != 200 || secret == "" || !strings.HasPrefix(fmt.Sprint(set.body["uri"]), "otpauth://totp/") ||
@@ -1070,4 +1076,21 @@ func TestUnknownRealmCountsAgainstTheAddress(t *testing.T) {
 	if got := f.count(t, "acme", "panel.sign_in", "failure"); got > 1 {
 		t.Errorf("%d events in a realm that was not asked", got)
 	}
+}
+
+// adminCode issues an enrolment code of the user, as an administrator would.
+func (f fixture) adminCode(t *testing.T, realm, login string) string {
+	t.Helper()
+	if realm == "" {
+		realm = directory.SystemTenant
+	}
+	user, err := directory.UserByLogin(ctx, f.pool, realm, login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := f.kit.Store.Issue(ctx, realm, user.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
 }

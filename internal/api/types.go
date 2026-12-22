@@ -221,6 +221,11 @@ type secretBody struct {
 	Secret string `json:"secret" doc:"shown once; Tugra stores only a hash"`
 }
 
+type enrolmentCodeBody struct {
+	Code      string `json:"code" doc:"eight digits, shown once; Tugra stores only a keyed hash; give it to the user, who types it where they set up the second factor"`
+	ExpiresIn int    `json:"expires_in" doc:"seconds that the code works"`
+}
+
 type errorResponse struct {
 	Error       string `json:"error"`
 	Description string `json:"error_description,omitempty"`

@@ -25,8 +25,9 @@ The panel endpoints, all `no-store` and all JSON:
 |---|---|
 | `POST /api/v1/panel/sign-in` | Body `{"realm", "login", "password"}`. An empty `realm` is the system realm. The user must be in the system realm or hold at least one `tugra:` permission. A wrong login, a wrong password, an unknown realm and a missing right all give `401 invalid_credentials`. Limits and lockout are those of the [direct API](tokens.md#sign-in-page): `429 too_many_attempts` with `Retry-After`. The answer is `{"status": "authenticated", "realm", "name", "login", "csrf_token", "expires_at", "ends_at"}` and a `Set-Cookie`, or `{"status": "mfa_required" \| "mfa_enrollment_required", "challenge", "expires_in"}` and no cookie. |
 | `POST /api/v1/panel/sign-in/mfa` | Body `{"realm", "challenge", "code"}`. A right code gives the session. A wrong one gives `401 invalid_code`; a challenge that is unknown, used, expired or for another realm gives `400 invalid_challenge`. |
-| `POST /api/v1/panel/sign-in/mfa/enroll` | Body `{"realm", "challenge"}` for a user whose policy is `required` and who has no factor. Returns `secret`, `uri` and `qr` (`size` and SVG path data `path`, so the page needs no image). |
-| `POST /api/v1/panel/sign-in/mfa/confirm` | Body `{"realm", "challenge", "code"}`. A right code turns the factor on and gives the session. `409 mfa_already_enrolled` and `409 mfa_not_enrolled` say the state changed. |
+| `POST /api/v1/panel/sign-in/mfa/enrol-code` | Body `{"realm", "challenge"}` of an `mfa_enrollment_required` answer. Sends the [enrolment code](tokens.md#setting-up-the-first-factor-under-required) to the verified address of the user and answers `204`, `409 enrolment_code_unavailable` (no verified address, no email server, or the system realm) or `429 too_many_attempts`. |
+| `POST /api/v1/panel/sign-in/mfa/enroll` | Body `{"realm", "challenge", "enrolment_code"}` for a user whose policy is `required` and who has no factor. The answer to the password has `"proof": "enrolment_code"`; without a right code this answers `401 enrolment_code_required` or `401 invalid_enrolment_code`, and sets nothing up. Returns `secret`, `uri` and `qr` (`size` and SVG path data `path`, so the page needs no image). |
+| `POST /api/v1/panel/sign-in/mfa/confirm` | Body `{"realm", "challenge", "code"}`, after `enroll` proved the enrolment code. A right code turns the factor on and gives the session. `409 mfa_already_enrolled` and `409 mfa_not_enrolled` say the state changed. |
 | `GET /api/v1/panel/session` | The session of the cookie, with its `csrf_token`, or `401 invalid_session`. |
 | `DELETE /api/v1/panel/session` | Signs out. Needs the token. `204`, also when there was no session. |
 
@@ -121,6 +122,15 @@ A user answer has `mfa_enabled`: `true` if the user has set up a second factor. 
 - The escalation rules apply: nobody resets a user who holds a `tugra:` permission that they do not hold. The answer is `403 escalation`, and a `user.mfa_reset` event with the outcome `denied` is recorded.
 - It answers `404 not_found` for a user without a second factor, a deleted user and a user of another tenant. Nothing ends then.
 - It answers `409 conflict` for the tenant `system`, also to a system administrator. A system administrator who lost the device is reset from the command line, see [Reset the second factor of a system administrator](installation.md#reset-the-second-factor-of-a-system-administrator).
+
+### Enrolment code
+
+`POST /api/v1/tenants/{tenant}/users/{user}/mfa/enrolment-code` issues a one-time code for a user who has no second factor, under the policy `required`. The user types it, besides the password, where they set up the first factor, see [Setting up the first factor](tokens.md#setting-up-the-first-factor-under-required). It is for the user who cannot get the code by email: an address that is not verified, or a tenant without a working email server. It needs `tugra:users:write`, the same right as the reset above, because it has the same reach: whoever may reset the factor of a user may let them set up a new one. It answers `201` with `{"code": "12345678", "expires_in": 600}` and `Cache-Control: no-store`.
+
+- The code is shown once. Tugra stores only a keyed hash, so it cannot show the code again. Another request replaces the code. Give the code to the user over a channel that you trust, and not over the one that the attacker may read.
+- It works once, for 10 minutes, and 5 wrong tries discard it. A password change, a suspension, a reset and ending the sessions of the user also discard it.
+- The escalation rules apply as for the reset: `403 escalation`, and the event `user.mfa_enrol_code_issue` with the outcome `denied`. `404 not_found` for a user that does not exist or is in another tenant. `409 conflict` for a user who has a second factor already, for a user who is not active, and for the tenant `system`: a system administrator gets the code from the command line, see [Turn on MFA](installation.md#turn-on-mfa).
+- The event `user.mfa_enrol_code_issue` names the caller and the user. It never has the code.
 
 ## Caller, search and configuration ownership
 

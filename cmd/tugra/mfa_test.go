@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -128,5 +130,78 @@ func TestMFAReset(t *testing.T) {
 		if code, _, stderr := run(args...); code != 2 || !strings.Contains(stderr, "tugra mfa reset <login>") {
 			t.Errorf("%q: %d %s", args, code, stderr)
 		}
+	}
+}
+
+func TestMFAEnrolCode(t *testing.T) {
+	ctx := context.Background()
+	env := map[string]string{
+		"TUGRA_DATABASE_URL":   dbtest.New(t),
+		"TUGRA_PUBLIC_URL":     "http://localhost:8080",
+		"TUGRA_ENCRYPTION_KEY": testKey(),
+		"TUGRA_CONFIG":         "/does/not/exist",
+	}
+	run := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := execute(args, func(k string) string { return env[k] }, &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	pool, err := db.Open(ctx, env["TUGRA_DATABASE_URL"], discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateTenant(ctx, pool, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := directory.CreateUser(ctx, pool, directory.SystemTenant, directory.NewUser{Profile: directory.Profile{Username: "admin"}, Password: "correct horse battery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directory.CreateUser(ctx, pool, "acme", directory.NewUser{Profile: directory.Profile{Username: "ada"}, Password: "correct horse battery"}); err != nil {
+		t.Fatal(err)
+	}
+	count := func(query string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, login := range []string{"nobody", "ada"} {
+		if code, _, stderr := run("mfa", "enrol-code", login); code != 1 || !strings.Contains(stderr, "no user of the system realm") {
+			t.Errorf("%s: %d %s", login, code, stderr)
+		}
+	}
+	if count("SELECT count(*) FROM mfa_enrolment_codes") != 0 || count("SELECT count(*) FROM audit_events") != 0 {
+		t.Fatal("a refused command changed something")
+	}
+	code, stdout, stderr := run("mfa", "enrol-code", "admin")
+	if code != 0 || stderr != "" || !regexp.MustCompile(`Enrolment code: [0-9]{4} [0-9]{4}\n`).MatchString(stdout) {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+	if count("SELECT count(*) FROM mfa_enrolment_codes WHERE tenant_id = 'system'") != 1 {
+		t.Error("no code stored")
+	}
+	events, err := audit.List(ctx, pool, directory.SystemTenant, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := audit.Actor{Type: audit.CommandLine, ID: "mfa enrol-code", Realm: directory.SystemTenant}
+	if len(events) != 1 || events[0].Action != "user.mfa_enrol_code_issue" || events[0].Actor != want || events[0].Target.ID != directory.UUIDString(admin.ID) {
+		t.Errorf("events %+v", events)
+	}
+	if strings.Contains(fmt.Sprint(events), strings.ReplaceAll(strings.TrimPrefix(strings.Split(stdout, "\n")[0], "Enrolment code: "), " ", "")) {
+		t.Error("the code is in the audit log")
+	}
+	// A user with a factor needs none.
+	if _, err := pool.Exec(ctx, "INSERT INTO totp_factors (tenant_id, user_id, secret, confirmed_at) VALUES ('system', $1, 'x', now())", admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := run("mfa", "enrol-code", "admin"); code != 1 || !strings.Contains(stderr, "second factor already") {
+		t.Errorf("%d %s", code, stderr)
 	}
 }

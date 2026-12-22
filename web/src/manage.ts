@@ -201,6 +201,20 @@ export async function resetMfa(tenant: string, id: string): Promise<void> {
   await send("DELETE", `${user(tenant, id)}/mfa`);
 }
 
+/** A one-time code that lets a user without a second factor set up the first one. The server shows it this once. */
+export interface EnrolmentCode {
+  code: string;
+  expiresIn: number;
+}
+
+export async function issueEnrolmentCode(tenant: string, id: string): Promise<EnrolmentCode> {
+  const a = await send("POST", `${user(tenant, id)}/mfa/enrolment-code`);
+  if (typeof a.code !== "string" || typeof a.expires_in !== "number") {
+    throw new ApiError(500, "server_error");
+  }
+  return { code: a.code, expiresIn: a.expires_in };
+}
+
 export async function giveRole(tenant: string, id: string, role: string): Promise<void> {
   await send("PUT", `${user(tenant, id)}/roles/${enc(role)}`);
 }

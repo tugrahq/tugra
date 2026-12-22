@@ -3,7 +3,7 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Browser, type Page, type TestInfo } from "@playwright/test";
 
 export const admin = { login: process.env.TUGRA_E2E_ADMIN ?? "", password: process.env.TUGRA_E2E_ADMIN_PASSWORD ?? "" };
 
@@ -121,13 +121,45 @@ export async function enrolmentSecret(page: Page): Promise<string> {
   return text;
 }
 
-/** Signs in to the panel of a tenant whose policy asks for a second factor, and sets one up. Returns its key. */
-export async function panelSignInWithEnrolment(page: Page, realm: string, login: string, password: string, onSetUp?: () => Promise<void>): Promise<string> {
+/** On the page of a user without a second factor, issues an enrolment code and returns its digits. */
+export async function issueCode(page: Page): Promise<string> {
+  const factor = page.getByRole("region", { name: "Second factor" });
+  await factor.getByRole("button", { name: "Enrolment code" }).click();
+  await factor.getByRole("button", { name: "Issue code" }).click();
+  const field = factor.locator("#enrolment-code");
+  await expect(field).toHaveValue(/^\d{4} \d{4}$/);
+  return (await field.inputValue()).replace(/\s/g, "");
+}
+
+/** Signs in as the first administrator in a context of its own, and issues a code for the user whose name is on the list at `usersUrl`. */
+export async function codeFor(browser: Browser, info: TestInfo, usersUrl: string, name: string): Promise<string> {
+  const context = await browser.newContext(info.project.use);
+  try {
+    const page = await context.newPage();
+    await asAdmin(page);
+    await page.goto(usersUrl);
+    await page.getByRole("link", { name }).click();
+    return await issueCode(page);
+  } finally {
+    await context.close();
+  }
+}
+
+/** The page that asks for the enrolment code before the set-up of the first factor: types the code and goes on. */
+export async function proveEnrolment(page: Page, code: string): Promise<void> {
+  await expect(page.getByLabel("Enrolment code")).toBeVisible();
+  await page.getByLabel("Enrolment code").fill(code);
+  await page.getByRole("button", { name: "Continue" }).click();
+}
+
+/** Signs in to the panel of a tenant whose policy asks for a second factor, and sets one up with the code of an administrator. Returns its key. */
+export async function panelSignInWithEnrolment(page: Page, realm: string, login: string, password: string, code: string, onSetUp?: () => Promise<void>): Promise<string> {
   await panelSignIn(page, realm, login, password);
+  await proveEnrolment(page, code);
   await expect(page.getByRole("button", { name: "Turn on and sign in" })).toBeEnabled();
   await onSetUp?.();
   const secret = await enrolmentSecret(page);
-  await page.getByLabel("Code").fill(totp(secret));
+  await page.getByLabel("Code", { exact: true }).fill(totp(secret));
   await page.getByRole("button", { name: "Turn on and sign in" }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   return secret;

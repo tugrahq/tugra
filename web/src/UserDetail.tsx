@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   deleteUser,
   endAllSessions,
@@ -7,6 +7,7 @@ import {
   getUser,
   giveRole,
   holds,
+  issueEnrolmentCode,
   listSessions,
   markVerified,
   parseMetadata,
@@ -18,6 +19,7 @@ import {
   setState,
   takeRole,
   titleOf,
+  type EnrolmentCode,
   type User,
   type UserSession,
 } from "./manage";
@@ -381,10 +383,66 @@ function RolesSection(props: SectionProps & { onChanged: () => void }) {
   );
 }
 
+/** Four digits at a time, as the person types it. */
+function groupCode(code: string): string {
+  return code.replace(/\s+/g, "").replace(/(.{4})(?=.)/g, "$1 ");
+}
+
+/** An enrolment code that was just issued. It is held in this component only: not in storage, not in the address. */
+function CodeOnce(props: { issued: EnrolmentCode; onDone: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [copied, setCopied] = useState<"" | "yes" | "no">("");
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+  const copy = () => {
+    const write = navigator.clipboard?.writeText(props.issued.code);
+    if (write === undefined) {
+      setCopied("no");
+      return;
+    }
+    write.then(
+      () => setCopied("yes"),
+      () => setCopied("no"),
+    );
+  };
+  return (
+    <div className="once" role="group" aria-label="Enrolment code">
+      <p>
+        <strong>Enrolment code.</strong> You will not see this again. Give it to the user now: it works once, for {Math.round(props.issued.expiresIn / 60)} minutes. Tugra stores only a hash of it.
+      </p>
+      <div className="inline-form">
+        <label htmlFor="enrolment-code" className="visually-hidden">
+          Enrolment code
+        </label>
+        <input id="enrolment-code" ref={input} className="mono" readOnly autoComplete="off" spellCheck={false} value={groupCode(props.issued.code)} onFocus={(e) => e.currentTarget.select()} />
+        <button type="button" onClick={copy}>
+          Copy
+        </button>
+        <button type="button" onClick={props.onDone}>
+          I have given it
+        </button>
+      </div>
+      {copied === "yes" && <Notice kind="ok">Copied.</Notice>}
+      {copied === "no" && <Notice kind="error">The browser did not copy it. Select the text and copy it yourself.</Notice>}
+    </div>
+  );
+}
+
 function MfaSection(props: SectionProps & { onChanged: () => void }) {
   const { ctx, user, editable } = props;
   const action = useGuarded(props.onLocked);
   const system = ctx.tenant === "system";
+  const [issued, setIssued] = useState<EnrolmentCode | null>(null);
+  // A code is not kept when the page is left, also when the browser keeps the page for the back button.
+  useEffect(() => {
+    const clear = () => setIssued(null);
+    window.addEventListener("pagehide", clear);
+    return () => window.removeEventListener("pagehide", clear);
+  }, []);
+  // Nor is it kept for another user.
+  useEffect(() => setIssued(null), [user.id]);
   let actions: ReactNode;
   if (editable && user.mfaEnabled && !system) {
     actions = (
@@ -395,10 +453,22 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
         onConfirm={() => action.run(() => resetMfa(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
       />
     );
+  } else if (editable && !user.mfaEnabled && !system) {
+    actions = (
+      <ConfirmButton
+        label="Enrolment code"
+        question="Issue a code? The user types it, besides the password, to set up the first second factor. It works once, for 10 minutes, and replaces an earlier one."
+        confirm="Issue code"
+        disabled={issued !== null}
+        onConfirm={() => action.run(async () => setIssued(await issueEnrolmentCode(ctx.tenant, user.id)))}
+      />
+    );
   }
   return (
     <Section title="Second factor" value={<Status tone={user.mfaEnabled ? "ok" : "off"}>{user.mfaEnabled ? "Set up" : "Not set up"}</Status>} actions={actions}>
       {system && user.mfaEnabled && <p className="muted">A system administrator is reset from the command line. See the installation guide.</p>}
+      {system && !user.mfaEnabled && <p className="muted">A system administrator gets an enrolment code from the command line: tugra mfa enrol-code. See the installation guide.</p>}
+      {issued !== null && <CodeOnce issued={issued} onDone={() => setIssued(null)} />}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
     </Section>
   );

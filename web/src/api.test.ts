@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, confirmEnrolment, currentSession, describe as describeError, send, sendCode, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
+import { ApiError, confirmEnrolment, currentSession, describe as describeError, send, sendCode, sendEnrolmentCode, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
 
 type Call = { url: string; init: RequestInit };
 
@@ -42,6 +42,31 @@ test("the steps after a password", async () => {
   server({ status: 200, body: { status: "mfa_required", challenge: "c1" } }, { status: 200, body: { status: "mfa_enrollment_required", challenge: "c2" } });
   expect(await signIn("acme", "a", "b")).toEqual({ kind: "code", challenge: "c1" });
   expect(await signIn("acme", "a", "b")).toEqual({ kind: "enrol", challenge: "c2" });
+});
+
+test("a sign-in that needs a code before the set-up says so", async () => {
+  server({ status: 200, body: { status: "mfa_enrollment_required", challenge: "c2", proof: "enrolment_code" } });
+  expect(await signIn("acme", "a", "b")).toEqual({ kind: "enrol", challenge: "c2", proof: true });
+});
+
+test("the enrolment code goes with the first call of the set-up, and can be asked for by email", async () => {
+  const calls = server(
+    { status: 204 },
+    { status: 200, body: { secret: "ABCD", uri: "otpauth://totp/x", qr: { size: 21, path: "M0 0h1v1z" } } },
+  );
+  await sendEnrolmentCode("acme", "c");
+  await startEnrolment("system", "c", "12345678");
+  expect(calls.map((c) => c.url)).toEqual(["/api/v1/panel/sign-in/mfa/enrol-code", "/api/v1/panel/sign-in/mfa/enroll"]);
+  expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ realm: "acme", challenge: "c" });
+  expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ realm: "", challenge: "c", enrolment_code: "12345678" });
+});
+
+test("the errors of the enrolment code are told in words", () => {
+  for (const code of ["invalid_enrolment_code", "enrolment_code_required", "enrolment_code_unavailable"]) {
+    const text = describeError(new ApiError(401, code));
+    expect(text).toMatch(/code/i);
+    expect(text).not.toContain("Something went wrong");
+  }
 });
 
 test("a code and an enrolment are sent with the challenge", async () => {

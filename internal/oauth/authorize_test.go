@@ -31,6 +31,7 @@ import (
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/oauth"
@@ -88,6 +89,7 @@ type authFixture struct {
 	factors *totp.Store
 	second  *login.SecondFactor
 	account *login.Account
+	kit     *enrolcodetest.Kit
 	// keysDown makes the public keys unreadable.
 	keysDown atomic.Bool
 }
@@ -160,8 +162,9 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	logins := login.NewStore(pool)
 	recorder := audit.NewRecorder(pool, logger)
 	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now)
+	f.kit = enrolcodetest.New(t, pool, box, limiter, logger)
 	f.second = login.NewSecondFactor(login.SecondOptions{
-		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), SSO: f.sso, Audit: recorder,
+		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), Enrol: f.kit.Service, SSO: f.sso, Audit: recorder,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 	})
 	f.account = login.NewAccount(login.AccountOptions{

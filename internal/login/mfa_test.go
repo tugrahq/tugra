@@ -365,14 +365,32 @@ func TestSetUpAtSignIn(t *testing.T) {
 	f.policy(t, "required")
 	s := f.password(t)
 
-	shown := f.showStep(t, s)
+	// The password is not enough: the page asks for a code first.
+	asked := f.showStep(t, s)
+	if asked.StatusCode != http.StatusOK || strings.Contains(asked.body, `value="setup"`) || !strings.Contains(asked.body, `name="enrolment_code"`) {
+		t.Fatalf("%d\n%s", asked.StatusCode, asked.body)
+	}
+	form := pageFields(t, asked.body)
+	form.Set("action", "setup")
+	if res := f.submit(t, s, form); res.StatusCode != http.StatusUnauthorized || strings.Contains(res.body, `class="secret"`) || f.count(t, `SELECT count(*) FROM totp_factors`) != 0 {
+		t.Fatalf("a set-up without a code: %d\n%s", res.StatusCode, res.body)
+	}
+	if got := f.auditOf(t, "user.mfa_enroll", audit.Failure); len(got) != 1 || got[0].Details["reason"] != "enrolment_code_required" {
+		t.Errorf("audit %+v", got)
+	}
+	code := f.adminCode(t)
+	if res := f.prove(t, s, "00000000"); res.StatusCode != http.StatusUnauthorized || strings.Contains(res.body, `value="setup"`) {
+		t.Fatalf("a wrong code: %d\n%s", res.StatusCode, res.body)
+	}
+	shown := f.prove(t, s, code)
 	if shown.StatusCode != http.StatusOK || !strings.Contains(shown.body, `name="action" value="setup"`) || strings.Contains(shown.body, "<img") {
 		t.Fatalf("%d\n%s", shown.StatusCode, shown.body)
 	}
 	if n := f.count(t, `SELECT count(*) FROM totp_factors`); n != 0 {
 		t.Fatalf("the page made a factor: %d", n)
 	}
-	form := pageFields(t, shown.body)
+	// The page that follows the proof is the one that sets up.
+	form = pageFields(t, shown.body)
 	form.Set("action", "setup")
 	setup := f.submit(t, s, form)
 	if setup.StatusCode != http.StatusOK {
@@ -422,6 +440,15 @@ func TestSetUpAtSignIn(t *testing.T) {
 	if got := f.auditOf(t, "user.mfa_enroll", audit.Success); len(got) != 1 || got[0].Details["via"] != "browser" {
 		t.Errorf("audit %+v", got)
 	}
+	if got := f.auditOf(t, "user.mfa_enrol_proof", audit.Success); len(got) != 1 || got[0].Details["source"] != "admin" || got[0].Details["via"] != "browser" {
+		t.Errorf("proof audit %+v", got)
+	}
+	if got := f.auditOf(t, "user.mfa_enrol_proof", audit.Failure); len(got) != 1 || got[0].Details["reason"] != "invalid_code" {
+		t.Errorf("failed proof audit %+v", got)
+	}
+	if f.count(t, `SELECT count(*) FROM mfa_enrolment_codes`) != 0 || strings.Contains(f.logs.String(), code) {
+		t.Error("the code is still stored, or in the log")
+	}
 	// The next sign-in asks for the code and does not offer a set-up.
 	if again := f.password(t); f.showStep(t, again).StatusCode != http.StatusOK {
 		t.Error("no code page")
@@ -434,6 +461,7 @@ func TestSetUpAtSignInWithoutTheSetUpStep(t *testing.T) {
 	f := newFixture(t)
 	f.policy(t, "required")
 	s := f.password(t)
+	f.prove(t, s, f.adminCode(t))
 	form := pageFields(t, f.showStep(t, s).body)
 	// A code without a set-up confirms nothing and starts nothing.
 	form.Set("code", "123456")
@@ -469,4 +497,24 @@ func TestSecondStepIsUsedAtMostOnceByConcurrentForms(t *testing.T) {
 	if redirects != 1 || len(f.completed()) != 1 {
 		t.Errorf("%d redirects, %d sign-ins", redirects, len(f.completed()))
 	}
+}
+
+// adminCode issues an enrolment code of ada, as an administrator would.
+func (f *fixture) adminCode(t *testing.T) string {
+	t.Helper()
+	code, err := f.kit.Store.Issue(context.Background(), "acme", f.ada.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+// prove types the code on the proof page of the step and returns the page that
+// follows, which is the one that offers the set-up.
+func (f *fixture) prove(t *testing.T, s step, code string) response {
+	t.Helper()
+	form := pageFields(t, f.showStep(t, s).body)
+	form.Set("action", "prove")
+	form.Set("enrolment_code", code)
+	return f.submit(t, s, form)
 }

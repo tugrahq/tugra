@@ -230,16 +230,20 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		"refresh_tokens.successor_sealed": short,
 		"signing_keys.public_key":         plain,
 		"rate_limits.key":                 plain, // a keyed hash that the current key makes
-		"login_requests.data":             plain,
-		"one_time_tokens.data":            plain,
-		"sso_sessions.token_hash":         plain,
-		"panel_sessions.token_hash":       plain,
-		"refresh_tokens.hash":             plain,
-		"login_requests.id_hash":          plain,
-		"authorization_codes.hash":        plain,
-		"client_secrets.hash":             plain,
-		"config_objects.digest":           plain,
-		"one_time_tokens.hash":            plain,
+		// Keyed hashes that the current key makes. They live ten minutes; a key
+		// that changed in that time only makes the open codes useless.
+		"mfa_enrolment_codes.code_hash":  plain,
+		"mfa_enrolment_codes.proved_for": plain,
+		"login_requests.data":            plain,
+		"one_time_tokens.data":           plain,
+		"sso_sessions.token_hash":        plain,
+		"panel_sessions.token_hash":      plain,
+		"refresh_tokens.hash":            plain,
+		"login_requests.id_hash":         plain,
+		"authorization_codes.hash":       plain,
+		"client_secrets.hash":            plain,
+		"config_objects.digest":          plain,
+		"one_time_tokens.hash":           plain,
 	}
 	rows, err := pool.Query(ctx, `SELECT table_name || '.' || column_name FROM information_schema.columns
 		WHERE table_schema = 'public' AND data_type = 'bytea' ORDER BY 1`)

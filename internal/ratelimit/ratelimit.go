@@ -185,6 +185,22 @@ var (
 		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
 		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
 	}
+	// EnrolmentCode limits the emails with a code for the first second factor,
+	// per user and per address. Every request sends an email, and a new code
+	// replaces the old one, so a flood could keep a user from using a code.
+	EnrolmentCode = Purpose{
+		Name:    "enrolment_code",
+		User:    Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
+	// EnrolmentProof limits the codes that are tried for the first second
+	// factor, per user, whatever the code. A code allows five tries itself; this
+	// bounds what is asked, and written to the audit log, when there is no code.
+	EnrolmentProof = Purpose{
+		Name: "enrolment_proof",
+		User: Rule{Max: 20, Window: time.Hour, Lockout: time.Hour},
+	}
 	// EmailVerification limits requests for a new verification email.
 	EmailVerification = Purpose{
 		Name:    "email_verification",

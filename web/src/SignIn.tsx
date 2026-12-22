@@ -3,6 +3,7 @@ import {
   confirmEnrolment,
   describe,
   sendCode,
+  sendEnrolmentCode,
   signIn,
   startEnrolment,
   type Enrolment,
@@ -14,6 +15,7 @@ import {
 export type View =
   | { kind: "password" }
   | { kind: "code"; challenge: string }
+  | { kind: "proof"; challenge: string }
   | { kind: "enrol"; challenge: string; enrolment: Enrolment | null };
 
 interface FormProps {
@@ -21,9 +23,13 @@ interface FormProps {
   view: View;
   busy: boolean;
   error: string;
+  /** What the person is told besides an error, such as that a code was sent. */
+  notice?: string;
   onPassword: (login: string, password: string) => void;
   onCode: (code: string) => void;
   onBack: () => void;
+  /** Sends the enrolment code by email. */
+  onSend?: () => void;
 }
 
 /** Four characters at a time, as authenticator apps show a key. */
@@ -55,14 +61,14 @@ function value(form: HTMLFormElement, name: string): string {
 }
 
 /** The form of the sign-in, without any state of its own, so that each step can be shown and tested alone. */
-export function SignInForm({ realm, view, busy, error, onPassword, onCode, onBack }: FormProps) {
+export function SignInForm({ realm, view, busy, error, notice = "", onPassword, onCode, onBack, onSend }: FormProps) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     if (view.kind === "password") {
       onPassword(value(form, "login").trim(), value(form, "password"));
     } else {
-      onCode(value(form, "code").replace(/\s+/g, ""));
+      onCode(value(form, view.kind === "proof" ? "enrolment-code" : "code").replace(/[\s-]+/g, ""));
     }
   };
   return (
@@ -84,6 +90,13 @@ export function SignInForm({ realm, view, busy, error, onPassword, onCode, onBac
             <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
           </>
         )}
+        {view.kind === "proof" && (
+          <>
+            <p className="muted">This site requires a second step. To set up the first one, you need a code besides your password.</p>
+            <Field id="enrolment-code" label="Enrolment code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+            <p className="muted">If you cannot get email, ask an administrator for a code.</p>
+          </>
+        )}
         {view.kind === "enrol" && (
           <>
             <p className="muted">Your account needs a second step. Scan this code with an authenticator app, then enter the 6-digit code it shows.</p>
@@ -102,14 +115,24 @@ export function SignInForm({ realm, view, busy, error, onPassword, onCode, onBac
             <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
           </>
         )}
+        {notice !== "" && (
+          <p className="muted" role="status">
+            {notice}
+          </p>
+        )}
         {error !== "" && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
         <button type="submit" className="primary" disabled={busy || (view.kind === "enrol" && view.enrolment === null)}>
-          {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : "Turn on and sign in"}
+          {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : view.kind === "proof" ? "Continue" : "Turn on and sign in"}
         </button>
+        {view.kind === "proof" && onSend !== undefined && (
+          <button type="button" className="link" disabled={busy} onClick={onSend}>
+            Send me a code by email
+          </button>
+        )}
         {view.kind !== "password" && (
           <button type="button" className="link" onClick={onBack}>
             Start again
@@ -126,10 +149,12 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
   const [view, setView] = useState<View>({ kind: "password" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  const run = async (work: () => Promise<Step>) => {
+  const run = async (work: () => Promise<Step | null>) => {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await follow(await work());
     } catch (e) {
@@ -143,11 +168,16 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
     }
   };
 
-  const follow = async (step: Step) => {
+  const follow = async (step: Step | null) => {
+    if (step === null) {
+      return;
+    }
     if (step.kind === "session") {
       onSession(step.session);
     } else if (step.kind === "code") {
       setView({ kind: "code", challenge: step.challenge });
+    } else if (step.proof === true) {
+      setView({ kind: "proof", challenge: step.challenge });
     } else {
       setView({ kind: "enrol", challenge: step.challenge, enrolment: null });
       const enrolment = await startEnrolment(realm, step.challenge);
@@ -161,10 +191,36 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
       view={view}
       busy={busy}
       error={error}
+      notice={notice}
+      onSend={() => {
+        if (view.kind === "proof") {
+          void (async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await sendEnrolmentCode(realm, view.challenge);
+              setNotice("A code was sent to your email address. It works for 10 minutes.");
+            } catch (e) {
+              setNotice("");
+              setError(describe(e));
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }
+      }}
       onPassword={(login, password) => void run(() => signIn(realm, login, password))}
       onCode={(code) => {
         if (view.kind === "code") {
           void run(() => sendCode(realm, view.challenge, code));
+        } else if (view.kind === "proof") {
+          const { challenge } = view;
+          void run(async () => {
+            // The first call carries the code; the server keeps the proof for this sign-in.
+            const enrolment = await startEnrolment(realm, challenge, code);
+            setView({ kind: "enrol", challenge, enrolment });
+            return null;
+          });
         } else if (view.kind === "enrol") {
           void run(() => confirmEnrolment(realm, view.challenge, code));
         }
@@ -172,6 +228,7 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
       onBack={() => {
         setView({ kind: "password" });
         setError("");
+        setNotice("");
       }}
     />
   );

@@ -6,6 +6,7 @@ import {
   formatTime,
   holds,
   invite,
+  issueEnrolmentCode,
   isLocked,
   listUsers,
   newUserBody,
@@ -158,4 +159,13 @@ test("a time that is not a time is shown as it came", () => {
   expect(formatTime("")).toBe("never");
   expect(formatTime("soon")).toBe("soon");
   expect(formatTime("2026-12-22T10:00:00Z")).toMatch(/2026/);
+});
+
+test("an enrolment code is asked for with a post and read from the answer", async () => {
+  const fetchMock = stub(answer(201, { code: "12345678", expires_in: 600 }), answer(201, { expires_in: 600 }));
+  expect(await issueEnrolmentCode("acme", "u1")).toEqual({ code: "12345678", expiresIn: 600 });
+  const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe("/api/v1/tenants/acme/users/u1/mfa/enrolment-code");
+  expect(init.method).toBe("POST");
+  await expect(issueEnrolmentCode("acme", "u1")).rejects.toBeInstanceOf(ApiError);
 });

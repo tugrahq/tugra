@@ -86,6 +86,27 @@ func (f *authFixture) code(t *testing.T, s secondStep, code string) reply {
 	return send(t, req)
 }
 
+// prove types an enrolment code that an administrator issued, on the page of the
+// step, and returns the page that follows.
+func (f *authFixture) prove(t *testing.T, s secondStep) reply {
+	t.Helper()
+	code, err := f.kit.Store.Issue(context.Background(), "acme", f.ada.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := formOf(t, f.page(t, s).body)
+	form.Set("action", "prove")
+	form.Set("enrolment_code", code)
+	u, _ := url.Parse(s.path)
+	req, _ := http.NewRequest(http.MethodPost, f.url+u.Path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	sameSite(req)
+	for _, c := range s.cookies {
+		req.AddCookie(c)
+	}
+	return send(t, req)
+}
+
 func stepOf(t *testing.T, res reply) secondStep {
 	t.Helper()
 	loc := res.location(t)
@@ -266,7 +287,10 @@ func TestSetUpAtSignInInTheBrowserFlow(t *testing.T) {
 	f := newAuthFixture(t)
 	f.policy(t, "required")
 	step := stepOf(t, f.password(t, valid("code_challenge", pkce, "code_challenge_method", "S256")))
-	shown := f.page(t, step)
+	if asked := f.page(t, step); !strings.Contains(asked.body, `name="enrolment_code"`) || strings.Contains(asked.body, `value="setup"`) {
+		t.Fatalf("the password alone leads to the set-up:\n%s", asked.body)
+	}
+	shown := f.prove(t, step)
 	form := formOf(t, shown.body)
 	form.Set("action", "setup")
 	u, _ := url.Parse(step.path)
@@ -354,7 +378,10 @@ func TestCustomLoginURLSetUpWhenRequired(t *testing.T) {
 	f.policy(t, "required")
 	s := f.start(t, custom())
 	step := stepOf(t, f.follow(t, f.redirectTo(t, f.accept(t, s.challenge, f.ada)), s.cookie))
-	page := f.page(t, step)
+	if asked := f.page(t, step); strings.Contains(asked.body, `value="setup"`) || !strings.Contains(asked.body, `name="enrolment_code"`) {
+		t.Fatalf("the application's accept call leads to the set-up:\n%s", asked.body)
+	}
+	page := f.prove(t, step)
 	if !strings.Contains(page.body, `name="action" value="setup"`) || f.ssoCount(t) != 0 {
 		t.Fatalf("%d\n%s", page.StatusCode, page.body)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/onetime"
@@ -52,6 +53,7 @@ type Endpoint struct {
 	authenticator *Authenticator
 	factors       *totp.Store
 	challenges    *onetime.Store
+	enrol         *enrolcode.Service
 	audit         *audit.Recorder
 	logger        *slog.Logger
 	limiter       *ratelimit.Limiter

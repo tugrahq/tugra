@@ -281,6 +281,18 @@ kubectl exec deploy/tugra -- /tugra mfa reset admin
 - It writes the event `user.mfa_reset` with the actor type `command_line`. Whoever can run it can reach the database, so protect that access as you protect the database.
 - Exit code `1` with a message: no such user, the user has no second factor, or the database cannot be reached. Exit code `2`: wrong arguments.
 
+## Issue an enrolment code for a system administrator
+
+Under the policy `required`, a system administrator without a second factor needs an enrolment code besides the password. The system realm has no email, so the code comes from the command line, on the host or in the container, with the environment of the server:
+
+```bash
+tugra mfa enrol-code <login>
+docker exec tugra /tugra mfa enrol-code admin
+kubectl exec deploy/tugra -- /tugra mfa enrol-code admin
+```
+
+It prints the code once and stores only a keyed hash. The code works once, for 10 minutes. Exit code `1` with a message: no such user in the system realm, the user has a second factor already, or the database cannot be reached. It writes the event `user.mfa_enrol_code_issue` with the actor type `command_line`.
+
 ## Turn on MFA
 
 The policy `mfa` is `off`, `optional` or `required`. It is a setting of each tenant and of the system realm: set it with `PUT /api/v1/tenants/{tenant}/settings` (the tenant `system` for the system realm) or in the [configuration file](declarative-config.md#mfa-policy-and-system-settings). A user who has a second factor is always asked for it, whatever the policy says.
@@ -293,16 +305,28 @@ The policy `mfa` is `off`, `optional` or `required`. It is a setting of each ten
 
 Upgrading: a replica of the previous release does not know the policy, and lets users in with a password alone. Update every replica first, and set a policy only when none of the old ones is left. The same holds for a file that has `mfa` or `system.settings`: an old replica refuses it at startup.
 
+Under `required`, a password alone does not set up the first factor. A user without a factor needs a one-time **enrolment code** besides the password, so a person who only knows the password cannot plant a factor and lock the user out. What users see after the password:
+
+- A page (or, in the application, the answer `mfa_enrollment_required` with `"proof": "enrolment_code"`) that asks for the code. A button sends the code to the verified email address of the user, and a field takes it. The code has eight digits, works for 10 minutes and once, and 5 wrong tries discard it.
+- Then the usual set-up: the key and the QR code, and a code of the app.
+- A user who was invited sets up the factor right after accepting the invitation, with no code, because the invitation proved the address.
+
+What administrators do:
+
+- For a user who cannot get email (the address is not verified, or the tenant has no working [email server](#email-smtp)): open the user in the admin panel, choose **Enrolment code** in the section Second factor and confirm, or call `POST /api/v1/tenants/{tenant}/users/{user}/mfa/enrolment-code` (needs `tugra:users:write`, see the [management API](management-api.md#enrolment-code)). Tugra shows the code once. Give it to the user over a channel that you trust: in person, or by a call that you start, and not over the email of the account that you are protecting.
+- For a system administrator, who has no email in the system realm: `tugra mfa enrol-code <login>` on the host, in the same way as the reset above. It prints the code once and records the event `user.mfa_enrol_code_issue` with the actor type `command_line`.
+- Watch `user.mfa_enrol_proof`, `user.mfa_enrol_code_send` and `user.mfa_enrol_code_issue` in the audit log. A run of `user.mfa_enrol_proof` failures, or of `user.mfa_enroll` failures with the reason `enrolment_code_required`, for a user who did not ask, means that somebody has the password.
+
 Rolling out `required` safely:
 
 1. Set `optional` first. Users set up a factor in your application, or on the page `/t/<tenant>/account/mfa` after a browser sign-in. Watch `user.mfa_enroll` in the audit log, and ask users who have not.
-2. Set up the factors before `required`, and do not wait for users to do it at their next sign-in. Under `required`, whoever signs in first with the password of a user without a factor can set the factor, so a stolen password of a user who has not enrolled yet gives the thief the account. Users who enrolled under `optional` are safe from that.
+2. Set up as many factors as you can before `required`. It is no longer a risk to leave some for later: under `required`, a user without a factor needs an enrolment code, so a stolen password does not give the account. But users who enrolled under `optional` need nothing at the switch, and the others need an email or an administrator at their next sign-in. Check that the email server works (send the test message in the panel) and that the addresses are verified, so that most users can get the code themselves.
 3. Set `required`. Sessions that exist are not ended: refresh tokens keep working until they expire, and access tokens until their end. A browser sign-in session without a second factor is asked again at the next authorization. A new sign-in asks for the factor. To make everybody sign in again, end the sessions of the users through the management API.
-4. A user who lost the device is reset by someone with `tugra:users:write` (`DELETE /api/v1/tenants/{tenant}/users/{user}/mfa`), and then sets up a new factor at the next sign-in.
+4. A user who lost the device is reset by someone with `tugra:users:write` (`DELETE /api/v1/tenants/{tenant}/users/{user}/mfa`). At the next sign-in they need an enrolment code to set up a new factor, by email or from the same administrator. The reset also discards a code that was issued earlier.
 5. Clients with the grant `client_credentials`, such as the provisioner of the examples, are not users and are not affected.
 6. A policy from the configuration file is locked. If you set `required` there and get it wrong, edit the file and restart. The API cannot change it.
 
-Before the system realm is set to `required`: make sure every system administrator has set up a factor (system administrators are not reset through the API), and that you can run `tugra mfa reset <login>` on the server, as [described above](#reset-the-second-factor-of-a-system-administrator). The last administrator who loses the device is recovered with that command; the command removes the factor, and under `required` the administrator sets up a new one at the next sign-in. Keep the way to run it, and test it with a spare administrator first. Clients of the system realm with `client_credentials` keep working.
+Before the system realm is set to `required`: make sure every system administrator has set up a factor (system administrators are not reset through the API), and that you can run `tugra mfa reset <login>` and `tugra mfa enrol-code <login>` on the server, as [described above](#reset-the-second-factor-of-a-system-administrator). The last administrator who loses the device is recovered with that command; the command removes the factor, and under `required` the administrator runs `tugra mfa enrol-code <login>`, gives the code to the person, and they set up a new factor at the next sign-in. Keep the way to run it, and test it with a spare administrator first. Clients of the system realm with `client_credentials` keep working.
 
 ## Rotating the encryption key
 
