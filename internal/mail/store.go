@@ -231,3 +231,11 @@ func (s *Store) Reencrypt(ctx context.Context) (int, error) {
 func (s *Store) Pending(ctx context.Context) (int64, error) {
 	return dbgen.New(s.pool).CountSMTPPasswordsToReencrypt(ctx, s.box.CurrentPrefix())
 }
+
+// Name says what the store keeps encrypted, for messages.
+func (s *Store) Name() string { return "SMTP passwords" }
+
+// Unreadable counts the passwords that no configured encryption key can read.
+func (s *Store) Unreadable(ctx context.Context) (int64, error) {
+	return dbgen.New(s.pool).CountSMTPPasswordsUnderUnknownKey(ctx, s.box.Prefixes())
+}

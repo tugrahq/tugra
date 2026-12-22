@@ -323,3 +323,11 @@ func (q *Queue) Reencrypt(ctx context.Context) (int, error) {
 func (q *Queue) Pending(ctx context.Context) (int64, error) {
 	return dbgen.New(q.Pool).CountEmailsToReencrypt(ctx, q.Box.CurrentPrefix())
 }
+
+// Name says what the store keeps encrypted, for messages.
+func (q *Queue) Name() string { return "queued emails" }
+
+// Unreadable counts the payloads that no configured encryption key can read.
+func (q *Queue) Unreadable(ctx context.Context) (int64, error) {
+	return dbgen.New(q.Pool).CountEmailsUnderUnknownKey(ctx, q.Box.Prefixes())
+}

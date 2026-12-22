@@ -296,6 +296,14 @@ func (s *Store) Pending(ctx context.Context) (int64, error) {
 	return dbgen.New(s.pool).CountTOTPSecretsToReencrypt(ctx, s.box.CurrentPrefix())
 }
 
+// Name says what the store keeps encrypted, for messages.
+func (s *Store) Name() string { return "TOTP secrets" }
+
+// Unreadable counts the secrets that no configured encryption key can read.
+func (s *Store) Unreadable(ctx context.Context) (int64, error) {
+	return dbgen.New(s.pool).CountTOTPSecretsUnderUnknownKey(ctx, s.box.Prefixes())
+}
+
 // use binds an encrypted secret to its row.
 func use(tenant string, user pgtype.UUID) string {
 	return "totp/" + tenant + "/" + directory.UUIDString(user)

@@ -164,6 +164,15 @@ func (s *Store) Pending(ctx context.Context) (int64, error) {
 	return dbgen.New(s.pool).CountSigningKeysToReencrypt(ctx, s.box.CurrentPrefix())
 }
 
+// Name says what the store keeps encrypted, for messages.
+func (s *Store) Name() string { return "signing keys" }
+
+// Unreadable counts the private keys that no configured encryption key can
+// read.
+func (s *Store) Unreadable(ctx context.Context) (int64, error) {
+	return dbgen.New(s.pool).CountSigningKeysUnderUnknownKey(ctx, s.box.Prefixes())
+}
+
 // create adds a signing key, unless the tenant already has one.
 func (s *Store) create(ctx context.Context, q *dbgen.Queries, tenant string) error {
 	exists, err := q.TenantExists(ctx, tenant)
