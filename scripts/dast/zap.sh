@@ -17,8 +17,7 @@ DAST_DIR=${DAST_DIR:-${RUNNER_TEMP:-/tmp}/tugra-dast}
 # shellcheck disable=SC1091
 source "$DAST_DIR/env"
 export ADA_ID
-# v2.17.1
-image=ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+image=ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
 out=$DAST_DIR/zap
 mkdir -p "$out"
 chmod 777 "$out" # ZAP runs as another user
@@ -66,9 +65,9 @@ baseline() {
 # The options of ZAP that add the token of a system client to every request.
 # The token lives for ten minutes, which is the limit of the scan.
 options() {
-  local token
-  token=$(curl -sf -u "dast:$DAST_SECRET" -d grant_type=client_credentials -d audience=tugra "$TUGRA_URL/system/oauth/token" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+  local reply token
+  reply=$(curl -sf -u "dast:$DAST_SECRET" -d grant_type=client_credentials -d audience=tugra "$TUGRA_URL/system/oauth/token")
+  token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$reply")
   echo "-z \"-config replacer.full_list(0).description=auth -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=Authorization -config replacer.full_list(0).regex=false -config replacer.full_list(0).replacement=Bearer\\ $token\""
 }
 

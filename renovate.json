@@ -18,6 +18,11 @@
   },
   "packageRules": [
     {
+      "description": "Pin the base images of the Dockerfile by digest (OpenSSF Scorecard, Pinned-Dependencies); the tag stays next to the digest and Renovate raises both",
+      "matchManagers": ["dockerfile"],
+      "pinDigests": true
+    },
+    {
       "description": "The Playwright image and the npm package have the same version (scripts/e2e/playwright.sh checks it)",
       "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
       "groupName": "playwright"
@@ -44,6 +49,13 @@
     }
   ],
   "customManagers": [
+    {
+      "description": "Images of the security scripts: name:tag@digest, so that the tag and the digest are raised together",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts\\/dast\\/[^/]+\\.sh$/"],
+      "matchStrings": ["(?<depName>[a-z0-9./-]+):(?<currentValue>v?[0-9][A-Za-z0-9._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
     {
       "description": "The Playwright image of the browser tests: its tag is the version of @playwright/test, so the two are raised in one pull request (packageRules)",
       "customType": "regex",

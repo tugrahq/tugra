@@ -2,7 +2,7 @@
 
 Please do not report security problems in public issues.
 
-Use GitHub's private vulnerability reporting: open the **Security** tab of the repository and choose **Report a vulnerability**.
+Use GitHub's private vulnerability reporting: open the **Security** tab of the repository and choose **Report a vulnerability**, or go directly to <https://github.com/tugrahq/tugra/security/advisories/new>. Published advisories are listed at <https://github.com/tugrahq/tugra/security/advisories>.
 
 ## Supported versions
 

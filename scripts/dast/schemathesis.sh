@@ -14,8 +14,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 DAST_DIR=${DAST_DIR:-${RUNNER_TEMP:-/tmp}/tugra-dast}
 # shellcheck disable=SC1091
 source "$DAST_DIR/env"
-# v4.36.5
-image=schemathesis/schemathesis@sha256:99257264f68626e01d55a07478fc8a58f4f6a4a09d1899c1ddc5a98fb3239ba4
+image=schemathesis/schemathesis:4.36.5@sha256:99257264f68626e01d55a07478fc8a58f4f6a4a09d1899c1ddc5a98fb3239ba4
 
 report=$DAST_DIR/schemathesis
 rm -rf "$report"
