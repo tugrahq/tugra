@@ -106,6 +106,28 @@ These help a user interface, and other callers too.
 
 Search has no index of its own. A substring match cannot use a b-tree index, and a trigram index would need the `pg_trgm` extension, which a database user without the right to create extensions cannot add. The query reads the users of one tenant in id order through the index on `(tenant_id, id)` and stops at the page size, so a page costs a scan of the tenant at worst. That is a few milliseconds for tens of thousands of users per tenant. If a tenant grows far beyond that and search is slow, add the extension and a `gin (lower(email) gin_trgm_ops)` index, and the query can use it with `ILIKE`.
 
+## Audit log
+
+`GET /api/v1/tenants/{tenant}/audit-events` lists the [audit events](audit.md) of one tenant, newest first. It needs `tugra:audit:read`. `tenants/system` is the log of the system realm. A tenant token reads its own tenant only, and the log of the system realm needs a system token, as for every other endpoint. The API only reads: nothing here changes or deletes an event.
+
+An event has `id`, `at` (RFC 3339), `action`, `outcome`, `actor` (`type`, `id`, `realm`), `target` (`type`, `id`) and `details`. The `id` is a decimal number in a string. Some values were chosen by a caller, such as a name or a client id. They are JSON strings and nothing else. Show them as text, never as markup.
+
+Filters, all optional and combined with and:
+
+| Parameter | Matches |
+|---|---|
+| `from`, `to` | events with `from <= at < to`, RFC 3339 times from 1970 on. `from` must be before `to`. |
+| `action` | this action exactly, such as `user.sign_in` |
+| `outcome` | `success`, `failure` or `denied` |
+| `actor_id` | the actor with exactly this id |
+| `target_type`, `target_id` | the target with exactly this type or id |
+
+Values are matched exactly, in the case they have, and are not patterns. An action that no event has gives an empty list. A parameter that is unknown, given twice, empty or malformed, a time that is not RFC 3339, `from` not before `to`, or an `after` that is not an event id, is `400 invalid_request`. It is never ignored, because that would show more than the caller asked for.
+
+Pages work like other lists (`limit` 1 to 500, 100 by default, `after` is the `next` of the previous page), with one promise: the cursor is the id of the last event, and a page is "events with a smaller id". New events have larger ids, so they do not shift the pages. Every event that existed when the first page was read is returned once, also while others are written. Events written after that may not show. A filter is applied on every page, so send the same filters with `after`. An event that is committed late can have a smaller id than one that is already visible. A walk that is past that id does not show it, and the next walk does.
+
+Each filter has an index that ends in the event id, so a page costs what it returns, also for a log of millions of events.
+
 ## Not yet in the API
 
-Tenant deletion and the audit log come with the features they belong to.
+Tenant deletion comes with the feature it belongs to.

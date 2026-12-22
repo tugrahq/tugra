@@ -71,6 +71,9 @@ func operation(rt route, schemas map[string]any) map[string]any {
 	if rt.searches {
 		params = append(params, map[string]any{"name": "q", "in": "query", "description": "Only the users whose email, username or name holds this text, in any case. It is plain text: `%` and `_` match themselves. At most 100 characters. Combines with `limit` and `after`.", "schema": map[string]any{"type": "string", "maxLength": maxSearch}})
 	}
+	for _, f := range rt.filters {
+		params = append(params, map[string]any{"name": f.name, "in": "query", "description": f.doc, "schema": f.schema})
+	}
 	if len(params) > 0 {
 		op["parameters"] = params
 	}

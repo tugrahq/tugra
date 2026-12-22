@@ -7,6 +7,8 @@ package dbgen
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
@@ -43,19 +45,47 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 
 const listAuditEvents = `-- name: ListAuditEvents :many
 SELECT tenant_id, id, at, action, outcome, actor_type, actor_id, actor_realm, target_type, target_id, details FROM audit_events
-WHERE tenant_id = $1 AND ($2::bigint = 0 OR id < $2::bigint)
-ORDER BY id DESC LIMIT $3::int
+WHERE tenant_id = $1
+  AND ($2::bigint = 0 OR id < $2::bigint)
+  AND ($3::timestamptz IS NULL OR at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR at < $4::timestamptz)
+  AND ($5::text IS NULL OR action = $5::text)
+  AND ($6::text IS NULL OR outcome = $6::text)
+  AND ($7::text IS NULL OR actor_id = $7::text)
+  AND ($8::text IS NULL OR target_type = $8::text)
+  AND ($9::text IS NULL OR target_id = $9::text)
+ORDER BY id DESC LIMIT $10::int
 `
 
 type ListAuditEventsParams struct {
-	TenantID string
-	Before   int64
-	MaxRows  int32
+	TenantID   string
+	Before     int64
+	FromAt     pgtype.Timestamptz
+	ToAt       pgtype.Timestamptz
+	Action     pgtype.Text
+	Outcome    pgtype.Text
+	ActorID    pgtype.Text
+	TargetType pgtype.Text
+	TargetID   pgtype.Text
+	MaxRows    int32
 }
 
-// Newest first. Pass 0 as the cursor for the first page.
+// Newest first, by id: the id is the keyset cursor, so a page does not move when
+// events are added. Pass 0 as the cursor for the first page. A filter that is
+// NULL does not apply. The time range is from_at <= at < to_at.
 func (q *Queries) ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]AuditEvent, error) {
-	rows, err := q.db.Query(ctx, listAuditEvents, arg.TenantID, arg.Before, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listAuditEvents,
+		arg.TenantID,
+		arg.Before,
+		arg.FromAt,
+		arg.ToAt,
+		arg.Action,
+		arg.Outcome,
+		arg.ActorID,
+		arg.TargetType,
+		arg.TargetID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,7 @@ const (
 	rolesRead, rolesWrite       = "tugra:roles:read", "tugra:roles:write"
 	clientsRead, clientsWrite   = "tugra:clients:read", "tugra:clients:write"
 	settingsRead, settingsWrite = "tugra:settings:read", "tugra:settings:write"
+	auditRead                   = "tugra:audit:read"
 )
 
 func (a *API) routes() []route {
@@ -36,6 +37,7 @@ func (a *API) routes() []route {
 		invitee     = invitations + "/{user}"
 		permissions = tenant + "/permissions"
 		clients     = tenant + "/clients"
+		auditEvents = tenant + "/audit-events"
 		client      = clients + "/{client}"
 	)
 	created, ok := 201, 200
@@ -87,6 +89,8 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: permissions + "/{permission}", permission: rolesWrite, tag: "Permissions", summary: "Delete a permission, taking it from the roles that hold it", status: 204, audit: "permission.delete", handle: deletePermission},
 
 		{method: "GET", path: clients, permission: clientsRead, tag: "Clients", summary: "List clients", response: clientList{}, status: ok, paged: true, handle: listClients},
+
+		{method: "GET", path: auditEvents, permission: auditRead, tag: "Audit", summary: "List the audit events of a tenant or of the system realm, newest first, with filters", response: auditEventList{}, status: ok, paged: true, filters: auditFilters, handle: listAuditEvents},
 		{method: "POST", path: clients, permission: clientsWrite, tag: "Clients", summary: "Create a client", request: createClientBody{}, response: clientBody{}, status: created, guarded: true, audit: "client.create", handle: createClient},
 		{method: "GET", path: client, permission: clientsRead, tag: "Clients", summary: "Read a client with its roles", response: clientBody{}, status: ok, handle: getClient},
 		{method: "PUT", path: client, permission: clientsWrite, tag: "Clients", summary: "Replace the settings of a client", request: updateClientBody{}, response: clientBody{}, status: ok, guarded: true, audit: "client.update", handle: putClient},

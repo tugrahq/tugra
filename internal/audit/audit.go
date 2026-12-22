@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
@@ -161,10 +162,30 @@ type Stored struct {
 	Details         map[string]any
 }
 
+// Filter narrows a query. An empty field does not filter. The time range is
+// From <= time < To.
+type Filter struct {
+	From, To                                       time.Time
+	Action, Outcome, ActorID, TargetType, TargetID string
+}
+
 // List returns up to limit events of tenant, newest first, older than the event
 // id before. Pass 0 for the first page.
 func List(ctx context.Context, pool *pgxpool.Pool, tenant string, before int64, limit int) ([]Stored, error) {
-	rows, err := dbgen.New(pool).ListAuditEvents(ctx, dbgen.ListAuditEventsParams{TenantID: tenant, Before: before, MaxRows: int32(limit)})
+	return Query(ctx, pool, tenant, Filter{}, before, limit)
+}
+
+// Query is List for the events that match f. Events are ordered by id and the
+// cursor is an id, so a page does not change when events are added: every event
+// that was there when the first page was read is returned once.
+func Query(ctx context.Context, pool *pgxpool.Pool, tenant string, f Filter, before int64, limit int) ([]Stored, error) {
+	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+	at := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()} }
+	rows, err := dbgen.New(pool).ListAuditEvents(ctx, dbgen.ListAuditEventsParams{
+		TenantID: tenant, Before: before, MaxRows: int32(limit),
+		FromAt: at(f.From), ToAt: at(f.To), Action: text(f.Action), Outcome: text(f.Outcome),
+		ActorID: text(f.ActorID), TargetType: text(f.TargetType), TargetID: text(f.TargetID),
+	})
 	if err != nil {
 		return nil, err
 	}

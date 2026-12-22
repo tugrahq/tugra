@@ -52,4 +52,4 @@ Reads are not recorded. A request without a valid token or without the permissio
 
 - Lists in the details are sorted and name each value once. A detail that cannot be stored, such as one that would take the details over 4 KB, is left out and the event has `truncated: true`.
 - An event is stored after what it describes, in its own write. If the write fails, Tugra logs an error with the action, actor and target, but not the details, and the action stands.
-- Nothing in Tugra changes or deletes events. Retention and the viewer come with the audit log viewer in a later phase.
+- Nothing in Tugra changes or deletes events. The log is read through the [management API](management-api.md#audit-log), `GET /api/v1/tenants/{tenant}/audit-events`, which needs `tugra:audit:read`. Retention comes in a later issue of this phase.

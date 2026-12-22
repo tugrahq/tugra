@@ -250,3 +250,24 @@ type meBody struct {
 	System      bool     `json:"system" doc:"the caller belongs to the system realm and manages every tenant and the instance"`
 	Permissions []string `json:"permissions" doc:"the tugra: permissions the caller holds now, read from the database, not from the token; a system caller holds all of them"`
 }
+
+type auditEventBody struct {
+	ID      string         `json:"id" doc:"a decimal number; events are ordered by it, and it is the cursor"`
+	At      string         `json:"at" doc:"RFC 3339"`
+	Action  string         `json:"action" doc:"<object>.<verb>, see docs/audit.md"`
+	Outcome string         `json:"outcome" enum:"success,failure,denied"`
+	Actor   auditParty     `json:"actor"`
+	Target  auditParty     `json:"target"`
+	Details map[string]any `json:"details" doc:"small facts about the event. Some values were chosen by a caller: show them as text, never as markup. truncated: true means that details were left out"`
+}
+
+type auditParty struct {
+	Type  string `json:"type" doc:"actor: user, client, anonymous, configuration or command_line. target: the kind of object"`
+	ID    string `json:"id"`
+	Realm string `json:"realm,omitempty" doc:"actor only: where the actor is known, a tenant or system"`
+}
+
+type auditEventList struct {
+	Items []auditEventBody `json:"items"`
+	Next  string           `json:"next,omitempty"`
+}

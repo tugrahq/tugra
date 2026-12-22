@@ -83,6 +83,91 @@
       }
     },
     "schemas": {
+      "auditEventBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "\u003cobject\u003e.\u003cverb\u003e, see docs/audit.md",
+            "type": "string"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/auditParty"
+          },
+          "at": {
+            "description": "RFC 3339",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "description": "small facts about the event. Some values were chosen by a caller: show them as text, never as markup. truncated: true means that details were left out",
+            "type": "object"
+          },
+          "id": {
+            "description": "a decimal number; events are ordered by it, and it is the cursor",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "failure",
+              "denied"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/auditParty"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "action",
+          "outcome",
+          "actor",
+          "target",
+          "details"
+        ],
+        "type": "object"
+      },
+      "auditEventList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/auditEventBody"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "auditParty": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "realm": {
+            "description": "actor only: where the actor is known, a tenant or system",
+            "type": "string"
+          },
+          "type": {
+            "description": "actor: user, client, anonymous, configuration or command_line. target: the kind of object",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "type": "object"
+      },
       "clientBody": {
         "additionalProperties": false,
         "properties": {
@@ -1262,6 +1347,145 @@
           "Tenants"
         ],
         "x-tugra-permission": "tugra:settings:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/audit-events": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the previous page.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events at or after this time, RFC 3339.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events before this time, RFC 3339. Not before `from`.",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events with exactly this action, such as `user.sign_in`.",
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events with this outcome.",
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "enum": [
+                "success",
+                "failure",
+                "denied"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events whose actor has exactly this id.",
+            "in": "query",
+            "name": "actor_id",
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events whose target has exactly this type, such as `user`.",
+            "in": "query",
+            "name": "target_type",
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events whose target has exactly this id.",
+            "in": "query",
+            "name": "target_id",
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/auditEventList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the audit events of a tenant or of the system realm, newest first, with filters",
+        "tags": [
+          "Audit"
+        ],
+        "x-tugra-permission": "tugra:audit:read",
         "x-tugra-serializable": false,
         "x-tugra-system-only": false
       }
