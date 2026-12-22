@@ -202,6 +202,7 @@ func run(args []string) error {
 	conc := fs.String("c", "1,32", "numbers of concurrent workers, one run each")
 	users := fs.Int("users", 256, "users made by setup")
 	only := fs.String("only", "", "comma-separated scenarios; all if empty")
+	jsonOut := fs.String("json", "", "also write the numbers to this file, for `bench compare`")
 	_ = fs.Parse(args)
 	e, err := loadEnv()
 	if err != nil {
@@ -219,6 +220,7 @@ func run(args []string) error {
 	fmt.Println("|---|---:|---:|---:|---:|---:|")
 	ctx := context.Background()
 	failed := false
+	var saved []measurement
 	for _, s := range scenarios {
 		if *only != "" && !slices.Contains(strings.Split(*only, ","), s.name) {
 			continue
@@ -229,10 +231,19 @@ func run(args []string) error {
 				return fmt.Errorf("%s: %w", s.name, err)
 			}
 			fmt.Printf("| %s | %d | %.0f | %s | %s | %d |\n", s.name, c, r.rps(), ms(r.quantile(0.5)), ms(r.quantile(0.99)), r.failed)
+			saved = append(saved, measurement{
+				Scenario: s.name, Workers: c, Requests: r.ok, Failed: r.failed, PerSecond: r.rps(),
+				P50: float64(r.quantile(0.5)) / float64(time.Millisecond), P99: float64(r.quantile(0.99)) / float64(time.Millisecond),
+			})
 			if r.failed > 0 {
 				failed = true
 				fmt.Fprintf(os.Stderr, "%s with %d workers: %d failed, first: %v\n", s.name, c, r.failed, r.firstErr)
 			}
+		}
+	}
+	if *jsonOut != "" {
+		if err := writeMeasurements(*jsonOut, saved); err != nil {
+			return err
 		}
 	}
 	if failed {

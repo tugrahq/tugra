@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"math/big"
 	"net"
 	"strings"
@@ -32,6 +33,9 @@ type Message struct {
 type Server struct {
 	Port  int
 	Roots *x509.CertPool
+	// CertPEM is the certificate of the server in PEM form, for a program in
+	// another process that is told to trust it (SSL_CERT_FILE).
+	CertPEM []byte
 	// Options change how the server behaves. Set them before the first
 	// connection.
 	Options Options
@@ -65,7 +69,8 @@ func Start(t testing.TB, options Options) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Port: l.Addr().(*net.TCPAddr).Port, Roots: roots, Options: options}
+	s := &Server{Port: l.Addr().(*net.TCPAddr).Port, Roots: roots, Options: options,
+		CertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})}
 	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	var wg sync.WaitGroup
 	wg.Add(1)

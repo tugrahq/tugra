@@ -76,7 +76,7 @@ The checks of `ci.yml` also run every week, and a failure opens an issue.
 | Layer | Workflow | When | What | Required |
 | --- | --- | --- | --- | --- |
 | Pull request | `ci.yml` | every pull request and push to `main` | fast and deterministic checks: lint, tests, build, fuzz seeds, upgrade, restore, chart, compose, browser tests | yes (the list above) |
-| Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks, such as the OpenID conformance suite | no |
+| Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks: the OpenID conformance suite, the failure tests, the load trend and the soak test | no |
 | Release | `release-please.yml` | when a release pull request is merged | the multi-architecture image, with provenance and SBOM attestations | no |
 
 A check that is slow, or that can flake, does not belong in the first layer: a flaky required check blocks every merge. It runs nightly instead. A failed nightly job opens one issue labelled `nightly-failure`, with the job, the link to the run and the names of the failed tests; later failures add a comment, and the next green run closes it. Start the workflow by hand with `gh workflow run nightly.yml --ref <branch>` (add `-f report=true` to see the issue for a run that is not on `main`). To add a nightly job, follow the comment at the top of `.github/workflows/nightly.yml`.
@@ -96,6 +96,15 @@ The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same 
 scripts/bench/run.sh                              # about 6 minutes
 DURATION=5s SKIP_COST=1 scripts/bench/run.sh      # a quick run
 ```
+
+The `resilience` job runs the failure tests of [docs/resilience.md](docs/resilience.md) every night: the real binary against PostgreSQL and a mail server that [Toxiproxy](https://github.com/Shopify/toxiproxy) cuts, slows and black-holes, `SIGKILL` in the middle of a sign-in, a refresh and a code exchange, a rolling restart of two instances, and a flood of sign-ins. Run them locally with Docker and Go (about 2 minutes) after a change to sessions, tokens, the mail queue, the database pool or the server:
+
+```sh
+scripts/resilience/run.sh                         # all of them
+scripts/resilience/run.sh TestKillDuringRefresh   # those whose name matches
+```
+
+A new failure case goes into `internal/resilience`, with a statement in the document and a mutation that makes the test fail. The `load-trend` job runs the benchmark at a small fixed load (`TREND=1 scripts/bench/run.sh`) and fails when a scenario is more than 3 times slower than the last green run. The `soak` job (Sundays, or `gh workflow run nightly.yml -f soak=true`) holds a constant load for 30 minutes and fails when memory, goroutines or file descriptors grow (`SOAK=1 SOAK_MINUTES=5 scripts/bench/run.sh`).
 
 Container images are pulled through `mirror.gcr.io`, because Docker Hub rejects pulls from CI runners at times.
 
