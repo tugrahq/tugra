@@ -38,6 +38,15 @@ cd .. && go build ./cmd/tugra
 
 `npm run dev` starts Vite on http://localhost:5173/admin/ and forwards `/api` to a Tugra on port 8080. Do not commit anything below `internal/panel/dist` except `.gitkeep`. Add a package only when the panel cannot do without it, commit `package-lock.json` with it, and name the package in the pull request. `npm audit --audit-level=high` has to stay clean.
 
+The browser tests (`web/e2e/`, Playwright with axe) run the admin flows and the built-in pages against the real binary and an EMPTY PostgreSQL database, in light and dark, and check every screen for serious accessibility violations. Build the panel and the binary first, then:
+
+```bash
+./node_modules/.bin/playwright install chromium-headless-shell   # once, and after a Playwright update
+TUGRA_E2E_DATABASE_URL=postgres://postgres@localhost:5432/e2e?sslmode=disable TUGRA_E2E_BIN=$PWD/../tugra npm run e2e
+```
+
+A second run needs a new empty database. Pictures of the screens are in `web/test-results/`; the CI job `panel-e2e` keeps them as an artifact.
+
 Fuzz tests (`Fuzz*` functions) run as plain tests with their seeds in `go test`. To fuzz one target for a while, name the package and the target; Go runs one target at a time:
 
 ```bash
@@ -58,7 +67,7 @@ A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` 
 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, npm packages, images and actions current. The Node major (`Dockerfile`, `panel` job) and the PostgreSQL major are raised by hand. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
-The `panel` job type-checks, tests and builds the web code, runs `npm audit` and checks that the build leaves nothing to commit and ends up in the binary. The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
+The `panel` job type-checks, tests and builds the web code, runs `npm audit` and checks that the build leaves nothing to commit and ends up in the binary. The `panel-e2e` job runs the browser tests. The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
 
 The checks also run every week, and a failure opens an issue.
 
@@ -94,6 +103,7 @@ Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto 
 - **Versioning is written down** in [docs/versioning.md](docs/versioning.md): what is covered by the version number, how a name is deprecated, and which versions can be upgraded from. A change that touches a covered surface follows it from 1.0 on.
 - **0.x may break.** Between 0.x versions the API, the token claims and the configuration format can change. A commit that does so is marked `!` or has a `BREAKING CHANGE:` footer, so that the release notes show it.
 - **Upgrades are tested.** The `upgrade` job starts a release on an empty database, creates data through the management API, stops it, and starts the code of the pull request on the same database. It runs twice, from the latest release and from the last release of the minor version before it. It checks that the signing keys, the users, the old access and refresh tokens and the configuration still work, runs a smoke test of the discovery document and the keys, and starts the old release again on the upgraded database, as a rollback does. Run it locally with `TUGRA_UPGRADE_DATABASE_URL=postgres://... scripts/upgrade-test.sh` (the database must be empty; `TUGRA_UPGRADE_FROM=previous-minor` upgrades from the minor version before; `TUGRA_PREVIOUS_REF` picks another tag or commit). Because of it, a migration must keep working with the previous release's data, and a change must not make the tokens of the previous release invalid. Without a tag the job passes with "No previous release". Once the first tag exists, `upgrade` becomes a required check.
+- **Restores are tested.** The `restore` job makes data of every kind, takes a dump with `pg_dump`, restores it into empty databases, starts Tugra on them and checks sign-in, the second factor, refresh tokens and the audit log. It also checks that a wrong encryption key stops the start, and that the steps of [the backup guide](docs/guides/backup-and-restore.md) for a lost key work. Run it locally with `TUGRA_RESTORE_DATABASE_URL=postgres://... scripts/restore-test.sh` (Docker runs `pg_dump`). A new value that is encrypted with the encryption key needs three things: a `Reencrypt`, a `Pending` and an `Unreadable` method in its store, listed in `main.go`, and a value of its kind in the restore test. `TestEveryBinaryColumnIsAccountedFor` fails for a new column of bytes until you say which kind it is.
 
 ## Sign-off
 

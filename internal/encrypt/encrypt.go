@@ -74,6 +74,16 @@ func (b *Box) CurrentPrefix() []byte {
 	return append([]byte{version}, b.keys[0].id...)
 }
 
+// Prefixes is how the values of every configured key begin, the current key
+// first. A stored value that begins with none of them cannot be read.
+func (b *Box) Prefixes() [][]byte {
+	out := make([][]byte, len(b.keys))
+	for i, k := range b.keys {
+		out[i] = append([]byte{version}, k.id...)
+	}
+	return out
+}
+
 // Derive returns a 32 byte key for purpose, so that a part of Tugra that needs
 // a secret of its own does not use the encryption key itself. Another purpose
 // gives an unrelated key. It comes from the current key, so it changes when the

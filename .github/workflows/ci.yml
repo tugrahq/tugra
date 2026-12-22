@@ -86,6 +86,55 @@ jobs:
           # the name of the script of the build is in the binary
           grep -q "$(basename internal/panel/dist/assets/*.js)" /tmp/tugra
 
+  panel-e2e:
+    # Browser tests of the admin panel and the built-in pages in headless
+    # Chromium, against the real binary and a real PostgreSQL: the flows of an
+    # administrator and an accessibility check (axe) of every screen, in light
+    # and dark. The browser is the build that the pinned @playwright/test
+    # version names. The pictures of the screens are an artifact of the run.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TUGRA_E2E_DATABASE_URL: postgres://postgres@localhost:5432/postgres?sslmode=disable
+      TUGRA_E2E_BIN: ${{ github.workspace }}/tugra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the panel and the binary
+        run: |
+          set -e
+          cd web
+          npm ci --ignore-scripts
+          npm run build
+          cd ..
+          go build -o tugra ./cmd/tugra
+      - name: Install the browser
+        working-directory: web
+        run: ./node_modules/.bin/playwright install --with-deps chromium-headless-shell
+      - name: Browser tests
+        working-directory: web
+        run: npm run e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: panel-e2e
+          path: web/test-results/
+          retention-days: 14
+
   fuzz:
     # A short run on every change. The seeds also run as part of the test job.
     runs-on: ubuntu-latest
@@ -173,6 +222,30 @@ jobs:
             TUGRA_UPGRADE_DATABASE_URL="${TUGRA_UPGRADE_DATABASE_URL%/postgres?*}/upgrade_minor?sslmode=disable" \
             scripts/upgrade-test.sh
 
+  restore:
+    # A dump of an instance with data of every kind, restored into empty
+    # databases: the restored instance works, a wrong encryption key stops the
+    # start, and the steps of docs/guides/backup-and-restore.md for a lost key
+    # work. pg_dump runs in a container of the server's version.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TUGRA_RESTORE_DATABASE_URL: postgres://postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/restore-test.sh
+
   chart:
     # Template tests, then the chart in a throwaway kind cluster with a
     # PostgreSQL of its own: two replicas, a sign-in, a rolling update.
@@ -253,7 +326,7 @@ jobs:
 
   report:
     runs-on: ubuntu-latest
-    needs: [lint, test, panel, fuzz, image, chart, compose, upgrade, govulncheck, sonar, conformance]
+    needs: [lint, test, panel, panel-e2e, fuzz, image, chart, compose, upgrade, restore, govulncheck, sonar, conformance]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     permissions:
       issues: write

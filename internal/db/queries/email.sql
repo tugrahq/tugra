@@ -55,6 +55,15 @@ ORDER BY next_attempt_at LIMIT 500;
 SELECT count(*) FROM email_queue
 WHERE substring(payload FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea;
 
+-- name: CountEmailsUnderUnknownKey :one
+-- Across all tenants: the values that begin like a value of none of the
+-- configured encryption keys. Nothing can read them.
+SELECT count(*) FROM email_queue
+WHERE NOT EXISTS (
+    SELECT 1 FROM unnest(@known_prefixes::bytea[]) AS known
+    WHERE substring(payload FROM 1 FOR octet_length(known)) = known
+);
+
 -- name: ReencryptEmail :execrows
 -- Writes only over the value that was read.
 UPDATE email_queue SET payload = @payload WHERE tenant_id = @tenant_id AND id = @id AND payload = @previous;

@@ -91,6 +91,23 @@ func (q *Queries) CountEmailsToReencrypt(ctx context.Context, currentPrefix []by
 	return count, err
 }
 
+const countEmailsUnderUnknownKey = `-- name: CountEmailsUnderUnknownKey :one
+SELECT count(*) FROM email_queue
+WHERE NOT EXISTS (
+    SELECT 1 FROM unnest($1::bytea[]) AS known
+    WHERE substring(payload FROM 1 FOR octet_length(known)) = known
+)
+`
+
+// Across all tenants: the values that begin like a value of none of the
+// configured encryption keys. Nothing can read them.
+func (q *Queries) CountEmailsUnderUnknownKey(ctx context.Context, knownPrefixes [][]byte) (int64, error) {
+	row := q.db.QueryRow(ctx, countEmailsUnderUnknownKey, knownPrefixes)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteEmail = `-- name: DeleteEmail :exec
 DELETE FROM email_queue WHERE tenant_id = $1 AND id = $2
 `

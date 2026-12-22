@@ -22,6 +22,23 @@ func (q *Queries) CountSMTPPasswordsToReencrypt(ctx context.Context, currentPref
 	return count, err
 }
 
+const countSMTPPasswordsUnderUnknownKey = `-- name: CountSMTPPasswordsUnderUnknownKey :one
+SELECT count(*) FROM smtp_settings
+WHERE password <> ''::bytea AND NOT EXISTS (
+    SELECT 1 FROM unnest($1::bytea[]) AS known
+    WHERE substring(password FROM 1 FOR octet_length(known)) = known
+)
+`
+
+// Across all tenants: the values that begin like a value of none of the
+// configured encryption keys. Nothing can read them.
+func (q *Queries) CountSMTPPasswordsUnderUnknownKey(ctx context.Context, knownPrefixes [][]byte) (int64, error) {
+	row := q.db.QueryRow(ctx, countSMTPPasswordsUnderUnknownKey, knownPrefixes)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteSMTPSettings = `-- name: DeleteSMTPSettings :execrows
 DELETE FROM smtp_settings WHERE tenant_id = $1
 `
