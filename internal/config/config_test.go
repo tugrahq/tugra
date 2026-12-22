@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 )
 
 var key = base64.StdEncoding.EncodeToString(make([]byte, 32))
@@ -134,6 +135,26 @@ func TestLoadRejectsBadDecryptKeys(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), good) {
 			t.Fatal("the error holds a key")
+		}
+	}
+}
+
+func TestLoadAuditRetention(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.AuditRetention != 0 {
+		t.Fatalf("default keeps events without limit: %v, %v", c.AuditRetention, err)
+	}
+	c, err = Load(env(map[string]string{"TUGRA_AUDIT_RETENTION_DAYS": " 365 "}))
+	if err != nil || c.AuditRetention != 365*24*time.Hour {
+		t.Fatalf("%v, %v", c.AuditRetention, err)
+	}
+	if c, err = Load(env(map[string]string{"TUGRA_AUDIT_RETENTION_DAYS": "30"})); err != nil || c.AuditRetention != 30*24*time.Hour {
+		t.Fatalf("the shortest: %v, %v", c.AuditRetention, err)
+	}
+	for _, bad := range []string{"29", "0", "-5", "1", "90d", "1.5", "ninety", "36501", "99999999999999999999", "0x40"} {
+		_, err := Load(env(map[string]string{"TUGRA_AUDIT_RETENTION_DAYS": bad}))
+		if err == nil || !strings.Contains(err.Error(), "TUGRA_AUDIT_RETENTION_DAYS") {
+			t.Errorf("%q: want an error that names the setting, got %v", bad, err)
 		}
 	}
 }

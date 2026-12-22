@@ -96,6 +96,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	logger.Info("trusted proxies", "count", len(cfg.TrustedProxies))
+	if cfg.AuditRetention > 0 {
+		logger.Info("audit events are deleted after the retention", "days", int(cfg.AuditRetention.Hours()/24))
+	} else {
+		logger.Info("audit events are kept without limit")
+	}
 	// Before anything else, so that a wrong file stops a new version while the
 	// old one keeps running.
 	var file *declarative.File
@@ -207,6 +212,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
+			maintenance.Task{Name: "audit events", Run: (&audit.Purger{Pool: pool, Logger: logger, Keep: cfg.AuditRetention}).Purge},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
 			maintenance.Task{Name: "re-encryption", Run: reencrypt(len(cfg.DecryptKeys) > 0, logger, secrets...)},
 		)

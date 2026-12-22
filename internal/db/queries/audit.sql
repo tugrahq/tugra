@@ -17,3 +17,17 @@ WHERE tenant_id = @tenant_id
   AND (sqlc.narg(target_type)::text IS NULL OR target_type = sqlc.narg(target_type)::text)
   AND (sqlc.narg(target_id)::text IS NULL OR target_id = sqlc.narg(target_id)::text)
 ORDER BY id DESC LIMIT @max_rows::int;
+
+
+-- name: PurgeAuditEvents :execrows
+-- Retention, over all tenants. One small batch, the oldest first. Rows that
+-- another replica is deleting right now are skipped, so replicas never wait for
+-- each other and never delete a row twice. Writing new events is not blocked.
+DELETE FROM audit_events
+WHERE id IN (
+    SELECT id FROM audit_events
+    WHERE at < @cutoff::timestamptz
+    ORDER BY at, id
+    LIMIT @max_rows::int
+    FOR UPDATE SKIP LOCKED
+);
