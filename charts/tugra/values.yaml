@@ -105,6 +105,35 @@ ingress:
   exposePanel: false
   tls: []
 
+# A NetworkPolicy for the pods. Off by default. With it on, only the peers in
+# ingressFrom reach the Tugra port, and the pods reach only name resolution,
+# PostgreSQL and SMTP. /metrics, /healthz and /readyz share the Tugra port, so
+# whatever may reach the port may read them: keep ingressFrom to the ingress
+# controller and, for scraping, Prometheus. Needs a network plugin that
+# enforces NetworkPolicy. A peer is a NetworkPolicyPeer, for example
+#   - namespaceSelector:
+#       matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+#     podSelector:
+#       matchLabels: {app.kubernetes.io/name: ingress-nginx}
+networkPolicy:
+  enabled: false
+  # REQUIRED with enabled. Who may connect to the Tugra port.
+  ingressFrom: []
+  egress:
+    dns:
+      # Peers of the cluster DNS. Empty allows port 53 to any destination.
+      to: []
+    postgresql:
+      # REQUIRED with enabled. The pods or addresses of PostgreSQL or PgBouncer.
+      to: []
+      port: 5432
+    smtp:
+      # An empty list allows these ports to any destination, because a tenant
+      # administrator chooses the mail server. List peers when all servers are
+      # known, for example your relay. An empty ports list allows no SMTP.
+      to: []
+      ports: [25, 465, 587]
+
 serviceMonitor:
   # Needs the Prometheus Operator CRDs. Scrapes /metrics of every pod.
   enabled: false

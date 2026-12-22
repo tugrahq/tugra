@@ -86,6 +86,27 @@ The defaults (`requests` 100m CPU and 128Mi, `limits` 256Mi memory, no CPU limit
 
 `/metrics` has no authentication and shares the port of the sign-in endpoints. The Ingress of the chart routes only the prefixes `/t` (sign-in, tokens, discovery) and `/system`, plus `/api` with `ingress.exposeManagementApi=true`. `/metrics`, `/healthz` and `/readyz` are not published. The admin panel at `/admin/` is not routed either, because publishing a sign-in to the internet is the operator's decision: `ingress.exposePanel=true` routes `/admin` and, because the panel works through the management API, `/api` too. Use it only with `panel.enabled` and an https `publicUrl`: the session cookie is `Secure`. The panel's own protection is in [installation.md](../../docs/installation.md#admin-panel); put a rate limit or an allow list of addresses in the Ingress annotations if the panel must not be open to everyone. If you write your own Ingress, Gateway route or proxy, do the same. `serviceMonitor.enabled` scrapes the pods inside the cluster (needs the Prometheus Operator).
 
+## Network policy
+
+`networkPolicy.enabled=true` adds a `NetworkPolicy` for the pods. It is off by default, and it needs a network plugin that enforces policies. Ingress: only the peers in `networkPolicy.ingressFrom` reach the Tugra port. `/metrics`, `/healthz` and `/readyz` share that port, so list only the ingress controller and, for scraping, Prometheus. Egress: name resolution (port 53), PostgreSQL or PgBouncer at `networkPolicy.egress.postgresql.to` (port 5432, set `port` if yours differs), and SMTP on 25, 465 and 587. The mail server of a tenant is chosen by its administrator, so without `networkPolicy.egress.smtp.to` those ports are open to any destination; list your relay there if all tenants use it, or set `networkPolicy.egress.smtp.ports` to an empty list when no mail is sent. Nothing else leaves the pods. `ingressFrom` and `egress.postgresql.to` are required with `enabled`, because a policy without them would cut the pods off. A peer is a Kubernetes `NetworkPolicyPeer`:
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+  egress:
+    postgresql:
+      to:
+        - podSelector:
+            matchLabels: {cnpg.io/poolerName: tugra-rw}
+```
+
+If PostgreSQL is in another namespace, add a `namespaceSelector` next to the `podSelector` in the same entry.
+
 ## Metrics, dashboard and alerts
 
 `serviceMonitor.enabled=true` scrapes `/metrics` of every pod. `prometheusRule.enabled=true` creates a `PrometheusRule` with the alert rules of Tugra (add the labels your Prometheus selects rules by in `prometheusRule.labels`). `grafana.dashboard.enabled=true` creates a ConfigMap with the dashboard and the label `grafana_dashboard: "1"`, which the dashboard sidecar of Grafana loads (`grafana.dashboard.labels` and `grafana.dashboard.annotations` change the label and add, for example, `grafana_folder`). All three are off by default, and the last two need nothing but the sidecar and the Operator. The rules and the dashboard are the files of [examples/observability](../../examples/observability); [Dashboard and alerts](../../docs/observability.md) says what they mean. The dashboard on grafana.com has the ID: to be added when it is published.

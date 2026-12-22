@@ -110,6 +110,22 @@ done
 grep -q 'kind: ServiceMonitor' <<<"$full" || fail "no ServiceMonitor"
 grep -A25 'kind: ServiceMonitor' <<<"$full" | grep -q 'path: /metrics' || fail "the ServiceMonitor does not scrape /metrics"
 
+echo "== network policy"
+! grep -q 'kind: NetworkPolicy' <<<"$out" || fail "NetworkPolicy without being asked"
+np=(--set networkPolicy.enabled=true)
+expect_error "network policy without ingress peers" "ingressFrom" "${required[@]}" "${np[@]}" --set 'networkPolicy.egress.postgresql.to[0].podSelector.matchLabels.a=b'
+expect_error "network policy without a database peer" "postgresql" "${required[@]}" "${np[@]}" --set 'networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.a=b'
+grep -q 'kind: NetworkPolicy' <<<"$full" || fail "no NetworkPolicy when asked"
+netpol=$(sed -n '/kind: NetworkPolicy/,/^---/p' <<<"$full")
+grep -q 'policyTypes: \[Ingress, Egress\]' <<<"$netpol" || fail "the NetworkPolicy does not limit both directions"
+grep -q 'kubernetes.io/metadata.name: ingress-nginx' <<<"$netpol" || fail "the ingress peer is missing"
+grep -q 'port: 5432' <<<"$netpol" || fail "no egress to PostgreSQL"
+grep -q 'port: 53' <<<"$netpol" || fail "no egress to DNS"
+grep -q 'port: 587' <<<"$netpol" || fail "no egress to SMTP"
+grep -q 'cidr: 10.20.0.0/16' <<<"$netpol" || fail "the SMTP peer is missing"
+nosmtp=$(render -f "$chart/ci/full.yaml" --set-json 'networkPolicy.egress.smtp.ports=[]' | sed -n '/kind: NetworkPolicy/,/^---/p')
+! grep -q 'port: 587' <<<"$nosmtp" || fail "SMTP ports are open although none are listed"
+
 echo "== switches"
 ! grep -q 'kind: PodDisruptionBudget' <<<"$(render "${required[@]}" --set podDisruptionBudget.enabled=false)" || fail "PodDisruptionBudget cannot be turned off"
 grep -q 'minAvailable: 2' <<<"$full" || fail "minAvailable is not used"

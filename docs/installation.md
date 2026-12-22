@@ -379,6 +379,14 @@ server {
 
 The probes `/healthz` and `/readyz` show no data, so they may stay reachable.
 
+Publish only the paths that clients use. Behind a proxy that routes by prefix, `/t` (sign-in, tokens, discovery), `/system` and, if you want them, `/api` and `/admin` are enough, and `/metrics` is not among them. The Helm chart does it that way. Test the rule against variants of the path, such as `//metrics`, `/Metrics` and `/metrics/`, because a proxy that normalizes paths differently from your rule can let one through. Inside a cluster, any pod can reach the port. The chart has an optional [`networkPolicy`](../charts/tugra/README.md#network-policy) that lets only your ingress controller (and Prometheus) connect.
+
+### Headers for the proxy
+
+Tugra sends `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` and `Cache-Control: no-store` on its pages and the panel. It does not send `Strict-Transport-Security`, because only the proxy knows that a name is served over https for good. Add it there, for the host of `TUGRA_PUBLIC_URL`, once https works: `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The cookies of Tugra are `Secure` and `__Host-` prefixed, so the damage of a missing header is small, but the header closes the first http request.
+
+`Permissions-Policy` (all features off) and `Cross-Origin-Opener-Policy: same-origin` are for the pages and the panel. Tugra itself sends them from the release that closes [#263](https://github.com/tugrahq/tugra/issues/263). Until you run that release, add the two at the proxy for `/t` and `/admin`. Do not add `Cross-Origin-Resource-Policy: same-origin` or a `Cross-Origin-Embedder-Policy` to the discovery document and the key set under `/t/<tenant>/` (the `.well-known` paths and the JWKS): other origins read them on purpose. Add no header that Tugra sends already with another value, a proxy that appends gives the browser two.
+
 ## Client IP address
 
 The sign-in pages, the token endpoint and the revocation endpoint use the IP address of the caller for rate limiting, and the sign-in pages also for the [audit log](audit.md). Tugra takes it from the connection. Behind a reverse proxy that is the address of the proxy, so every user would share one counter.
