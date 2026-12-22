@@ -2,8 +2,8 @@ apiVersion: v2
 name: tugra
 description: A lightweight, self-hosted identity and access management service. PostgreSQL is not part of the chart.
 type: application
-version: 0.8.0 # x-release-please-version
-appVersion: "0.8.0" # x-release-please-version
+version: 0.10.0 # x-release-please-version
+appVersion: "0.10.0" # x-release-please-version
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/tugrahq/tugra
 sources:
