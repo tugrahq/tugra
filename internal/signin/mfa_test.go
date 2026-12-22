@@ -750,6 +750,11 @@ func TestSecondFactorIsAudited(t *testing.T) {
 	if e := events[7]; e.Details["reason"] != "invalid_session" {
 		t.Errorf("session %+v", e)
 	}
+	// The two changes of the second factor are told, nothing else is.
+	notices := f.inbox.Messages(t)
+	if len(notices) != 2 || !strings.Contains(notices[0].Data, "second factor was added") || !strings.Contains(notices[1].Data, "second factor was removed") {
+		t.Errorf("notices %+v", notices)
+	}
 	// No secret, code or challenge is in the log or the audit trail.
 	raw, _ := json.Marshal(events)
 	for _, secretValue := range []string{secret, res.body["challenge"].(string), "correct horse battery"} {

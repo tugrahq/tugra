@@ -486,8 +486,19 @@ func (q *Queries) TenantMFAPolicy(ctx context.Context, id string) (string, error
 	return mfa_policy, err
 }
 
+const tenantSecurityNotices = `-- name: TenantSecurityNotices :one
+SELECT security_notices FROM tenants WHERE id = $1
+`
+
+func (q *Queries) TenantSecurityNotices(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, tenantSecurityNotices, id)
+	var security_notices string
+	err := row.Scan(&security_notices)
+	return security_notices, err
+}
+
 const tenantSettings = `-- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds, mfa_policy FROM tenants WHERE id = $1
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds, mfa_policy, security_notices FROM tenants WHERE id = $1
 `
 
 type TenantSettingsRow struct {
@@ -498,6 +509,7 @@ type TenantSettingsRow struct {
 	TokenMetadataClaims  []string
 	InvitationTtlSeconds int32
 	MfaPolicy            string
+	SecurityNotices      string
 }
 
 func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettingsRow, error) {
@@ -511,12 +523,13 @@ func (q *Queries) TenantSettings(ctx context.Context, id string) (TenantSettings
 		&i.TokenMetadataClaims,
 		&i.InvitationTtlSeconds,
 		&i.MfaPolicy,
+		&i.SecurityNotices,
 	)
 	return i, err
 }
 
 const updateTenantSettings = `-- name: UpdateTenantSettings :one
-UPDATE tenants t SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, mfa_policy = COALESCE(NULLIF($10::text, ''), t.mfa_policy), updated_at = now()
+UPDATE tenants t SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, mfa_policy = COALESCE(NULLIF($10::text, ''), t.mfa_policy), security_notices = COALESCE(NULLIF($11::text, ''), t.security_notices), updated_at = now()
 FROM (SELECT o.id, o.mfa_policy FROM tenants o WHERE o.id = $1) old
 WHERE t.id = old.id AND t.id = $1
 RETURNING old.mfa_policy AS previous_mfa_policy
@@ -533,9 +546,10 @@ type UpdateTenantSettingsParams struct {
 	Logo                 string
 	InvitationTtlSeconds int32
 	MfaPolicy            string
+	SecurityNotices      string
 }
 
-// An empty mfa_policy keeps the MFA policy. The previous policy comes back, for the audit log.
+// An empty mfa_policy keeps the MFA policy, and so does an empty security_notices. The previous policy comes back, for the audit log.
 func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (string, error) {
 	row := q.db.QueryRow(ctx, updateTenantSettings,
 		arg.ID,
@@ -548,6 +562,7 @@ func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSett
 		arg.Logo,
 		arg.InvitationTtlSeconds,
 		arg.MfaPolicy,
+		arg.SecurityNotices,
 	)
 	var previous_mfa_policy string
 	err := row.Scan(&previous_mfa_policy)

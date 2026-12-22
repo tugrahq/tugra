@@ -29,6 +29,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/mail/mailtest"
+	"github.com/tugrahq/tugra/internal/notice"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -110,6 +111,7 @@ func newFixture(t *testing.T) *fixture {
 		}.Normalized(), true))
 	}
 	recorder := audit.NewRecorder(pool, logger)
+	recorder.Notify = notice.New(notice.Options{Pool: pool, Queue: f.queue, Logger: logger}).Observe
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	f.service, err = passwordreset.New(passwordreset.Options{
 		Pool: pool, SMTP: smtp, Queue: f.queue, Limiter: limiter, Audit: recorder, ClientIP: clientip.New(nil),
@@ -400,6 +402,20 @@ func TestResetEndsEverySignIn(t *testing.T) {
 	}
 	if status := newBrowser(t).reset(t, link, "another new password"); status != http.StatusBadRequest {
 		t.Errorf("a used link: %d", status)
+	}
+
+	// The reset is told once, in a message without a link.
+	if err := f.queue.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var notices []mailtest.Message
+	for _, m := range f.mails.Messages() {
+		if strings.Contains(m.Data, "Your password was reset") {
+			notices = append(notices, m)
+		}
+	}
+	if len(notices) != 1 || notices[0].To != "ada@acme.com" || strings.Contains(notices[0].Data, secret) || strings.Contains(notices[0].Data, "http") {
+		t.Errorf("notices %+v", notices)
 	}
 
 	var events string

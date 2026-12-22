@@ -307,6 +307,8 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 			s.TokenMetadataClaims = []string{"department", "team"}
 		}),
 		"settings: {token_metadata_claims: []}\n": directory.DefaultSettings,
+		"settings: {security_notices: off}\n":     with(func(s *directory.Settings) { s.SecurityNotices = directory.NoticesOff }),
+		"settings: {security_notices: on}\n":      directory.DefaultSettings,
 		"settings: {page_title: Acme Inc, logo: '" + logo + "'}\n": with(func(s *directory.Settings) {
 			s.PageTitle, s.Logo = "Acme Inc", logo
 		}),
@@ -314,6 +316,15 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 		f, err := parse(t, header+"tenants:\n  - id: acme\n    "+yaml, env(nil, nil))
 		if err != nil || !reflect.DeepEqual(f.Tenants[0].Settings, want) {
 			t.Errorf("%q: %+v %v", yaml, f.Tenants, err)
+		}
+	}
+}
+
+func TestSecurityNoticesNeedOnOrOff(t *testing.T) {
+	for _, bad := range []string{"maybe", "true", "''", "1"} {
+		_, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {security_notices: "+bad+"}\n", env(nil, nil))
+		if err == nil || !strings.Contains(err.Error(), "security_notices") {
+			t.Errorf("%s: %v", bad, err)
 		}
 	}
 }

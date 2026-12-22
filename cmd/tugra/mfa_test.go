@@ -13,6 +13,8 @@ import (
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/mail"
 )
 
 func TestMFAReset(t *testing.T) {
@@ -83,6 +85,14 @@ func TestMFAReset(t *testing.T) {
 		t.Fatal("a refused reset changed something")
 	}
 
+	// With an SMTP server configured, the reset queues a notice for the server to send.
+	box, err := encrypt.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mail.NewStore(pool, box).Put(ctx, directory.SystemTenant, mail.Settings{Host: "smtp.example.com", From: "no-reply@example.com"}, true); err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, stderr := run("mfa", "reset", "Admin@Example.com")
 	if code != 0 || stderr != "" || !strings.Contains(stdout, directory.UUIDString(admin)) || strings.Contains(stdout, "do-not-print") {
 		t.Fatalf("%d %s %s", code, stdout, stderr)
@@ -93,6 +103,9 @@ func TestMFAReset(t *testing.T) {
 	if count("SELECT count(*) FROM sso_sessions WHERE tenant_id = 'system' AND ended_at IS NULL") != 0 ||
 		count("SELECT count(*) FROM sso_sessions WHERE ended_at IS NULL") != 1 {
 		t.Error("the wrong sessions ended")
+	}
+	if count("SELECT count(*) FROM email_queue WHERE tenant_id = 'system' AND kind = 'notice_mfa_reset'") != 1 || count("SELECT count(*) FROM email_queue") != 1 {
+		t.Error("the notice of the reset is not queued, or too many are")
 	}
 	if count("SELECT count(*) FROM users WHERE tenant_id = 'system'") != 1 {
 		t.Error("the command created the initial administrator")

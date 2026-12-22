@@ -788,3 +788,32 @@ func TestMFAPolicyOfTheSystemRealm(t *testing.T) {
 		t.Errorf("after the release: %v", err)
 	}
 }
+
+func TestSecurityNoticesOfATenantAreAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	on := func() bool {
+		t.Helper()
+		v, err := directory.SecurityNoticesOn(ctx, pool, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	off := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      security_notices: off\n", 1)
+	if r := mustApply(t, pool, off); !has(r, "created tenant acme") || on() {
+		t.Fatalf("%v %v", actions(r), on())
+	}
+	if again := mustApply(t, pool, off); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	// The API cannot change it.
+	s := directory.DefaultSettings
+	if err := directory.UpdateSettings(ctx, pool, "acme", s); !errors.Is(err, directory.ErrManaged) || on() {
+		t.Errorf("%v %v", err, on())
+	}
+	// A setting that the file leaves out is on.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || !on() {
+		t.Errorf("%v %v", actions(r), on())
+	}
+}
