@@ -16,6 +16,7 @@ import {
   toSeconds,
   units,
   type MfaPolicy,
+  type Switch,
   type TenantSettings,
   type Unit,
 } from "./settings";
@@ -52,6 +53,8 @@ function Sections(props: { ctx: Context; settings: TenantSettings; canWrite: boo
       <BrandingSection {...common} />
       <LifetimesSection {...common} />
       <MfaSection {...common} />
+      <SwitchSection {...common} {...noticesSwitch} />
+      <SwitchSection {...common} {...accountSwitch} />
       {ctx.caller.system && <KeySection tenant={ctx.tenant} />}
     </>
   );
@@ -423,6 +426,97 @@ function MfaForm(props: Common & { close: () => void }) {
           />
         }
       />
+    </form>
+  );
+}
+
+// ---- Security notices and account page ------------------------------------------
+
+interface SwitchKind {
+  title: string;
+  name: "securityNotices" | "accountPage";
+  /** What the setting does, for each value. */
+  help: Record<Switch, string>;
+  /** Added to the value line for the system realm, if it differs. */
+  systemNote?: string;
+}
+
+export const noticesSwitch: SwitchKind = {
+  title: "Security notices",
+  name: "securityNotices",
+  help: {
+    on: "Users get an email when their password, second factor or email address changes, or when someone else ends all their sessions. Nothing is sent without SMTP settings.",
+    off: "Users get no email about changes to their account.",
+  },
+};
+
+export const accountSwitch: SwitchKind = {
+  title: "Account page",
+  name: "accountPage",
+  help: {
+    on: "Users can change their password, end their sessions and manage their second factor on the built-in account page.",
+    off: "The built-in account page is not served. The second factor page is not affected.",
+  },
+  systemNote: "The system realm has no browser pages, so this has no effect there.",
+};
+
+/** A setting that is on or off. Locked settings are shown with the reason and cannot be changed. */
+export function SwitchSection(props: Common & SwitchKind) {
+  const { settings, name } = props;
+  const value = settings[name];
+  const note = props.ctx.tenant === "system" ? props.systemNote : undefined;
+  return (
+    <Editable
+      title={props.title}
+      editable={props.editable}
+      value={
+        <>
+          <div>
+            {value}. {props.help[value]}
+          </div>
+          {note !== undefined && <div className="muted">{note}</div>}
+          {settings.locked && <div className="muted">{lockedReason(`${props.title.toLowerCase()} setting`)}</div>}
+        </>
+      }
+    >
+      {(close) => <SwitchForm {...props} close={close} />}
+    </Editable>
+  );
+}
+
+function SwitchForm(props: Common & SwitchKind & { close: () => void }) {
+  const { name } = props;
+  const current = props.settings[name];
+  const [choice, setChoice] = useState<Switch>(current);
+  const action = useAction(props.onLocked);
+  const id = (v: Switch) => `${name}-${v}`;
+  return (
+    <form
+      className="panel wide"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void action.run(async () => void (await saveSettings(props.ctx.tenant, { [name]: choice }))).then((ok) => {
+          if (ok) {
+            props.close();
+            props.onSaved();
+          }
+        });
+      }}
+    >
+      <fieldset>
+        <legend>{props.title}</legend>
+        {(["on", "off"] as const).map((v) => (
+          <label key={v} className="choice" htmlFor={id(v)}>
+            <input id={id(v)} type="radio" name={name} checked={choice === v} onChange={() => setChoice(v)} />
+            <span>
+              <strong>{v}</strong>
+              <br />
+              <span className="muted">{props.help[v]}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <SaveBar busy={action.busy} error={action.error} onCancel={props.close} save={<button type="submit" disabled={choice === current || action.busy}>Save</button>} />
     </form>
   );
 }
