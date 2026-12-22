@@ -9,3 +9,5 @@ home: https://github.com/tugrahq/tugra
 sources:
   - https://github.com/tugrahq/tugra
 keywords: [identity, iam, oidc, oauth2]
+annotations:
+  artifacthub.io/license: Apache-2.0

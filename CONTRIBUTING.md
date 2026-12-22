@@ -105,7 +105,7 @@ git commit -s
 
 The `dco` job of CI fails a pull request if a commit lacks a `Signed-off-by:` line with the email of its author. Commits of bots (authors ending in `[bot]`, such as Renovate) are exempt. To fix a commit, run `git commit --amend -s`, or `git rebase --signoff main` for several.
 
-Contributions are accepted under the license of the file they change: AGPL-3.0-or-later, or Apache-2.0 for `examples/`.
+Contributions are accepted under the [Apache License 2.0](LICENSE), the license of the project.
 
 ## PostgreSQL version
 

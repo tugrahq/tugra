@@ -4,7 +4,7 @@ A small backend that signs users in against Tugra and verifies access tokens wit
 
 ## License
 
-This directory is Apache-2.0 (see the SPDX header of each file), although it sits inside an AGPL-3.0-or-later module. Copy it into your own project and use it under Apache-2.0. Your application does not become AGPL.
+This directory is Apache-2.0, like the rest of the repository (see the SPDX header of each file). Copy it into your own project.
 
 ## What to copy
 

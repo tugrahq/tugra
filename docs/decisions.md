@@ -24,7 +24,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 | UI and docs language | English only | global project; no i18n library yet |
 | Repository | single repository, Helm chart published as OCI | UI and API change together |
 | CI | GitHub Actions, SonarCloud | public contributions, no private infrastructure |
-| License | AGPL-3.0-or-later; `examples/` and future SDKs Apache-2.0 | changes stay open; users' applications stay unaffected |
+| License | Apache-2.0 for the whole repository | no doubt about what a user may do, and no company policy that bans the license |
 | Contributions | DCO sign-off, no CLA; the `dco` CI job checks every commit of a pull request | trust over relicensing rights |
 | Releases | release-please from Conventional Commits; a maintainer merges the release pull request; the image goes to `ghcr.io/tugrahq/tugra` for amd64 and arm64 | the commit history is the change log, and a release is one reviewed merge |
 | Versions | 0.x until a security review is done (OpenID Connect is in); only the latest release gets security fixes; 0.x may change the API, token claims and configuration, announced in the release notes | the API is not stable yet, and saying so is honest |
@@ -55,7 +55,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 - Redirect URIs are `https`, or `http` for a loopback host (any port), without fragment or wildcard, and compared exactly. Custom schemes are not supported.
 - Taking over an existing object from the file needs `adopt: true`.
 - Released clients keep working; `disabled: true` cuts access.
-- License identifier: `AGPL-3.0-or-later`.
+- License identifier: `Apache-2.0`. Releases before the change (v0.1.0 to v0.10.0) were published under AGPL-3.0-or-later and stay under that license.
 
 - The GitHub organization is `tugrahq`; the Go module path is `github.com/tugrahq/tugra`.
 

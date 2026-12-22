@@ -19,7 +19,7 @@ func OpenAPI() ([]byte, error) {
 			"title":       "Tugra management API",
 			"version":     "1",
 			"description": "Manages tenants, users, roles, permissions and clients. Every call needs an access token for the audience `tugra`, in the `Authorization: Bearer` header. A token issued by a tenant manages that tenant. A token issued by the system realm manages all tenants and the instance. What the caller may do depends on its `tugra:` permissions, which are read from the database on each call.",
-			"license":     map[string]any{"name": "AGPL-3.0-or-later", "url": "https://www.gnu.org/licenses/agpl-3.0.html"},
+			"license":     map[string]any{"name": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.html"},
 		},
 		"servers": []any{map[string]any{"url": prefix}},
 	}
