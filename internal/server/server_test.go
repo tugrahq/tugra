@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 func TestHealthz(t *testing.T) {
@@ -32,6 +34,23 @@ func TestNoSniffOnEveryAnswer(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Errorf("%s (%d): X-Content-Type-Options = %q", path, w.Code, got)
+		}
+	}
+}
+
+// Every answer turns the browser features off and keeps itself from loads of
+// other origins without CORS (#263). The answers that applications read with
+// CORS are tested with their endpoints.
+func TestPermissionsAndResourcePolicyOnEveryAnswer(t *testing.T) {
+	h := Handler(Options{Ready: func(context.Context) error { return nil }}, slog.New(slog.DiscardHandler))
+	for _, path := range []string{"/healthz", "/readyz", "/nothing"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := w.Header().Get("Permissions-Policy"); got != secheaders.PermissionsPolicy {
+			t.Errorf("%s (%d): Permissions-Policy = %q", path, w.Code, got)
+		}
+		if got := w.Header().Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+			t.Errorf("%s (%d): Cross-Origin-Resource-Policy = %q", path, w.Code, got)
 		}
 	}
 }

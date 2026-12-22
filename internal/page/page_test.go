@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 func TestRenderSendsTheSecurityHeaders(t *testing.T) {
@@ -30,6 +31,11 @@ func TestRenderSendsTheSecurityHeaders(t *testing.T) {
 		"Pragma":                 "no-cache",
 		"X-Content-Type-Options": "nosniff",
 		"Content-Type":           "text/html; charset=utf-8",
+		"Permissions-Policy":     secheaders.PermissionsPolicy,
+		// The pages may be the target of a popup of an application, which must
+		// keep its window.opener, so there is no Cross-Origin-Opener-Policy.
+		"Cross-Origin-Resource-Policy": "same-origin",
+		"Cross-Origin-Opener-Policy":   "",
 	} {
 		if got := res.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)

@@ -12,6 +12,8 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 // style is the only style of the pages. The policy names its hash, so inline
@@ -139,9 +141,13 @@ func (t *Template) render(w http.ResponseWriter, status int, title string, data 
 }
 
 // Headers sets the headers of a page: nothing is cached, framed, sniffed or
-// passed on in a Referer, and only the style of the page may load.
+// passed on in a Referer, only the style of the page may load, no browser
+// feature is on, and no other origin may load it without CORS. There is no
+// Cross-Origin-Opener-Policy: an application opens the sign-in pages in a popup
+// and must keep its window.opener (see the package secheaders).
 func Headers(w http.ResponseWriter) {
 	h := w.Header()
+	secheaders.Default(h)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", policy)
 	h.Set("X-Frame-Options", "DENY")

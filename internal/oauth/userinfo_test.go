@@ -547,6 +547,9 @@ func TestUserInfoCORS(t *testing.T) {
 		info.header.Get("Access-Control-Allow-Credentials") != "" {
 		t.Errorf("allowed: %d %v", info.status, info.header)
 	}
+	if info.header.Get("Cross-Origin-Resource-Policy") != "cross-origin" {
+		t.Errorf("allowed: Cross-Origin-Resource-Policy = %q", info.header.Get("Cross-Origin-Resource-Policy"))
+	}
 	for _, o := range []string{"https://evil.example.com", "https://spa.example.com", "http://app.example.com", "null"} {
 		info := f.userinfo(t, "acme", http.MethodGet, bearer(access), withOrigin(o))
 		if info.status != http.StatusOK || info.header.Get("Access-Control-Allow-Origin") != "" || info.header.Get("Vary") != "Origin" {

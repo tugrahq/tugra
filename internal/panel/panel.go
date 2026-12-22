@@ -14,6 +14,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 // Path is where the panel is served. It does not overlap /t/, /system,
@@ -120,10 +122,13 @@ func handler(files fs.FS) http.Handler {
 
 // setHeaders sets what every answer has: the same protections as the built-in
 // pages, except that scripts and styles from the panel itself are allowed, and
-// that the cache rules follow the kind of file. The start page is never
+// that the cache rules follow the kind of file. No application opens the panel
+// in a popup, so its window is isolated from other origins. The start page is never
 // cached; files with a hash in the name replace this value.
 func setHeaders(w http.ResponseWriter) {
 	h := w.Header()
+	secheaders.Default(h)
+	secheaders.IsolateWindow(h)
 	h.Set("Content-Security-Policy", policy)
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")

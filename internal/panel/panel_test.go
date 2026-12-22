@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 // build is what Vite makes: a start page, and files with a hash in the name.
@@ -61,6 +63,10 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 			"X-Frame-Options":        "DENY",
 			"Referrer-Policy":        "no-referrer",
 			"X-Content-Type-Options": "nosniff",
+			"Permissions-Policy":     secheaders.PermissionsPolicy,
+			// Nobody opens the panel in a popup, so its window is isolated.
+			"Cross-Origin-Opener-Policy":   "same-origin",
+			"Cross-Origin-Resource-Policy": "same-origin",
 		} {
 			if got := w.Header().Get(name); got != want {
 				t.Errorf("%s: %s = %q, want %q", target, name, got, want)

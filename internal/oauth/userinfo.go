@@ -19,6 +19,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/secheaders"
 	"github.com/tugrahq/tugra/internal/session"
 )
 
@@ -86,6 +87,7 @@ func (e *UserInfoEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant,
 	// A browser may read the answer if it comes from a page of the client.
 	if origin := r.Header.Get("Origin"); originAllowed(client.RedirectURIs, origin) {
 		h.Set("Access-Control-Allow-Origin", origin)
+		secheaders.ReadableByOtherOrigins(h)
 	}
 	// The token is for the audience of the client, never for the management API
 	// or for another client's. A token of client_credentials has no session.
