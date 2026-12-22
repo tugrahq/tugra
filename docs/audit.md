@@ -39,13 +39,15 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `tenant.create` | Management API. |
 | `settings.update` | Management API: the settings of a tenant or of the system realm were replaced. Details: the lifetimes, the metadata claims, the page title, whether there is a logo, and `mfa` with `mfa_previous`, the policy after and before. A request without `mfa` keeps the policy, so both are the same. |
 | `user.mfa_reset` | The second factor of a user was removed and their sessions ended. Management API: the actor is the caller; a user who holds a `tugra:` permission that the caller does not hold, or of the system realm, gives `denied`. Command line (`tugra mfa reset`): the actor type is `command_line` with the id `mfa reset`, the realm is `system`, and nothing in the event says who ran it, because Tugra does not know. Both target the `user`. A user without a factor leaves no event. |
-| `user.create`, `update`, `delete`, `state_change`, `password_set`, `role_assign`, `role_remove` | Management API. |
+| `user.create`, `update`, `delete`, `state_set`, `password_set`, `role_assign`, `role_remove` | Management API. |
 | `role.create`, `update`, `delete`, `permission.create`, `delete` | Management API. A role records its permissions, and an update also the permissions before. |
 | `config.create`, `config.update`, `config.claim`, `config.release` | The configuration file, at startup. The target is the tenant, permission, role, client, SMTP settings (`smtp`, with the tenant as id) or the settings of the system realm (`settings`, id `system`). A change that leaves an object as it was is not recorded. |
 | `smtp.update` | Management API: SMTP settings were replaced or removed (`removed: true`). Details: host, port, security, `authenticated` and the allowed sender domains. The username and password are never recorded. |
 | `smtp.test` | Management API: a test message. `failure` has a `reason`: `not_configured`, `rate_limited` or the step that failed. The recipient is not recorded. |
 | `key.rotate` | Management API, system callers only. The target is the tenant whose signing key was rotated, or `system`. The event holds no key material. |
 | `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. A create or update records the grants, the flags, the scopes, how many redirect URIs there are and whether the client has a `login_url`, but not the URIs. |
+
+Some events also queue an email to the user, a [security notice](tokens.md#security-notices): `user.password_change`, `user.password_reset`, `user.password_set`, `user.mfa_enroll`, `user.mfa_remove`, `user.mfa_reset` and `session.end` for all sessions of a user, ended by someone else, when they succeed. The notice does not change the event, and a notice that cannot be queued is logged and leaves the event as it is.
 
 A change that a person makes in the admin panel is recorded by the same event as the same change through the API, and its details also hold `panel: true`.
 

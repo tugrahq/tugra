@@ -28,6 +28,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/notice/noticetest"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -69,6 +70,7 @@ type fixture struct {
 
 	sessionService *session.Service
 	factors        *totp.Store
+	inbox          *noticetest.Inbox
 	logs           *syncBuffer
 }
 
@@ -133,7 +135,9 @@ func newFixture(t *testing.T) fixture {
 	sessions := session.NewService(pool, box, issuer)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	f.factors = totp.NewStore(pool, box, limiter, logger)
-	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, audit.NewRecorder(pool, logger), logger)
+	recorder := audit.NewRecorder(pool, logger)
+	f.inbox = noticetest.Attach(t, pool, recorder)
+	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
@@ -603,8 +607,14 @@ func TestChangePassword(t *testing.T) {
 		t.Fatal("a refused change ended the session")
 	}
 
+	if n := len(f.inbox.Messages(t)); n != 0 {
+		t.Fatalf("%d notices for refused changes", n)
+	}
 	if res := change("correct horse battery", "a brand new password"); res.status != http.StatusNoContent || res.raw != "" {
 		t.Fatalf("%d %s", res.status, res.raw)
+	}
+	if got := f.inbox.Messages(t); len(got) != 1 || got[0].To != "ada@acme.com" || !strings.Contains(got[0].Data, "Your password was changed") {
+		t.Errorf("notices after the change: %+v", got)
 	}
 	if f.sessions(t, true) != 0 {
 		t.Error("the sessions are still open")

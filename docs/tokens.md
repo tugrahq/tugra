@@ -401,6 +401,22 @@ The new password follows the password rules. Setting it ends every sign-in in a 
 
 At most 3 requests an hour are accepted for one address, 10 from one IP address and 300 in one tenant. These limits count apart from sign-in, so a flood of requests locks nobody out of signing in. The message holds no password and no personal data beyond the address it goes to. The system realm has no email flows.
 
+### Security notices
+
+A person should hear when something important about their account changes, so that a stolen password or a rogue administrator cannot act unseen. Tugra sends a short plain email to the address of the user, through the same queue as the other messages, when:
+
+- the password is changed (the direct API, the account pages), reset with a link, or set by an administrator,
+- a second factor is added, removed, or reset by an administrator or on the command line,
+- the email address is changed: this message goes to the **old** address, and does not name the new one,
+- all sessions of the user are ended by someone else (the management API). A user who ends their own sessions, and the end of a single session, send nothing.
+
+Each notice says what happened and when (UTC) and what to do if it was not the user: change the password, if they can still sign in, and contact an administrator. It has no link at all, so it cannot sign anyone in or reset anything, and it holds no password, code or token. A change leaves one notice, and a failed attempt leaves none. Audit events are the same as before.
+
+- **Setting.** `security_notices` is `on` (the default) or `off`, per tenant and for the system realm, in the [settings API](management-api.md#settings-and-the-mfa-policy) and in the [configuration file](declarative-config.md#security-notices). A settings request that leaves it out keeps the current value.
+- **No SMTP, no notice.** Without an SMTP server for the tenant or the system, nothing is queued and nothing fails. A user without an email address, a suspended and a deleted user get nothing.
+- **A failing queue never fails the change.** The notice is queued after the change, in its own step. If that fails, Tugra logs `cannot queue a security notice` without the address and the change stands. A message that is already queued is sent at least once like every queued message, see [Email (SMTP)](installation.md#email-smtp).
+- **Command line.** `tugra mfa reset` queues its notice too. It is sent by the running server, so a reset on a host without a running server waits in the queue for up to 24 hours.
+
 ### Invitations
 
 An administrator invites a person by email with the [management API](management-api.md#invitations). The person follows the link, chooses a password and can sign in. There is no self-registration.

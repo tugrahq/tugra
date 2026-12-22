@@ -17,6 +17,7 @@ type Content struct {
 	// Action is the label of the link.
 	Action string
 	// Path and Query are the link below the public URL. The path starts with /.
+	// A message without a Path has no link at all, such as a notice.
 	Path  string
 	Query url.Values
 	// Footnote is below the link.
@@ -34,9 +35,12 @@ var (
 // render writes the message without its recipient. brand is the title of the
 // tenant, which may be empty. The link never comes from a request.
 func render(brand, publicURL string, c Content) (Message, error) {
-	link := publicURL + (&url.URL{Path: c.Path}).EscapedPath()
-	if len(c.Query) > 0 {
-		link += "?" + c.Query.Encode()
+	link := ""
+	if c.Path != "" {
+		link = publicURL + (&url.URL{Path: c.Path}).EscapedPath()
+		if len(c.Query) > 0 {
+			link += "?" + c.Query.Encode()
+		}
 	}
 	data := struct {
 		Content

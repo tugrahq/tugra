@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -179,6 +180,7 @@ func getSettings(c *call) (any, error) {
 		InvitationTTLSeconds: int64(s.InvitationTTL.Seconds()),
 		TokenMetadataClaims:  list(s.TokenMetadataClaims),
 		MFA:                  string(s.MFA),
+		SecurityNotices:      string(s.SecurityNotices),
 		PageTitle:            s.PageTitle, Logo: s.Logo,
 		Locked: locked,
 	}, nil
@@ -213,6 +215,7 @@ func putSettings(c *call) (any, error) {
 		InvitationTTL:       secondsToDuration(in.InvitationTTLSeconds),
 		TokenMetadataClaims: in.TokenMetadataClaims,
 		MFA:                 directory.MFAPolicy(in.MFA),
+		SecurityNotices:     directory.NoticePolicy(in.SecurityNotices),
 		Branding:            directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
 	})
 	if err != nil {
@@ -223,6 +226,15 @@ func putSettings(c *call) (any, error) {
 		in.MFA = string(previous)
 	}
 	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
+	if in.SecurityNotices == "" {
+		// Also a request without it must show the value that is in force.
+		now, err := directory.GetSessionSettings(c.ctx(), c.pool, c.tenant)
+		if err != nil {
+			return nil, err
+		}
+		in.SecurityNotices = string(now.SecurityNotices)
+	}
+	c.details["security_notices"] = in.SecurityNotices
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
 	in.Locked = false
 	return in, nil
@@ -388,9 +400,16 @@ func putUser(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	before, err := c.user(id)
+	if err != nil {
+		return nil, err
+	}
 	u, err := directory.UpdateUser(c.ctx(), c.pool, c.tenant, id, directory.Profile{Email: in.Email, Username: in.Username, Name: in.Name, Metadata: in.Metadata})
 	if err != nil {
 		return nil, err
+	}
+	if before.Email != "" && !strings.EqualFold(before.Email, u.Email) {
+		c.mail.Notices.EmailChanged(c.ctx(), c.tenant, id, before.Email)
 	}
 	return c.userBody(u)
 }

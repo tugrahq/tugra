@@ -50,7 +50,7 @@ export interface Caller {
   permissions: string[];
 }
 
-type Raw = Record<string, unknown>;
+export type Raw = Record<string, unknown>;
 
 function text(o: Raw, key: string): string {
   return typeof o[key] === "string" ? (o[key] as string) : "";
@@ -66,7 +66,7 @@ function objects(answer: Raw): Raw[] {
   return Array.isArray(items) ? items.filter((x): x is Raw => typeof x === "object" && x !== null) : [];
 }
 
-function pageOf<T>(answer: Raw, read: (o: Raw) => T): Page<T> {
+export function pageOf<T>(answer: Raw, read: (o: Raw) => T): Page<T> {
   const next = typeof answer.next === "string" && answer.next !== "" ? answer.next : undefined;
   return { items: objects(answer).map(read), next };
 }

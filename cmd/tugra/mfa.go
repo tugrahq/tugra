@@ -15,6 +15,8 @@ import (
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/mail"
+	"github.com/tugrahq/tugra/internal/notice"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/totp"
 )
@@ -68,7 +70,12 @@ func resetMFA(ctx context.Context, getenv func(string) string, login string, log
 	if err := factors.Reset(ctx, directory.SystemTenant, user.ID); err != nil {
 		return "", err
 	}
-	audit.NewRecorder(pool, logger).Record(ctx, audit.Event{
+	// The notice is queued here and sent by the server, which delivers the queue.
+	recorder := audit.NewRecorder(pool, logger)
+	recorder.Notify = notice.New(notice.Options{Pool: pool, Logger: logger, Queue: mail.NewQueue(mail.QueueOptions{
+		Pool: pool, Store: mail.NewStore(pool, box), Box: box, PublicURL: cfg.PublicURL, Logger: logger,
+	})}).Observe
+	recorder.Record(ctx, audit.Event{
 		Tenant: directory.SystemTenant, Action: "user.mfa_reset", Outcome: audit.Success,
 		Actor:  audit.Actor{Type: audit.CommandLine, ID: "mfa reset", Realm: directory.SystemTenant},
 		Target: audit.Target{Type: "user", ID: user.Subject()},

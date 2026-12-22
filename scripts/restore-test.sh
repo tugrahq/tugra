@@ -245,7 +245,7 @@ stop
 
 echo "== A restore with a wrong encryption key"
 refuses "${databases[2]}" "$work/wrongkey.log" "$OTHER_KEY"
-for want in "signing keys: 3" "TOTP secrets: 1" "SMTP passwords: 1" "queued emails: 1" "TUGRA_ENCRYPTION_DECRYPT_KEYS" "backup-and-restore.md"; do
+for want in "signing keys: 3" "TOTP secrets: 1" "SMTP passwords: 1" "queued emails: " "TUGRA_ENCRYPTION_DECRYPT_KEYS" "backup-and-restore.md"; do
   grep -q "$want" "$work/wrongkey.log" || { cat "$work/wrongkey.log" >&2; fail "the message lacks \"$want\""; }
 done
 grep -q "listening" "$work/wrongkey.log" && fail "Tugra listened with a wrong key"

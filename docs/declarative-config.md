@@ -6,7 +6,7 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `security_notices`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
 
 A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes.
 
@@ -73,6 +73,17 @@ A released object that nobody has changed since is claimed again if it returns t
 - **References** may point to any existing object of the same tenant, whether it is in the file or not. A missing reference is an error.
 - **Removing is not revoking.** A released client keeps working. To cut its access, set `disabled: true` before removing it, or delete it afterwards.
 - **SMTP:** if an `smtp` block is present, it replaces what was set through the API and is locked. If not, configure SMTP in the panel or through the API. A tenant block overrides the system block.
+
+## Security notices
+
+`security_notices` is `on` (the default) or `off`. It is a setting of a tenant, and of the system realm in `system.settings`. With `on`, users get an email when their password, second factor or email address changes, or when someone else ends all their sessions. The messages have no link, see [Security notices](tokens.md#security-notices). Without SMTP nothing is sent. Like `mfa`, the API cannot change the value while the tenant is in the file, a key that is left out is `on`, and any other value than `on` or `off` stops startup.
+
+```yaml
+tenants:
+  - id: acme
+    settings:
+      security_notices: off
+```
 
 ## MFA policy and system settings
 

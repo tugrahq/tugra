@@ -70,6 +70,11 @@ type Recorder struct {
 	// Observe, if set, is told of every event, also when it cannot be stored.
 	// Set it before the recorder is used.
 	Observe func(action, outcome string)
+	// Notify, if set, is told of every event after it was stored, also when it
+	// could not be stored, so that a notice does not depend on the log. It runs
+	// in the request that made the event, with a context that outlives it, and
+	// must neither fail nor take long. Set it before the recorder is used.
+	Notify func(ctx context.Context, e Event)
 }
 
 // NewRecorder returns a Recorder that writes to pool.
@@ -84,7 +89,11 @@ func (r *Recorder) Record(ctx context.Context, e Event) {
 	if r.Observe != nil {
 		r.Observe(e.Action, e.Outcome)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	detached := context.WithoutCancel(ctx)
+	if r.Notify != nil {
+		defer r.Notify(detached, e)
+	}
+	ctx, cancel := context.WithTimeout(detached, writeTimeout)
 	defer cancel()
 	details, err := encode(e.Details)
 	if err == nil {

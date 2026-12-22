@@ -29,6 +29,7 @@ import (
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/notice"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/totp"
 )
@@ -77,6 +78,8 @@ type Mail struct {
 	Verify  *emailverify.Service
 
 	Invitations *invitation.Service
+	// Notices tells users of a new email address. It may be nil.
+	Notices *notice.Notifier
 }
 
 // New returns the management API of the instance served at publicURL.

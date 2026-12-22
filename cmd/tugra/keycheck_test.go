@@ -64,7 +64,7 @@ func seedSecrets(t *testing.T) string {
 	queue := mail.NewQueue(mail.QueueOptions{Pool: pool, Store: smtp, Box: box, PublicURL: "http://localhost:8080", Logger: discard})
 	err = queue.Enqueue(ctx, mail.Email{
 		Tenant: "acme", User: user.ID, Kind: "test", TTL: time.Hour,
-		Content: mail.Content{Subject: "Hello", Paragraphs: []string{"Hi"}, Path: "/hello"},
+		Content: mail.Content{Subject: "Hello", Paragraphs: []string{"Hi"}, Action: "Open", Path: "/hello"},
 	})
 	if err != nil {
 		t.Fatal(err)

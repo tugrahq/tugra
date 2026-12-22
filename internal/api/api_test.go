@@ -35,6 +35,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/notice"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
@@ -52,6 +53,8 @@ type fixture struct {
 	// Bearer tokens for the management audience.
 	system, root, limited, readonly, globex string
 	mail                                    *mail.Store
+	// queue holds the notices; it sends nothing until a test delivers it.
+	queue *mail.Queue
 	// roots makes the API trust the certificate of a test SMTP server.
 	roots func(*x509.CertPool)
 }
@@ -107,15 +110,21 @@ func newFixture(t *testing.T) fixture {
 	var serve func(api.Mail)
 	f.mail = mail.NewStore(pool, box)
 	smtp := api.Mail{Store: f.mail, Limiter: ratelimit.New(pool, box.Derive("ratelimit"))}
-	smtp.Sender.Resolve = func(context.Context, string) ([]netip.Addr, error) {
+	resolve := func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}
+	smtp.Sender.Resolve = resolve
+	f.queue = mail.NewQueue(mail.QueueOptions{Pool: pool, Store: f.mail, Box: box, PublicURL: publicURL, Logger: discard, Sender: mail.Sender{Resolve: resolve}})
+	recorder := audit.NewRecorder(pool, discard)
+	smtp.Notices = notice.New(notice.Options{Pool: pool, Queue: f.queue, Logger: discard})
+	recorder.Notify = smtp.Notices.Observe
 	f.roots = func(roots *x509.CertPool) {
 		smtp.Sender.RootCAs = roots
+		f.queue.Sender.RootCAs = roots
 		serve(smtp)
 	}
 	serve = func(smtp api.Mail) {
-		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, audit.NewRecorder(pool, discard), discard).Handler())
+		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).Handler())
 	}
 	serve(smtp)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
