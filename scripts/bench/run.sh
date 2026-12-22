@@ -23,6 +23,11 @@
 #   DURATION      measured time of each run (default 10s)
 #   SCENARIOS     comma-separated names to run, e.g. signin,userinfo (default: all)
 #   SKIP_COST=1   skip the runs with other hash costs
+#   MEMCHECK=1    only the check of the memory limit: a burst of sign-ins (WORKERS,
+#                 default 32) against Tugra with TUGRA_MEMORY, which fails when a
+#                 request fails or the container is killed (OOM). Prints the peak.
+#                 Example: the 16 CPUs of a big node and the chart's 256 MiB limit:
+#                 MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_CPUS=2-17 PG_CPUS=0,1 LOAD_CPUS=18,19 scripts/bench/run.sh
 # With 8 or more cores, Tugra and PostgreSQL are pinned to two cores each (so Go
 # sees 2 CPUs, as on a 2 vCPU machine) and the load runs on the others. With
 # fewer cores they get a CPU limit of 2 and share the machine with the load.
@@ -127,6 +132,16 @@ users=256
 cold=$(start_tugra)
 bench setup -users "$users" >/dev/null
 warm=$(start_tugra) # the same database, already migrated
+if [[ -n "${MEMCHECK:-}" ]]; then
+  visible=$(awk -v c="$(taskset -pc "$(pid)" | sed 's/.*: //')" 'BEGIN { n = split(c, a, ","); t = 0; for (i = 1; i <= n; i++) { m = split(a[i], r, "-"); t += (m == 2) ? r[2] - r[1] + 1 : 1 } print t }')
+  if bench run -users "$users" -c "${WORKERS:-32}" -duration "$DURATION" -only signin >"$work/memcheck.md"; then ok=pass; else ok=FAIL; fi
+  read -r _ peak_rss < <(mem)
+  oom=$(docker inspect -f '{{.State.OOMKilled}}' "$app")
+  echo "memcheck: $ok; visible CPUs $visible, limit $TUGRA_MEMORY, ${WORKERS:-32} workers, peak RSS $peak_rss MiB, OOM killed: $oom"
+  cat "$work/memcheck.md"
+  [[ "$ok" == pass && "$oom" == false ]]
+  exit
+fi
 sleep 10
 read -r idle_rss _ < <(mem)
 image_mb=$(docker image inspect -f '{{.Size}}' "$TUGRA_IMAGE" | awk '{ printf "%.1f", $1 / 1048576 }')

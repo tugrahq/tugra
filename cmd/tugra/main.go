@@ -31,6 +31,7 @@ import (
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/memlimit"
 	"github.com/tugrahq/tugra/internal/metrics"
 	"github.com/tugrahq/tugra/internal/notice"
 	"github.com/tugrahq/tugra/internal/oauth"
@@ -103,6 +104,9 @@ func handleArgs(args []string, stdout io.Writer) (bool, error) {
 
 func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) error {
 	logger.Info("starting", "version", version.String())
+	if limit := memlimit.Set(getenv, "/sys/fs/cgroup"); limit > 0 {
+		logger.Info("memory limit of the Go runtime set from the container", "bytes", limit)
+	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
