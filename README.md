@@ -61,6 +61,7 @@ Details are in [docs/scope.md](docs/scope.md).
 
 - [Scope and phases](docs/scope.md)
 - [Installation guide](docs/installation.md)
+- Install with [Docker Compose](docs/guides/docker-compose.md) or the [Helm chart](charts/tugra/README.md)
 - Single sign-on: [Grafana](docs/guides/grafana.md), [Argo CD](docs/guides/argocd.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)

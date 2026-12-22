@@ -1,0 +1,13 @@
+# Caddy gets and renews the certificate of TUGRA_DOMAIN by itself (Let's
+# Encrypt). For the name "localhost" it makes its own local certificate, which
+# is what the test uses.
+{$TUGRA_DOMAIN} {
+	# Not for the public: no authentication, or only for the operator.
+	@private path /metrics /metrics/* /healthz /healthz/* /readyz /readyz/*
+	respond @private 404
+
+	# Caddy replaces X-Forwarded-For of a client that it does not trust, and sets
+	# X-Forwarded-Proto and the Host header. Tugra only believes the header from
+	# this proxy (TUGRA_TRUSTED_PROXIES).
+	reverse_proxy tugra:8080
+}
