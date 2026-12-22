@@ -25,7 +25,7 @@ This binary has no admin panel: `/admin/` says that it was not built. To include
 go build -o tugra ./cmd/tugra
 ```
 
-A container image is built with `docker build -t tugra .`. Pass `--build-arg VERSION=0.1.0` to set the version it reports. `tugra --version` prints the version; a build without one is `dev`.
+A container image is built with `docker build -t tugra .`. Pass `--build-arg VERSION=0.1.0` to set the version it reports. `tugra --version` prints the version and `tugra version` the version, the commit and the version of Go; a build without a version is `dev`. `tugra config check <file>` checks a [configuration file](declarative-config.md#check-the-file-before-you-deploy-it) without a database.
 
 The steps below use the binary. With the image, pass the same environment variables to `docker run`, mount the configuration file, and publish port 8080:
 

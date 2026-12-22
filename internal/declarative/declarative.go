@@ -175,7 +175,7 @@ func parseFile(data []byte, env Env) (File, error) {
 	if err := dec.Decode(&raw); err != nil {
 		return File{}, fmt.Errorf("the configuration file is wrong: %s", describe(err))
 	}
-	v := &validator{}
+	v := &validator{lines: lineIndex(&root)}
 	file := v.file(raw)
 	if len(v.errs) > 0 {
 		shown := v.errs
@@ -308,10 +308,75 @@ func (p *rawPermission) UnmarshalYAML(n *yaml.Node) error {
 
 type validator struct {
 	errs []error
+	// lines maps a path of the file, such as tenants[0].roles[1], to its line.
+	lines map[string]int
 }
 
+// add records a problem. The message starts with the line of the file, where
+// the path can be found there, so that an operator can go to it.
 func (v *validator) add(path, format string, args ...any) {
-	v.errs = append(v.errs, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, args...)))
+	msg := fmt.Sprintf("%s: %s", path, fmt.Sprintf(format, args...))
+	if line := v.line(path); line > 0 {
+		msg = fmt.Sprintf("line %d: %s", line, msg)
+	}
+	v.errs = append(v.errs, errors.New(msg))
+}
+
+// annotation is what the validator adds to a path to make it readable: the id
+// of an object, such as in tenants[0] (acme), or the number of a secret.
+var annotation = regexp.MustCompile(`( \([^)]*\)| #\d+)`)
+
+// line returns the line of a path, or of the nearest part of it that the file
+// has: a missing key is reported at the object that should have it. It returns
+// 0 if there is none.
+func (v *validator) line(path string) int {
+	path = annotation.ReplaceAllString(path, "")
+	for path != "" {
+		if line, ok := v.lines[path]; ok {
+			return line
+		}
+		i := strings.LastIndexAny(path, ".[")
+		if i < 0 {
+			return 0
+		}
+		path = path[:i]
+	}
+	return 0
+}
+
+// lineIndex returns the line of every key and list item of the document, by
+// path. It reads the tree before references are replaced, which keeps lines.
+func lineIndex(root *yaml.Node) map[string]int {
+	lines := map[string]int{}
+	var walk func(n *yaml.Node, path string)
+	walk = func(n *yaml.Node, path string) {
+		switch n.Kind {
+		case yaml.DocumentNode:
+			for _, c := range n.Content {
+				walk(c, path)
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				key := n.Content[i]
+				child := key.Value
+				if path != "" {
+					child = path + "." + key.Value
+				}
+				if _, seen := lines[child]; !seen {
+					lines[child] = key.Line
+				}
+				walk(n.Content[i+1], child)
+			}
+		case yaml.SequenceNode:
+			for i, c := range n.Content {
+				child := fmt.Sprintf("%s[%d]", path, i)
+				lines[child] = c.Line
+				walk(c, child)
+			}
+		}
+	}
+	walk(root, "")
+	return lines
 }
 
 func (v *validator) check(path string, err error) {
@@ -323,7 +388,7 @@ func (v *validator) check(path string, err error) {
 // unsupported reports a key that the format names and this release lacks.
 func (v *validator) unsupported(path, key string, n yaml.Node) {
 	if n.Kind != 0 {
-		v.add(path, `line %d: "%s" is not supported by this version`, n.Line, key)
+		v.errs = append(v.errs, fmt.Errorf("line %d: %s: %q is not supported by this version", n.Line, path, key))
 	}
 }
 

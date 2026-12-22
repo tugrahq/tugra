@@ -170,6 +170,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/helm/test.sh
       - run: docker build -t tugra:ci .
+      - name: The configuration file of the chart passes the check of the image
+        run: scripts/helm/config-check.sh tugra:ci
       - name: Cluster
         # kind, kubectl and helm are part of the runner image.
         run: |

@@ -142,6 +142,35 @@ A missing variable or file stops startup, and so does an empty one. A reference 
 
 In a flow list such as `[a, b]`, quote the reference (`["${NAME}"]`), because YAML reads `{` as the start of a mapping. In a block list, as in the example, this is not needed. Changing the value updates the stored secret on the next start. To rotate without downtime, list the old and new values under `secrets` and remove the old one later.
 
+## Check the file before you deploy it
+
+`tugra config check <file>` reads the file as the server does at startup and says whether it is valid. It needs no database and no network, and it does not read the settings `TUGRA_*`:
+
+```sh
+tugra config check tugra.yaml
+```
+
+It reads the file with the same code as startup, so a file is wrong for both or for neither, and the message is the same. The command prints it, and so does the first log line of a server that stops:
+
+```
+tugra.yaml: the configuration file is wrong:
+line 8: tenants[0] (acme).roles[1] (admin): the id is used twice
+```
+
+- **Exit code:** 0 for a valid file, 1 for an invalid one, 2 for a wrong command line. Every problem is reported at once, each with the line of the file where it is.
+- **References:** `${NAME}` and `${file:path}` are resolved where the command runs, so give it the same variables and files as the server, or it reports them as missing. A valid file lists the names of the variables and the paths of the files that it reads. It never prints a value, and no message contains one.
+- **Ownership:** it lists the objects with `adopt: true`, and the references to roles and login clients that the file does not define, which have to exist when it is applied. Whether an object of the file collides with one that was made through the API is known only to the database, so the server reports that at startup (see [Outcomes](#outcomes)).
+- **In the image:** the distroless image has no shell, so run the command as the entrypoint, with the file mounted:
+
+  ```sh
+  docker run --rm -v "$PWD/tugra.yaml:/tugra.yaml:ro" -e PROVISIONER_SECRET=placeholder-placeholder-placeholder ghcr.io/tugrahq/tugra:<version> config check /tugra.yaml
+  ```
+
+  The check needs a variable present and not empty, and it checks a client secret like the server does: a placeholder for a secret needs the length of a real one (`ValidateSecret`: at least 32 characters, see the example). Use a fixed throwaway string in a pipeline, never a real secret.
+- **In CI:** run it on every pull request that changes the file. For the Helm chart, `scripts/helm/config-check.sh` renders `config.inline` and checks it with the image.
+
+`tugra version` prints the version, the commit and the version of Go that built the binary.
+
 ## How the file is applied
 
 1. The whole file is validated, all problems at once, without ever printing a secret. Unknown keys, duplicate keys, a `version` other than 1, and wrong values are errors. If it is invalid, Tugra does not start. During a rolling update the previous version keeps running. Values that the installed version does not support yet are invalid.
