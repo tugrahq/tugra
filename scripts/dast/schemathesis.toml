@@ -7,15 +7,14 @@ color = false
 [parameters]
 tenant = "scan"
 
-# Accepted: "positive_data_acceptance" is not run (scripts/dast/schemathesis.sh
-# excludes it, because the command line wins over this file). It fails when a
-# request that the schema allows is answered with 400. docs/openapi.json
-# describes the types of the fields; the rules of the values (the pattern of an
-# id, an email address, a range, a cursor) are in the text of the documentation,
-# so a generated empty id or a random cursor is "valid" for the schema and
-# invalid for Tugra, which answers 400 invalid_request as documented. Open: put
-# the rules into the schema (pattern, minLength, format) and run the check.
-# Reviewed 2026-12-22, issue #224.
+# Accepted: the built-in check "positive_data_acceptance" is replaced by
+# "valid_data_accepted" of schemathesis_hooks.py (scripts/dast/schemathesis.sh
+# excludes the first, because the built-in check cannot be switched off for one
+# operation). A request that docs/openapi.json allows must not get 400, except
+# at the six operations that the hook lists, where the rules are between two
+# fields or depend on the data (the roles of an invitation exist, from is before
+# to). Those cannot be said in a schema.
+# Reviewed 2026-12-22, issue #261.
 
 # Accepted: "ensure_resource_availability" (ST302) is not run either. The
 # stateful phase follows a link from the answer of `POST /tenants`, which made

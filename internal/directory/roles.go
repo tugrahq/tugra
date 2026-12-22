@@ -35,8 +35,8 @@ var ManagementPermissions = []string{
 }
 
 var (
-	roleID     = regexp.MustCompile(`^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$`)
-	permission = regexp.MustCompile(`^[a-z0-9_.:-]{1,128}$`)
+	roleID     = regexp.MustCompile(RoleIDPattern)
+	permission = regexp.MustCompile(PermissionPattern)
 )
 
 // Role groups permissions within a tenant.
