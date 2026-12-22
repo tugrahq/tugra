@@ -52,8 +52,10 @@ type Access struct {
 
 // ValidatePermission checks the name of an application permission.
 func ValidatePermission(name string) error {
-	if !permission.MatchString(name) || strings.HasPrefix(name, ManagementPrefix) {
-		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix", ErrInvalid, name, ManagementPrefix)
+	// "." and ".." are the two names that a path cannot carry: they are dot segments, which clients
+	// and servers resolve before the request is routed, so such a permission could not be deleted.
+	if !permission.MatchString(name) || strings.HasPrefix(name, ManagementPrefix) || name == "." || name == ".." {
+		return fmt.Errorf("%w: permission %q: lower case letters, digits and _.:- without the reserved %q prefix, and not a dot segment", ErrInvalid, name, ManagementPrefix)
 	}
 	return nil
 }

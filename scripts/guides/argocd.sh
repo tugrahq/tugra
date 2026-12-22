@@ -36,6 +36,8 @@ cleanup() {
   status=$?
   if [[ $status -ne 0 ]]; then
     kubectl -n argocd get pods 2>/dev/null || true
+    # Why a pod does not start (an image that cannot be pulled says so here, and nowhere else).
+    kubectl -n argocd get events --sort-by=.lastTimestamp 2>/dev/null | grep -v Normal | tail -20 || true
     kubectl -n argocd logs deploy/argocd-server --tail=40 2>/dev/null || true
     compose logs --tail 40 tugra 2>/dev/null || true
     cat "$WORK/port-forward.log" 2>/dev/null || true

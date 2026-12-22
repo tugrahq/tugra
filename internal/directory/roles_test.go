@@ -94,7 +94,10 @@ func TestRolesAddUpToAccess(t *testing.T) {
 
 func TestRoleAndPermissionInput(t *testing.T) {
 	pool, ada, _ := tenants(t)
-	for _, name := range []string{"", "tugra:anything", "Invoice:read", "a b", "a,b", strings.Repeat("a", 129)} {
+	for _, name := range []string{"", "tugra:anything", "Invoice:read", "a b", "a,b", strings.Repeat("a", 129),
+		// A dot segment is not a name: the path of the permission could not reach it, because clients and
+		// servers resolve "." and ".." before the request is routed.
+		".", ".."} {
 		if err := CreatePermission(ctx, pool, "acme", name); !errors.Is(err, ErrInvalid) {
 			t.Errorf("permission %q: %v", name, err)
 		}
@@ -102,6 +105,11 @@ func TestRoleAndPermissionInput(t *testing.T) {
 	for _, id := range []string{"", "A", "a b", "-a", strings.Repeat("a", 65)} {
 		if err := CreateRole(ctx, pool, "acme", Role{ID: id}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("role %q: %v", id, err)
+		}
+	}
+	for _, name := range []string{"...", ".a", "..a", "a.", "a..", "-"} {
+		if err := ValidatePermission(name); err != nil {
+			t.Errorf("permission %q: %v", name, err)
 		}
 	}
 	if err := CreatePermission(ctx, pool, "acme", "acme:read"); !errors.Is(err, ErrExists) {

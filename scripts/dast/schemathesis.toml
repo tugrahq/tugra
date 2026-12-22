@@ -27,3 +27,8 @@ tenant = "scan"
 # 2026-12-22 failed with it). The creation of every kind of object and the read
 # right after it are asserted by internal/api/api_test.go.
 # Reviewed 2026-12-22.
+
+# Accepted: the built-in check "negative_data_rejection" is replaced by
+# "invalid_data_rejected" of schemathesis_hooks.py (scripts/dast/schemathesis.sh
+# excludes the first), which is the same check except for the deletion of a
+# permission; the reason is in the hook. Reviewed 2026-12-23.

@@ -25,6 +25,8 @@ esac
 cleanup() {
   status=$?
   if [[ $status != 0 ]]; then
+    kubectl -n argocd get pods || true
+    kubectl -n argocd get events --sort-by=.lastTimestamp | grep -v Normal | tail -20 || true
     kubectl -n argocd get application tugra -o yaml | sed -n '/^status:/,$p' | head -60 || true
     kubectl -n "$ns" get pods -o wide || true
     kubectl -n "$ns" logs -l app.kubernetes.io/name=tugra --tail=30 --all-containers --prefix || true

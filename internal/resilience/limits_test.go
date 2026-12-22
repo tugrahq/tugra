@@ -9,25 +9,26 @@ import (
 	"time"
 )
 
-// Many wrong passwords for one account at the same moment: at most the five
-// that the limit allows get the answer "invalid_credentials", all others get
-// 429 "too_many_attempts" with Retry-After, the right password included, and
-// another account is not affected.
-func TestConcurrentWrongPasswordsHitTheLimit(t *testing.T) {
-	l := newLab(t)
-	i := l.instance(l.database)
-	i.start()
-	_, login := l.user(1)
-	_, other := l.user(2)
-	c := noRedirect(30 * time.Second)
+// The wrong passwords that an account allows: 5 from one address, and 50 from
+// all addresses together (docs/tokens.md, "Guesses from many addresses").
+const (
+	attemptsPerAddress = 5
+	attemptsPerAccount = 10 * attemptsPerAddress
+)
 
+// signInsAtOnce sends one wrong password for the account from each of the given
+// addresses at the same moment and counts the answers: "invalid_credentials"
+// is a wrong password that was counted, 429 "too_many_attempts" with
+// Retry-After is a refusal. Any other answer fails the test.
+func signInsAtOnce(t *testing.T, i *instance, login string, addresses []string) (wrong, limited int) {
+	t.Helper()
+	c := noRedirect(30 * time.Second)
 	var wg sync.WaitGroup
-	answers := make([]answer, 60)
+	answers := make([]answer, len(addresses))
 	for n := range answers {
-		wg.Go(func() { answers[n] = i.signIn(c, login, "wrong "+password, ip(n)) })
+		wg.Go(func() { answers[n] = i.signIn(c, login, "wrong "+password, addresses[n]) })
 	}
 	wg.Wait()
-	var wrong, limited int
 	for _, a := range answers {
 		switch {
 		case a.status == http.StatusUnauthorized && a.str("error") == "invalid_credentials":
@@ -38,14 +39,62 @@ func TestConcurrentWrongPasswordsHitTheLimit(t *testing.T) {
 			t.Fatalf("unexpected answer to a wrong password: %v", a)
 		}
 	}
-	if wrong > 5 || limited < len(answers)-5 {
-		t.Errorf("%d wrong-password answers and %d limited, the limit is 5 attempts", wrong, limited)
+	return wrong, limited
+}
+
+// Many wrong passwords for one account at the same moment, each from another
+// address: at most the 50 that the account allows get the answer
+// "invalid_credentials", all others get 429 "too_many_attempts" with
+// Retry-After, the right password from an address that never signed in
+// included, and another account is not affected.
+func TestConcurrentWrongPasswordsHitTheLimit(t *testing.T) {
+	l := newLab(t)
+	i := l.instance(l.database)
+	i.start()
+	_, login := l.user(1)
+	_, other := l.user(2)
+	c := noRedirect(30 * time.Second)
+
+	addresses := make([]string, 2*attemptsPerAccount)
+	for n := range addresses {
+		addresses[n] = ip(n)
+	}
+	wrong, limited := signInsAtOnce(t, i, login, addresses)
+	if wrong > attemptsPerAccount || limited < len(addresses)-attemptsPerAccount {
+		t.Errorf("%d wrong-password answers and %d limited, the limit is %d attempts", wrong, limited, attemptsPerAccount)
 	}
 	if a := i.signIn(c, login, password, ip(1000)); a.status != http.StatusTooManyRequests {
 		t.Errorf("the right password of a locked account: %v", a)
 	}
 	if a := i.signIn(c, other, password, ip(1001)); a.status != http.StatusOK {
 		t.Errorf("another account: %v", a)
+	}
+}
+
+// Many wrong passwords for one account from one address at the same moment: at
+// most the 5 that one address allows are counted, all others are refused, and
+// the account stays open for every other address, which is the reason for the
+// two counts: somebody who guesses cannot lock the user out everywhere.
+func TestConcurrentWrongPasswordsOfOneAddressLockOnlyThatAddress(t *testing.T) {
+	l := newLab(t)
+	i := l.instance(l.database)
+	i.start()
+	_, login := l.user(1)
+	c := noRedirect(30 * time.Second)
+
+	addresses := make([]string, 3*attemptsPerAddress)
+	for n := range addresses {
+		addresses[n] = ip(7)
+	}
+	wrong, limited := signInsAtOnce(t, i, login, addresses)
+	if wrong > attemptsPerAddress || limited < len(addresses)-attemptsPerAddress {
+		t.Errorf("%d wrong-password answers and %d limited, the limit of one address is %d attempts", wrong, limited, attemptsPerAddress)
+	}
+	if a := i.signIn(c, login, password, ip(7)); a.status != http.StatusTooManyRequests {
+		t.Errorf("the right password from the locked address: %v", a)
+	}
+	if a := i.signIn(c, login, password, ip(8)); a.status != http.StatusOK {
+		t.Errorf("the right password from another address: %v", a)
 	}
 }
 

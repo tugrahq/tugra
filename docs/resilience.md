@@ -59,7 +59,8 @@ Sign-in, token and every other request never wait for a mail server. A request t
 
 | Situation | What Tugra does | Test |
 |---|---|---|
-| 60 wrong passwords for one account at the same moment, on one or several replicas | At most 5 get `401 invalid_credentials`, the others `429 too_many_attempts` with `Retry-After`. The right password is refused too until the lockout ends. Other accounts are not affected. | `TestConcurrentWrongPasswordsHitTheLimit` |
+| 100 wrong passwords for one account at the same moment, each from another address, on one or several replicas | At most 50 get `401 invalid_credentials`, the others `429 too_many_attempts` with `Retry-After`. The right password from another address is refused too until the lockout ends. Other accounts are not affected. | `TestConcurrentWrongPasswordsHitTheLimit` |
+| 15 wrong passwords for one account from one address at the same moment | At most 5 get `401 invalid_credentials`, the others `429`. Only that address is locked: the right password from another address signs in. | `TestConcurrentWrongPasswordsOfOneAddressLockOnlyThatAddress` |
 | 250 sign-ins at the same moment (more than the pool of connections, a database 10 ms away, and at most 4 password hashes at once) | They queue in the order of arrival, and the first ones are served in full speed. Every one gets `200`, `429`, `500` or `503`, none hangs longer than the request limit, at least some get `200`, the process does not crash, and the goroutines go back to the number before. The next sign-in is as fast as before. | `TestSignInFloodOverASlowDatabase` |
 
 **Not guaranteed:**
