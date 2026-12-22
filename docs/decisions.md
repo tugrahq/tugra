@@ -161,7 +161,7 @@ In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz t
 
 ### Conformance results
 
-`scripts/conformance/run.sh` runs the OpenID Foundation conformance suite (release-v5.3.5) against Tugra built from the checkout, every week in CI. Run of 2026-12-21:
+`scripts/conformance/run.sh` runs the OpenID Foundation conformance suite (release-v5.3.5) against Tugra built from the checkout, every night in CI. Run of 2026-12-21:
 
 | Plan | Result |
 |---|---|

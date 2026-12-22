@@ -69,9 +69,19 @@ A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` 
 
 The `panel` job type-checks, tests and builds the web code, runs `npm audit` and checks that the build leaves nothing to commit and ends up in the binary. The `panel-e2e` job runs the browser tests. The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
 
-The checks also run every week, and a failure opens an issue.
+The checks of `ci.yml` also run every week, and a failure opens an issue.
 
-The `test` job includes `TestTwoReplicas` (`cmd/tugra`), which races two instances on one database. The `conformance` job runs the OpenID conformance suite, only every week and when the workflow is started by hand (`gh workflow run ci.yml --ref <branch>`), so it is not a required check. Run it locally with Docker, openssl and Python 3:
+### Three layers of checks
+
+| Layer | Workflow | When | What | Required |
+| --- | --- | --- | --- | --- |
+| Pull request | `ci.yml` | every pull request and push to `main` | fast and deterministic checks: lint, tests, build, fuzz seeds, upgrade, restore, chart, compose, browser tests | yes (the list above) |
+| Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks, such as the OpenID conformance suite | no |
+| Release | `release-please.yml` | when a release pull request is merged | the multi-architecture image, with provenance and SBOM attestations | no |
+
+A check that is slow, or that can flake, does not belong in the first layer: a flaky required check blocks every merge. It runs nightly instead. A failed nightly job opens one issue labelled `nightly-failure`, with the job, the link to the run and the names of the failed tests; later failures add a comment, and the next green run closes it. Start the workflow by hand with `gh workflow run nightly.yml --ref <branch>` (add `-f report=true` to see the issue for a run that is not on `main`). To add a nightly job, follow the comment at the top of `.github/workflows/nightly.yml`.
+
+The `test` job includes `TestTwoReplicas` (`cmd/tugra`), which races two instances on one database. The `conformance` job of `nightly.yml` runs the OpenID conformance suite every night and when the workflow is started by hand (`gh workflow run nightly.yml --ref <branch>`), so it is not a required check. Run it locally with Docker, openssl and Python 3:
 
 ```sh
 scripts/conformance/run.sh          # Config OP and Basic OP, a few minutes
