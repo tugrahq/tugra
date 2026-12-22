@@ -355,6 +355,10 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/bench/run.sh
+      # The chart's memory limit against a burst of sign-ins on a node with 16
+      # CPUs (GOMAXPROCS=16 makes Go see them on the 4 vCPUs of the runner). It
+      # fails when a request fails or the container is killed (OOM).
+      - run: MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_DOCKER_ARGS="-e GOMAXPROCS=16" NAME=tugra-memcheck scripts/bench/run.sh
 
   report:
     runs-on: ubuntu-latest

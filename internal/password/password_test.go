@@ -68,3 +68,33 @@ func TestHashingIsBounded(t *testing.T) {
 		t.Errorf("Verify with no free slot: %v, %v", ok, err)
 	}
 }
+
+func TestConcurrency(t *testing.T) {
+	for cpus, want := range map[int]int{0: 1, 1: 1, 2: 2, 4: 4, 5: MaxConcurrent, 16: MaxConcurrent, 256: MaxConcurrent} {
+		if got := concurrency(cpus); got != want {
+			t.Errorf("concurrency(%d) = %d, want %d", cpus, got, want)
+		}
+	}
+	if cap(slots) > MaxConcurrent {
+		t.Errorf("%d slots, more than %d", cap(slots), MaxConcurrent)
+	}
+}
+
+// With every slot taken, a caller waits and ends with its context, and the
+// hash cost is the same as before.
+func TestSlotsBoundAndRelease(t *testing.T) {
+	for range cap(slots) {
+		slots <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := Hash(ctx, "x"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Hash with no free slot: err = %v, want a deadline error", err)
+	}
+	for range cap(slots) {
+		<-slots
+	}
+	if h := hash(t, "x"); !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
+		t.Errorf("cost changed: %q", h)
+	}
+}
