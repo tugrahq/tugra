@@ -138,9 +138,8 @@ jobs:
         # kind, kubectl and helm are part of the runner image.
         run: |
           set -e
-          docker pull -q mirror.gcr.io/library/postgres:18-alpine
           kind create cluster --name tugra --wait 120s
-          kind load docker-image --name tugra tugra:ci mirror.gcr.io/library/postgres:18-alpine
+          kind load docker-image --name tugra tugra:ci # PostgreSQL is pulled by the cluster
       - run: scripts/helm/e2e.sh
 
   govulncheck:
