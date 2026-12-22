@@ -3,12 +3,13 @@
 # behind Caddy with its own local certificate for "localhost", signs the first
 # administrator in, and checks what the proxy must not publish. Every secret is
 # made for this run. Needs Docker with compose (2.24 or newer), curl, jq,
-# openssl and the free ports 80 and 443.
+# openssl. It publishes the proxy on a free loopback port only, so a program
+# on 80 or 443 (a runner service, another proxy) cannot break it.
 #
 #   TUGRA_IMAGE=tugra:ci scripts/compose/test.sh   # the image of this checkout
 #   scripts/compose/test.sh                        # the released image of the file
 # KEEP=1 leaves the containers up. HTTPS_PORT=8443 publishes the proxy on that
-# loopback port instead, when 80 and 443 are taken (the public URL stays the same).
+# loopback port instead of one that Docker picks (the public URL stays the same).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -23,12 +24,13 @@ export TUGRA_ENCRYPTION_KEY POSTGRES_PASSWORD PROVISIONER_SECRET TUGRA_ADMIN_EMA
 # A project of its own, so the run does not touch containers of the guide.
 files=(-f "$root/examples/compose/compose.yaml")
 override=$(mktemp)
-if [[ -n "${HTTPS_PORT:-}" ]]; then
-  printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:%s:443"]\n' "$HTTPS_PORT" >"$override"
-  files+=(-f "$override")
-fi
+# Only HTTPS, on a loopback port: the one of HTTPS_PORT, else a free one that
+# Docker picks when the container starts. Never 80, 443 or UDP 443, which the
+# host may use already.
+printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:%s:443"]\n' "${HTTPS_PORT:-}" >"$override"
+files+=(-f "$override")
 compose() { docker compose -p tugra-compose-check "${files[@]}" "$@"; }
-curl() { command curl --connect-to "localhost:443:localhost:${HTTPS_PORT:-443}" "$@"; }
+curl() { command curl --connect-to "localhost:443:127.0.0.1:${HTTPS_PORT}" "$@"; }
 
 cleanup() {
   status=$?
@@ -45,7 +47,13 @@ cleanup() {
 trap cleanup EXIT
 
 compose config --quiet
+# A run that was killed may have left its project behind: start clean.
+compose down -v --remove-orphans >/dev/null 2>&1 || true
 compose up -d --quiet-pull
+if [[ -z "${HTTPS_PORT:-}" ]]; then
+  HTTPS_PORT=$(compose port caddy 443 | sed 's/.*://')
+fi
+[[ "$HTTPS_PORT" =~ ^[0-9]+$ ]] || { echo "no published port for the proxy" >&2; exit 1; }
 base=https://localhost
 # -k: the certificate is made by the local authority of Caddy.
 for _ in $(seq 60); do
