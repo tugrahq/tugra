@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -38,14 +39,69 @@ type Options struct {
 
 // Notifier queues the notices. Its methods never fail and are safe to call on a
 // nil Notifier, which does nothing.
-type Notifier struct{ o Options }
+type Notifier struct {
+	o Options
+
+	mu   sync.Mutex
+	sent map[string]history // by tenant and user
+}
+
+type history struct {
+	times  []time.Time // when the last notices were queued
+	warned bool        // a drop in this window was logged
+}
+
+// A user gets at most burst notices in each window, from one replica. More are
+// dropped and logged once per window, so that a run of changes cannot fill an
+// inbox or the reputation of the SMTP server. The first notice of a window
+// already tells the user that something is going on.
+const (
+	burst  = 5
+	window = 10 * time.Minute
+)
 
 // New returns a Notifier.
 func New(o Options) *Notifier {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Notifier{o: o}
+	return &Notifier{o: o, sent: map[string]history{}}
+}
+
+// allow says whether the user may get another notice now, and counts it. drop
+// is true for the first notice that is dropped in a window, which is logged.
+func (n *Notifier) allow(tenant string, user pgtype.UUID) (ok, firstDrop bool) {
+	now := n.o.Now()
+	key := tenant + "/" + directory.UUIDString(user)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.sent) > 4096 {
+		for k, h := range n.sent {
+			if len(h.times) == 0 || now.Sub(h.times[len(h.times)-1]) >= window {
+				delete(n.sent, k)
+			}
+		}
+	}
+	h := n.sent[key]
+	recent := h.times[:0:0]
+	for _, t := range h.times {
+		if now.Sub(t) < window {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) == 0 {
+		h.warned = false
+	}
+	h.times = recent
+	if len(recent) >= burst {
+		firstDrop = !h.warned
+		h.warned = true
+		n.sent[key] = h
+		return false, firstDrop
+	}
+	h.times = append(recent, now)
+	n.sent[key] = h
+	return true, false
 }
 
 // timeout bounds the work of one notice. The change it is about is done, and
@@ -112,6 +168,12 @@ func (n *Notifier) send(ctx context.Context, tenant string, user pgtype.UUID, w 
 	fail := func(msg string, err error) {
 		// The error names a step, never the address or the content.
 		n.o.Logger.Warn(msg, "tenant", logsafe.Clean(tenant), "kind", w.kind, "error", err.Error())
+	}
+	if ok, first := n.allow(tenant, user); !ok {
+		if first {
+			fail("security notices of a user are limited, more are dropped", errors.New("rate limit"))
+		}
+		return
 	}
 	on, err := directory.SecurityNoticesOn(ctx, n.o.Pool, tenant)
 	if err != nil {
