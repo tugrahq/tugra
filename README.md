@@ -64,7 +64,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Sizing and benchmark](docs/sizing.md)
 - [Dashboard and alerts](docs/observability.md) (Grafana, Prometheus)
 - [Versioning, compatibility and upgrades](docs/versioning.md)
-- Install with [Docker Compose](docs/guides/docker-compose.md) or the [Helm chart](charts/tugra/README.md)
+- Install with [Docker Compose](docs/guides/docker-compose.md), the [Helm chart](charts/tugra/README.md) or [Argo CD](docs/guides/argocd-install.md)
 - [Backup, restore and a lost encryption key](docs/guides/backup-and-restore.md)
 - Single sign-on: [Grafana](docs/guides/grafana.md), [Argo CD](docs/guides/argocd.md)
 - [Architecture](docs/architecture.md)
