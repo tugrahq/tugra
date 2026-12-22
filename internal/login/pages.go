@@ -159,7 +159,10 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	switch {
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		p.failed(r, tenant, req, "rate_limited")
+		// The start of a lockout is in the log, and not each refusal after it.
+		if limited.Started {
+			p.failed(r, tenant, req, "rate_limited")
+		}
 		p.render(w, r, http.StatusTooManyRequests, tenant, id, user, "Too many attempts. Wait a while and try again.")
 		return
 	case errors.Is(err, signin.ErrBadCredentials):
@@ -264,7 +267,7 @@ func (p *Pages) complete(w http.ResponseWriter, r *http.Request, tenant, issuerU
 // stored, as it may be a password in the wrong field. The same reason is given
 // for an account that exists and one that does not.
 func (p *Pages) failed(r *http.Request, tenant string, req Request, reason string) {
-	p.o.Audit.Record(r.Context(), audit.Event{
+	p.o.Audit.RecordAnonymousFailure(r.Context(), p.o.ClientIP.Addr(r), audit.Event{
 		Tenant: tenant, Action: "user.sign_in", Outcome: audit.Failure,
 		Actor:   audit.Actor{Type: audit.Anonymous, Realm: tenant},
 		Target:  audit.Target{Type: "client", ID: req.ClientID},

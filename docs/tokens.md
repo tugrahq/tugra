@@ -101,6 +101,8 @@ The attempt over the limit and every attempt after it are refused with `429` and
 
 Other flows count apart from sign-in. Every purpose has its own counters, so requests for a password reset email never use up the attempts of sign-in. A purpose can limit per account, email address, IP address and tenant, each with its own window and lockout, and a refused request carries `Retry-After`. The IP address is counted first. A refused request counts only against the IP address and the limit that refused it, so a caller over one limit cannot use up the others.
 
+**Audit events of failures.** The failures of callers who are not known are written to the [audit log](audit.md#failures-of-anonymous-callers) within a budget of 10 events per address and 60 per realm in 5 minutes, then as one `failures_not_recorded` event. A lockout is written once when it starts. The limits above do not change: a failure that is not written still counts.
+
 Errors are `{"error": "..."}`: `invalid_request` (400), `invalid_client` (401), `unauthorized_client` (403, the client lacks `direct_sign_in`), `invalid_credentials` (401), `too_many_attempts` (429) and `server_error` (500). `invalid_credentials` is the same for a wrong password, an unknown user and a user who cannot sign in, so it does not reveal which accounts exist. Only active users with a password can sign in.
 
 ### OpenID Connect

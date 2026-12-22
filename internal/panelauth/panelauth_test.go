@@ -100,6 +100,7 @@ func newFixture(t *testing.T) fixture {
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	factors := totp.NewStore(pool, box, limiter, discard)
 	recorder := audit.NewRecorder(pool, discard)
+	recorder.Limiter = limiter
 	f.sessions, err = panelsession.NewService(panelsession.Options{Pool: pool, PublicURL: publicURL, CSRFKeys: box.DeriveAll("panel-csrf"), Audit: recorder, Logger: discard})
 	must(err)
 	f.keys = keys.NewStore(pool, box)
@@ -107,7 +108,7 @@ func newFixture(t *testing.T) fixture {
 	managers.AcceptPanelSessions(f.sessions)
 	endpoint := panelauth.New(panelauth.Options{
 		Pool: pool, Sessions: f.sessions, Authenticator: signin.NewAuthenticator(pool, limiter, discard), Factors: factors,
-		Challenges: onetime.New(pool), Audit: recorder, ClientIP: clientip.New(nil), Logger: discard,
+		Challenges: onetime.New(pool), Audit: recorder, Limiter: limiter, ClientIP: clientip.New(nil), Logger: discard,
 	})
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, PanelAPI: endpoint.Handler(),
@@ -1018,4 +1019,72 @@ func TestSameRealmNameGivesNothingInAnother(t *testing.T) {
 		t.Errorf("a user of globex without permissions: %d", res.status)
 	}
 	_ = pgtype.UUID{}
+}
+
+// A flood of failures from one address leaves a few events and the start of the
+// lockout, not a row for each request.
+func TestSignInFailuresDoNotFloodTheAuditLog(t *testing.T) {
+	f := newFixture(t)
+	limited := 0
+	for range 300 {
+		if f.signIn(t, "acme", "ann@acme.example", "wrong password").status == 429 {
+			limited++
+		}
+	}
+	if limited < 280 {
+		t.Fatalf("%d answers were refused", limited)
+	}
+	events := f.events(t, "acme")
+	rows := 0
+	reasons := map[any]int{}
+	for _, e := range events {
+		if e.Action == "panel.sign_in" {
+			rows++
+			reasons[e.Details["reason"]]++
+		}
+	}
+	// 5 wrong passwords and the start of each lockout (of the account and of the
+	// address), and nothing for the 290 refusals after them.
+	if rows > 8 || reasons["invalid_credentials"] != 5 || reasons["rate_limited"] < 1 || reasons["rate_limited"] > 2 {
+		t.Errorf("%d rows: %v", rows, reasons)
+	}
+}
+
+func TestMFAChallengeGuessesAreLimitedAndNotFlooding(t *testing.T) {
+	f := newFixture(t)
+	body := func(i int) map[string]any {
+		return map[string]any{"realm": "acme", "challenge": fmt.Sprintf("guess-%d", i), "code": "123456"}
+	}
+	statuses := map[int]int{}
+	for i := range 80 {
+		statuses[f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa", body: body(i)}).status]++
+	}
+	if statuses[429] < 40 || statuses[400] != ratelimit.PanelChallenge.Source.Max {
+		t.Errorf("answers: %v", statuses)
+	}
+	rows := f.count(t, "acme", "panel.sign_in", "failure")
+	if rows > ratelimit.AnonymousFailure.Source.Max+2 {
+		t.Errorf("%d audit rows", rows)
+	}
+}
+
+// A realm that does not exist answers and counts like one that does, so that
+// the answer and its time do not tell the two apart.
+func TestUnknownRealmCountsAgainstTheAddress(t *testing.T) {
+	f := newFixture(t)
+	last := 0
+	for range ratelimit.SignIn.Source.Max + 1 {
+		last = f.signIn(t, "nowhere", "ann@acme.example", "wrong password").status
+	}
+	if last != 429 {
+		t.Errorf("the attempt over the limit: %d", last)
+	}
+	// The address is now over its limit in the system realm, where the attempts
+	// are counted, as it would be after as many wrong passwords there.
+	if res := f.signIn(t, "", "root@system.example", password); res.status != 429 {
+		t.Errorf("a real realm: %d %s", res.status, res.raw)
+	}
+	if got := f.count(t, "acme", "panel.sign_in", "failure"); got > 1 {
+		t.Errorf("%d events in a realm that was not asked", got)
+	}
 }

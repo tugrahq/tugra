@@ -37,6 +37,13 @@ var decoyHash = sync.OnceValue(func() string {
 	return hash
 })
 
+// Decoy checks a password against a hash of no user and returns nil, so that a
+// request for something that does not exist takes the time of one that does.
+func Decoy(ctx context.Context, secret string) error {
+	_, err := password.Verify(ctx, decoyHash(), secret)
+	return err
+}
+
 // Admit says whether the password of the user that a login stands for may be
 // checked. id is empty if the login is of no user. A user that is not admitted
 // gets the answer, and takes the time, of a wrong password.

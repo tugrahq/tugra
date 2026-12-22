@@ -71,7 +71,10 @@ ON CONFLICT (tenant_id, key) DO UPDATE SET
         WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => $3::float8) THEN NULL
         WHEN r.attempts + 1 > $4::int THEN now() + make_interval(secs => $5::float8)
         ELSE NULL END
-RETURNING COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0)::int AS retry_seconds
+RETURNING COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0)::int AS retry_seconds,
+    -- True only for the attempt that started the lock: now() is the time of the
+    -- transaction, so no later attempt sees a lock that ends a full lockout away.
+    COALESCE(locked_until = now() + make_interval(secs => $5::float8), false)::boolean AS lock_started
 `
 
 type RegisterAttemptParams struct {
@@ -82,11 +85,16 @@ type RegisterAttemptParams struct {
 	LockoutSeconds float64
 }
 
+type RegisterAttemptRow struct {
+	RetrySeconds int32
+	LockStarted  bool
+}
+
 // Counts an attempt before it is checked, so that attempts made at the same
 // moment cannot all pass. Attempts while locked change nothing, so hammering a
 // locked key does not extend the lock. The attempt over the limit locks the key
 // and is refused. A window or a lock that has ended starts a new window.
-func (q *Queries) RegisterAttempt(ctx context.Context, arg RegisterAttemptParams) (int32, error) {
+func (q *Queries) RegisterAttempt(ctx context.Context, arg RegisterAttemptParams) (RegisterAttemptRow, error) {
 	row := q.db.QueryRow(ctx, registerAttempt,
 		arg.TenantID,
 		arg.Key,
@@ -94,7 +102,7 @@ func (q *Queries) RegisterAttempt(ctx context.Context, arg RegisterAttemptParams
 		arg.MaxAttempts,
 		arg.LockoutSeconds,
 	)
-	var retry_seconds int32
-	err := row.Scan(&retry_seconds)
-	return retry_seconds, err
+	var i RegisterAttemptRow
+	err := row.Scan(&i.RetrySeconds, &i.LockStarted)
+	return i, err
 }

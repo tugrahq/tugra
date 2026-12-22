@@ -45,6 +45,23 @@ func NewAuthenticator(pool *pgxpool.Pool, limiter *ratelimit.Limiter, logger *sl
 	return &Authenticator{pool: pool, limiter: limiter, logger: logger}
 }
 
+// Reject answers a sign-in to a realm that does not exist as a sign-in with a
+// wrong password: the attempt counts against the limits of ip, and a hash is
+// computed, so that neither the answer nor its time tells an unknown realm from
+// a known one. It returns a *ratelimit.LimitedError if ip is over its limit and
+// ErrBadCredentials otherwise.
+func (a *Authenticator) Reject(ctx context.Context, secret string, ip netip.Addr) error {
+	// The counters are of the system realm, which every installation has. The
+	// attempt is not about an account, so only the address counts.
+	if _, err := a.limiter.Begin(ctx, directory.SystemTenant, "", ip); err != nil {
+		return err
+	}
+	if err := directory.Decoy(ctx, secret); err != nil {
+		return err
+	}
+	return ErrBadCredentials
+}
+
 // Authenticate returns the active user of tenant whose email address or
 // username is login, if the password is right. The attempt counts against the
 // limits of the account and of ip, which may be invalid if it is not known; then

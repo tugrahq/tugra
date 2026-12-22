@@ -261,7 +261,7 @@ The licenses of everything inside the image are in [`THIRD_PARTY_LICENSES.md`](.
 
 ## Audit retention
 
-Audit events are kept without limit. To delete old ones, set `TUGRA_AUDIT_RETENTION_DAYS` (30 to 36500) on every replica. Tugra logs `audit events are deleted after the retention` at startup, and `audit events purged` with the count and the cut-off time for each run that deleted events. See [Retention](audit.md#retention). The first start of a release with the index `audit_events_by_age` builds it without blocking writes.
+Audit events are kept without limit, and Tugra logs a hint about it at startup. Set a retention for an instance that is open to the internet. To delete old ones, set `TUGRA_AUDIT_RETENTION_DAYS` (30 to 36500) on every replica. Tugra logs `audit events are deleted after the retention` at startup, and `audit events purged` with the count and the cut-off time for each run that deleted events. See [Retention](audit.md#retention). The first start of a release with the index `audit_events_by_age` builds it without blocking writes.
 
 ## Reset the second factor of a system administrator
 

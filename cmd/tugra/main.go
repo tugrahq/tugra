@@ -115,7 +115,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if cfg.AuditRetention > 0 {
 		logger.Info("audit events are deleted after the retention", "days", int(cfg.AuditRetention.Hours()/24))
 	} else {
-		logger.Info("audit events are kept without limit")
+		logger.Info("audit events are kept without limit", "hint", "set TUGRA_AUDIT_RETENTION_DAYS to bound the size of the audit table")
 	}
 	// Before anything else, so that a wrong file stops a new version while the
 	// old one keeps running.
@@ -154,6 +154,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	notices := notice.New(notice.Options{Pool: pool, Queue: emails, Logger: logger})
 	recorder.Notify = notices.Observe
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
+	recorder.Limiter = limiter
 	factors := totp.NewStore(pool, box, limiter, logger)
 	// Every stored secret is in this list, so that a key rotation moves it.
 	secrets := []secretStore{signingKeys, smtp, emails, factors}
@@ -275,7 +276,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		adminPanel = panel.Handler()
 		adminPanelAPI = panelauth.New(panelauth.Options{
 			Pool: pool, Sessions: panelSessions, Authenticator: authenticator, Factors: factors, Challenges: oneTime,
-			Audit: recorder, ClientIP: resolver, Logger: logger,
+			Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger,
 		}).Handler()
 		// The cookie of the panel is the one thing besides a token that the
 		// management API accepts, and only while the panel is on.

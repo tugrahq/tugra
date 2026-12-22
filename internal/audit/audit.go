@@ -7,8 +7,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
 // Outcomes.
@@ -75,6 +78,9 @@ type Recorder struct {
 	// in the request that made the event, with a context that outlives it, and
 	// must neither fail nor take long. Set it before the recorder is used.
 	Notify func(ctx context.Context, e Event)
+	// Limiter, if set, caps RecordAnonymousFailure. Set it before the recorder
+	// is used. Without it every failure is written.
+	Limiter *ratelimit.Limiter
 }
 
 // NewRecorder returns a Recorder that writes to pool.
@@ -107,6 +113,54 @@ func (r *Recorder) Record(ctx context.Context, e Event) {
 		r.logger.Error("cannot record an audit event", "tenant", logsafe.Clean(e.Tenant), "action", logsafe.Clean(e.Action), "outcome", logsafe.Clean(e.Outcome),
 			"actor", logsafe.Clean(e.Actor.Type+":"+e.Actor.ID), "target", logsafe.Clean(e.Target.Type+":"+e.Target.ID), "error", err.Error())
 	}
+}
+
+// RecordAnonymousFailure stores a failure of a caller who proved nothing, such
+// as a wrong password, and who can make it as often as they like. Each address
+// and each realm has a budget of events for a window (ratelimit.AnonymousFailure).
+// Beyond it the event is only counted for the metrics, and one event says that
+// failures were left out, so the log cannot be filled from outside and a flood
+// is still visible. The first failures of a window are written as before. ip may
+// be invalid if it is not known.
+func (r *Recorder) RecordAnonymousFailure(ctx context.Context, ip netip.Addr, e Event) {
+	if r.Limiter == nil {
+		r.Record(ctx, e)
+		return
+	}
+	_, err := r.Limiter.Allow(ctx, ratelimit.AnonymousFailure, e.Tenant, ratelimit.Subjects{Source: ip})
+	if err == nil {
+		r.Record(ctx, e)
+		return
+	}
+	var limited *ratelimit.LimitedError
+	if !errors.As(err, &limited) {
+		// The counters cannot be read: keep the event rather than lose it.
+		r.logger.Error("cannot count an anonymous failure", "tenant", logsafe.Clean(e.Tenant), "error", err.Error())
+		r.Record(ctx, e)
+		return
+	}
+	if r.Observe != nil {
+		r.Observe(e.Action, e.Outcome)
+	}
+	if !limited.Started {
+		return
+	}
+	// The start of a cap is written once, and a few of them for a realm.
+	if _, err := r.Limiter.Allow(ctx, ratelimit.AnonymousSummary, e.Tenant, ratelimit.Subjects{}); err != nil {
+		return
+	}
+	scope := "address"
+	if limited.Counter == "tenant" {
+		scope = "realm"
+	}
+	rule := ratelimit.AnonymousFailure.Source
+	if scope == "realm" {
+		rule = ratelimit.AnonymousFailure.Tenant
+	}
+	r.Record(ctx, Event{
+		Tenant: e.Tenant, Action: e.Action, Outcome: Failure, Actor: e.Actor, Target: e.Target,
+		Details: map[string]any{"reason": "failures_not_recorded", "scope": scope, "limit": rule.Max, "window_seconds": int(rule.Window.Seconds())},
+	})
 }
 
 // secretWords mark keys of details that must not be stored.

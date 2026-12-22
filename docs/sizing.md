@@ -77,6 +77,12 @@ The cost of the hash is fixed in the code (argon2id, 19 MiB, 2 passes, 1 lane, t
 
 The same hashes, timed alone, on a machine with 2 workers: 17.5 ms and 91 per second at the default; 28 ms at 19 MiB and 3 passes; 48 ms at 46 MiB and 2 passes; 97 ms at 64 MiB and 3 passes; 193 ms at 128 MiB and 3 passes (`bench hash`). The cost grows about with memory times passes, and memory under load grows with the memory of the hash times the number of CPUs.
 
+## Load from callers who are not known
+
+Some work can be asked for by anybody who reaches the port, and Tugra bounds it, so that the sizes above hold under attack too.
+
+- **Audit events of failures.** The failures of callers who proved nothing write at most about 73 events in 5 minutes for each realm (see [Failures of anonymous callers](audit.md#failures-of-anonymous-callers)), about 10 MB a day, whatever the number of requests. Measured with 3000 wrong sign-ins to the admin panel from one address, on 2 cores: 3000 audit rows before, 7 after.
+
 ## How many replicas
 
 The table counts replicas with 2 CPUs and 256 MiB (Tugra) and plans for 70% of the limit, so that a burst does not make the latency jump. Use at least 2 replicas for availability whatever the rate. It assumes that the load is only that call; a real load is a mix, so add the lines of the calls you use.
