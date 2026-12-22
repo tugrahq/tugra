@@ -24,10 +24,12 @@ export function App() {
   }
   if (state.kind === "in") {
     const active = route.kind === "screen" ? route.path : "";
+    const rest = route.kind === "screen" ? route.rest : [];
     return (
       <Shell
         session={state.session}
         active={active}
+        rest={rest}
         onSignedOut={() => {
           rememberRealm(state.session.realm);
           setState({ kind: "out" });

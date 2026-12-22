@@ -1,0 +1,482 @@
+import { useState, type ReactNode } from "react";
+import {
+  deleteUser,
+  endAllSessions,
+  endSession,
+  formatTime,
+  getUser,
+  giveRole,
+  holds,
+  listSessions,
+  markVerified,
+  parseMetadata,
+  resetMfa,
+  roleIds,
+  saveProfile,
+  sendVerification,
+  setPassword,
+  setState,
+  takeRole,
+  titleOf,
+  type User,
+  type UserSession,
+} from "./manage";
+import { usersPath } from "./route";
+import { stateTone, stateWord, type Context } from "./Users";
+import { Breadcrumb, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Status, useAction, useLoad, usePaged } from "./ui";
+
+export function UserDetail(props: { ctx: Context; id: string }) {
+  const { ctx, id } = props;
+  const { state, reload } = useLoad(() => getUser(ctx.tenant, id), [ctx.tenant, id]);
+  return (
+    <>
+      <Breadcrumb
+        trail={[
+          { label: "Users", href: usersPath(ctx.tenantParam) },
+          { label: state.kind === "ready" ? titleOf(state.data) : "User" },
+        ]}
+      />
+      <Gate state={state} reload={reload}>
+        {(user) => <Detail ctx={ctx} user={user} reload={reload} />}
+      </Gate>
+    </>
+  );
+}
+
+/** A locked section shows why it is read-only, in one short line. */
+const lockedReason = "The configuration file manages this user. Change it there.";
+
+function Detail(props: { ctx: Context; user: User; reload: () => void }) {
+  const { ctx, user, reload } = props;
+  const canWrite = holds(ctx.caller, "tugra:users:write");
+  const [locked, setLocked] = useState(false);
+  const editable = canWrite && !locked && user.state !== "deleted";
+  const [gone, setGone] = useState(false);
+  if (gone) {
+    return (
+      <>
+        <Header title="User deleted" />
+        <p>
+          The user and their personal data are removed. <a href={usersPath(ctx.tenantParam)}>Back to users</a>
+        </p>
+      </>
+    );
+  }
+  return (
+    <>
+      <Header title={titleOf(user)} />
+      {!canWrite && <p className="muted">You can read this user but not change them.</p>}
+      {locked && <Notice kind="error">{lockedReason}</Notice>}
+      <ProfileSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
+      <StateSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
+      <EmailSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
+      <PasswordSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
+      <RolesSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
+      <MfaSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
+      <SessionsSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
+      <DeleteSection ctx={ctx} user={user} editable={editable} onDeleted={() => setGone(true)} onLocked={() => setLocked(true)} />
+    </>
+  );
+}
+
+interface SectionProps {
+  ctx: Context;
+  user: User;
+  editable: boolean;
+  onLocked: () => void;
+}
+
+/** An action that tells the screen when the configuration file owns the user. */
+function useGuarded(onLocked: () => void) {
+  return useAction(onLocked);
+}
+
+function ProfileSection(props: SectionProps & { onChanged: () => void }) {
+  const { ctx, user, editable } = props;
+  const [editing, setEditing] = useState(false);
+  const action = useGuarded(props.onLocked);
+  const [f, setF] = useState({ email: user.email, username: user.username, name: user.name, metadata: Object.keys(user.metadata).length === 0 ? "" : JSON.stringify(user.metadata, null, 2) });
+  const [problem, setProblem] = useState("");
+  const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value });
+  const summary = (
+    <>
+      <div>{[user.name, user.email, user.username].filter((x) => x !== "").join(" · ") || "No name, email or username."}</div>
+      {Object.keys(user.metadata).length > 0 && (
+        <pre className="metadata">
+          {JSON.stringify(user.metadata, null, 2)}
+        </pre>
+      )}
+    </>
+  );
+  return (
+    <Section
+      title="Profile"
+      value={summary}
+      actions={
+        editable && !editing ? (
+          <button type="button" onClick={() => setEditing(true)}>
+            Edit
+          </button>
+        ) : undefined
+      }
+    >
+      {editing && (
+        <form
+          className="panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const meta = parseMetadata(f.metadata);
+            if (!meta.ok) {
+              setProblem(meta.message);
+              return;
+            }
+            setProblem("");
+            void action.run(async () => void (await saveProfile(ctx.tenant, user.id, { email: f.email.trim(), username: f.username.trim(), name: f.name.trim(), metadata: meta.value }))).then((ok) => {
+              if (ok) {
+                setEditing(false);
+                props.onChanged();
+              }
+            });
+          }}
+        >
+          <Field label="Name" id="p-name">
+            <input id="p-name" value={f.name} onChange={set("name")} />
+          </Field>
+          <Field label="Email" id="p-email" help="Changing the email address marks it as not verified.">
+            <input id="p-email" type="email" value={f.email} onChange={set("email")} />
+          </Field>
+          <Field label="Username" id="p-username">
+            <input id="p-username" value={f.username} onChange={set("username")} />
+          </Field>
+          <Field label="Metadata" id="p-metadata" help="A JSON object for the fields of your applications, up to 16 KiB. Only administrators can write it.">
+            <textarea id="p-metadata" rows={6} spellCheck={false} value={f.metadata} onChange={set("metadata")} />
+          </Field>
+          {problem !== "" && <Notice kind="error">{problem}</Notice>}
+          {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+          <div className="form-actions">
+            <button type="submit" disabled={action.busy}>
+              Save
+            </button>
+            <button type="button" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </Section>
+  );
+}
+
+function StateSection(props: SectionProps & { onChanged: () => void }) {
+  const { ctx, user, editable } = props;
+  const action = useGuarded(props.onLocked);
+  const toggle = user.state === "active" ? "suspended" : user.state === "suspended" ? "active" : null;
+  return (
+    <Section
+      title="Status"
+      value={<Status tone={stateTone(user.state)}>{stateWord(user.state)}</Status>}
+      actions={
+        editable && toggle === "suspended" ? (
+          <ConfirmButton
+            label="Suspend"
+            question="Suspend this user? They cannot sign in, and their sessions end."
+            confirm="Suspend"
+            onConfirm={() => action.run(() => setState(ctx.tenant, user.id, "suspended")).then((ok) => { if (ok) props.onChanged(); return ok; })}
+          />
+        ) : editable && toggle === "active" ? (
+          <button type="button" disabled={action.busy} onClick={() => void action.run(() => setState(ctx.tenant, user.id, "active")).then((ok) => ok && props.onChanged())}>
+            Activate
+          </button>
+        ) : undefined
+      }
+    >
+      {user.state === "invited" && <p className="muted">This user has not accepted the invitation yet. Manage it under Invitations.</p>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}
+
+function EmailSection(props: SectionProps & { onChanged: () => void }) {
+  const { ctx, user, editable } = props;
+  const action = useGuarded(props.onLocked);
+  const [done, setDone] = useState("");
+  const verifiedAlready = user.emailVerified;
+  return (
+    <Section
+      title="Email"
+      value={
+        user.email === "" ? (
+          "No email address."
+        ) : (
+          <>
+            {user.email} <Status tone={verifiedAlready ? "ok" : "warn"}>{verifiedAlready ? "Verified" : "Not verified"}</Status>
+          </>
+        )
+      }
+      actions={
+        editable && user.email !== "" && !verifiedAlready ? (
+          <>
+            {ctx.tenant !== "system" && (
+              <button
+                type="button"
+                disabled={action.busy}
+                onClick={() => {
+                  setDone("");
+                  void action.run(() => sendVerification(ctx.tenant, user.id)).then((ok) => ok && setDone("A verification link is on its way."));
+                }}
+              >
+                Send verification link
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={action.busy}
+              onClick={() => {
+                setDone("");
+                void action.run(() => markVerified(ctx.tenant, user.id)).then((ok) => ok && props.onChanged());
+              }}
+            >
+              Mark as verified
+            </button>
+          </>
+        ) : undefined
+      }
+    >
+      {done !== "" && <Notice kind="ok">{done}</Notice>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}
+
+function PasswordSection(props: Omit<SectionProps, "user"> & { user: User }) {
+  const { ctx, user, editable } = props;
+  const [open, setOpen] = useState(false);
+  const [password, setPasswordText] = useState("");
+  const [done, setDone] = useState(false);
+  const action = useGuarded(props.onLocked);
+  if (!editable) {
+    return null; // nothing to read here: the password is never shown
+  }
+  return (
+    <Section
+      title="Password"
+      value="Setting a password ends all sessions of the user."
+      actions={
+        editable && !open ? (
+          <button type="button" onClick={() => { setOpen(true); setDone(false); }}>
+            Set password
+          </button>
+        ) : undefined
+      }
+    >
+      {open && (
+        <form
+          className="panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const typed = password;
+            // The password is not kept: the field is empty before the answer comes.
+            setPasswordText("");
+            void action.run(() => setPassword(ctx.tenant, user.id, typed)).then((ok) => {
+              if (ok) {
+                setOpen(false);
+                setDone(true);
+              }
+            });
+          }}
+        >
+          {/* Lets a password manager tell which account the new password is for. */}
+          <input type="text" className="visually-hidden" tabIndex={-1} aria-hidden="true" autoComplete="username" readOnly value={user.email || user.username || user.id} />
+          <Field label="New password" id="new-password">
+            <input id="new-password" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPasswordText(e.target.value)} />
+          </Field>
+          {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+          <div className="form-actions">
+            <button type="submit" disabled={action.busy}>
+              Set password
+            </button>
+            <button type="button" onClick={() => { setOpen(false); setPasswordText(""); }}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {done && <Notice kind="ok">The password is set. The sessions of the user ended.</Notice>}
+    </Section>
+  );
+}
+
+function RolesSection(props: SectionProps & { onChanged: () => void }) {
+  const { ctx, user, editable } = props;
+  // Only someone who can change roles needs the list of them.
+  const roles = useLoad(() => (editable ? roleIds(ctx.tenant) : Promise.resolve(null)), [ctx.tenant, editable]);
+  const action = useGuarded(props.onLocked);
+  const [pick, setPick] = useState("");
+  const [typed, setTyped] = useState("");
+  const options = roles.state.kind === "ready" && roles.state.data !== null ? roles.state.data.filter((r) => !user.roles.includes(r)) : null;
+  const canList = roles.state.kind === "ready" && roles.state.data !== null;
+  const role = canList ? pick : typed.trim();
+  return (
+    <Section title="Roles" value={user.roles.length === 0 ? "No roles." : undefined}>
+      {user.roles.length > 0 && (
+        <ul className="rows" aria-label="Roles">
+          {user.roles.map((r) => (
+            <li key={r}>
+              <span>{r}</span>
+              {editable && (
+                <button type="button" disabled={action.busy} aria-label={`Remove role ${r}`} onClick={() => void action.run(() => takeRole(ctx.tenant, user.id, r)).then((ok) => ok && props.onChanged())}>
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editable && roles.state.kind === "ready" && (
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (role === "") return;
+            void action.run(() => giveRole(ctx.tenant, user.id, role)).then((ok) => {
+              if (ok) {
+                setPick("");
+                setTyped("");
+                props.onChanged();
+              }
+            });
+          }}
+        >
+          {options !== null ? (
+            <>
+              <label htmlFor="add-role" className="visually-hidden">
+                Role to add
+              </label>
+              <select id="add-role" value={pick} onChange={(e) => setPick(e.target.value)}>
+                <option value="">Choose a role</option>
+                {options.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <>
+              <label htmlFor="add-role" className="visually-hidden">
+                Role id to add
+              </label>
+              <input id="add-role" placeholder="Role id" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </>
+          )}
+          <button type="submit" disabled={action.busy || role === ""}>
+            Add role
+          </button>
+        </form>
+      )}
+      {roles.state.kind === "error" && <Notice kind="error">{roles.state.message}</Notice>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}
+
+function MfaSection(props: SectionProps & { onChanged: () => void }) {
+  const { ctx, user, editable } = props;
+  const action = useGuarded(props.onLocked);
+  const system = ctx.tenant === "system";
+  let actions: ReactNode;
+  if (editable && user.mfaEnabled && !system) {
+    actions = (
+      <ConfirmButton
+        label="Reset second factor"
+        question="Reset the second factor? The sessions of the user end, and they set up a new one at the next sign-in."
+        confirm="Reset"
+        onConfirm={() => action.run(() => resetMfa(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
+      />
+    );
+  }
+  return (
+    <Section title="Second factor" value={<Status tone={user.mfaEnabled ? "ok" : "off"}>{user.mfaEnabled ? "Set up" : "Not set up"}</Status>} actions={actions}>
+      {system && user.mfaEnabled && <p className="muted">A system administrator is reset from the command line. See the installation guide.</p>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}
+
+function SessionsSection(props: Omit<SectionProps, "user"> & { user: User }) {
+  const { ctx, user, editable } = props;
+  const paged = usePaged((after) => listSessions(ctx.tenant, user.id, after), [ctx.tenant, user.id]);
+  const action = useGuarded(props.onLocked);
+  return (
+    <Section
+      title="Sessions"
+      value={!paged.loading && paged.items.length === 0 && paged.error === "" ? "No open session." : undefined}
+      actions={
+        editable && paged.items.length > 0 ? (
+          <ConfirmButton
+            label="End all sessions"
+            question="End every session of this user?"
+            confirm="End all"
+            onConfirm={() => action.run(() => endAllSessions(ctx.tenant, user.id)).then((ok) => { if (ok) paged.reload(); return ok; })}
+          />
+        ) : undefined
+      }
+    >
+      {paged.items.length > 0 && (
+        <ul className="rows" aria-label="Sessions">
+          {paged.items.map((s) => (
+            <SessionRow key={s.id} session={s} editable={editable} busy={action.busy} onEnd={() => action.run(() => endSession(ctx.tenant, user.id, s.id)).then((ok) => ok && paged.reload())} />
+          ))}
+        </ul>
+      )}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+      <ListFooter paged={paged} empty="" />
+    </Section>
+  );
+}
+
+function SessionRow(props: { session: UserSession; editable: boolean; busy: boolean; onEnd: () => void }) {
+  const { session: s } = props;
+  const what = s.type === "sso" ? "Browser sign-in" : `Client ${s.clientId}`;
+  return (
+    <li>
+      <div>
+        <div>{what}</div>
+        <div className="muted">
+          Signed in {formatTime(s.authTime)} · last used {formatTime(s.lastUsedAt)} · ends {formatTime(s.expiresAt)}
+        </div>
+      </div>
+      {props.editable && (
+        <button type="button" disabled={props.busy} aria-label={`End session: ${what}`} onClick={props.onEnd}>
+          End
+        </button>
+      )}
+    </li>
+  );
+}
+
+function DeleteSection(props: Omit<SectionProps, "user"> & { user: User; onDeleted: () => void }) {
+  const { ctx, user, editable } = props;
+  const action = useGuarded(props.onLocked);
+  if (!editable) {
+    return null;
+  }
+  return (
+    <Section
+      title="Delete user"
+      value="Removes the user and their personal data. This cannot be undone."
+      actions={
+        editable ? (
+          <ConfirmButton
+            label="Delete user"
+            question="Delete this user for good?"
+            confirm="Delete"
+            onConfirm={() => action.run(() => deleteUser(ctx.tenant, user.id)).then((ok) => { if (ok) props.onDeleted(); return ok; })}
+          />
+        ) : undefined
+      }
+    >
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}

@@ -220,3 +220,262 @@ button.link {
   font-size: var(--font-size-title);
   font-weight: var(--font-weight-strong);
 }
+
+/* Lists: plain rows with hairline separators. No cards, no shadows, no stripes. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rows > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.rows .actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.list-foot {
+  padding: var(--space-4) 0;
+}
+
+.list-foot:empty {
+  display: none;
+}
+
+.section .value .status {
+  margin-left: var(--space-2);
+}
+
+.search {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.search input {
+  flex: 1;
+}
+
+.toolbar {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.toolbar:empty {
+  display: none;
+}
+
+.tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.tabs a {
+  color: var(--color-text-muted);
+  text-decoration: none;
+  padding: var(--space-1) 0;
+  border-bottom: 2px solid transparent;
+}
+
+.tabs a[aria-current="page"] {
+  color: var(--color-text);
+  font-weight: var(--font-weight-strong);
+  border-bottom-color: var(--color-accent);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Status: a small dot and a short word. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--color-status-off);
+}
+
+.dot.ok {
+  background: var(--color-status-ok);
+}
+
+.dot.warn {
+  background: var(--color-status-warn);
+}
+
+.ok {
+  color: var(--color-status-ok);
+  font-size: var(--font-size-small);
+}
+
+/* Detail page: stacked sections, breadcrumb above the title. */
+.crumbs ol {
+  list-style: none;
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-text-muted);
+}
+
+.crumbs li + li::before {
+  content: "/";
+  margin-right: var(--space-2);
+}
+
+.section {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.section h2 {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-strong);
+}
+
+.section .value {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.section .actions {
+  flex: 1;
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.section > .rows,
+.section > .panel,
+.section > .inline-form,
+.section > p,
+.section > .list-foot {
+  margin-top: var(--space-3);
+}
+
+.metadata {
+  margin: var(--space-2) 0 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Forms inside a page. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: var(--width-form);
+  padding: var(--space-4) 0;
+}
+
+.panel fieldset {
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+}
+
+.check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.form-actions,
+.inline-form {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.field.inline {
+  flex-direction: row;
+  align-items: center;
+}
+
+textarea,
+select {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+}
+
+select {
+  height: var(--control-height);
+}
+
+textarea {
+  font-family: var(--font-family-mono);
+}
+
+/* A dangerous action is a plain button; the confirmation is a sentence and two buttons. */
+.confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  max-width: 24rem;
+  font-size: var(--font-size-small);
+}
+
+.confirm > span {
+  flex-basis: 100%;
+  text-align: right;
+}
+
+button.danger {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}

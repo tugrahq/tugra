@@ -1,10 +1,15 @@
 import { useState } from "react";
 import { signOut, type Session } from "./api";
+import { me, tenantOf } from "./manage";
 import { screenPath, screens } from "./route";
+import { UserDetail } from "./UserDetail";
+import { contextOf, UsersScreen } from "./Users";
+import { Gate, Header, useLoad } from "./ui";
 
 /** The panel after sign-in: the left menu and the title. The screens come with later issues. */
-export function Shell(props: { session: Session; active: string; onSignedOut: () => void }) {
+export function Shell(props: { session: Session; active: string; rest?: string[]; onSignedOut: () => void }) {
   const { session, active, onSignedOut } = props;
+  const caller = useLoad(me, []);
   const [failed, setFailed] = useState(false);
   const current = screens.find((s) => s.path === active) ?? screens[0];
 
@@ -40,10 +45,23 @@ export function Shell(props: { session: Session; active: string; onSignedOut: ()
         </div>
       </nav>
       <main className="content">
-        <header>
-          <h1>{current.title}</h1>
-        </header>
-        <p className="muted">This screen is not built yet.</p>
+        <Gate state={caller.state} reload={caller.reload}>
+          {(who) => {
+            if (current.path !== "users") {
+              return (
+                <>
+                  <Header title={current.title} />
+                  <p className="muted">This screen is not built yet.</p>
+                </>
+              );
+            }
+            const ctx = contextOf(who, tenantOf(who, window.location.search));
+            const rest = props.rest ?? [];
+            if (rest.length === 0) return <UsersScreen ctx={ctx} view="users" />;
+            if (rest[0] === "invitations") return <UsersScreen ctx={ctx} view="invitations" />;
+            return <UserDetail ctx={ctx} id={rest[0] ?? ""} />;
+          }}
+        </Gate>
       </main>
     </div>
   );
