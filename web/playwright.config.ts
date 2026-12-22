@@ -9,7 +9,7 @@
 //   TUGRA_E2E_VISUAL=1      only visual.spec.ts, in Chromium: pictures against the committed baselines
 // and runs them in the pinned Playwright image (scripts/e2e/playwright.sh).
 // The administrator, the encryption key and the certificate of the test mail server are throwaway values
-// made for the run (the certificate needs the openssl command).
+// made for the run (the certificate needs /usr/bin/openssl).
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -35,7 +35,7 @@ if (mailDir === undefined) {
   mailDir = mkdtempSync(join(tmpdir(), "tugra-e2e-mail-"));
   process.env.TUGRA_E2E_MAIL_DIR = mailDir;
   execFileSync(
-    "openssl",
+    "/usr/bin/openssl", // a fixed path, not a search of PATH
     ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
       "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost", "-keyout", join(mailDir, "key.pem"), "-out", join(mailDir, "cert.pem")],
     { stdio: "ignore" },

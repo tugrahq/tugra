@@ -77,7 +77,7 @@ export async function startMailSink(): Promise<MailSink> {
           // Tugra sends only over TLS: a message before STARTTLS is a bug of the test or of Tugra.
           say(secure ? "250 ok" : "530 start TLS first");
         } else if (verb === "RCPT") {
-          to = (/<([^>]*)>/.exec(line)?.[1] ?? "").toLowerCase();
+          to = line.slice(line.indexOf("<") + 1, line.lastIndexOf(">")).toLowerCase();
           say("250 ok");
         } else if (verb === "DATA") {
           data = "";
