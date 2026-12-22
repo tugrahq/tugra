@@ -18,7 +18,7 @@ MEDIUM = 2
 
 def accepted(rules_path):
     ids = {}
-    with open(rules_path, newline="") as f:
+    with open(rules_path, newline="") as f:  # NOSONAR: a tool for the command line and CI, the paths are the caller's own
         for row in csv.reader(f, delimiter="\t"):
             if not row or row[0].startswith("#"):
                 continue
@@ -35,7 +35,7 @@ def main(argv):
     ids = accepted(argv[1])
     failed = False
     for path in argv[2:]:
-        with open(path) as f:
+        with open(path) as f:  # NOSONAR: same as above
             report = json.load(f)
         alerts = [a for site in report.get("site", []) for a in site.get("alerts", [])]
         print(f"{path}: {len(alerts)} alert(s)")
