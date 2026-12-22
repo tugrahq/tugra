@@ -176,6 +176,17 @@ jobs:
           kind load docker-image --name tugra tugra:ci # PostgreSQL is pulled by the cluster
       - run: scripts/helm/e2e.sh
 
+  compose:
+    # The example of docs/guides/docker-compose.md with the image of this commit,
+    # behind Caddy with a local certificate: signs in, checks what the proxy does
+    # not publish, and removes everything.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t tugra:ci .
+      - run: TUGRA_IMAGE=tugra:ci scripts/compose/test.sh
+
   govulncheck:
     runs-on: ubuntu-latest
     env:
@@ -226,7 +237,7 @@ jobs:
 
   report:
     runs-on: ubuntu-latest
-    needs: [lint, test, panel, fuzz, image, chart, upgrade, govulncheck, sonar, conformance]
+    needs: [lint, test, panel, fuzz, image, chart, compose, upgrade, govulncheck, sonar, conformance]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     permissions:
       issues: write

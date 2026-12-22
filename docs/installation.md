@@ -39,6 +39,10 @@ docker run --rm -p 8080:8080 \
 
 From inside a container, the database is not `localhost`; use its address in `TUGRA_DATABASE_URL`.
 
+### Docker Compose
+
+For one host without Kubernetes, [Install Tugra with Docker Compose](guides/docker-compose.md) starts Tugra, PostgreSQL and Caddy (TLS) from [examples/compose](../examples/compose), with backups, upgrades and key rotation.
+
 ### Kubernetes
 
 The [Helm chart](../charts/tugra/README.md) installs Tugra with several replicas, probes and a disruption budget. It does not run PostgreSQL, and it takes the database URL and the encryption key from Secrets that already exist (for example from Sealed Secrets). It never creates or shows a secret. Its Ingress publishes the sign-in and token endpoints, not `/metrics`.

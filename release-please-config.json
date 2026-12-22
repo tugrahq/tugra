@@ -13,6 +13,14 @@
         {
           "type": "generic",
           "path": "charts/tugra/Chart.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "examples/compose/compose.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "docs/guides/docker-compose.md"
         }
       ]
     }

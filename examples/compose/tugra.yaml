@@ -1,0 +1,11 @@
+# Declarative configuration (docs/declarative-config.md). Secrets are never
+# written here: ${NAME} is read from the environment of the container.
+version: 1
+system:
+  clients:
+    # Creates tenants and users, and signs the administrator in, with the
+    # management API. Remove it when you no longer need it.
+    - id: provisioner
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials, direct_sign_in]
+      management_api: true
