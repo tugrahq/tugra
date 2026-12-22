@@ -131,6 +131,19 @@ The nightly workflow also holds four small proofs (#227). Each runs locally with
 - **Fresh install.** `scripts/docs/run.py quickstart` follows the quick start of the README: Docker Compose, then the panel in a browser (`web/e2e/journey.spec.ts`), then the sign-in of a user with a client. The test reads the README and fails when a name in bold (a button, a menu entry) is not one that it clicked, or the other way round, so a change of the README and of the test go together. If this breaks, a new person cannot start.
 - **Visual regression.** `web/e2e/visual.spec.ts` takes a picture of each screen of the panel and of the built-in pages, in light and dark, and compares it with `web/e2e/baselines/` (about one pixel in a thousand may differ). Times, ids and keys are replaced by fixed text before the picture. Run it with `scripts/e2e/playwright.sh visual`. **A pull request that changes the CSS or a screen changes the baselines**: run `scripts/e2e/playwright.sh update-visual` with the same environment, look at every changed picture (`git status web/e2e/baselines`, then open them), and commit them with the change. Say in the pull request what changed and why. Never update the baselines from another image or another machine: the fonts differ, and the nightly run fails for every screen.
 
+The security jobs of `nightly.yml` attack a running Tugra and scan the image and the repository. Their scripts are in `scripts/dast` and run the same on a laptop with Docker (the tools run as pinned containers):
+
+```sh
+scripts/dast/up.sh                  # PostgreSQL and Tugra of this checkout, with their own secrets
+scripts/dast/schemathesis.sh        # requests generated from docs/openapi.json against the management API
+scripts/dast/zap.sh                 # OWASP ZAP: the public endpoints, the sign-in page, the panel and the API
+scripts/dast/down.sh
+docker build -t tugra:ci . && scripts/dast/trivy.sh image   # and `fs` for the files
+scripts/dast/gitleaks.sh            # secrets in the history (an argument <base>..<head> limits it)
+```
+
+`up.sh` prints where Tugra listens (`NAME` and `PORT` change the names and the port when two runs share a machine). A finding that was reviewed and is accepted goes into the ignore file of its tool, with a reason and a date, and nowhere else: `scripts/dast/schemathesis.toml`, `.zap/rules.tsv`, `.trivyignore.yaml` (each entry expires, and then fails again) and `.gitleaks.toml`. A real vulnerability is not reported in a public issue first: see [SECURITY.md](SECURITY.md). The `gitleaks` and `dependency-review` jobs of `ci.yml` run on pull requests and are not required checks yet. The `scorecard.yml` workflow publishes the [OpenSSF Scorecard](https://scorecard.dev) of the repository every week.
+
 Container images are pulled through `mirror.gcr.io`, because Docker Hub rejects pulls from CI runners at times.
 
 Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto --squash`); only release pull requests are merged by hand.

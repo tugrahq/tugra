@@ -1,0 +1,7 @@
+# Settings of gitleaks (scripts/dast/gitleaks.sh). The default rules stay on.
+# A finding that was reviewed and is no secret is allowed here, with the reason
+# and the date of the review. Without a reason it does not belong here.
+title = "Tugra"
+
+[extend]
+useDefault = true

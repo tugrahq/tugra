@@ -1,0 +1,25 @@
+# The instance that the dynamic scans of scripts/dast attack. The secrets come
+# from the environment of the run, which makes them for each run.
+version: 1
+revision: 1
+
+system:
+  clients:
+    - id: dast # the token of the scanners: a system administrator of the API
+      secret: ${DAST_SECRET}
+      grants: [client_credentials]
+      management_api: true
+
+tenants:
+  - id: scan
+    name: Scan tenant
+    roles:
+      - id: reader
+        permissions: [tugra:users:read]
+    clients:
+      - id: web # shows the built-in sign-in page
+        name: Web
+        secret: ${WEB_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://127.0.0.1:9/callback]
+        scopes: [openid, profile, email, offline_access]

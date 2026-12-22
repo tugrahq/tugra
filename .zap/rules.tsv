@@ -1,0 +1,11 @@
+# Rules of the ZAP scans (scripts/dast/zap.sh and the jobs of nightly.yml).
+# Columns: rule id, IGNORE or WARN, and the reason with the date of the review.
+# A rule that is not here fails the run when its alert has medium risk or
+# higher (scripts/dast/zap_check.py); low and informational alerts only warn.
+10055	WARN	The built-in pages have no form-action in their CSP on purpose: browsers apply it to the redirect that follows a form, and sign-in ends with a redirect to the application (comment of `policy` in internal/page/page.go). The pages that flagged have no form. Reviewed 2026-12-22, issue #224.
+90004	WARN	COEP, COOP and CORP are about isolating a page from other origins. The discovery document and the keys are meant to be read from other origins (the allowed origins of a tenant), and no page embeds or opens another origin. Low risk. Reviewed 2026-12-22, issue #224.
+10063	WARN	A Permissions-Policy would only switch off browser features that no page of Tugra uses. Low risk, and open as a hardening for all pages at once. Reviewed 2026-12-22, issue #224.
+10049	WARN	Informational. Flags the plain 404 answers of the router for /, /t and /robots.txt, and that sensitive-looking answers are not cached (the opposite of a finding). Reviewed 2026-12-22, issue #224.
+10109	WARN	Informational: the panel is a single page application. It is. Reviewed 2026-12-22, issue #224.
+10031	WARN	The id of the sign-in request is echoed into the value of a hidden input. html/template escapes it for the attribute, and the CSP allows no script at all, so it cannot run. Informational. Reviewed 2026-12-22, issue #224.
+10111	WARN	Informational: ZAP noticed the sign-in form. Reviewed 2026-12-22, issue #224.

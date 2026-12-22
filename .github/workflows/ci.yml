@@ -334,6 +334,38 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  gitleaks:
+    # Looks for secrets in the commits of a pull request. Not a required check
+    # until it has been stable for a week. The whole history is scanned every
+    # night (nightly.yml). The scan is in scripts/dast/gitleaks.sh, which also
+    # runs on a laptop.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: scripts/dast/gitleaks.sh "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+
+  dependency-review:
+    # A pull request that adds a dependency with a known vulnerability of high
+    # severity fails. The licenses are checked by the `licenses` job. Not a
+    # required check at first. Needs the dependency graph, which a public
+    # repository has.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          license-check: false
+          comment-summary-in-pr: never
+
   bench:
     # The benchmark of docs/sizing.md against the image of this commit: numbers in
     # the job summary, no threshold. Weekly and on demand, never on a pull request,
