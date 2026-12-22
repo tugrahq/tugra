@@ -147,3 +147,31 @@ func TestFloodOfUnknownLoginsDoesNotStarveAKnownAccount(t *testing.T) {
 		t.Errorf("an address used %d attempts", spent)
 	}
 }
+
+// Wrong passwords from many addresses lock the account for strangers, but not
+// for an address that signed in to it before, and that address is still bound by
+// the limit of one source.
+func TestAccountLockedByManySourcesStillOpensForAKnownSource(t *testing.T) {
+	f := newAuthFixture(t)
+	ctx := context.Background()
+	home := netip.MustParseAddr("203.0.113.9")
+	if _, err := f.auth.Authenticate(ctx, "acme", "ada@acme.com", "correct horse battery", home); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 100 {
+		_, _ = f.auth.Authenticate(ctx, "acme", "ada@acme.com", "wrong password!", netip.MustParseAddr(fmt.Sprintf("198.51.100.%d", i+1)))
+	}
+	var limited *ratelimit.LimitedError
+	if _, err := f.auth.Authenticate(ctx, "acme", "ada@acme.com", "correct horse battery", netip.MustParseAddr("192.0.2.77")); !errors.As(err, &limited) {
+		t.Fatalf("a stranger with the right password while the account is locked: %v", err)
+	}
+	if _, err := f.auth.Authenticate(ctx, "acme", "ada@acme.com", "correct horse battery", home); err != nil {
+		t.Fatalf("the known source: %v", err)
+	}
+	for range ratelimit.SignIn.User.Max {
+		_, _ = f.auth.Authenticate(ctx, "acme", "ada@acme.com", "wrong password!", home)
+	}
+	if _, err := f.auth.Authenticate(ctx, "acme", "ada@acme.com", "correct horse battery", home); !errors.As(err, &limited) {
+		t.Fatalf("the known source after its own limit: %v", err)
+	}
+}

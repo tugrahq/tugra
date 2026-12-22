@@ -42,6 +42,13 @@ type Purpose struct {
 	Address Rule
 	// Source counts per IP address of the end user.
 	Source Rule
+	// Pair makes User count per account and source apart, with the rule of
+	// User, besides a counter of the account alone that allows
+	// AccountFactor times as many attempts and does not stop a source that has
+	// signed in to the account before. A caller who guesses is stopped by the
+	// counter of its source as early as before, while guesses from many
+	// sources cannot lock the real user out of the place they sign in from.
+	Pair bool
 	// Tenant counts all attempts of the purpose in a tenant. It bounds what a
 	// tenant can send, at the price that an attacker who reaches it can refuse
 	// the flow for everybody in the tenant.
@@ -58,6 +65,7 @@ var (
 		Name:   "sign_in",
 		User:   Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
 		Source: Rule{Max: 20, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+		Pair:   true,
 	}
 	// TOTP limits the codes of the second factor, per user. It is its own
 	// purpose, so that neither a right password nor a password reset starts it
@@ -236,6 +244,10 @@ type Subjects struct {
 	Address string
 	// Source may be invalid if it is not known.
 	Source netip.Addr
+	// Via is the source for the counters per account and source of a purpose
+	// with Pair, when Source is not counted by this attempt, because another
+	// call of the same sign-in counts it.
+	Via netip.Addr
 }
 
 // counter is one counter of an attempt.
@@ -269,6 +281,20 @@ func (l *Limiter) Begin(ctx context.Context, tenant, login string, ip netip.Addr
 // so that a caller over one limit cannot fill the others.
 func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, subjects Subjects) (*Attempt, error) {
 	a := &Attempt{limiter: l, tenant: tenant}
+	via := subjects.Source
+	if subjects.Via.IsValid() {
+		via = subjects.Via
+	}
+	pair := purpose.Pair && via.IsValid()
+	accountRule := purpose.User
+	var known map[string]bool
+	if pair {
+		accountRule = accountLimit(purpose.User)
+		var err error
+		if known, err = l.knownSources(ctx, tenant, purpose, via, subjects.User, subjects.ID); err != nil {
+			return nil, err
+		}
+	}
 	// The IP address first, so that a caller over its limit reaches no other
 	// counter. One order everywhere, so that concurrent attempts cannot
 	// deadlock.
@@ -280,8 +306,10 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 	}{
 		{"ip", prefix(subjects.Source), purpose.Source, subjects.Source.IsValid(), false},
 		{"ip48", prefix48(subjects.Source), aggregate(purpose.Source), is6(subjects.Source), false},
-		{"account", identity.Normalize(subjects.User), purpose.User, subjects.User != "", true},
-		{"id", subjects.ID, purpose.User, subjects.ID != "", true},
+		{"pair", pairValue(subjects.User, via), purpose.User, pair && subjects.User != "", true},
+		{"account", identity.Normalize(subjects.User), accountRule, subjects.User != "" && !knownSource(known, l.key(purpose.Name, "known", pairValue(subjects.User, via))), true},
+		{"pairid", pairValue(subjects.ID, via), purpose.User, pair && subjects.ID != "", true},
+		{"id", subjects.ID, accountRule, subjects.ID != "" && !knownSource(known, l.key(purpose.Name, "known", pairValue(subjects.ID, via))), true},
 		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
 		{"tenant", "", purpose.Tenant, true, false},
 	} {
@@ -366,14 +394,30 @@ func (a *Attempt) Succeeded(ctx context.Context) error {
 	})
 }
 
+type sourceKey struct{}
+
+// WithSource tells ClearUser which source the caller is, so that it can forget
+// the counters of the account and that source too.
+func WithSource(ctx context.Context, ip netip.Addr) context.Context {
+	return context.WithValue(ctx, sourceKey{}, ip)
+}
+
 // ClearUser forgets the attempts of a user, and with them a lockout, for
 // example after a password reset: those counted by each of the logins and by
-// the id. Empty logins are skipped. Counters of IP addresses stay.
+// the id, and for a purpose with Pair those of the account and from. Empty
+// logins are skipped. Counters of IP addresses stay.
 func (l *Limiter) ClearUser(ctx context.Context, purpose Purpose, tenant, id string, logins ...string) error {
+	from, _ := ctx.Value(sourceKey{}).(netip.Addr)
 	keys := [][]byte{l.key(purpose.Name, "id", id)}
+	if purpose.Pair && from.IsValid() {
+		keys = append(keys, l.key(purpose.Name, "pairid", pairValue(id, from)))
+	}
 	for _, login := range logins {
 		if login != "" {
 			keys = append(keys, l.key(purpose.Name, "account", identity.Normalize(login)))
+			if purpose.Pair && from.IsValid() {
+				keys = append(keys, l.key(purpose.Name, "pair", pairValue(login, from)))
+			}
 		}
 	}
 	var failed []error
@@ -404,6 +448,72 @@ func prefix(ip netip.Addr) string {
 // given a /48 has 65,536 of them, so the /64 counters alone would not limit
 // them.
 const AggregateFactor = 10
+
+// AccountFactor is how many times the limit of an account and one source the
+// account may take from all sources together, for a purpose with Pair.
+const AccountFactor = 10
+
+// accountLimit is the rule of an account over all sources.
+func accountLimit(r Rule) Rule {
+	if r.Max > 0 {
+		r.Max *= AccountFactor
+	}
+	return r
+}
+
+// knownAfter is how long a source that signed in to an account is known.
+const knownAfter = 30 * 24 * time.Hour
+
+func pairValue(subject string, via netip.Addr) string {
+	if subject == "" || !via.IsValid() {
+		return ""
+	}
+	return identity.Normalize(subject) + "|" + prefix(via)
+}
+
+func knownSource(known map[string]bool, key []byte) bool { return known[string(key)] }
+
+// knownSources tells which of the accounts the source has signed in to in the
+// last 30 days. The marker is written only after a right password.
+func (l *Limiter) knownSources(ctx context.Context, tenant string, purpose Purpose, via netip.Addr, subjects ...string) (map[string]bool, error) {
+	var keys [][]byte
+	for _, subject := range subjects {
+		if subject != "" {
+			keys = append(keys, l.key(purpose.Name, "known", pairValue(subject, via)))
+		}
+	}
+	found := map[string]bool{}
+	if len(keys) == 0 {
+		return found, nil
+	}
+	rows, err := dbgen.New(l.pool).KnownSources(ctx, dbgen.KnownSourcesParams{TenantID: tenant, Keys: keys})
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range rows {
+		found[string(k)] = true
+	}
+	return found, nil
+}
+
+// MarkKnown remembers that via signed in to the accounts, which may be logins
+// and ids, so that the lockout of the account over all sources does not stop
+// it. A failure is returned for the caller to log: the sign-in worked.
+func (l *Limiter) MarkKnown(ctx context.Context, purpose Purpose, tenant string, via netip.Addr, subjects ...string) error {
+	if !purpose.Pair || !via.IsValid() {
+		return nil
+	}
+	var failed []error
+	for _, subject := range subjects {
+		if subject == "" {
+			continue
+		}
+		failed = append(failed, dbgen.New(l.pool).MarkKnownSource(ctx, dbgen.MarkKnownSourceParams{
+			TenantID: tenant, Key: l.key(purpose.Name, "known", pairValue(subject, via)), WindowSeconds: int32(knownAfter.Seconds()),
+		}))
+	}
+	return errors.Join(failed...)
+}
 
 // aggregate is the rule of a /48: that of a /64, AggregateFactor times as many
 // attempts.

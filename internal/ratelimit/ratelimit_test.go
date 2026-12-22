@@ -251,8 +251,8 @@ func TestTableHoldsNoReadableIdentifiers(t *testing.T) {
 		}
 		n++
 	}
-	if n != 2 {
-		t.Errorf("%d keys, want one for the account and one for the address", n)
+	if n != 3 {
+		t.Errorf("%d keys, want one for the address, one for the account and one for the account at the address", n)
 	}
 }
 
@@ -662,5 +662,95 @@ func TestCancelGivesEveryAttemptBack(t *testing.T) {
 	}
 	if _, ok := f.try(t, "acme", "ada@acme.com", ip); ok {
 		t.Error("the sixth attempt was allowed")
+	}
+}
+
+func (f fixture) expire(t *testing.T, seconds int) {
+	t.Helper()
+	if _, err := f.pool.Exec(ctx, `UPDATE rate_limits SET window_start = window_start - make_interval(secs => $1::int), locked_until = locked_until - make_interval(secs => $1::int)`, seconds); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Guesses from one source lock that source as early as before, and guesses from
+// many sources lock the account only at ten times as many.
+func TestAccountLockoutNeedsGuessesFromManySources(t *testing.T) {
+	f := newFixture(t)
+	user := func(i int) ratelimit.Subjects {
+		return ratelimit.Subjects{User: "ada@acme.com", Source: netip.MustParseAddr(fmt.Sprintf("198.51.100.%d", i))}
+	}
+	// One source: refused at the sixth attempt, as before.
+	for range ratelimit.SignIn.User.Max {
+		if _, limited := f.allow(t, ratelimit.SignIn, "acme", user(1)); limited != nil {
+			t.Fatalf("refused too early: %v", limited)
+		}
+	}
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", user(1)); limited == nil || limited.Counter != "pair" {
+		t.Fatalf("the source is not locked: %v", limited)
+	}
+	// The same account from another source is not locked by that.
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", user(2)); limited != nil {
+		t.Fatalf("another source refused: %v", limited)
+	}
+	// Many sources, a few guesses each: the account is locked at ten times the
+	// limit of one source.
+	used := 1 + ratelimit.SignIn.User.Max // sources 1 and 2 are counted above, for the account
+	var last *ratelimit.LimitedError
+	for i := 3; i < 100 && last == nil; i++ {
+		if _, last = f.allow(t, ratelimit.SignIn, "acme", user(i)); last == nil {
+			used++
+		}
+	}
+	if last == nil || last.Counter != "account" || used != ratelimit.AccountFactor*ratelimit.SignIn.User.Max {
+		t.Fatalf("account not locked as expected after %d attempts: %v", used, last)
+	}
+}
+
+// A source that signed in to the account before may still sign in while guesses
+// from everywhere have locked the account, and has its own limit as always.
+func TestKnownSourceIsNotLockedOutByOthers(t *testing.T) {
+	f := newFixture(t)
+	home := netip.MustParseAddr("203.0.113.9")
+	subj := ratelimit.Subjects{User: "ada@acme.com", Source: home}
+	if err := f.limiter.MarkKnown(ctx, ratelimit.SignIn, "acme", home, "ada@acme.com"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		_, _ = f.allow(t, ratelimit.SignIn, "acme", ratelimit.Subjects{User: "ada@acme.com", Source: netip.MustParseAddr(fmt.Sprintf("198.51.%d.%d", i/200, i%200+1))})
+	}
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", ratelimit.Subjects{User: "ada@acme.com", Source: netip.MustParseAddr("192.0.2.200")}); limited == nil || limited.Counter != "account" {
+		t.Fatalf("a stranger is not refused: %v", limited)
+	}
+	for range ratelimit.SignIn.User.Max {
+		if _, limited := f.allow(t, ratelimit.SignIn, "acme", subj); limited != nil {
+			t.Fatalf("the known source is refused: %v", limited)
+		}
+	}
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", subj); limited == nil || limited.Counter != "pair" {
+		t.Fatalf("the known source can guess without end: %v", limited)
+	}
+	// The marker is for the source and the account, and runs out.
+	f.expire(t, 31*24*3600)
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", subj); limited != nil {
+		t.Fatalf("after the windows: %v", limited)
+	}
+}
+
+// A reset starts the account over at the address it comes from too.
+func TestClearUserForgetsTheAccountAtTheSource(t *testing.T) {
+	f := newFixture(t)
+	home := netip.MustParseAddr("203.0.113.9")
+	subj := ratelimit.Subjects{User: "ada@acme.com", ID: "u1", Source: home}
+	for range ratelimit.SignIn.User.Max + 1 {
+		_, _ = f.allow(t, ratelimit.SignIn, "acme", subj)
+	}
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", subj); limited == nil {
+		t.Fatal("not locked")
+	}
+	if err := f.limiter.ClearUser(ratelimit.WithSource(ctx, home), ratelimit.SignIn, "acme", "u1", "ada@acme.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, limited := f.allow(t, ratelimit.SignIn, "acme", subj); limited != nil {
+		t.Errorf("account still locked at the source: %v", limited)
 	}
 }

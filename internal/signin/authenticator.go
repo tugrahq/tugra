@@ -115,7 +115,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 			id = "login:" + identity.Normalize(login)
 		}
 		var err error
-		byID, err = a.limiter.Allow(ctx, ratelimit.SignIn, tenant, ratelimit.Subjects{ID: id})
+		byID, err = a.limiter.Allow(ctx, ratelimit.SignIn, tenant, ratelimit.Subjects{ID: id, Via: ip})
 		var limited *ratelimit.LimitedError
 		if errors.As(err, &limited) {
 			return false, nil
@@ -144,6 +144,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 		if err := counted.Succeeded(ctx); err != nil {
 			a.logger.Error("cannot reset the attempts", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
+	}
+	// From now on this source may sign in to the account while the account is
+	// locked for guesses from all sources together.
+	if err := a.limiter.MarkKnown(ctx, ratelimit.SignIn, tenant, ip, login, user.Subject()); err != nil {
+		a.logger.Error("cannot remember the source of the sign-in", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	return user, nil
 }

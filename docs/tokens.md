@@ -86,7 +86,8 @@ Access tokens for the management audience carry only `tugra:` permissions, other
 
 | | Attempts | Per |
 |---|---|---|
-| Account | 5 | 15 minutes |
+| Account and IP address together | 5 | 15 minutes |
+| Account, from all addresses together | 50 | 15 minutes |
 | IP address | 20 | 15 minutes |
 | Running at the same moment, one account | 5 | (see below) |
 
@@ -94,6 +95,8 @@ Access tokens for the management audience carry only `tugra:` permissions, other
 
 - If the caller is an application and not a person, use the [`client_credentials` grant](#machine-access): it needs no user sign-in and is limited per client at the token endpoint, not per account.
 - If the caller acts as a user, sign in once, then reuse the access token until it expires and renew it with the refresh token, and share it between the workers.
+
+**Guesses from many addresses.** The account has a count for each address (5 in 15 minutes) and one for all addresses together (50 in 15 minutes). One address is locked after 5 wrong passwords, as it always was, and that does not touch the account at other addresses. Guesses from many addresses lock the account at 50, and then only for addresses that have not signed in to it in the last 30 days: an address that has signed in to the account with the right password keeps its own 5 attempts, so somebody who guesses from the other side of the world cannot keep the user out of the place they always sign in from. The lock over all addresses also ends 15 minutes after it started, or when the password is reset. See [decisions](decisions.md#account-lockout-by-address).
 
 The email address and the username of one user also share a count of 5 attempts in 15 minutes. When only that count is used up, the answer is `401` `invalid_credentials`, the same as for a wrong password, so it does not tell that two logins belong to one user.
 
