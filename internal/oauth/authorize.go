@@ -227,6 +227,18 @@ func (e *AuthorizeEndpoint) issue(w http.ResponseWriter, r *http.Request, tenant
 
 // signIn keeps the request and sends the browser to the sign-in page.
 func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, req authRequest, hinted string) {
+	// Each request is a row for 15 minutes, and anybody can make one: they are
+	// limited per address and per tenant before the row is written. The
+	// application gets an error that it can show, as for a custom login page.
+	if _, err := e.o.Limiter.Allow(r.Context(), ratelimit.LoginRequest, tenant, ratelimit.Subjects{Source: e.o.ClientIP.Addr(r)}); err != nil {
+		var limited *ratelimit.LimitedError
+		if !errors.As(err, &limited) {
+			e.fail(w, r, tenant, req, "cannot count the sign-in request", err)
+			return
+		}
+		e.refuse(w, r, tenant, req, &authError{Code: "temporarily_unavailable", Description: "too many sign-in requests, try again later"})
+		return
+	}
 	data := req.stored()
 	if hinted != "" {
 		data = append(data, "&"+url.Values{hintedUser: {hinted}}.Encode()...)

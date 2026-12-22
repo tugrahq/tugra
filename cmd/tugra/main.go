@@ -188,6 +188,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	logins := login.NewStore(pool)
 	resolver := clientip.New(cfg.TrustedProxies)
+	direct.ClientIP = resolver
 	codes := oauth.NewCodes(pool)
 	oneTime := onetime.New(pool)
 	secondFactor := login.NewSecondFactor(login.SecondOptions{

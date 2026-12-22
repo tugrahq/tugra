@@ -1262,3 +1262,41 @@ func TestSignInPageKeepsToTheIDTokenHint(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInRequestsAreLimitedPerAddressAndPerTenant(t *testing.T) {
+	f := newAuthFixture(t)
+	var last reply
+	for range ratelimit.LoginRequest.Source.Max {
+		last = f.get(t, "acme", valid())
+		if !strings.HasPrefix(last.location(t).String(), f.issuer+"/login?request=") {
+			t.Fatalf("a request within the limit: %s", last.location(t))
+		}
+	}
+	last = f.get(t, "acme", valid())
+	wantError(t, last, "temporarily_unavailable")
+	if strings.Contains(last.location(t).Query().Get("error_description"), "request=") || last.location(t).Query().Get("state") != "xyz" {
+		t.Errorf("the error: %s", last.location(t))
+	}
+	count := func() (n int) {
+		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM login_requests WHERE tenant_id = 'acme'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != ratelimit.LoginRequest.Source.Max {
+		t.Errorf("%d rows stored, want %d", n, ratelimit.LoginRequest.Source.Max)
+	}
+	// Another tenant is not limited by this address's counter.
+	if res := f.get(t, "globex", valid("redirect_uri", "https://globex.example.com/cb")); res.StatusCode != http.StatusFound || strings.Contains(res.location(t).String(), "error=") {
+		t.Errorf("globex: %s", res.location(t))
+	}
+	// The tenant counter: used up by many addresses, it refuses a new one.
+	other := func(r *http.Request) { r.Header.Set("X-Forwarded-For", "203.0.113.77") }
+	if _, err := f.pool.Exec(context.Background(), `UPDATE rate_limits SET attempts = 50000 WHERE window_seconds = 900`); err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, f.get(t, "acme", valid(), other), "temporarily_unavailable")
+	if n := count(); n != ratelimit.LoginRequest.Source.Max {
+		t.Errorf("%d rows after the tenant limit", n)
+	}
+}
