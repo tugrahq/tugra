@@ -234,6 +234,7 @@ type Tenant struct {
 	InvitationTtlSeconds int32
 	MfaPolicy            string
 	SecurityNotices      string
+	AccountPage          string
 }
 
 type TotpFactor struct {

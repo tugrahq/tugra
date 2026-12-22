@@ -116,6 +116,21 @@ func (q *Queries) EndUserSSOSessions(ctx context.Context, arg EndUserSSOSessions
 	return err
 }
 
+const endUserSSOSessionsExcept = `-- name: EndUserSSOSessionsExcept :exec
+UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id <> $3::uuid AND ended_at IS NULL
+`
+
+type EndUserSSOSessionsExceptParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	Keep     pgtype.UUID
+}
+
+func (q *Queries) EndUserSSOSessionsExcept(ctx context.Context, arg EndUserSSOSessionsExceptParams) error {
+	_, err := q.db.Exec(ctx, endUserSSOSessionsExcept, arg.TenantID, arg.UserID, arg.Keep)
+	return err
+}
+
 const establishSSOSession = `-- name: EstablishSSOSession :one
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $6 AND u.state = 'active' FOR SHARE

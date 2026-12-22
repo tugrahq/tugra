@@ -187,6 +187,14 @@ func (a *Account) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 // password checks the password of the user again, whatever the session says. It
 // answers and returns false if it is wrong.
 func (a *Account) password(w http.ResponseWriter, r *http.Request, tenant, action string, s sso.Session, user directory.User, secret string) bool {
+	return a.verify(w, r, tenant, action, user, secret, func(status int, problem string) {
+		a.view(w, r, status, tenant, s, user.ID, "", problem)
+	})
+}
+
+// verify is password for any page: show answers with the page that has the
+// problem.
+func (a *Account) verify(w http.ResponseWriter, r *http.Request, tenant, action string, user directory.User, secret string, show func(status int, problem string)) bool {
 	login := user.Email
 	if login == "" {
 		login = user.Username
@@ -205,10 +213,10 @@ func (a *Account) password(w http.ResponseWriter, r *http.Request, tenant, actio
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, action, audit.Failure, user, "rate_limited")
-		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		show(http.StatusTooManyRequests, "Too many attempts. Wait a while and try again.")
 	case err == nil || errors.Is(err, signin.ErrBadCredentials):
 		a.record(r, tenant, action, audit.Failure, user, "invalid_credentials")
-		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The password is not right.")
+		show(http.StatusUnauthorized, "The password is not right.")
 	default:
 		a.serverError(w, "cannot check the password", tenant, err)
 	}

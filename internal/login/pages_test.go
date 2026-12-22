@@ -136,6 +136,7 @@ func newFixture(t *testing.T) *fixture {
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, LoginPage: pages.Show, LoginSubmit: pages.Submit,
 		LoginMFAPage: f.second.Show, LoginMFASubmit: f.second.Submit, AccountMFAPage: f.account.Show, AccountMFASubmit: f.account.Submit,
+		AccountPage: f.account.ShowHome, AccountSubmit: f.account.SubmitHome,
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

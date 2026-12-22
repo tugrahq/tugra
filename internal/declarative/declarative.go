@@ -235,6 +235,7 @@ type rawSettings struct {
 	PasswordMinLength yaml.Node `yaml:"password_min_length"`
 	MFA               *string   `yaml:"mfa"`
 	SecurityNotices   *string   `yaml:"security_notices"`
+	AccountPage       *string   `yaml:"account_page"`
 	AccessTokenTTL    yaml.Node `yaml:"access_token_ttl"`
 }
 
@@ -434,6 +435,10 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	if s.SecurityNotices != nil {
 		v.check(path+".security_notices", directory.ValidNoticePolicy(directory.NoticePolicy(*s.SecurityNotices)))
 		out.SecurityNotices = directory.NoticePolicy(*s.SecurityNotices)
+	}
+	if s.AccountPage != nil {
+		v.check(path+".account_page", directory.ValidAccountPagePolicy(directory.AccountPagePolicy(*s.AccountPage)))
+		out.AccountPage = directory.AccountPagePolicy(*s.AccountPage)
 	}
 	for _, f := range []struct {
 		key string

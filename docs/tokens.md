@@ -272,6 +272,16 @@ Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Opt
 
 ## Sessions and sign-out
 
+### Account page
+
+Every tenant has a built-in page where a signed-in user manages their own account, with no application code: `<issuer>/account`, that is `https://<public host>/t/<tenant>/account`. An application can send its users there, for example from a "Manage your account" link, or let them reach it from the confirmation page of the [end session endpoint](#end-session-endpoint), which links to it. It needs the single sign-on session of the browser, so a browser without one gets `401`: send the user through a sign-in first.
+
+The page has three plain sections. **Password**: the current and a new password, with the rules of the direct API (`PUT .../change-password`), and the code of the second factor if the user has one. A change ends every other session and all refresh tokens of the user. The browser that made the change stays signed in. **Two-factor sign-in**: a link to `<issuer>/account/mfa`, see [Second factor](#second-factor). **Sessions**: the browsers and applications that are signed in, with "Sign out" for each and "Sign out everywhere else". The page asks for the current password again for every change, even though the user is signed in. It cannot end the session of the browser it runs in (use the sign-out page) and cannot touch the sessions of other users.
+
+The forms have a CSRF token that belongs to the sign-in of the browser, and the page refuses a request that does not come from the public origin. A wrong password counts against the same rate limit as sign-in and gives `429` with `Retry-After` when it is reached. The page is English only, has the [branding](#branding) of the tenant, loads no script, and is never cached. The audit events are the ones of the direct API with `via: account`: `user.password_change` and `session.end`, see [audit.md](audit.md). The user also gets the [security notice](#security-notices) for a new password.
+
+**Setting.** `account_page` is `on` (the default) or `off`, per tenant, in the [settings API](management-api.md#settings-and-the-mfa-policy) and in the [configuration file](declarative-config.md#account-page). Under `off` the page answers `404` and the sign-out page has no link to it. The second factor page `<issuer>/account/mfa` is not affected.
+
 A sign-in creates a server-side session in the tenant. Refresh tokens belong to the session, and `sid` identifies it. With OpenID Connect the browser also holds a single sign-on session, which gives single sign-on across the tenant's applications.
 
 The single sign-on session is one row per sign-in in a browser. The sessions of the clients that were started from it point to it and keep its `auth_time`. A session of the direct API has no single sign-on session. `sid` is always the id of the client session, never of the single sign-on session.
