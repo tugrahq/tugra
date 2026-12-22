@@ -1,0 +1,24 @@
+# The tenant of the benchmark (scripts/bench/run.sh). The secrets come from the
+# environment of the run, which makes them for each run.
+version: 1
+revision: 1
+
+system:
+  clients:
+    - id: provisioner # creates the users
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+      management_api: true
+
+tenants:
+  - id: acme
+    name: Acme
+    clients:
+      - id: backend # direct sign-in, refresh, client credentials
+        secret: ${BACKEND_SECRET}
+        grants: [direct_sign_in, refresh_token, client_credentials]
+      - id: web # code flow with a browser session
+        secret: ${WEB_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://127.0.0.1:9/callback]
+        scopes: [openid, profile, email, offline_access]
