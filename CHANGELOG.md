@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/tugrahq/tugra/compare/v0.9.0...v0.10.0) (2026-12-22)
+
+
+### Features
+
+* Helm chart ([#181](https://github.com/tugrahq/tugra/issues/181)) ([1c9f7ab](https://github.com/tugrahq/tugra/commit/1c9f7ab2266d9d5deca6e8fdf4d8c25375eb1817))
+* publish the Helm chart with releases ([#183](https://github.com/tugrahq/tugra/issues/183)) ([f081f36](https://github.com/tugrahq/tugra/commit/f081f36935e5a1fe1126177071f927b04d96e25d))
+
+
+### Bug Fixes
+
+* keep the Chart.yaml format when release-please bumps it ([#184](https://github.com/tugrahq/tugra/issues/184)) ([4eb4c93](https://github.com/tugrahq/tugra/commit/4eb4c93661568aae81146027982c8f5c0e40e6c5))
+
 ## [0.9.0](https://github.com/tugrahq/tugra/compare/v0.8.0...v0.9.0) (2026-12-22)
 
 
