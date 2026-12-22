@@ -807,3 +807,20 @@ func TestLoginsOfOneUserShareALimit(t *testing.T) {
 		t.Errorf("the second login of a locked user answers %v, of no user %v, want %v", known, unknown, want)
 	}
 }
+
+// A sign-in that worked is not undone by counters that cannot be cleared; the
+// failure is logged with the tenant.
+func TestSignInLogsCountersThatCannotBeCleared(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.pool.Exec(context.Background(), `
+		CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_delete BEFORE DELETE ON rate_limits FOR EACH ROW EXECUTE FUNCTION refuse_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.backend(t, login("ada", "correct horse battery")); res.status != 200 {
+		t.Fatalf("%d %s", res.status, res.raw)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "cannot reset the attempts") || !strings.Contains(logs, `"tenant":"acme"`) {
+		t.Errorf("logs: %s", logs)
+	}
+}
