@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/tugrahq/tugra/compare/v0.8.0...v0.9.0) (2026-12-22)
+
+
+### Features
+
+* audit event retention ([#179](https://github.com/tugrahq/tugra/issues/179)) ([b27c8d7](https://github.com/tugrahq/tugra/commit/b27c8d77197ee0451a92fb369c137a780ce25c44))
+
 ## [0.8.0](https://github.com/tugrahq/tugra/compare/v0.7.4...v0.8.0) (2026-12-22)
 
 
