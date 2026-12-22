@@ -875,6 +875,11 @@ func createClient(c *call) (any, error) {
 		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
 	}
 	c.target, c.details = in.ID, clientDetails(cl)
+	// The checks of the input come before any query: a NUL byte in the id would
+	// fail in the database.
+	if err := cl.ValidateIn(c.tenant); err != nil {
+		return nil, err
+	}
 	// Another client may name this id already, although it does not exist.
 	named, err := directory.IsLoginClient(c.ctx(), c.pool, c.tenant, in.ID)
 	if err != nil {

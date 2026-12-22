@@ -1,0 +1,191 @@
+name: Verify release
+
+# Everything else tests source code. Users run the published image and chart.
+# After a release is published this workflow takes them from the registry, the
+# way a user does, and checks them:
+#   artifacts  signatures, SBOMs and provenance, with the commands of
+#              "Verify what you pull" in docs/installation.md
+#   install    the Helm chart from oci://ghcr.io/tugrahq/charts on k3d with a
+#              PostgreSQL in the cluster; the panel and a plain OpenID Connect
+#              client sign in in a browser
+#   compose    the Docker Compose example with the published image
+#   upgrade    the previous release to this one, on the images
+# A failure opens an issue labelled release-failure for the tag and starts the
+# notes of the release with "Not verified: see issue N" (scripts/nightly-report.sh,
+# the mechanism of the nightly workflow). A green run adds nothing, and closes
+# the issue of an earlier failed run of the same tag.
+#
+# The event arrives when release-please creates the release, before the jobs of
+# release-please.yml have pushed the image and the chart: the first job waits
+# for them (a release younger than an hour, up to 45 minutes).
+#
+# By hand: gh workflow run release-verify.yml -f tag=v0.12.1 [--ref <branch>]
+# (add -f report=true to open the issue and mark the release when the run is
+# not on main). The releases that were published before signing existed fail
+# the signature checks: that is the intended result.
+#
+# Needs no secret. The packages ghcr.io/tugrahq/tugra and
+# ghcr.io/tugrahq/charts/tugra have to be public: the workflow pulls them
+# without a login, as a user does, and fails with a message if it cannot.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag to verify, such as v0.12.1"
+        type: string
+        required: true
+      report:
+        description: "Open or close the failure issue and mark the release, also when not run on main"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  # The tag comes from an event or an input: it is passed to the scripts as an
+  # argument and checked there, never put into a command.
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      previous: ${{ steps.resolve.outputs.previous }}
+      image_digest: ${{ steps.resolve.outputs.image_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: resolve
+        run: scripts/release-verify/resolve.sh "$TAG"
+
+  artifacts:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - env:
+          IMAGE_DIGEST: ${{ needs.resolve.outputs.image_digest }}
+        run: scripts/release-verify/verify-artifacts.sh "$TAG"
+
+  install:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE_DIGEST: ${{ needs.resolve.outputs.image_digest }}
+      # A cluster of its own, with a kubeconfig of its own: nothing else is touched.
+      KUBECONFIG: ${{ github.workspace }}/.k3d-kubeconfig
+      K3D_VERSION: v5.9.0
+      # The checksum of k3d-linux-amd64 of that version (checksums.txt of the release).
+      K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags: the chart of the tag is compared with the registry
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install k3d
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/k3d" "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          echo "${K3D_SHA256}  $RUNNER_TEMP/k3d" | sha256sum -c -
+          install -m 0755 "$RUNNER_TEMP/k3d" /usr/local/bin/k3d
+      - name: Cluster
+        run: k3d cluster create verify --no-lb --wait --timeout 240s
+      - name: Install the browser
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps chromium-headless-shell
+      - name: Install the release and sign in
+        run: scripts/release-verify/install.sh "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: release-verify-install
+          path: web/test-results-release/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  compose:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags: the example of the tag is used
+      - env:
+          IMAGE_DIGEST: ${{ needs.resolve.outputs.image_digest }}
+        run: scripts/release-verify/compose.sh "$TAG"
+
+  upgrade:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TUGRA_UPGRADE_DATABASE_URL: postgres://postgres@localhost:5432/postgres?sslmode=disable
+      IMAGE_DIGEST: ${{ needs.resolve.outputs.image_digest }}
+      PREVIOUS: ${{ needs.resolve.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/release-verify/upgrade.sh "$TAG" "$PREVIOUS"
+
+  report:
+    # Runs after every job, also when one failed. The release event and a run of
+    # main report; a run by hand on another branch reports only with `report`.
+    runs-on: ubuntu-latest
+    needs: [resolve, artifacts, install, compose, upgrade]
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name == 'release' || github.ref == 'refs/heads/main' || inputs.report == true)
+    permissions:
+      contents: write # the note on the release
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open, update or close the issue, and mark the release
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          export REPORT_LABEL=release-failure
+          export REPORT_LABEL_DESC="A published release failed its verification"
+          export REPORT_TITLE="Release $TAG is not verified"
+          export REPORT_RELEASE_TAG=$TAG
+          export REPORT_CLOSE_COMMENT="The release $TAG is verified now"
+          if [[ " $RESULTS " == *" failure "* ]]; then
+            scripts/nightly-report.sh failure
+          elif [[ " $RESULTS " != *" cancelled "* ]]; then
+            scripts/nightly-report.sh success
+          fi

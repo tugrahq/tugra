@@ -24,6 +24,10 @@
         },
         {
           "type": "generic",
+          "path": "README.md"
+        },
+        {
+          "type": "generic",
           "path": "examples/argocd-install/application.yaml"
         },
         {

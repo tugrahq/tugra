@@ -76,10 +76,13 @@ The checks of `ci.yml` also run every week, and a failure opens an issue.
 | Layer | Workflow | When | What | Required |
 | --- | --- | --- | --- | --- |
 | Pull request | `ci.yml` | every pull request and push to `main` | fast and deterministic checks: lint, tests, build, fuzz seeds, upgrade, restore, chart, compose, browser tests | yes (the list above) |
-| Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks, such as the OpenID conformance suite | no |
+| Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks: the OpenID conformance suite, the failure tests, the load trend, the soak test, the browser tests in Firefox and WebKit, the visual baselines, the runnable documentation and the fresh-install journey | no |
 | Release | `release-please.yml` | when a release pull request is merged | the multi-architecture image, with provenance and SBOM attestations | no |
+| Verify release | `release-verify.yml` | when a release is published, and by hand | the published image and chart, as a user pulls them | no |
 
 A check that is slow, or that can flake, does not belong in the first layer: a flaky required check blocks every merge. It runs nightly instead. A failed nightly job opens one issue labelled `nightly-failure`, with the job, the link to the run and the names of the failed tests; later failures add a comment, and the next green run closes it. Start the workflow by hand with `gh workflow run nightly.yml --ref <branch>` (add `-f report=true` to see the issue for a run that is not on `main`). To add a nightly job, follow the comment at the top of `.github/workflows/nightly.yml`.
+
+`release-verify.yml` checks every published release after the fact: it pulls the image and the chart from ghcr.io without a login, verifies the signatures, the SBOMs and the provenance with the commands of "Verify what you pull" in `docs/installation.md` (it reads them from that file, so a wrong or removed command fails), installs the chart on k3d with a PostgreSQL and signs in through the panel and through a plain OpenID Connect client, runs the Docker Compose example with the published image, and upgrades from the release before. It waits for the jobs of `release-please.yml` to push the release first. A failure opens an issue labelled `release-failure` for the tag (the mechanism of `scripts/nightly-report.sh`) and starts the notes of the release with "Not verified: see issue N"; a green run adds nothing and closes the issue of an earlier failed run. Run it by hand with `gh workflow run release-verify.yml -f tag=v0.12.1` (`--ref <branch>` for a branch, `-f report=true` to see the issue and the note). The releases before signing existed fail the signature checks, which is the intended result. The packages `ghcr.io/tugrahq/tugra` and `ghcr.io/tugrahq/charts/tugra` have to be public, and the job says so if they are not. The scripts are in `scripts/release-verify/`; each runs on its own against a tag (see its header).
 
 The `test` job includes `TestTwoReplicas` (`cmd/tugra`), which races two instances on one database. The `conformance` job of `nightly.yml` runs the OpenID conformance suite every night and when the workflow is started by hand (`gh workflow run nightly.yml --ref <branch>`), so it is not a required check. Run it locally with Docker, openssl and Python 3:
 
@@ -90,12 +93,43 @@ scripts/conformance/run.sh oidcc-refresh-token   # one test
 
 Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release.
 
+The `clients` job of `nightly.yml` signs in with real OpenID clients, one entry of the matrix each: Grafana (the configuration of [docs/guides/grafana.md](docs/guides/grafana.md)), Gitea, oauth2-proxy, and small relying parties built with go-oidc and `x/oauth2`, `openid-client` and Authlib (`test/clients/go`, `node` and `python`, with pinned versions). Everything runs in local containers and a scripted browser; a failure keeps the pages and the container logs as an artifact. Run one entry locally with Docker, openssl and Python 3 (and Go, Node or pip for a library):
+
+```sh
+scripts/clients/run.sh gitea          # grafana, gitea, oauth2-proxy, go, node or python
+```
+
+Run it after a change to discovery, the claims, the token endpoint, UserInfo, revocation or the end session endpoint. The Argo CD guide has no entry: it needs a Kubernetes cluster with the Argo CD images, which is too heavy for this matrix. It has a job of its own in `nightly.yml`, `argocd-guide`, which runs `scripts/guides/argocd.sh` (a k3d cluster, Argo CD from its official manifest at a pinned version, the sign-in in the web interface and with `argocd login --sso`, the rights of each group, the sign-out; about 5 minutes). The guide test of the Argo CD install (`scripts/guides/argocd-install.sh`) covers the installation of Tugra with Argo CD. The guides that have a client are tested as follows.
+
+| Client | Where it is tested |
+| --- | --- |
+| Grafana, [guide](docs/guides/grafana.md) | `clients` job, with `scripts/guides/grafana.sh` and the files of `examples/grafana` |
+| Gitea, [guide](docs/guides/gitea.md) | `clients` job, with the files of `scripts/clients/gitea`; `TestClientGuidesMatchTheTestedFiles` fails when the guide and the files differ |
+| oauth2-proxy, [guide](docs/guides/oauth2-proxy.md) | the same, with the files of `scripts/clients/oauth2-proxy` |
+| Argo CD, [guide](docs/guides/argocd.md) | `argocd-guide` job of `nightly.yml`, with `scripts/guides/argocd.sh` and the files of `examples/argocd` |
+
 The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same way (weekly and by hand, not a required check) and prints the numbers in the job summary. It has no threshold yet. Run it locally with Docker, Go and openssl, for example after a change to the hash, the token endpoint or the pool of database connections:
 
 ```sh
 scripts/bench/run.sh                              # about 6 minutes
 DURATION=5s SKIP_COST=1 scripts/bench/run.sh      # a quick run
 ```
+
+The `resilience` job runs the failure tests of [docs/resilience.md](docs/resilience.md) every night: the real binary against PostgreSQL and a mail server that [Toxiproxy](https://github.com/Shopify/toxiproxy) cuts, slows and black-holes, `SIGKILL` in the middle of a sign-in, a refresh and a code exchange, a rolling restart of two instances, and a flood of sign-ins. Run them locally with Docker and Go (about 2 minutes) after a change to sessions, tokens, the mail queue, the database pool or the server:
+
+```sh
+scripts/resilience/run.sh                         # all of them
+scripts/resilience/run.sh TestKillDuringRefresh   # those whose name matches
+```
+
+A new failure case goes into `internal/resilience`, with a statement in the document and a mutation that makes the test fail. The `load-trend` job runs the benchmark at a small fixed load (`TREND=1 scripts/bench/run.sh`) and fails when a scenario is more than 3 times slower than the last green run. The `soak` job (Sundays, or `gh workflow run nightly.yml -f soak=true`) holds a constant load for 30 minutes and fails when memory, goroutines or file descriptors grow (`SOAK=1 SOAK_MINUTES=5 scripts/bench/run.sh`).
+
+The nightly workflow also holds four small proofs (#227). Each runs locally with the commands below, and each one fails when its subject is broken:
+
+- **Other browsers.** `panel-e2e-browsers` runs the tests of `panel-e2e` in Firefox and WebKit. Like the visual tests, they run in the Playwright image that `scripts/e2e/playwright.sh` pins (its tag is the version of `@playwright/test`, and the script refuses a mismatch), so that a laptop and CI have the same browsers and fonts. Build the panel and the binary as above, make an empty database, then `TUGRA_E2E_DATABASE_URL=... scripts/e2e/playwright.sh browsers firefox,webkit`. A difference between browsers is fixed in the panel, or listed in an issue and skipped in the test with its number.
+- **Runnable documentation.** A shell block that has the comment `<!-- runnable: <session> -->` right before it is run by `scripts/docs/run.py <session>` against a fresh instance: the installation guide (`installation`), the Docker Compose guide (`compose`), the YAML of the README with `tugra config check` (`config`) and the quick start (`quickstart`). The blocks of a session run in order in one shell, as a reader types them. `expect=`, `retry=` and `background` are described at the top of the script; `scripts/docs/run.py --list` shows what runs. When you change a command in these guides, run the session. `scripts/docs/openapi.sh` checks that `docs/openapi.json` is valid and that the server answers as it says; `scripts/docs/links.sh` checks links and anchors (`--offline` for the files only) with a pinned lychee. They need PostgreSQL (`PGHOST`, `PGPORT`, `PGUSER`) and, for the OpenAPI check, `pip install -r scripts/docs/requirements.txt` in a virtual environment (`PYTHON=.venv/bin/python3`).
+- **Fresh install.** `scripts/docs/run.py quickstart` follows the quick start of the README: Docker Compose, then the panel in a browser (`web/e2e/journey.spec.ts`), then the sign-in of a user with a client. The test reads the README and fails when a name in bold (a button, a menu entry) is not one that it clicked, or the other way round, so a change of the README and of the test go together. If this breaks, a new person cannot start.
+- **Visual regression.** `web/e2e/visual.spec.ts` takes a picture of each screen of the panel and of the built-in pages, in light and dark, and compares it with `web/e2e/baselines/` (about one pixel in a thousand may differ). Times, ids and keys are replaced by fixed text before the picture. Run it with `scripts/e2e/playwright.sh visual`. **A pull request that changes the CSS or a screen changes the baselines**: run `scripts/e2e/playwright.sh update-visual` with the same environment, look at every changed picture (`git status web/e2e/baselines`, then open them), and commit them with the change. Say in the pull request what changed and why. Never update the baselines from another image or another machine: the fonts differ, and the nightly run fails for every screen.
 
 Container images are pulled through `mirror.gcr.io`, because Docker Hub rejects pulls from CI runners at times.
 

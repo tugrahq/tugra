@@ -93,7 +93,39 @@ func (a *API) Handler() http.Handler {
 	for _, rt := range a.routes() {
 		mux.HandleFunc(rt.method+" "+prefix+rt.path, a.serve(rt))
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern == "" {
+			w = &routeError{ResponseWriter: w}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// routeError turns the plain text 404 of the router, for a path that no route
+// has, into the JSON error of the API. A 405 stays as the router makes it.
+type routeError struct {
+	http.ResponseWriter
+	replaced bool
+}
+
+func (e *routeError) WriteHeader(status int) {
+	if status != http.StatusNotFound {
+		e.ResponseWriter.WriteHeader(status)
+		return
+	}
+	h := e.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	e.ResponseWriter.WriteHeader(status)
+	e.replaced = true
+	_ = json.NewEncoder(e.ResponseWriter).Encode(errorBody{Error: "not_found"})
+}
+
+func (e *routeError) Write(b []byte) (int, error) {
+	if e.replaced {
+		return len(b), nil // the text of the router
+	}
+	return e.ResponseWriter.Write(b)
 }
 
 // route declares one endpoint.
@@ -408,7 +440,13 @@ func (c *call) pageOf() (limit int, after string, err error) {
 			return 0, "", invalid("limit is a number from 1 to %d", maxLimit)
 		}
 	}
-	return limit, q.Get("after"), nil
+	after = q.Get("after")
+	// Every cursor is the key of an object: text without a NUL byte, which
+	// PostgreSQL cannot compare with, and without bytes that are not UTF-8.
+	if !utf8.ValidString(after) || strings.ContainsFunc(after, unicode.IsControl) {
+		return 0, "", invalid("after is not a cursor of this list")
+	}
+	return limit, after, nil
 }
 
 // trim cuts items fetched with one more than limit, and returns the cursor of

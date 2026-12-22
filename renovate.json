@@ -18,6 +18,11 @@
   },
   "packageRules": [
     {
+      "description": "The Playwright image and the npm package have the same version (scripts/e2e/playwright.sh checks it)",
+      "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
+      "groupName": "playwright"
+    },
+    {
       "description": "Keep the Go version current, not only the dependencies",
       "matchDepNames": ["go", "golang", "mirror.gcr.io/library/golang"],
       "rangeStrategy": "bump",
@@ -39,6 +44,13 @@
     }
   ],
   "customManagers": [
+    {
+      "description": "The Playwright image of the browser tests: its tag is the version of @playwright/test, so the two are raised in one pull request (packageRules)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/e2e/playwright\\.sh$/"],
+      "matchStrings": ["image=(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v[0-9.]+-noble)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
+    },
     {
       "description": "Tool versions passed to actions",
       "customType": "regex",

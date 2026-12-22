@@ -40,6 +40,10 @@ export async function panelSignIn(page: Page, realm: string, login: string, pass
 export async function panelSignOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  // The panel shows the sign-in page at once and then navigates to its address. A navigation of the
+  // test during that second step is cancelled in WebKit, so wait for the sign-in address.
+  await page.waitForURL(/\/admin\/(t\/[^/?#]+)?\/?(\?.*)?$/);
+  await page.waitForLoadState("load");
 }
 
 /**
@@ -81,8 +85,20 @@ export async function focusIsVisible(page: Page): Promise<boolean> {
 
 /** Presses Tab `count` times from the top of the page, and returns the name of each stop. Every stop must show its focus. */
 export async function tabStops(page: Page, count: number): Promise<string[]> {
+  // Where the next Tab starts depends on the browser. Chromium starts after a click on the page, and
+  // keeps the start at an element that lost the focus; Firefox starts after the element that was
+  // clicked, but follows the selection. So click at the top left, then put the selection at the top
+  // of the page: both start at the top, and the test checks the page and not the browser.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.locator("body").click({ position: { x: 1, y: 1 } });
+  await page.evaluate(() => {
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    const range = document.createRange();
+    range.setStart(document.body, 0);
+    range.collapse(true);
+    selection?.addRange(range);
+  });
   const stops: string[] = [];
   for (let i = 0; i < count; i++) {
     await page.keyboard.press("Tab");

@@ -157,6 +157,7 @@ In a flow list such as `[a, b]`, quote the reference (`["${NAME}"]`), because YA
 
 `tugra config check <file>` reads the file as the server does at startup and says whether it is valid. It needs no database and no network, and it does not read the settings `TUGRA_*`:
 
+<!-- runnable: config expect='the file is valid' -->
 ```sh
 tugra config check tugra.yaml
 ```

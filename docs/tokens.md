@@ -88,6 +88,12 @@ Access tokens for the management audience carry only `tugra:` permissions, other
 |---|---|---|
 | Account | 5 | 15 minutes |
 | IP address | 20 | 15 minutes |
+| Running at the same moment, one account | 5 | (see below) |
+
+**Parallel sign-ins of one account.** An attempt is counted when it starts, before the password is checked, and it is given back when the password was right. This is on purpose: it keeps many parallel guesses from getting past the limit. The consequence is that at most 5 sign-ins of one account can be running at the same moment. Above that, the sign-ins that start while 5 are still running get `429` with `{"error": "too_many_attempts"}` and `Retry-After`, **although the password is right**. Of 20 parallel sign-ins of one account, 5 work and 15 are refused. The account is not locked: it works again as soon as the running sign-ins end. A backend or a batch job must therefore not sign in once per request or once per worker with one technical account. Instead:
+
+- If the caller is an application and not a person, use the [`client_credentials` grant](#machine-access): it needs no user sign-in and is limited per client at the token endpoint, not per account.
+- If the caller acts as a user, sign in once, then reuse the access token until it expires and renew it with the refresh token, and share it between the workers.
 
 The email address and the username of one user also share a count of 5 attempts in 15 minutes. When only that count is used up, the answer is `401` `invalid_credentials`, the same as for a wrong password, so it does not tell that two logins belong to one user.
 
