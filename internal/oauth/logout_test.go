@@ -378,6 +378,21 @@ func wantNoRedirectPage(t *testing.T, res reply) {
 	}
 }
 
+func TestLogoutConfirmationLinksToTheAccountPage(t *testing.T) {
+	f := newAuthFixture(t)
+	in := f.signedIn(t, "web")
+	link := `<a href="account">`
+	if page := f.logout(t, "acme", url.Values{}, withCookie(in.cookie)); !strings.Contains(page.body, link) {
+		t.Errorf("no link to the account page:\n%s", page.body)
+	}
+	if _, err := f.pool.Exec(context.Background(), `UPDATE tenants SET account_page = 'off' WHERE id = 'acme'`); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.logout(t, "acme", url.Values{}, withCookie(in.cookie)); strings.Contains(page.body, link) || !strings.Contains(page.body, "<form") {
+		t.Errorf("link under off:\n%s", page.body)
+	}
+}
+
 func TestLogoutConfirmationWithoutAnApplication(t *testing.T) {
 	f := newAuthFixture(t)
 	in := f.signedIn(t, "web")

@@ -49,6 +49,9 @@ type Options struct {
 	// AccountMFAPage and AccountMFASubmit the page where a user who is signed in
 	// manages the second factor. Each pair is needed, or neither is served.
 	LoginMFAPage, LoginMFASubmit, AccountMFAPage, AccountMFASubmit IssuerHandler
+	// AccountPage and AccountSubmit are the account page of a user who is signed
+	// in: password, sessions and a link to the second factor.
+	AccountPage, AccountSubmit IssuerHandler
 	// Authorize is the authorization endpoint of tenants. It may be nil.
 	Authorize IssuerHandler
 	// LoginChallenge, AcceptLogin and RejectLogin are the API for the custom

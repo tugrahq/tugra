@@ -730,6 +730,14 @@
       "settingsBody": {
         "additionalProperties": false,
         "properties": {
+          "account_page": {
+            "description": "whether the built-in account page \u003cissuer\u003e/account is served, where users change their password, end their sessions and manage their second factor: on or off; on for a new tenant, and a request that leaves it out keeps the current value",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "type": "string"
+          },
           "invitation_ttl_seconds": {
             "description": "how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out",
             "type": "integer"

@@ -309,6 +309,8 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 		"settings: {token_metadata_claims: []}\n": directory.DefaultSettings,
 		"settings: {security_notices: off}\n":     with(func(s *directory.Settings) { s.SecurityNotices = directory.NoticesOff }),
 		"settings: {security_notices: on}\n":      directory.DefaultSettings,
+		"settings: {account_page: off}\n":        with(func(s *directory.Settings) { s.AccountPage = directory.AccountPageOff }),
+		"settings: {account_page: on}\n":         directory.DefaultSettings,
 		"settings: {page_title: Acme Inc, logo: '" + logo + "'}\n": with(func(s *directory.Settings) {
 			s.PageTitle, s.Logo = "Acme Inc", logo
 		}),
@@ -324,6 +326,15 @@ func TestSecurityNoticesNeedOnOrOff(t *testing.T) {
 	for _, bad := range []string{"maybe", "true", "''", "1"} {
 		_, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {security_notices: "+bad+"}\n", env(nil, nil))
 		if err == nil || !strings.Contains(err.Error(), "security_notices") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+func TestAccountPageNeedsOnOrOff(t *testing.T) {
+	for _, bad := range []string{"maybe", "true", "''", "1"} {
+		_, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {account_page: "+bad+"}\n", env(nil, nil))
+		if err == nil || !strings.Contains(err.Error(), "account_page") {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}

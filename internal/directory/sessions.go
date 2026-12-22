@@ -125,6 +125,30 @@ func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 	return q.EndUserSessions(ctx, dbgen.EndUserSessionsParams{TenantID: tenantID, UserID: userID})
 }
 
+// endOtherSessions is EndSessions for every session but the sign-in in the
+// browser keep and the sessions of clients that belong to it.
+func endOtherSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID, keep pgtype.UUID) error {
+	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA); err != nil {
+		return err
+	}
+	if err := q.EndUserPanelSessions(ctx, dbgen.EndUserPanelSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {
+		return err
+	}
+	if err := q.EndUserSSOSessionsExcept(ctx, dbgen.EndUserSSOSessionsExceptParams{TenantID: tenantID, UserID: userID, Keep: keep}); err != nil {
+		return err
+	}
+	return q.EndUserSessionsExcept(ctx, dbgen.EndUserSessionsExceptParams{TenantID: tenantID, UserID: userID, Keep: keep})
+}
+
+// EndOtherSessions ends every open session of the user except the sign-in in
+// the browser keep and the sessions of clients that belong to it. It is what
+// "sign out everywhere else" does.
+func EndOtherSessions(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID, keep pgtype.UUID) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return endOtherSessions(ctx, dbgen.New(tx), tenantID, userID, keep)
+	})
+}
+
 // SessionOpen reports whether the session exists and has not ended.
 func SessionOpen(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (bool, error) {
 	var id pgtype.UUID
