@@ -61,7 +61,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 
 ## Admin panel
 
-Decided in [#151](https://github.com/tugrahq/tugra/issues/151). The empty app and its build exist; sign-in and the screens are not built yet.
+Decided in [#151](https://github.com/tugrahq/tugra/issues/151). The app, its build and its sign-in exist; the screens are not built yet.
 
 - The panel is a React single-page app in TypeScript, embedded with `go:embed` and served by the binary.
 - The binary signs the administrator in and keeps the session in an `HttpOnly` cookie. The management API also accepts that session, so the browser never holds a token. A request that uses the cookie to change something needs CSRF protection.
@@ -75,6 +75,19 @@ Not chosen:
 
 - Server-rendered Go pages: no Node toolchain, but richer screens are harder, and the permission checks of the API would have to be shared with the pages.
 - A single-page app that holds the token: it needs a browser sign-in that issues `tugra` tokens and sign-in pages for the system realm, and scripts could read the token, which cannot be refreshed.
+
+### Panel sign-in and session
+
+Decided in [#163](https://github.com/tugrahq/tugra/issues/163).
+
+- The panel's own endpoints are under `/api/v1/panel/` and exist only when the panel is on. The management API accepts the session cookie, only when a request has no `Authorization` header, and treats the session's realm like a token's realm. It is the only exception to "tokens only".
+- The session is 32 random bytes in a cookie, `__Host-tugra_panel` (`Secure`, `HttpOnly`, `SameSite=Strict`, path `/`, no domain). `__Host-` needs the path `/`, so under a public URL with a path prefix the cookie is `__Secure-tugra_panel` with the prefix as its path, and on plain HTTP at a loopback address it has no prefix and is not `Secure`. Only the SHA-256 of the token is stored, in `panel_sessions`, in its own table so that a session of one tenant cannot be mistaken for another.
+- CSRF: the token is an HMAC (the keys of the instance, with rotation) over the realm and the session id, so it needs no storage. It goes in `X-CSRF-Token`. The page learns it from the sign-in answer or from `GET /api/v1/panel/session` and keeps it in memory only. Besides the token, every request with the cookie must not say `Sec-Fetch-Site` other than `same-origin` (`none` is allowed for reads), and a change must have `Sec-Fetch-Site: same-origin` or an `Origin` that is the public URL. This is the same `SameOrigin` check as the built-in pages.
+- Timeouts are 30 minutes idle and 8 hours absolute, fixed in the code. Use is noted at most once a minute. A request after the time is refused at once; the maintenance task records the end (`panel.session_end`) once for each session, on any replica.
+- Qualifying: the system realm's users always; a tenant's user needs at least one `tugra:` permission. A tenant is named in the path of the page, `/admin/t/<tenant>`. A user without access gets the answer of a wrong password.
+- The QR code of the second factor is drawn by the page from SVG path data, because the panel's policy allows no `data:` images.
+
+Not chosen: the double-submit cookie (a second cookie to keep apart) and a token in `localStorage` (scripts could read it).
 
 ### Panel build
 

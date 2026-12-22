@@ -1,0 +1,222 @@
+/* Layout and components. Colors, sizes and fonts come from theme.css only. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height);
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--color-accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* Sign-in: one narrow centered form with the word Tugra above it. */
+.signin {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+}
+
+.signin form {
+  width: 100%;
+  max-width: var(--width-form);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.wordmark {
+  /* TEMPORARY BRAND: the logo is the text Tugra until the brand is decided (#190). */
+  font-size: var(--font-size-wordmark);
+  font-weight: var(--font-weight-strong);
+  margin-bottom: var(--space-5);
+  text-align: center;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field label {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+}
+
+input {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+input.code {
+  font-family: var(--font-family-mono);
+  letter-spacing: 0.2em;
+}
+
+button {
+  height: var(--control-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+button:disabled {
+  cursor: default;
+  color: var(--color-text-muted);
+}
+
+/* At most one primary button per view. */
+button.primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-strong);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--color-accent);
+  filter: brightness(0.92);
+}
+
+button.primary:disabled {
+  color: var(--color-accent-text);
+  opacity: 0.6;
+}
+
+button.link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.error {
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+}
+
+.qr {
+  align-self: center;
+  width: 12rem;
+  height: 12rem;
+  background: var(--color-qr-bg);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+}
+
+.qr path {
+  fill: var(--color-qr-fg);
+}
+
+.secret {
+  font-family: var(--font-family-mono);
+  word-break: break-all;
+}
+
+/* After sign-in: a left menu with five entries, and a title with one primary action. */
+.shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: var(--width-menu) 1fr;
+}
+
+.menu {
+  border-right: 1px solid var(--color-hairline);
+  padding: var(--space-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.menu .wordmark {
+  text-align: left;
+  margin: 0 0 var(--space-5) var(--space-3);
+}
+
+.menu a {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.menu a:hover {
+  background: var(--color-bg-hover);
+}
+
+.menu a[aria-current="page"] {
+  font-weight: var(--font-weight-strong);
+  background: var(--color-bg-hover);
+}
+
+.menu .who {
+  margin-top: auto;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.content {
+  padding: var(--space-5) var(--space-6);
+  max-width: var(--width-content);
+}
+
+.content header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-hairline);
+  margin-bottom: var(--space-5);
+}
+
+.content h1 {
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-strong);
+}

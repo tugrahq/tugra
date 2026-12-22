@@ -91,6 +91,9 @@ paths=$(grep -- '- path:' <<<"$full" | tr -d ' ' | sort | tr '\n' ' ')
 [[ "$paths" == "-path:/api -path:/system -path:/t " ]] || fail "ingress paths with the management API: $paths"
 paths=$(grep -- '- path:' <<<"$(render -f "$chart/ci/full.yaml" --set ingress.exposeManagementApi=false)" | tr -d ' ' | sort | tr '\n' ' ')
 [[ "$paths" == "-path:/system -path:/t " ]] || fail "ingress paths: $paths"
+panel=$(render -f "$chart/ci/full.yaml" --set ingress.exposeManagementApi=false --set ingress.exposePanel=true)
+paths=$(grep -- '- path:' <<<"$panel" | tr -d ' ' | sort | tr '\n' ' ')
+[[ "$paths" == "-path:/admin -path:/api -path:/system -path:/t " ]] || fail "ingress paths with the panel: $paths"
 for p in /metrics /healthz /readyz; do
   ! grep -q -- "- path: ${p}" <<<"$full" || fail "the Ingress publishes $p"
 done

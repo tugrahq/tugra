@@ -108,12 +108,15 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 	return row, translate(err)
 }
 
-// EndSessions ends every open session of the user, in the browser and of the
-// clients, and the open second-factor challenges, as part of the transaction of
+// EndSessions ends every open session of the user, in the browser, in the admin
+// panel and of the clients, and the open second-factor challenges, as part of the transaction of
 // q. So a password change, a suspension and a reset of the factor all leave
 // nothing behind that a sign-in started earlier could finish.
 func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
-	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep); err != nil {
+	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA); err != nil {
+		return err
+	}
+	if err := q.EndUserPanelSessions(ctx, dbgen.EndUserPanelSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {
 		return err
 	}
 	if err := q.EndUserSSOSessions(ctx, dbgen.EndUserSSOSessionsParams{TenantID: tenantID, UserID: userID}); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/panel"
+	"github.com/tugrahq/tugra/internal/panelauth"
 )
 
 const (
@@ -91,6 +92,9 @@ type Options struct {
 	// Panel serves the admin panel below /admin/. It may be nil, and then the
 	// path is not served.
 	Panel http.Handler
+	// PanelAPI serves the sign-in and the session of the panel below
+	// /api/v1/panel/. It may be nil, and then the path is not served.
+	PanelAPI http.Handler
 }
 
 // Handler returns the routes of the service.
@@ -118,6 +122,9 @@ func Handler(o Options, logger *slog.Logger) http.Handler {
 	}
 	if o.Panel != nil {
 		mux.Handle(panel.Path, o.Panel)
+	}
+	if o.PanelAPI != nil {
+		mux.Handle(panelauth.Prefix, o.PanelAPI)
 	}
 	return mux
 }

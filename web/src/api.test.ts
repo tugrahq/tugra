@@ -1,0 +1,103 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { ApiError, confirmEnrolment, currentSession, describe as describeError, sendCode, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
+
+type Call = { url: string; init: RequestInit };
+
+function server(...answers: { status: number; body?: unknown; headers?: Record<string, string> }[]): Call[] {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    const answer = answers.shift() ?? { status: 500 };
+    return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
+  });
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+const authenticated = { status: "authenticated", realm: "acme", name: "Ann", login: "ann", csrf_token: "tok", expires_at: "2030-01-01T00:00:00Z" };
+
+test("a sign-in sends the realm, and the system realm is the empty one", async () => {
+  const calls = server({ status: 200, body: authenticated }, { status: 200, body: authenticated });
+  await signIn("acme", "ann", "pw");
+  await signIn("system", "root", "pw");
+  expect(calls[0]?.url).toBe("/api/v1/panel/sign-in");
+  expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ realm: "acme", login: "ann", password: "pw" });
+  expect(JSON.parse(String(calls[1]?.init.body)).realm).toBe("");
+  expect(calls[0]?.init.credentials).toBe("same-origin");
+});
+
+test("the token of a session is sent back on changes, and not on reads", async () => {
+  const calls = server({ status: 200, body: authenticated }, { status: 200, body: authenticated }, { status: 204 });
+  const step = await signIn("acme", "ann", "pw");
+  expect(step).toMatchObject({ kind: "session", session: { realm: "acme", name: "Ann", login: "ann" } });
+  await currentSession();
+  await signOut();
+  expect((calls[1]?.init.headers as Record<string, string>)["X-CSRF-Token"]).toBeUndefined();
+  expect((calls[2]?.init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("tok");
+  expect(calls[2]?.init.method).toBe("DELETE");
+});
+
+test("the steps after a password", async () => {
+  server({ status: 200, body: { status: "mfa_required", challenge: "c1" } }, { status: 200, body: { status: "mfa_enrollment_required", challenge: "c2" } });
+  expect(await signIn("acme", "a", "b")).toEqual({ kind: "code", challenge: "c1" });
+  expect(await signIn("acme", "a", "b")).toEqual({ kind: "enrol", challenge: "c2" });
+});
+
+test("a code and an enrolment are sent with the challenge", async () => {
+  const calls = server(
+    { status: 200, body: authenticated },
+    { status: 200, body: { secret: "ABCD", uri: "otpauth://totp/x", qr: { size: 21, path: "M0 0h1v1z" } } },
+    { status: 200, body: authenticated },
+  );
+  await sendCode("acme", "c", "123456");
+  expect(await startEnrolment("acme", "c")).toEqual({ secret: "ABCD", uri: "otpauth://totp/x", qr: { size: 21, path: "M0 0h1v1z" } });
+  await confirmEnrolment("acme", "c", "654321");
+  expect(calls.map((c) => c.url)).toEqual(["/api/v1/panel/sign-in/mfa", "/api/v1/panel/sign-in/mfa/enroll", "/api/v1/panel/sign-in/mfa/confirm"]);
+  expect(JSON.parse(String(calls[2]?.init.body))).toEqual({ realm: "acme", challenge: "c", code: "654321" });
+});
+
+test("an answer that makes no sense is an error", async () => {
+  server({ status: 200, body: { status: "unknown" } }, { status: 200, body: { secret: 1 } });
+  await expect(signIn("a", "b", "c")).rejects.toBeInstanceOf(ApiError);
+  await expect(startEnrolment("a", "c")).rejects.toBeInstanceOf(ApiError);
+});
+
+test("a missing session is null, and other errors are raised", async () => {
+  server({ status: 401, body: { error: "invalid_session" } }, { status: 500, body: { error: "server_error" } });
+  expect(await currentSession()).toBeNull();
+  await expect(currentSession()).rejects.toMatchObject({ status: 500, code: "server_error" });
+});
+
+test("an ended session tells the page", async () => {
+  const ended = vi.fn();
+  whenSignedOut(ended);
+  server({ status: 401, body: { error: "invalid_session" } });
+  await expect(signOut()).rejects.toMatchObject({ code: "invalid_session" });
+  expect(ended).toHaveBeenCalledOnce();
+  whenSignedOut(() => {});
+});
+
+test("a lockout carries its wait, and a lost connection is told apart", async () => {
+  server({ status: 429, body: { error: "too_many_attempts" }, headers: { "Retry-After": "120" } });
+  const error = await signIn("a", "b", "c").catch((e: unknown) => e);
+  expect(error).toMatchObject({ status: 429, code: "too_many_attempts", retryAfter: 120 });
+  expect(describeError(error)).toBe("Too many attempts. Try again in 2 minutes.");
+  vi.stubGlobal("fetch", async () => {
+    throw new TypeError("offline");
+  });
+  await expect(signIn("a", "b", "c")).rejects.toMatchObject({ code: "network" });
+});
+
+test("messages say what happened and what to do, in sentence case, without exclamation marks", () => {
+  const codes = ["invalid_credentials", "too_many_attempts", "invalid_code", "invalid_challenge", "mfa_already_enrolled", "mfa_not_enrolled", "csrf_failed", "network", "server_error"];
+  for (const code of codes) {
+    const text = describeError(new ApiError(400, code));
+    expect(text, code).toMatch(/^[A-Z]/);
+    expect(text, code).toMatch(/\.$/);
+    expect(text, code).not.toContain("!");
+  }
+  // The same words for a wrong login, a wrong password and a missing right.
+  expect(describeError(new ApiError(401, "invalid_credentials"))).toContain("not right");
+  expect(describeError(new Error("x"))).toContain("Reload");
+});

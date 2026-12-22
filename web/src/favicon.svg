@@ -1,0 +1,5 @@
+<!-- TEMPORARY BRAND: a placeholder icon until the brand is decided (#190). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="6" fill="#2f5bd8"/>
+  <path d="M9 10h14v3h-5.5v10h-3V13H9z" fill="#ffffff"/>
+</svg>

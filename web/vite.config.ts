@@ -26,5 +26,6 @@ export default defineConfig({
     // npm run dev: the API of a Tugra that runs on this port.
     proxy: { "/api": "http://localhost:8080" },
   },
-  test: { include: ["src/**/*.test.{ts,tsx}"] },
+  // css: the theme test reads the stylesheets as text.
+  test: { include: ["src/**/*.test.{ts,tsx}"], css: { include: /.+/ } },
 });

@@ -1,0 +1,72 @@
+// The routes of the panel. The server answers every path below /admin/ that is
+// not a file with the start page, so the paths are the app's own.
+
+export const base = "/admin";
+
+/** The screens of the left menu. They are built by later issues. */
+export const screens = [
+  { path: "users", title: "Users" },
+  { path: "roles", title: "Roles" },
+  { path: "clients", title: "Clients" },
+  { path: "audit-log", title: "Audit log" },
+  { path: "settings", title: "Settings" },
+] as const;
+
+export type Route =
+  | { kind: "start" }
+  | { kind: "signin"; realm: string }
+  | { kind: "screen"; path: string; title: string }
+  | { kind: "missing" };
+
+/** The system realm signs in at /admin/ and a tenant at /admin/t/<tenant>. */
+export function parse(pathname: string): Route {
+  const parts = pathname.split("/").filter((p) => p !== "");
+  if (parts[0] !== "admin") {
+    return { kind: "missing" };
+  }
+  const rest = parts.slice(1);
+  if (rest.length === 0) {
+    return { kind: "start" };
+  }
+  if (rest[0] === "t" && rest.length === 2 && rest[1] !== undefined) {
+    const realm = decode(rest[1]);
+    return realm === "" || realm === "system" ? { kind: "missing" } : { kind: "signin", realm };
+  }
+  const screen = screens.find((s) => rest.length === 1 && s.path === rest[0]);
+  return screen === undefined ? { kind: "missing" } : { kind: "screen", ...screen };
+}
+
+function decode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return "";
+  }
+}
+
+export function signInPath(realm: string): string {
+  return realm === "system" ? `${base}/` : `${base}/t/${encodeURIComponent(realm)}`;
+}
+
+export function screenPath(path: string): string {
+  return `${base}/${path}`;
+}
+
+const realmKey = "tugra.panel.realm";
+
+/** The realm of the last sign-in, so that an ended session leads back to the same sign-in. */
+export function rememberedRealm(): string {
+  try {
+    return window.localStorage.getItem(realmKey) ?? "system";
+  } catch {
+    return "system";
+  }
+}
+
+export function rememberRealm(realm: string): void {
+  try {
+    window.localStorage.setItem(realmKey, realm);
+  } catch {
+    // The browser keeps nothing: the sign-in then starts at the system realm.
+  }
+}

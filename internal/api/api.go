@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"strconv"
@@ -279,9 +280,18 @@ func (c *call) record(rt route, outcome string) {
 	if c.p.Client {
 		actor.Type = audit.Client
 	}
+	details := c.details
+	if c.p.Panel {
+		// The change was made in the admin panel, with its session.
+		details = maps.Clone(details)
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["panel"] = true
+	}
 	c.audit.Record(c.ctx(), audit.Event{
 		Tenant: realm, Action: rt.audit, Outcome: outcome, Actor: actor,
-		Target: audit.Target{Type: targetType, ID: target}, Details: c.details,
+		Target: audit.Target{Type: targetType, ID: target}, Details: details,
 	})
 }
 

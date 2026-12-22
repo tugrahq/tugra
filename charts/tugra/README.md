@@ -74,7 +74,7 @@ Helm would read `${...}` as plain text, so no escaping is needed. Do not give a 
 
 ## Exposure
 
-`/metrics` has no authentication and shares the port of the sign-in endpoints. The Ingress of the chart routes only the prefixes `/t` (sign-in, tokens, discovery) and `/system`, plus `/api` with `ingress.exposeManagementApi=true`. `/metrics`, `/healthz` and `/readyz` are not published. The admin panel at `/admin/` is not routed either: it has no screens yet, and it will be published together with its sign-in. If you write your own Ingress, Gateway route or proxy, do the same. `serviceMonitor.enabled` scrapes the pods inside the cluster (needs the Prometheus Operator).
+`/metrics` has no authentication and shares the port of the sign-in endpoints. The Ingress of the chart routes only the prefixes `/t` (sign-in, tokens, discovery) and `/system`, plus `/api` with `ingress.exposeManagementApi=true`. `/metrics`, `/healthz` and `/readyz` are not published. The admin panel at `/admin/` is not routed either, because publishing a sign-in to the internet is the operator's decision: `ingress.exposePanel=true` routes `/admin` and, because the panel works through the management API, `/api` too. Use it only with `panel.enabled` and an https `publicUrl`: the session cookie is `Secure`. The panel's own protection is in [installation.md](../../docs/installation.md#admin-panel); put a rate limit or an allow list of addresses in the Ingress annotations if the panel must not be open to everyone. If you write your own Ingress, Gateway route or proxy, do the same. `serviceMonitor.enabled` scrapes the pods inside the cluster (needs the Prometheus Operator).
 
 ## Security
 

@@ -10,6 +10,28 @@ Send an access token for the audience `tugra` in the `Authorization: Bearer` hea
 - A token issued by the system realm manages every tenant, `/api/v1/tenants/system/...` (the system administrators), and the instance: `GET` and `POST /api/v1/tenants`. Rotating a signing key is system-only: a tenant token gets `403` with `system_only` for it, even with every permission.
 - Each endpoint needs one permission, listed in the document as `x-tugra-permission`. Reading needs a `:read` permission, changing needs the `:write` one.
 
+## The admin panel session
+
+The admin panel signs in with `/api/v1/panel/...` and then calls this API with a session cookie instead of a token. This is the only exception to "tokens only". The cookie works when the request has no `Authorization` header, and only while the panel is on (`TUGRA_PANEL_ENABLED`). A request with the header is judged by the token alone, whatever cookie comes with it.
+
+- The realm of the session decides what is allowed, exactly as the realm of a token does: a tenant's administrator reaches that tenant only and gets `403 insufficient_permission` for another; a system administrator reaches every tenant and the instance. The permissions are read from the database at each request, so the rules for escalation and for system-only calls apply unchanged. The audit events of a change made this way have `panel: true` in their details.
+- A request whose session is unknown, ended, idle for 30 minutes, older than 8 hours, or of a user who lost access gets `401 invalid_session`, and the cookie is cleared.
+- A request that changes something (any method but `GET` and `HEAD`) needs the header `X-CSRF-Token` with the token of the session, and must come from the panel's own origin. `403 csrf_failed` is the answer when the token is missing or wrong, when the browser says (`Sec-Fetch-Site`) that the request comes from another site, or, if the browser says nothing, when `Origin` is not the public URL. A read needs no token, but is refused when it comes from another site. CORS stays closed: no answer carries `Access-Control-*` headers.
+- The token is returned by the sign-in and by `GET /api/v1/panel/session`. It belongs to one session and one realm.
+
+The panel endpoints, all `no-store` and all JSON:
+
+| Method and path | What it does |
+|---|---|
+| `POST /api/v1/panel/sign-in` | Body `{"realm", "login", "password"}`. An empty `realm` is the system realm. The user must be in the system realm or hold at least one `tugra:` permission. A wrong login, a wrong password, an unknown realm and a missing right all give `401 invalid_credentials`. Limits and lockout are those of the [direct API](tokens.md#sign-in-page): `429 too_many_attempts` with `Retry-After`. The answer is `{"status": "authenticated", "realm", "name", "login", "csrf_token", "expires_at", "ends_at"}` and a `Set-Cookie`, or `{"status": "mfa_required" \| "mfa_enrollment_required", "challenge", "expires_in"}` and no cookie. |
+| `POST /api/v1/panel/sign-in/mfa` | Body `{"realm", "challenge", "code"}`. A right code gives the session. A wrong one gives `401 invalid_code`; a challenge that is unknown, used, expired or for another realm gives `400 invalid_challenge`. |
+| `POST /api/v1/panel/sign-in/mfa/enroll` | Body `{"realm", "challenge"}` for a user whose policy is `required` and who has no factor. Returns `secret`, `uri` and `qr` (`size` and SVG path data `path`, so the page needs no image). |
+| `POST /api/v1/panel/sign-in/mfa/confirm` | Body `{"realm", "challenge", "code"}`. A right code turns the factor on and gives the session. `409 mfa_already_enrolled` and `409 mfa_not_enrolled` say the state changed. |
+| `GET /api/v1/panel/session` | The session of the cookie, with its `csrf_token`, or `401 invalid_session`. |
+| `DELETE /api/v1/panel/session` | Signs out. Needs the token. `204`, also when there was no session. |
+
+Sign-in requests have no session yet, so they must come from the panel's origin and be `application/json`. A new session id is made at every sign-in, and the session that came with the request is ended.
+
 ## Conventions
 
 - Bodies are JSON with `Content-Type: application/json`, at most 64 KiB. Unknown fields are refused, so a misspelled field fails instead of being ignored.
