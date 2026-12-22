@@ -17,6 +17,13 @@ import (
 const (
 	shutdownTimeout = 15 * time.Second
 	readyTimeout    = 2 * time.Second
+	// requestTimeout is how long the work of one request may take, the wait for
+	// the database included. A database that stops answering without closing the
+	// connection (a firewall that drops packets) would otherwise hold the
+	// request, its connection and its goroutine for ever, and with the pool
+	// exhausted every other request. It is shorter than the write timeout of the
+	// server, so that the error can still be sent.
+	requestTimeout = 25 * time.Second
 )
 
 // Options are what the routes need.
@@ -100,8 +107,18 @@ type Options struct {
 	PanelAPI http.Handler
 }
 
-// Handler returns the routes of the service.
+// Handler returns the routes of the service. Every request has a deadline of
+// requestTimeout.
 func Handler(o Options, logger *slog.Logger) http.Handler {
+	routes := routes(o, logger)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		routes.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func routes(o Options, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeStatus(w, http.StatusOK, "ok")

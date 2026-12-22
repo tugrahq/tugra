@@ -2,11 +2,11 @@
 
 Argo CD signs users in through Tugra with its own OpenID Connect support (`oidc.config`), without Dex. A user's Tugra roles become the groups of Argo CD's access rules.
 
-The first part runs both on your machine, with Argo CD in a throwaway [kind](https://kind.sigs.k8s.io/) cluster. The second part lists the settings for your own installation. Tested with Argo CD 3.6.7 and kind 0.33.0.
+The first part runs both on your machine, with Argo CD in a throwaway [k3d](https://k3d.io/) cluster. The second part lists the settings for your own installation. Tested with Argo CD 3.6.7 and k3d 5.9.0, by `scripts/guides/argocd.sh`, which follows the steps below and checks the sign-in and the access rights of each role.
 
 ## Try it on your machine
 
-You need Linux with Docker and Compose, `kind`, `kubectl`, `curl`, `jq`, `openssl`, a browser and the free ports 8081, 8085 and 8443 (the last one at the address of the kind network only). The pods reach Tugra at the address of the kind network on your machine, which Docker Desktop on macOS and Windows does not offer.
+You need Linux with Docker and Compose, `k3d`, `kubectl`, `curl`, `jq`, `openssl`, a browser and the free ports 8081, 8085 and 8443 (the last one at the address of the k3d network only). The pods reach Tugra at the address of the k3d network on your machine, which Docker Desktop on macOS and Windows does not offer.
 
 Run every command in one shell, from the root of a checkout of this repository. The cluster gets its own kubeconfig file, so your clusters and `~/.kube/config` are not touched.
 
@@ -17,20 +17,26 @@ On a machine that already runs clusters or many containers, check `cat /proc/sys
 ```bash
 export WORK="$(mktemp -d)"
 export KUBECONFIG="$WORK/kubeconfig"
-kind create cluster --name tugra-argocd --kubeconfig "$KUBECONFIG" --wait 120s
+k3d cluster create tugra-argocd --no-lb --wait --timeout 240s \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false
+k3d kubeconfig get tugra-argocd > "$KUBECONFIG"
 
 kubectl create namespace argocd
 kubectl apply -n argocd --server-side --force-conflicts \
   -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
-kubectl -n argocd rollout status deployment/argocd-server --timeout=600s
+for d in argocd-server argocd-repo-server argocd-redis; do
+  kubectl -n argocd rollout status deployment/$d --timeout=600s
+done
 ```
+
+The first rollout takes a few minutes, because the cluster pulls the images of Argo CD. Wait for all three: the sign-in needs `argocd-redis`, and without it the browser waits at the callback until it fails.
 
 ### 2. Start Tugra with TLS
 
-Tugra runs next to the cluster. Its address is the gateway of the kind network, with a certificate made for this test.
+Tugra runs next to the cluster. Its address is the gateway of the k3d network, with a certificate made for this test.
 
 ```bash
-export TUGRA_HOST="$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 '\.')"
+export TUGRA_HOST="$(docker network inspect k3d-tugra-argocd -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 '\.')"
 export TUGRA_URL="https://$TUGRA_HOST:8443"
 export CERT_DIR="$WORK/certs" && mkdir "$CERT_DIR"
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj /CN=tugra-local \
@@ -102,7 +108,7 @@ argocd account get-user-info --config "$WORK/argocd-config"
 ```bash
 kill %1
 docker compose -f examples/argocd/compose.yaml down -v
-kind delete cluster --name tugra-argocd --kubeconfig "$KUBECONFIG"
+k3d cluster delete tugra-argocd
 rm -rf "$WORK"
 unset KUBECONFIG
 ```
@@ -186,6 +192,7 @@ A sign-out or an ended session reaches Argo CD when the ID token expires, at mos
 
 ## When it does not work
 
-- **The rollout in step 1 times out,** pods stay in `CreateContainerConfigError` or `Init:CrashLoopBackOff`, and `kubectl -n kube-system logs -l k8s-app=kube-proxy` says `too many open files`: the machine has run out of inotify instances. Stop other clusters, or raise the limit as the [known issues of kind](https://kind.sigs.k8s.io/docs/user/known-issues/#pod-errors-due-to-too-many-open-files) describe (`sudo sysctl fs.inotify.max_user_instances=512`, until the next reboot). Then run `kubectl -n kube-system delete pod -l k8s-app=kube-proxy`, `kubectl -n argocd delete pod --all` and the `rollout status` command of step 1 again.
+- **The rollout in step 1 times out,** pods stay in `CreateContainerConfigError` or `Init:CrashLoopBackOff`, and their logs say `too many open files`: the machine has run out of inotify instances. Stop other clusters, or raise the limit as the [known issues of kind](https://kind.sigs.k8s.io/docs/user/known-issues/#pod-errors-due-to-too-many-open-files) describe, which apply to k3d too (`sudo sysctl fs.inotify.max_user_instances=512`, until the next reboot). Then run `kubectl -n argocd delete pod --all` and the `rollout status` commands of step 1 again.
+- **The sign-in hangs after the password,** and the log of `argocd-server` says `lookup argocd-redis: i/o timeout` or `connection refused`: `argocd-redis` is not ready yet, usually because its image is still being pulled. `kubectl -n argocd get pods` shows it. Wait until it is `Running` and sign in again.
 - **`no id_token in token response`** from the CLI: Tugra is 0.7.1 or older. Run `argocd relogin`.
 - **`invalid_scope` or an error page at the sign-in:** the client in Tugra has to allow every scope that Argo CD asks for, `offline_access` included.

@@ -21,6 +21,18 @@
         {
           "type": "generic",
           "path": "docs/guides/docker-compose.md"
+        },
+        {
+          "type": "generic",
+          "path": "README.md"
+        },
+        {
+          "type": "generic",
+          "path": "examples/argocd-install/application.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "docs/guides/argocd-install.md"
         }
       ]
     }

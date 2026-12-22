@@ -125,6 +125,8 @@ jobs:
       - name: Install the browser
         working-directory: web
         run: ./node_modules/.bin/playwright install --with-deps chromium-headless-shell
+      - name: The Playwright image of the nightly tests matches the version
+        run: scripts/e2e/playwright.sh check-image
       - name: Browser tests
         working-directory: web
         run: npm run e2e
@@ -289,6 +291,23 @@ jobs:
           go-version-file: go.mod
       - run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
 
+  licenses:
+    # Every Go package in the binary and every npm package of the panel has an
+    # allowed license, and THIRD_PARTY_LICENSES.md lists them. Allowed: MIT,
+    # BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, 0BSD, Unlicense, and MPL-2.0
+    # for the build tools of the panel only. See scripts/licenses/licenses.sh.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: scripts/licenses/licenses.sh check
+      - run: scripts/licenses/licenses.sh verify
+
   sonar:
     runs-on: ubuntu-latest
     services:
@@ -315,16 +334,6 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  conformance:
-    # The OpenID Foundation conformance suite against the image, all in local
-    # containers. Too large for every pull request: weekly and on demand.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/conformance/run.sh
-
   bench:
     # The benchmark of docs/sizing.md against the image of this commit: numbers in
     # the job summary, no threshold. Weekly and on demand, never on a pull request,
@@ -338,10 +347,14 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/bench/run.sh
+      # The chart's memory limit against a burst of sign-ins on a node with 16
+      # CPUs (GOMAXPROCS=16 makes Go see them on the 4 vCPUs of the runner). It
+      # fails when a request fails or the container is killed (OOM).
+      - run: MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_DOCKER_ARGS="-e GOMAXPROCS=16" NAME=tugra-memcheck scripts/bench/run.sh
 
   report:
     runs-on: ubuntu-latest
-    needs: [lint, test, panel, panel-e2e, fuzz, image, chart, compose, upgrade, restore, govulncheck, sonar, conformance, bench]
+    needs: [lint, test, panel, panel-e2e, fuzz, image, chart, compose, upgrade, restore, govulncheck, licenses, sonar, bench]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     permissions:
       issues: write

@@ -28,9 +28,22 @@ const (
 var (
 	encoding = base64.RawStdEncoding
 	// Each hash takes 19 MiB and a CPU core, so no more run at once than
-	// there are cores. Further callers wait.
-	slots = make(chan struct{}, runtime.GOMAXPROCS(0))
+	// there are cores, and never more than MaxConcurrent whatever the number
+	// of cores: the memory of a process must not grow with the size of the node
+	// (docs/sizing.md). Further callers wait for a slot, or end with their
+	// context.
+	slots = make(chan struct{}, concurrency(runtime.GOMAXPROCS(0)))
 )
+
+// MaxConcurrent is the most hashes that run at once in one process. Four hashes
+// are 76 MiB, and more than four give little throughput on a small replica but
+// raise the peak memory.
+const MaxConcurrent = 4
+
+// concurrency returns the number of slots for a machine with cpus CPUs.
+func concurrency(cpus int) int {
+	return max(1, min(cpus, MaxConcurrent))
+}
 
 // derive runs argon2id once a slot is free.
 func derive(ctx context.Context, password string, salt []byte, t, m uint32, p uint8) ([]byte, error) {

@@ -13,20 +13,27 @@ Measured with the image built from this repository (commit `1deed0a`, 2026-12-22
 | Start time, migrated database | 0.3 s |
 | Memory (RSS) idle | 20 MiB |
 | Memory (RSS) after a load, back to idle | 28 to 30 MiB |
-| Memory (RSS) peak under a sign-in burst, 2 cores | 120 to 160 MiB |
+| Memory (RSS) peak under a sign-in burst, 2 cores | 120 to 160 MiB (up to about 220 MiB with 4 or more cores) |
 
 The image holds one static binary and nothing else. The start time is from `docker run` until `/readyz` answers.
 
-The peak is high compared with the idle value because of password hashing. Each hash needs 19 MiB for a few milliseconds, as many hashes run at once as Tugra has CPUs (`GOMAXPROCS`), and the Go garbage collector lets the garbage of finished hashes pile up before it runs. So the peak depends on the number of CPUs that the process sees:
+The peak is high compared with the idle value because of password hashing. Each hash needs 19 MiB for a few milliseconds, and the Go garbage collector lets the garbage of finished hashes pile up before it runs. Two things keep the peak the same on a small and a large node:
 
-| CPUs | Peak RSS under 32 concurrent sign-ins |
-|---:|---:|
-| 2 | 120 to 160 MiB |
-| 4 | 215 MiB |
-| 8 | 389 MiB |
-| 16 | more than 256 MiB: the container was killed by its 256 MiB limit |
+- **At most 4 hashes run at once** in one process, whatever the number of CPUs (fewer on a machine with fewer than 4). The hash cost is unchanged. More sign-ins at the same moment wait for a slot, or end with their request when the client gives up; they are not refused and do not use memory while they wait. Before this limit the number was `GOMAXPROCS`, so a pod without a CPU limit on a 16 core node ran 16 hashes at once and was killed by its 256 MiB limit.
+- **The memory limit of the Go runtime is set at start to 80% of the memory limit of the container** (cgroup v2 or v1, standard library only; the log line "memory limit of the Go runtime set from the container" says so). The collector then runs earlier before the container reaches its limit. It does nothing when there is no container limit or when you set `GOMEMLIMIT` yourself, and then your value is used. This is done in the program and not in the chart, because it then also works with `docker run --memory`, Compose and any chart, and it follows a changed `resources.limits.memory` without a second setting.
 
-Plan the memory limit as about 60 MiB plus 45 MiB per CPU, and **give Tugra a CPU limit** (Go 1.25 and later set `GOMAXPROCS` from the limit of the container, which also caps the hashes that run at once). Without a CPU limit, a pod on a large node sees all the cores of the node, and a burst of sign-ins can use more memory than the limit of the [Helm chart](../charts/tugra/README.md) (256 Mi) allows. Setting `GOMEMLIMIT` to about 80% of the memory limit makes the collector run earlier: with 8 cores and `GOMEMLIMIT=200MiB` the peak was 220 MiB instead of 389 MiB, with the same sign-in rate.
+Peak RSS under 32 concurrent sign-ins, the 256 MiB limit of the chart, the number of CPUs that Tugra sees (3 runs each on the 20 core machine, median and range, `MEMCHECK=1 scripts/bench/run.sh`):
+
+| CPUs | Before: peak RSS | After: peak RSS | After: sign-ins/s |
+|---:|---:|---:|---:|
+| 2 | 138 MiB | 137 MiB (136 to 138) | 59 |
+| 4 | 234 MiB (1 run) | 202 MiB (198 to 216) | 111 |
+| 8 | 271 MiB (2 runs, both 271) | 216 MiB (216 to 216) | 159 |
+| 16 | killed by the limit (3 of 3 runs) | 214 MiB (199 to 216) | 172 |
+
+With 128 and 512 concurrent sign-ins on 16 CPUs the peak was 215 and 222 MiB, nothing failed, and the p99 grows with the queue (0.8 s and 3.2 s) instead. The load was on a shared machine, so the ranges are wide; read them as a guide.
+
+The peak is now about 60 MiB plus 40 MiB per hash slot, at most about 220 MiB, so **the 256 MiB limit of the chart holds on a node of any size**, without a CPU limit too. A CPU limit is still good practice: the throughput of sign-in grows with the cores up to 4 (111 a second on 4 cores, 172 on 16), and the rest of Tugra uses the CPUs it sees (Go 1.25 and later take `GOMAXPROCS` from the limit of the container). For more sign-ins, add replicas (see below).
 
 ## Throughput and latency
 
@@ -89,19 +96,19 @@ The table counts replicas with 2 CPUs and 256 MiB (Tugra) and plans for 70% of t
 | 2000 UserInfo calls | 2 (1 would carry it) |
 | 5000 UserInfo calls | 2 |
 
-Sign-in scales with the cores: with 32 workers, 4 cores gave 103 sign-ins a second and 8 cores 185 (2 cores: 54). So fewer, larger replicas work as well; the memory limit above grows with the cores.
+Sign-in scales with the cores up to the 4 hash slots of a process: with 32 workers, 4 cores gave 111 sign-ins a second, 8 cores 159 and 16 cores 172 (2 cores: 59). More than 4 cores help little, so run more replicas of 2 to 4 CPUs and not one large one.
 
 Most applications sign users in rarely and verify tokens locally, and for them one or two small replicas are enough. The load of a user who is signed in comes from refreshes (every access token lifetime, at most 10 minutes) and from UserInfo, if the application uses it.
 
 ## Database connections
 
-Each Tugra process holds a pool of connections. The pool has the default size of the driver, the larger of 4 and the number of CPUs that the process sees. The most that one Tugra on 2 cores used in the benchmark was 5 (4 in the pool, and one more at times). Plan:
+Each Tugra process holds a pool of connections. The pool has the default size of the driver, the larger of 4 and the number of CPUs that the process sees. The most that one Tugra on 2 cores used in the benchmark was 5 (4 in the pool, and one more at times). The readiness check (`/readyz`) has one connection of its own, outside that pool, so that it says "the database answers" even when every connection of the requests is busy. Plan:
 
 ```
-connections = replicas × max(4, CPUs per replica) + 1 per replica
+connections = replicas × (max(4, CPUs per replica) + 2)
 ```
 
-PostgreSQL allows 100 by default (`max_connections`), and some of that is kept for administrators. A rolling update runs old and new replicas at the same time, so count the replicas of both. With a pooler such as PgBouncer in transaction mode in front, Tugra's own pool can be small. Tugra takes the size from the connection string: add `pool_max_conns=<n>` to `TUGRA_DATABASE_URL` to change it.
+PostgreSQL allows 100 by default (`max_connections`), and some of that is kept for administrators. A rolling update runs old and new replicas at the same time, so count the replicas of both. With a pooler such as PgBouncer in transaction mode in front, Tugra's own pool can be small, and the connection of the readiness check counts once per replica against the pooler's client limit (`max_client_conn`). It only runs an empty query, which is safe in transaction mode, and it uses no server connection while it is idle. Tugra takes the size of the request pool from the connection string: add `pool_max_conns=<n>` to `TUGRA_DATABASE_URL` to change it. The connection of the readiness check is always one, whatever the string says.
 
 Tugra does not keep a connection open for each request. A request that waits for the database waits for a free connection of the pool, so too small a pool shows up as latency, not as errors.
 
@@ -117,7 +124,9 @@ It builds the image of the checkout (or measures `TUGRA_IMAGE`), starts PostgreS
 
 `DURATION=5s SKIP_COST=1 scripts/bench/run.sh` is a quick run. The program in `scripts/bench` is also useful alone: `bench hash` times the hash costs without Tugra, and `bench verify` times the checking of a token.
 
-The CI job `bench` runs it every week and by hand (`gh workflow run ci.yml`) and prints the report in the job summary. It has no limit that fails the job, and it is not a required check. GitHub runners are shared and have 4 vCPUs, so compare the reports of CI with each other, not with the table above.
+`MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_CPUS=2-17 PG_CPUS=0,1 LOAD_CPUS=18,19 scripts/bench/run.sh` is the check of the memory limit alone: a burst of sign-ins against Tugra with the limit of the chart on 16 CPUs (the cpuset here is for a machine with 20 cores; `TUGRA_DOCKER_ARGS="-e GOMAXPROCS=16"` makes Go see 16 CPUs on a smaller machine). It prints the peak and fails when a request fails or the container is killed. Without the limits of this page it fails: the image of before the change is killed at 16 CPUs.
+
+The CI job `bench` runs it every week and by hand (`gh workflow run ci.yml`) and prints the report in the job summary. The memory check fails the job if Tugra is killed or a request fails; the report has no other limit, and the job is not a required check. GitHub runners are shared and have 4 vCPUs, so compare the reports of CI with each other, not with the table above.
 
 ## What was measured, and what was not
 

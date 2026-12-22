@@ -6,7 +6,7 @@ This guide goes from an empty database to a first access token, and then to a ba
 
 Tugra is 0.x: between minor versions the API, the token claims and the configuration format may change. The release notes say what changed, so read them before you upgrade. [Versioning, compatibility and upgrades](versioning.md) says what `1.0` will promise, how to upgrade and how to roll back.
 
-Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production.
+Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production, and [verify the signature](#verify-what-you-pull).
 
 ```bash
 docker pull ghcr.io/tugrahq/tugra:0.1.0
@@ -54,12 +54,15 @@ helm install tugra oci://ghcr.io/tugrahq/charts/tugra --version <version> \
   --set encryption.existingSecret=tugra-encryption
 ```
 
+To install with Argo CD, see [Install Tugra with Argo CD](guides/argocd-install.md).
+
 The steps below describe the settings. The chart README says how each one is given to the chart. Every release publishes the chart to `oci://ghcr.io/tugrahq/charts/tugra`; its version is the Tugra version, and the image tag of the chart is the same. From a clone you can use `./charts/tugra` instead.
 
 ## 2. Create a database
 
 Create an empty database and a user that owns it. Tugra creates its tables at startup.
 
+<!-- runnable: installation -->
 ```bash
 createdb tugra
 ```
@@ -68,6 +71,7 @@ createdb tugra
 
 Settings that are needed before the database can be read come from environment variables. See [Bootstrap settings](architecture.md#bootstrap-settings) for all of them.
 
+<!-- runnable: installation -->
 ```bash
 export TUGRA_DATABASE_URL="postgres://localhost/tugra?sslmode=disable"
 export TUGRA_PUBLIC_URL="http://localhost:8080"   # the URL that your users and backends use
@@ -80,6 +84,7 @@ Keep `TUGRA_ENCRYPTION_KEY` and back it up: without it the stored secrets cannot
 
 The configuration file defines what is stable: tenants, roles, permissions and clients. [Declarative configuration](declarative-config.md) has the rules. This one has a tenant `acme`, a backend that signs users in, and a client of the system realm that creates users.
 
+<!-- runnable: installation -->
 ```bash
 export PROVISIONER_SECRET="$(openssl rand -hex 32)"
 export BACKEND_SECRET="$(openssl rand -hex 32)"
@@ -113,12 +118,14 @@ Secrets are never written into the file. `${NAME}` is replaced by the environmen
 
 ## 5. Start
 
+<!-- runnable: installation background ready=http://localhost:8080/readyz -->
 ```bash
 ./tugra
 ```
 
 Tugra waits for the database, runs its migrations, applies the file, and listens on `:8080`. In another terminal:
 
+<!-- runnable: installation expect='"status":"ok"' -->
 ```bash
 curl -s localhost:8080/readyz      # {"status":"ok"}
 ```
@@ -131,6 +138,7 @@ The first start logs "there is no system administrator". That is fine here: this
 
 The management API needs an access token for the audience `tugra`. The client `provisioner` may ask for it:
 
+<!-- runnable: installation -->
 ```bash
 TOKEN=$(curl -s -u "provisioner:$PROVISIONER_SECRET" \
   -d grant_type=client_credentials -d audience=tugra \
@@ -150,6 +158,7 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
 
 Your backend signs users in with the credentials of its client. The first token:
 
+<!-- runnable: installation expect='"status": "authenticated"' -->
 ```bash
 curl -s -u "backend:$BACKEND_SECRET" -H 'Content-Type: application/json' \
   -d '{"login":"ada@acme.com","password":"correct horse battery","ip":"127.0.0.1"}' \
@@ -178,11 +187,11 @@ An application that speaks OpenID Connect needs three things from Tugra:
 2. The issuer, `<TUGRA_PUBLIC_URL>/t/<tenant>`. Endpoints and keys are in `<issuer>/.well-known/openid-configuration`.
 3. The mapping of the claim `roles` to the roles of the application. It comes with the scope `profile`.
 
-Users sign in on the built-in page of the tenant, or on [your own page](tokens.md#custom-login-page). Use `https`, except for a test on the loopback address. For [invitations](tokens.md#invitations) and [password reset](tokens.md#password-reset) by email, set up [SMTP](#email-smtp). Step-by-step guides: [Grafana](guides/grafana.md), [Argo CD](guides/argocd.md).
+Users sign in on the built-in page of the tenant, or on [your own page](tokens.md#custom-login-page). Use `https`, except for a test on the loopback address. For [invitations](tokens.md#invitations) and [password reset](tokens.md#password-reset) by email, set up [SMTP](#email-smtp). Step-by-step guides: [Grafana](guides/grafana.md), [Gitea](guides/gitea.md), [oauth2-proxy](guides/oauth2-proxy.md), [Argo CD](guides/argocd.md).
 
 ## Operating it
 
-- **Probes:** `/healthz` says the process runs, `/readyz` that the database answers.
+- **Probes:** `/healthz` says the process runs, `/readyz` that the database answers. `/readyz` uses one connection of its own (a pool of 1, with a 2 second limit), not one of the pool of the requests, so a busy replica stays ready as long as the database answers, and it is unready when the database is down or stalled. Count that connection per replica when you size `max_connections` or the client limit of PgBouncer; see [database connections](sizing.md#database-connections).
 - **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
 - **Upgrades:** [Versioning, compatibility and upgrades](versioning.md#upgrading) says which versions you can upgrade from, and how to roll back.
@@ -191,6 +200,64 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
+
+## Verify what you pull
+
+The release workflow of this repository signs the container image and the Helm chart with [Sigstore](https://docs.sigstore.dev/) keyless signing, and publishes a software bill of materials (SBOM) and a build provenance for the image. A valid signature shows that the artifact was pushed by that workflow, from this repository, and not by somebody who got hold of a registry password. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.1 or newer. For the provenance you also need the [GitHub CLI](https://cli.github.com/).
+
+The identity in the signature is the workflow file and the branch that ran it, and the issuer is the token service of GitHub Actions. These are the values to check, and the only ones to trust:
+
+```bash
+export VERSION=0.1.0   # the release that you pull, without a leading v
+export IDENTITY=https://github.com/tugrahq/tugra/.github/workflows/release-please.yml@refs/heads/main
+export ISSUER=https://token.actions.githubusercontent.com
+```
+
+**Image.** The signature is on the digest of the image. `cosign verify` prints the digest that it verified, so use that digest and not the tag, which can move:
+
+```bash
+cosign verify "ghcr.io/tugrahq/tugra:${VERSION}" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+  | jq -r '.[0].critical.image."docker-manifest-digest"'
+# sha256:...   (it also prints that the claims and the certificate were verified)
+docker pull "ghcr.io/tugrahq/tugra@sha256:..."
+```
+
+**Chart.** The same command verifies the chart. The chart installs the image of its own version; to run exactly the image that you verified, give its digest as `image.digest`, and the chart uses `image.tag@image.digest`:
+
+```bash
+cosign verify "ghcr.io/tugrahq/charts/tugra:${VERSION}" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" > /dev/null
+helm install tugra "oci://ghcr.io/tugrahq/charts/tugra" --version "$VERSION" \
+  --set image.digest=sha256:... \
+  --set publicUrl=https://id.example.com \
+  --set database.existingSecret=tugra-database \
+  --set encryption.existingSecret=tugra-encryption
+```
+
+A signature check that fails exits with a non-zero status and prints why: no signature found, or a certificate whose identity or issuer is not the one above. Do not run an image whose check fails.
+
+**SBOM.** Every release has one SPDX file per platform, `tugra-${VERSION}-linux-amd64.spdx.json` and `tugra-${VERSION}-linux-arm64.spdx.json`, attached to the [release](https://github.com/tugrahq/tugra/releases), each with a signature bundle (`.sigstore.json`). The image also holds the SBOM and the provenance that BuildKit made, and the signature of the image covers them:
+
+```bash
+cosign verify-blob "tugra-${VERSION}-linux-amd64.spdx.json" \
+  --bundle "tugra-${VERSION}-linux-amd64.spdx.json.sigstore.json" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
+# Verified OK
+
+docker buildx imagetools inspect "ghcr.io/tugrahq/tugra@sha256:..." --format '{{ json .SBOM }}'
+```
+
+**Provenance.** The build provenance is an attestation of GitHub (SLSA, signed through Sigstore) that says which commit and workflow built the image. Verify it with the GitHub CLI; `tugra-${VERSION}.provenance.intoto.jsonl` on the release is the same attestation for use without a network (`gh attestation verify ... --bundle <file>`):
+
+```bash
+gh attestation verify "oci://ghcr.io/tugrahq/tugra:${VERSION}" --repo tugrahq/tugra \
+  --signer-workflow tugrahq/tugra/.github/workflows/release-please.yml
+```
+
+Releases that were published before signing was added have no signature, no SBOM file and no provenance. Every new release is pulled from the registry and checked with the commands above by the workflow `release-verify.yml`; a release that fails gets the note "Not verified" at the top of its notes.
+
+The licenses of everything inside the image are in [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md), also in the image as `/licenses/THIRD_PARTY_LICENSES.md`. CI checks that each Go package of the binary and each npm package of the panel has one of these licenses: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, 0BSD, Unlicense, and MPL-2.0 for build tools of the panel only.
 
 ## Audit retention
 

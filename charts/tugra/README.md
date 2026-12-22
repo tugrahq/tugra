@@ -20,7 +20,7 @@ helm install tugra oci://ghcr.io/tugrahq/charts/tugra --version <version> \
   --set encryption.existingSecret=tugra-encryption
 ```
 
-To install from a clone of this repository, use `./charts/tugra` instead of the `oci://` address.
+With Argo CD, use an `Application` with this chart as its source: [Install Tugra with Argo CD](../../docs/guides/argocd-install.md). To install from a clone of this repository, use `./charts/tugra` instead of the `oci://` address.
 
 `publicUrl` is required. It becomes part of every token issuer, so choose it once.
 
@@ -77,6 +77,10 @@ Helm would read `${...}` as plain text, so no escaping is needed. Do not give a 
 - `/healthz` is the liveness probe and `/readyz` (the database answers) the readiness probe. Tugra opens the database, migrates and applies the file before it listens, so a startup probe on `/healthz` allows up to `startupFailureThreshold * 5` seconds (five minutes by default) before liveness starts.
 - The rolling update has `maxUnavailable: 0` and `maxSurge: 1`: the old pod stays until the new one is ready. A stopping pod lets running requests finish for 15 seconds.
 - `podDisruptionBudget` allows one pod to be unavailable. A single replica with the budget on blocks a node drain: set `podDisruptionBudget.enabled=false` then.
+
+## Resources
+
+The defaults (`requests` 100m CPU and 128Mi, `limits` 256Mi memory, no CPU limit) hold on a node of any size. Tugra runs at most 4 password hashes at once, 19 MiB each, and sets the memory limit of the Go runtime to 80% of the container limit at start, so a burst of sign-ins peaked at about 220 MiB on 2, 4, 8 and 16 CPUs and was never killed (measured in [Sizing and benchmark](../../docs/sizing.md#footprint)). Without these two measures the 256Mi limit killed a pod that saw 16 CPUs. If you change `resources.limits.memory`, Tugra follows it; set `GOMEMLIMIT` with `extraEnv` only if you want another value. Do not set the memory limit below 256Mi. A CPU limit of 2 to 4 CPUs is good practice, and more than 4 CPUs per replica help little: add replicas instead.
 
 ## Exposure
 

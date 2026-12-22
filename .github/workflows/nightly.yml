@@ -1,0 +1,394 @@
+name: Nightly
+
+# Large or slow checks that must run often, but not on every pull request, and
+# that are not required checks. A failure opens one issue labelled
+# nightly-failure (scripts/nightly-report.sh); the next green run closes it.
+# See CONTRIBUTING.md, "Three layers of checks".
+#
+# How to add a job:
+#   1. Put it in the group of its issue below (a marked place; keep the order).
+#   2. Add its name to `needs` of the `report` job at the end.
+#   3. Boot Tugra the way an existing job does, do not invent a new way:
+#        - binary and PostgreSQL service: the job `panel-e2e` of ci.yml
+#          (services: postgres, `go build -o tugra ./cmd/tugra`, then the
+#          script reads TUGRA_*_DATABASE_URL and TUGRA_*_BIN);
+#        - image and containers: `docker build -t tugra:ci .` and
+#          `TUGRA_IMAGE=tugra:ci scripts/compose/test.sh`, or a compose file
+#          of its own like scripts/conformance/compose.yaml (run.sh).
+#      Every job needs `timeout-minutes`, and no repository secret.
+
+on:
+  schedule:
+    - cron: "43 2 * * *" # every night, UTC
+  workflow_dispatch:
+    inputs:
+      report:
+        description: "Open or close the failure issue, also when not run on main"
+        type: boolean
+        default: false
+      soak:
+        description: "Run the soak test (30 minutes), which otherwise runs on Sundays only"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---- Group: conformance (#222) -------------------------------------------
+  conformance:
+    # The OpenID Foundation conformance suite against the image, all in local
+    # containers. The run fails when a test is worse than scripts/conformance/
+    # expected.json, and names the test.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/conformance/run.sh
+
+  # ---- Group: fuzzing, load and soak (#223 to #227 add their jobs here) -----
+
+  # ---- #223: compatibility with real OpenID clients --------------------------
+  clients:
+    # Real OpenID clients against the image, one entry of the matrix each, all in
+    # local containers (scripts/clients/run.sh): Grafana (the guide of
+    # docs/guides/grafana.md), Gitea and oauth2-proxy (their guides use the files of
+    # scripts/clients), and relying parties built with
+    # go-oidc, openid-client and Authlib (test/clients). Argo CD has no entry,
+    # it has the job argocd-guide. A failure keeps the pages and the container logs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [grafana, gitea, oauth2-proxy, go, node, python]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: Build the image of this commit
+        run: docker build -t tugra:ci .
+      - name: Run the client
+        run: TUGRA_IMAGE=tugra:ci scripts/clients/run.sh ${{ matrix.client }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: clients-${{ matrix.client }}
+          path: test-results/clients/
+          retention-days: 14
+
+  # ---- #243: the Argo CD guide ------------------------------------------------
+  argocd-guide:
+    # docs/guides/argocd.md, step by step (scripts/guides/argocd.sh): a k3d cluster
+    # of its own with a kubeconfig of its own, Argo CD from its official manifest at
+    # a pinned version, Tugra with TLS next to it, and sign-in through Tugra in the
+    # web interface and with `argocd login --sso`, with the rights of each group
+    # and the sign-out. It takes about 5 minutes, most of it for the images of
+    # Argo CD, so it is not a job of ci.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      K3D_VERSION: v5.9.0
+      # The checksum of k3d-linux-amd64 of that version (checksums.txt of the release).
+      K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install k3d
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/k3d" "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          echo "${K3D_SHA256}  $RUNNER_TEMP/k3d" | sha256sum -c -
+          install -m 0755 "$RUNNER_TEMP/k3d" /usr/local/bin/k3d
+      - name: Build the image of this commit
+        run: docker build -t tugra:ci .
+      - name: Run the guide
+        run: TUGRA_IMAGE=tugra:ci scripts/guides/argocd.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: argocd-guide
+          path: test-results/guides/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ---- #225: failure tests, load trend and soak ------------------------------
+  resilience:
+    # Failure tests against the real binary: PostgreSQL and a mail server cut,
+    # slowed and black-holed with Toxiproxy, SIGKILL in the middle of a sign-in,
+    # a refresh and a code exchange, a rolling restart of two instances, and a
+    # flood of sign-ins. docs/resilience.md says what each test promises.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/resilience/run.sh
+
+  load-trend:
+    # Sign-in, token, code exchange, refresh and UserInfo at a small fixed load
+    # (scripts/bench, the benchmark of docs/sizing.md). It fails when a request
+    # fails or a scenario is more than 3 times slower than in the last green run,
+    # whose numbers are the artifact `load-trend`. A run that fails does not
+    # replace them, so a regression keeps failing until it is fixed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fetch the numbers of the last green run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          id=$(gh api "repos/$GH_REPO/actions/artifacts?name=load-trend&per_page=30" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")][0].workflow_run.id // empty')
+          if [[ -n "$id" ]]; then
+            gh run download "$id" --name load-trend --dir previous || echo "no usable previous numbers"
+          fi
+      - run: TREND=1 NAME=tugra-trend PREVIOUS=previous/load.json OUT_JSON=load.json scripts/bench/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-trend
+          path: load.json
+          retention-days: 30
+
+  soak:
+    # Constant small load for 30 minutes, and a check through /metrics that
+    # memory, goroutines, file descriptors and database connections stay flat.
+    # The workflow runs every night; this job works on Sundays (UTC) or when
+    # started by hand with `soak` set, and is skipped on other days.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: today
+        env:
+          FORCED: ${{ inputs.soak }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$FORCED" == true || ( "$EVENT" == schedule && "$(date -u +%u)" == 7 ) ]]; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "The soak test runs on Sundays, or when started by hand with soak set."
+          fi
+      - if: steps.today.outputs.run == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The memory limit of the chart, so that a leak ends in a failed run and not
+      # in a quiet use of the memory of the runner.
+      - if: steps.today.outputs.run == 'true'
+        run: SOAK=1 SOAK_MINUTES=30 TUGRA_MEMORY=256m NAME=tugra-soak OUT_CSV=soak.csv scripts/bench/run.sh
+      - if: always() && steps.today.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-readings
+          path: soak.csv
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # -- #227: other browsers, runnable documentation, visual regression, journey --
+  panel-e2e-browsers:
+    # The browser tests of the panel (panel-e2e of ci.yml, the same tests) in
+    # Firefox and WebKit. They run in the pinned Playwright image, like the
+    # visual tests, so that a run here and on a laptop use the same browsers:
+    # scripts/e2e/playwright.sh browsers firefox
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TUGRA_E2E_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the panel and the binary
+        run: |
+          set -e
+          cd web
+          npm ci --ignore-scripts
+          npm run build
+          cd ..
+          go build -o tugra ./cmd/tugra
+      - name: Browser tests in ${{ matrix.browser }}
+        run: scripts/e2e/playwright.sh browsers ${{ matrix.browser }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: panel-e2e-${{ matrix.browser }}
+          path: web/test-results/
+          retention-days: 14
+
+  visual:
+    # A picture of each screen of the panel and of the built-in pages, compared
+    # with web/e2e/baselines. A difference fails the run, and the new, the old
+    # and the difference picture are in the artifact. To accept a change, see
+    # CONTRIBUTING.md, "Visual baselines".
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TUGRA_E2E_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the panel and the binary
+        run: |
+          set -e
+          cd web
+          npm ci --ignore-scripts
+          npm run build
+          cd ..
+          go build -o tugra ./cmd/tugra
+      - name: Compare the pictures with the baselines
+        run: scripts/e2e/playwright.sh visual
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: visual-differences
+          path: web/test-results/
+          retention-days: 14
+
+  docs-examples:
+    # The examples that the documentation marks as runnable, run against a
+    # fresh instance (scripts/docs/run.py): the installation guide with the
+    # binary, the Docker Compose guide with the image of this commit, the YAML
+    # of the README, and docs/openapi.json against the server.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database for this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go build -o tugra ./cmd/tugra
+      - name: Run the examples of the documentation
+        run: scripts/docs/run.py installation config compose
+      - name: Check docs/openapi.json against the server
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-virtualenv -r scripts/docs/requirements.txt
+          PYTHON="$RUNNER_TEMP/venv/bin/python3" scripts/docs/openapi.sh
+
+  docs-links:
+    # The links of the README and of the documentation: files and #anchors, and
+    # external addresses. A separate job, because other people's sites fail now
+    # and then (the check retries three times).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the links
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/docs/links.sh
+
+  fresh-install:
+    # What a new person does first: the quick start of the README, word for
+    # word (Docker Compose, the panel in a browser, a sign-in with a client).
+    # scripts/docs/run.py quickstart
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: Follow the quick start
+        run: scripts/docs/run.py quickstart
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fresh-install
+          path: web/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # ---- End of the groups. Add the names of the jobs above to `needs`. -------
+
+  report:
+    # Runs after every job, also when one failed. On main (the schedule, or a
+    # run of main by hand) a failure opens or updates the issue, and a green run
+    # closes it. A run by hand on another branch reports only with `report`.
+    runs-on: ubuntu-latest
+    needs: [conformance, clients, argocd-guide, resilience, load-trend, soak, panel-e2e-browsers, visual, docs-examples, docs-links, fresh-install]
+    if: >-
+      always() && !cancelled() &&
+      (github.ref == 'refs/heads/main' || inputs.report == true)
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          if [[ " $RESULTS " == *" failure "* ]]; then
+            scripts/nightly-report.sh failure
+          elif [[ " $RESULTS " != *" cancelled "* ]]; then
+            scripts/nightly-report.sh success
+          fi

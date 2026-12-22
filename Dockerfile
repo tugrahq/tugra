@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 FROM gcr.io/distroless/static-debian13:nonroot
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /tugra /tugra
-COPY LICENSE NOTICE /licenses/
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES.md /licenses/
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/tugra"]

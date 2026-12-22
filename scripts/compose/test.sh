@@ -8,6 +8,8 @@
 #
 #   TUGRA_IMAGE=tugra:ci scripts/compose/test.sh   # the image of this checkout
 #   scripts/compose/test.sh                        # the released image of the file
+# TUGRA_COMPOSE_DIR=<dir> uses the example in that directory instead of
+# examples/compose (scripts/release-verify/compose.sh uses the one of a release).
 # KEEP=1 leaves the containers up. HTTPS_PORT=8443 publishes the proxy on that
 # loopback port instead of one that Docker picks (the public URL stays the same).
 set -euo pipefail
@@ -22,7 +24,7 @@ TUGRA_ADMIN_PASSWORD=$(openssl rand -hex 16)
 export TUGRA_ENCRYPTION_KEY POSTGRES_PASSWORD PROVISIONER_SECRET TUGRA_ADMIN_EMAIL TUGRA_ADMIN_PASSWORD
 
 # A project of its own, so the run does not touch containers of the guide.
-files=(-f "$root/examples/compose/compose.yaml")
+files=(-f "${TUGRA_COMPOSE_DIR:-$root/examples/compose}/compose.yaml")
 override=$(mktemp)
 # Only HTTPS, on a loopback port: the one of HTTPS_PORT, else a free one that
 # Docker picks when the container starts. Never 80, 443 or UDP 443, which the

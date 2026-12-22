@@ -18,9 +18,19 @@
 #                   newest tag, so a minor version is skipped.
 # TUGRA_PREVIOUS_REF names another tag or commit and overrides both. Without a
 # release to upgrade from there is nothing to do and the script succeeds.
+#
+# TUGRA_PREVIOUS_BIN and TUGRA_CURRENT_BIN name two binaries and replace the
+# build of the older release and of the working tree: nothing is built, and git
+# and go are not needed. scripts/release-verify/upgrade.sh gives it the binaries
+# of two published images.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+
+if [[ -n "${TUGRA_PREVIOUS_BIN:-}${TUGRA_CURRENT_BIN:-}" ]]; then
+  : "${TUGRA_PREVIOUS_BIN:?TUGRA_PREVIOUS_BIN and TUGRA_CURRENT_BIN go together}"
+  : "${TUGRA_CURRENT_BIN:?TUGRA_PREVIOUS_BIN and TUGRA_CURRENT_BIN go together}"
+fi
 
 # previous_minor prints the newest release of the minor version before the one
 # of the newest tag. A pre-release tag (v1.0.0-rc.1) is not a release.
@@ -35,7 +45,8 @@ previous_minor() {
   git tag --merged 'HEAD^' --list "v$before.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1
 }
 
-case "${TUGRA_UPGRADE_FROM:-release}" in
+case "${TUGRA_PREVIOUS_BIN:+binary}${TUGRA_UPGRADE_FROM:-release}" in
+  binary*) default_previous="${TUGRA_PREVIOUS_LABEL:-the previous binary}" ;;
   release) default_previous="$(git describe --tags --abbrev=0 --match 'v*' 'HEAD^' 2>/dev/null || true)" ;;
   previous-minor) default_previous="$(previous_minor)" ;;
   *) echo "TUGRA_UPGRADE_FROM is release or previous-minor" >&2; exit 2 ;;
@@ -69,10 +80,18 @@ trap 'echo "FAIL: line $LINENO" >&2; tail -n 20 "$work"/*.log >&2 || true' ERR
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-echo "== Building the previous release ($previous) and the current code"
-git worktree add --detach -q "$work/previous" "$previous"
-(cd "$work/previous" && go build -o "$work/tugra-previous" ./cmd/tugra)
-go build -o "$work/tugra-current" ./cmd/tugra
+if [[ -n "${TUGRA_PREVIOUS_BIN:-}" ]]; then
+  echo "== Using the binaries $TUGRA_PREVIOUS_BIN ($previous) and $TUGRA_CURRENT_BIN"
+  cp "$TUGRA_PREVIOUS_BIN" "$work/tugra-previous"
+  cp "$TUGRA_CURRENT_BIN" "$work/tugra-current"
+  current_label="${TUGRA_CURRENT_LABEL:-the current binary}"
+else
+  echo "== Building the previous release ($previous) and the current code"
+  git worktree add --detach -q "$work/previous" "$previous"
+  (cd "$work/previous" && go build -o "$work/tugra-previous" ./cmd/tugra)
+  go build -o "$work/tugra-current" ./cmd/tugra
+  current_label="$(git rev-parse --short HEAD)"
+fi
 
 export TUGRA_DATABASE_URL="$TUGRA_UPGRADE_DATABASE_URL"
 export TUGRA_PUBLIC_URL="$base"
@@ -183,4 +202,4 @@ start "$work/tugra-previous" "$work/rollback.log"
 sign_in | jq -e .access_token > /dev/null || fail "sign-in does not work after the rollback"
 curl -fs -H "Authorization: Bearer $(management_token)" "$base/api/v1/tenants/acme" > /dev/null || fail "the tenant is gone after the rollback"
 
-echo "OK: $previous -> $(git rev-parse --short HEAD)"
+echo "OK: $previous -> $current_label"

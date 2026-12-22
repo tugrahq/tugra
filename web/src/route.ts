@@ -61,6 +61,11 @@ export function screenPath(path: string): string {
   return `${base}/${path}`;
 }
 
+/** The address of a menu entry. A system administrator's chosen tenant rides along, so the choice survives a move between screens. */
+export function menuPath(path: string, tenant: string): string {
+  return screenPath(path) + tenantQuery(tenant);
+}
+
 const realmKey = "tugra.panel.realm";
 
 /** The realm of the last sign-in, so that an ended session leads back to the same sign-in. */

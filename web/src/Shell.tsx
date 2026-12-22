@@ -3,12 +3,12 @@ import { signOut, type Session } from "./api";
 import { AuditScreen } from "./AuditLog";
 import { ClientDetail } from "./ClientDetail";
 import { ClientsScreen } from "./Clients";
-import { contextOf } from "./context";
+import { contextOf, keptTenant } from "./context";
 import { holds, me, tenantOf } from "./manage";
 import { RoleDetail } from "./RoleDetail";
 import { RolesScreen } from "./Roles";
 import { SettingsScreen } from "./Settings";
-import { screenPath, screens } from "./route";
+import { menuPath, screens } from "./route";
 import { UserDetail } from "./UserDetail";
 import { UsersScreen } from "./Users";
 import { Gate, useLoad } from "./ui";
@@ -18,6 +18,8 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
   const { session, active, onSignedOut } = props;
   const caller = useLoad(me, []);
   const [failed, setFailed] = useState(false);
+  // The tenant a system administrator chose stays in the address: the menu links repeat it.
+  const kept = keptTenant(caller.state.kind === "ready" ? caller.state.data : null, window.location.search);
   const current = screens.find((s) => s.path === active) ?? screens[0];
 
   // The audit log is hidden from a caller who may not read it. The server decides anyway.
@@ -37,7 +39,7 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
       <nav className="menu" aria-label="Main">
         <div className="wordmark">Tugra</div>
         {screens.filter(shown).map((s) => (
-          <a key={s.path} href={screenPath(s.path)} aria-current={s.path === current.path ? "page" : undefined}>
+          <a key={s.path} href={menuPath(s.path, kept)} aria-current={s.path === current.path ? "page" : undefined}>
             {s.title}
           </a>
         ))}

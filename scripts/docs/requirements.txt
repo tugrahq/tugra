@@ -1,0 +1,4 @@
+# For scripts/docs/openapi.py. Pinned; Renovate raises them.
+jsonschema==4.26.0
+openapi-schema-validator==0.9.0
+openapi-spec-validator==0.9.0

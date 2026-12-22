@@ -1,0 +1,23 @@
+# Link check of the documentation (scripts/docs/links.sh). Relative links and
+# #anchors are checked in the files, external links on the network.
+include_fragments = "anchor-only"
+max_concurrency = 8
+max_retries = 3
+retry_wait_time = 10
+timeout = 30
+# A rate limit (429) says nothing about the link.
+accept = ["200..=299", "429"]
+exclude = [
+  # Addresses of examples and of the machine itself.
+  '^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])([:/]|$)',
+  '^https?://([a-z0-9-]+\.)*(example\.(com|org|net|test)|acme\.(com|test))([:/]|$)',
+  '^https?://(id|auth|sso|login)\.',
+  '^https?://[^/]*\$\{',
+  '^https?://<',
+  # Pages that exist after the first release of a version, or that need a login.
+  '^https://github\.com/tugrahq/tugra/(pull|issues)/',
+  '^https://github\.com/tugrahq/tugra/(compare|releases)',
+  '^https://ghcr\.io/',
+]
+# The release notes are written by the release tool, and quote old addresses.
+exclude_path = ["CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "web/node_modules", "charts/tugra/templates"]

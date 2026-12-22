@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.12.2](https://github.com/tugrahq/tugra/compare/v0.12.1...v0.12.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* end requests that wait for a stalled database, add failure, load and soak tests ([#242](https://github.com/tugrahq/tugra/issues/242)) ([17273b8](https://github.com/tugrahq/tugra/commit/17273b8798e7a905941797051e233223641d5589)), refs [#225](https://github.com/tugrahq/tugra/issues/225)
+
+## [0.12.1](https://github.com/tugrahq/tugra/compare/v0.12.0...v0.12.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* bound password hash concurrency and set the Go memory limit from the container ([#237](https://github.com/tugrahq/tugra/issues/237)) ([b6f52a1](https://github.com/tugrahq/tugra/commit/b6f52a1a9196469cf58399aef53c4fc5f74881a4)), refs [#234](https://github.com/tugrahq/tugra/issues/234)
+* point the Argo CD install example at the current chart version ([#236](https://github.com/tugrahq/tugra/issues/236)) ([003358c](https://github.com/tugrahq/tugra/commit/003358c76425699c5164894116100eeeafca91cb))
+
 ## [0.12.0](https://github.com/tugrahq/tugra/compare/v0.11.0...v0.12.0) (2026-12-22)
 
 

@@ -7,6 +7,8 @@
 //	bench run     runs the scenarios and prints a Markdown table
 //	bench mkhash  prints an argon2id hash with a given cost (see docs/sizing.md)
 //	bench hash    times the hash cost settings on this machine, without Tugra
+//	bench compare checks `run -json` files of two runs against each other (nightly trend)
+//	bench soak    constant load for a long time, and checks that memory and goroutines stay flat
 //
 // Settings come from the environment: BENCH_URL (public URL of Tugra),
 // PROVISIONER_SECRET and BACKEND_SECRET, WEB_SECRET (client secrets of
@@ -20,7 +22,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: bench setup | run | mkhash | hash")
+		fmt.Fprintln(os.Stderr, "usage: bench setup | run | compare | soak | mkhash | hash")
 		os.Exit(2)
 	}
 	var err error
@@ -33,6 +35,10 @@ func main() {
 		err = mkhash(os.Args[2:])
 	case "hash":
 		err = hashCost(os.Args[2:])
+	case "compare":
+		err = compare(os.Args[2:])
+	case "soak":
+		err = soak(os.Args[2:])
 	case "verify":
 		err = verifyCost(os.Args[2:])
 	default:

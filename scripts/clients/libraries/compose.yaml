@@ -1,0 +1,30 @@
+# Tugra for the library tests (scripts/clients/libraries/run.py). Plain HTTP on
+# the loopback address, throwaway data. Started by run.sh, which sets the
+# variables and TUGRA_IMAGE.
+name: tugra-clients-libraries
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust # throwaway database, not published
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+
+  tugra:
+    image: ${TUGRA_IMAGE:?run scripts/clients/run.sh}
+    environment:
+      TUGRA_DATABASE_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+      TUGRA_PUBLIC_URL: http://localhost:18080
+      TUGRA_LISTEN_ADDR: ":18080"
+      TUGRA_ENCRYPTION_KEY: ${TUGRA_ENCRYPTION_KEY:?}
+      TUGRA_CONFIG: /etc/tugra/tugra.yaml
+      PROVISIONER_SECRET: ${PROVISIONER_SECRET:?}
+      LIB_CLIENT_SECRET: ${LIB_CLIENT_SECRET:?}
+    volumes:
+      - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+    ports: ["127.0.0.1:18080:18080"]
+    depends_on:
+      postgres: {condition: service_healthy}

@@ -53,7 +53,7 @@ There is no admin panel yet, so the first access to an installation is a system 
 
 Result: off-the-shelf applications such as Grafana or Argo CD can use Tugra for single sign-on.
 
-Status: implemented, in the 0.x releases. See the guides for [Grafana](guides/grafana.md) and [Argo CD](guides/argocd.md), and the [conformance results](decisions.md#conformance-results). The [security review](https://github.com/tugrahq/tugra/issues/80) is still to come.
+Status: implemented, in the 0.x releases. See the guides for [Grafana](guides/grafana.md), [Gitea](guides/gitea.md), [oauth2-proxy](guides/oauth2-proxy.md) and [Argo CD](guides/argocd.md), and the [conformance results](decisions.md#conformance-results). The [security review](https://github.com/tugrahq/tugra/issues/80) is still to come.
 
 ### Phase 3: Admin panel and hardening
 

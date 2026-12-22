@@ -23,6 +23,20 @@
 #   DURATION      measured time of each run (default 10s)
 #   SCENARIOS     comma-separated names to run, e.g. signin,userinfo (default: all)
 #   SKIP_COST=1   skip the runs with other hash costs
+#   MEMCHECK=1    only the check of the memory limit: a burst of sign-ins (WORKERS,
+#                 default 32) against Tugra with TUGRA_MEMORY, which fails when a
+#                 request fails or the container is killed (OOM). Prints the peak.
+#                 Example: the 16 CPUs of a big node and the chart's 256 MiB limit:
+#                 MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_CPUS=2-17 PG_CPUS=0,1 LOAD_CPUS=18,19 scripts/bench/run.sh
+#   TREND=1       only the trend of the nightly run (docs/resilience.md): sign-in, token,
+#                 code exchange, refresh and UserInfo with TREND_WORKERS workers (default
+#                 4), DURATION each (default 15s). Writes the numbers to $OUT_JSON, and when
+#                 $PREVIOUS names the file of an earlier run, fails if a scenario failed or
+#                 got much slower (bench compare, MAX_SLOWER, default 3 times).
+#   SOAK=1        only the soak run: a constant small load of every scenario for
+#                 SOAK_MINUTES (default 30), and a check that memory, goroutines, file
+#                 descriptors and database connections stay flat (bench soak). Writes
+#                 the readings to $OUT_CSV if set.
 # With 8 or more cores, Tugra and PostgreSQL are pinned to two cores each (so Go
 # sees 2 CPUs, as on a 2 vCPU machine) and the load runs on the others. With
 # fewer cores they get a CPU limit of 2 and share the machine with the load.
@@ -127,6 +141,51 @@ users=256
 cold=$(start_tugra)
 bench setup -users "$users" >/dev/null
 warm=$(start_tugra) # the same database, already migrated
+if [[ -n "${MEMCHECK:-}" ]]; then
+  visible=$(awk -v c="$(taskset -pc "$(pid)" | sed 's/.*: //')" 'BEGIN { n = split(c, a, ","); t = 0; for (i = 1; i <= n; i++) { m = split(a[i], r, "-"); t += (m == 2) ? r[2] - r[1] + 1 : 1 } print t }')
+  if bench run -users "$users" -c "${WORKERS:-32}" -duration "$DURATION" -only signin >"$work/memcheck.md"; then ok=pass; else ok=FAIL; fi
+  read -r _ peak_rss < <(mem)
+  oom=$(docker inspect -f '{{.State.OOMKilled}}' "$app")
+  echo "memcheck: $ok; visible CPUs $visible, limit $TUGRA_MEMORY, ${WORKERS:-32} workers, peak RSS $peak_rss MiB, OOM killed: $oom"
+  cat "$work/memcheck.md"
+  [[ "$ok" == pass && "$oom" == false ]]
+  exit
+fi
+if [[ -n "${TREND:-}" ]]; then
+  echo "== trend run" >&2
+  json=${OUT_JSON:-$work/load.json}
+  bench run -users "$users" -c "${TREND_WORKERS:-4}" -duration "${DURATION:-15s}" \
+    -only "${SCENARIOS:-signin,client_credentials,code,refresh,userinfo}" -json "$json" >"$work/trend.md"
+  previous=()
+  [[ -z "${PREVIOUS:-}" || ! -f "${PREVIOUS:-}" ]] || previous=(-previous "$PREVIOUS")
+  if bench compare "${previous[@]}" -current "$json" -max-slower "${MAX_SLOWER:-3}" >"$work/compare.md"; then ok=0; else ok=$?; fi
+  {
+    echo "## Load trend"
+    echo
+    echo "A fixed small load (${TREND_WORKERS:-4} workers, $(nproc) cores shared with PostgreSQL and the load generator). The runners are noisy: only a change of more than ${MAX_SLOWER:-3} times, or a failed request, fails the run."
+    [[ ${#previous[@]} -gt 0 ]] || echo "There is no previous run to compare with: only the errors count."
+    echo
+    cat "$work/compare.md"
+    echo
+    echo "Peak memory of Tugra: $(mem | cut -d' ' -f2) MiB"
+  } | tee "$work/trend-report.md"
+  [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || cat "$work/trend-report.md" >>"$GITHUB_STEP_SUMMARY"
+  [[ "$ok" -eq 0 ]]
+  exit
+fi
+if [[ -n "${SOAK:-}" ]]; then
+  echo "== soak run of ${SOAK_MINUTES:-30} minutes" >&2
+  if bench soak -users "$users" -duration "${SOAK_MINUTES:-30}m" -interval "${SOAK_INTERVAL:-15s}" ${OUT_CSV:+-csv "$work/soak.csv"} >"$work/soak.md"; then ok=0; else ok=$?; fi
+  {
+    echo "## Soak"
+    echo
+    cat "$work/soak.md"
+  } | tee "$work/soak-report.md"
+  [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || cat "$work/soak-report.md" >>"$GITHUB_STEP_SUMMARY"
+  [[ -z "${OUT_CSV:-}" ]] || cp "$work/soak.csv" "$OUT_CSV"
+  [[ "$ok" -eq 0 ]]
+  exit
+fi
 sleep 10
 read -r idle_rss _ < <(mem)
 image_mb=$(docker image inspect -f '{{.Size}}' "$TUGRA_IMAGE" | awk '{ printf "%.1f", $1 / 1048576 }')
