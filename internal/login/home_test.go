@@ -197,9 +197,11 @@ func TestHomePageAsksTheSecondFactorForAPasswordChange(t *testing.T) {
 	f := newFixture(t)
 	secret := f.withFactor(t)
 	cookie := f.browser(t)
-	for name, code := range map[string]string{"no code": "", "wrong code": "000000"} {
-		if res := f.change(t, cookie, password, newPassword, code); res.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s: %d", name, res.StatusCode)
+	// In this order: the audit rows below are checked in it, and a map would
+	// iterate in a random one.
+	for _, c := range []struct{ name, code string }{{"no code", ""}, {"wrong code", "000000"}} {
+		if res := f.change(t, cookie, password, newPassword, c.code); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: %d", c.name, res.StatusCode)
 		}
 	}
 	if !f.canSignIn(t, password) {

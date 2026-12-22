@@ -26,7 +26,7 @@ import {
   splitDuration,
   toSeconds,
 } from "./settings";
-import { BrandingSection, PolicyQuestion } from "./TenantSettings";
+import { accountSwitch, BrandingSection, noticesSwitch, PolicyQuestion, SwitchSection } from "./TenantSettings";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -52,6 +52,8 @@ const stored = {
   sso_max_seconds: 86400,
   invitation_ttl_seconds: 604800,
   mfa: "optional",
+  security_notices: "off",
+  account_page: "on",
   token_metadata_claims: ["plan", "team"],
   page_title: "Acme",
   logo: "data:image/png;base64,iVBORw0KGgo=",
@@ -76,6 +78,8 @@ test("a change puts the settings as they are under it, so no other field changes
     sso_max_seconds: 86400,
     invitation_ttl_seconds: 604800,
     mfa: "optional",
+    security_notices: "off",
+    account_page: "on",
     token_metadata_claims: ["plan", "team"],
     page_title: "New",
     logo: stored.logo,
@@ -280,4 +284,40 @@ test("the reasons of the server are shown as sentences that say what to do", () 
   expect(describeAction(new ApiError(409, "managed_by_configuration"))).toContain("configuration file");
   expect(describeAction(new ApiError(409, "smtp_not_configured"))).toContain("Set up SMTP");
   expect(describeAction(new ApiError(403, "system_only"))).toContain("system administrator");
+});
+
+test("the notices and account page settings are read, default to on, and are sent back unchanged", async () => {
+  expect(readSettings(stored)).toMatchObject({ securityNotices: "off", accountPage: "on" });
+  expect(readSettings({ ...stored, security_notices: undefined, account_page: "weird" })).toMatchObject({ securityNotices: "on", accountPage: "on" });
+  expect(readSettings({ ...stored, account_page: "off" }).accountPage).toBe("off");
+  // Saving another field keeps both.
+  const fetchMock = stub(answer(200, { ...stored, account_page: "off" }), answer(200, { ...stored, account_page: "off", mfa: "required" }));
+  await saveSettings("acme", { mfa: "required" });
+  expect(sent(fetchMock, 1).body).toMatchObject({ mfa: "required", security_notices: "off", account_page: "off" });
+  // Changing one keeps the other.
+  const second = stub(answer(200, stored), answer(200, { ...stored, security_notices: "on" }));
+  await saveSettings("acme", { securityNotices: "on" });
+  expect(sent(second, 1).body).toMatchObject({ security_notices: "on", account_page: "on", mfa: "optional" });
+});
+
+test("the two switches show their value and an Edit button only when they can be changed", () => {
+  const ctx = contextOf(admin, "acme");
+  const settings = readSettings(stored);
+  const noop = { ctx, settings, onSaved: () => {}, onLocked: () => {} };
+  const notices = renderToString(<SwitchSection {...noop} editable {...noticesSwitch} />).replaceAll("<!-- -->", "");
+  expect(notices).toContain("Security notices");
+  expect(notices).toContain("off. Users get no email");
+  expect(notices).toContain("Edit security notices");
+  const page = renderToString(<SwitchSection {...noop} editable {...accountSwitch} />).replaceAll("<!-- -->", "");
+  expect(page).toContain("on. Users can change their password");
+  expect(renderToString(<SwitchSection {...noop} editable={false} {...accountSwitch} />)).not.toContain("<button");
+});
+
+test("a locked setting is read only with the reason, and the system realm is told the page has no effect", () => {
+  const locked = readSettings({ ...stored, locked: true });
+  const html = renderToString(<SwitchSection ctx={contextOf(admin, "acme")} settings={locked} editable={false} onSaved={() => {}} onLocked={() => {}} {...noticesSwitch} />);
+  expect(html).toContain("The configuration file manages this security notices setting.");
+  expect(html).not.toContain("<button");
+  const sys = renderToString(<SwitchSection ctx={contextOf(system, "system")} settings={readSettings(stored)} editable {...accountSwitch} onSaved={() => {}} onLocked={() => {}} />);
+  expect(sys).toContain("no effect there");
 });
