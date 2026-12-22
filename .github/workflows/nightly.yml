@@ -56,7 +56,8 @@ jobs:
   clients:
     # Real OpenID clients against the image, one entry of the matrix each, all in
     # local containers (scripts/clients/run.sh): Grafana (the guide of
-    # docs/guides/grafana.md), Gitea, oauth2-proxy, and relying parties built with
+    # docs/guides/grafana.md), Gitea and oauth2-proxy (their guides use the files of
+    # scripts/clients), and relying parties built with
     # go-oidc, openid-client and Authlib (test/clients). Argo CD has no entry,
     # see CONTRIBUTING.md. A failure keeps the pages and the container logs.
     runs-on: ubuntu-latest
