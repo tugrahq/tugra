@@ -146,7 +146,12 @@ func routes(o Options, logger *slog.Logger) http.Handler {
 	if o.PanelAPI != nil {
 		mux.Handle(panelauth.Prefix, o.PanelAPI)
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The type of an answer is what it says: a browser must not guess that
+		// a JSON document of an issuer is something else.
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func writeStatus(w http.ResponseWriter, code int, status string) {
