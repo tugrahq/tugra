@@ -104,8 +104,9 @@ The tenant setting `invitation_ttl_seconds` (300 to 2592000, 7 days if left out)
 `mfa` is `off`, `optional` or `required`, `off` for a new tenant. A request without `mfa` keeps the current value, and the answer shows it, so a caller that does not know the field cannot turn MFA off by replacing the settings. Another value is `400 invalid_request`.
 
 - A tenant administrator with `tugra:settings:write` sets the policy of their tenant only. The system realm needs a token of the system realm: a tenant token for `/tenants/system/...` is `401`.
-- Settings that the configuration file defines answer `409 managed_by_configuration`, `mfa` included.
+- Settings that the configuration file defines answer `409 managed_by_configuration`, `mfa` and `security_notices` included.
 - Every change is a `settings.update` event with the policy before and after, see [audit.md](audit.md).
+- `security_notices` is `on` or `off`, `on` for a new tenant. It says whether users get an email when their password, second factor or email address changes, or when someone else ends all their sessions, see [Security notices](tokens.md#security-notices). Like `mfa`, a request without it keeps the current value, and the answer shows it, so a caller that does not know the field cannot turn the notices off. The `settings.update` event has `security_notices`, the value in force after the change. Another value is `400 invalid_request`.
 - What `required` does to open sessions, and how to roll it out, is in [Turn on MFA](installation.md#turn-on-mfa).
 
 ## Second factor

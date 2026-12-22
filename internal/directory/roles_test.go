@@ -182,7 +182,7 @@ func TestEveryQueryIsScopedToATenant(t *testing.T) {
 		raw = append(raw, content...)
 	}
 	// These read the tenants table, where id is the tenant, or purge every tenant on purpose.
-	unscoped := []string{"CreateTenant", "LockInitialAdmin", "LockTenant", "TenantExists", "TenantSettings", "TenantMFAPolicy", "UpdateTenantSettings", "TenantBranding",
+	unscoped := []string{"CreateTenant", "LockInitialAdmin", "LockTenant", "TenantExists", "TenantSettings", "TenantMFAPolicy", "TenantSecurityNotices", "UpdateTenantSettings", "TenantBranding",
 		"ForgetSealedSuccessors", "DeleteExpiredRefreshTokens", "DeleteOldSessions", "EndExpiredSSOSessions", "DeleteOldSSOSessions", "FindPanelSession", "EndExpiredPanelSessions", "DeleteOldPanelSessions", "PurgeRateLimits", "PurgeAuditEvents", "PurgeOneTimeTokens", "PurgeLoginRequests", "PurgeAuthorizationCodes", "PurgeExpiredSigningKeys", "SigningKeysToReencrypt", "CountSigningKeysToReencrypt", "LockedSMTPSettings", "CountSMTPPasswordsToReencrypt", "PurgeExpiredEmails", "PurgeDeletedUserEmails", "EmailsToReencrypt", "CountEmailsToReencrypt", "PurgeUnconfirmedTOTPFactors", "PurgeDeletedUserTOTPFactors", "TOTPSecretsToReencrypt", "CountTOTPSecretsToReencrypt", "GetTenant", "ListTenants", "LockConfig", "LockConfigShared", "RenameTenant", "GetConfigRevision", "SetConfigRevision", "OwnedConfigObjects", "OwnedConfigTenants"}
 	for _, query := range strings.Split(string(raw), "-- name: ")[1:] {
 		name, body, _ := strings.Cut(query, " ")

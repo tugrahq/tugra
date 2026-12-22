@@ -52,6 +52,11 @@ type Settings struct {
 	// tenant sets it. Empty is only valid when settings are replaced: the
 	// current policy then stays.
 	MFA MFAPolicy
+	// SecurityNotices says whether users get an email when their password,
+	// second factor or email address changes, or their sessions are ended by
+	// someone else. It is on unless the tenant sets it. Empty is only valid
+	// when settings are replaced: the current value then stays.
+	SecurityNotices NoticePolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -59,7 +64,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -84,7 +89,39 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
+	if s.SecurityNotices != "" {
+		if err := ValidNoticePolicy(s.SecurityNotices); err != nil {
+			return err
+		}
+	}
 	return validateBranding(s.Branding)
+}
+
+// NoticePolicy says whether a tenant sends notices about changes to accounts.
+type NoticePolicy string
+
+// The two values of the setting.
+const (
+	NoticesOn  NoticePolicy = "on"
+	NoticesOff NoticePolicy = "off"
+)
+
+// ValidNoticePolicy checks the value of the setting.
+func ValidNoticePolicy(p NoticePolicy) error {
+	if p != NoticesOn && p != NoticesOff {
+		return fmt.Errorf("%w: security_notices is on or off", ErrInvalid)
+	}
+	return nil
+}
+
+// SecurityNoticesOn says whether the tenant sends notices about changes to
+// accounts.
+func SecurityNoticesOn(ctx context.Context, pool *pgxpool.Pool, tenantID string) (bool, error) {
+	v, err := dbgen.New(pool).TenantSecurityNotices(ctx, tenantID)
+	if err != nil {
+		return false, translate(err)
+	}
+	return NoticePolicy(v) == NoticesOn, nil
 }
 
 // ValidMFAPolicy checks the name of a policy.
@@ -172,6 +209,8 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 
 		InvitationTTL: time.Duration(row.InvitationTtlSeconds) * time.Second,
 		MFA:           MFAPolicy(row.MfaPolicy),
+
+		SecurityNotices: NoticePolicy(row.SecurityNotices),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -208,6 +247,7 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 			PageTitle:           s.PageTitle, Logo: s.Logo,
 			InvitationTtlSeconds: invitationSeconds(s.InvitationTTL),
 			MfaPolicy:            string(s.MFA),
+			SecurityNotices:      string(s.SecurityNotices),
 		})
 		return translate(err)
 	})

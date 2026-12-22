@@ -31,6 +31,7 @@ import (
 	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/metrics"
+	"github.com/tugrahq/tugra/internal/notice"
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
@@ -144,6 +145,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	emails := mail.NewQueue(mail.QueueOptions{
 		Pool: pool, Store: smtp, Box: box, PublicURL: cfg.PublicURL, Logger: logger, Observe: meter.Email,
 	})
+	notices := notice.New(notice.Options{Pool: pool, Queue: emails, Logger: logger})
+	recorder.Notify = notices.Observe
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	factors := totp.NewStore(pool, box, limiter, logger)
 	// Every stored secret is in this list, so that a key rotation moves it.
@@ -271,7 +274,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations}, factors, cfg.PublicURL, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices}, factors, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,

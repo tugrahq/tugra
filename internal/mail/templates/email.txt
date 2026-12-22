@@ -2,8 +2,8 @@
 
 {{end}}{{range .Paragraphs}}{{.}}
 
-{{end}}{{.Action}}:
+{{end}}{{if .Link}}{{.Action}}:
 {{.Link}}
-{{with .Footnote}}
+{{end}}{{with .Footnote}}
 {{.}}
 {{end}}

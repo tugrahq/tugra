@@ -47,6 +47,8 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `key.rotate` | Management API, system callers only. The target is the tenant whose signing key was rotated, or `system`. The event holds no key material. |
 | `client.create`, `update`, `delete`, `secret_add`, `secret_remove`, `role_assign`, `role_remove` | Management API. A create or update records the grants, the flags, the scopes, how many redirect URIs there are and whether the client has a `login_url`, but not the URIs. |
 
+Some events also queue an email to the user, a [security notice](tokens.md#security-notices): `user.password_change`, `user.password_reset`, `user.password_set`, `user.mfa_enroll`, `user.mfa_remove`, `user.mfa_reset` and `session.end` for all sessions of a user, ended by someone else, when they succeed. The notice does not change the event, and a notice that cannot be queued is logged and leaves the event as it is.
+
 A change that a person makes in the admin panel is recorded by the same event as the same change through the API, and its details also hold `panel: true`.
 
 Actions are named `<object>.<verb>`, with the verb in its base form (`create`, `state_set`, `reuse_detect`), or `<object>.<thing>_<verb>` for something that belongs to the object (`client.secret_add`). The names are stored in events and are the `action` label of `tugra_audit_events_total`, so they do not change without a note in the release notes.

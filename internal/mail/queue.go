@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -60,6 +61,9 @@ type Email struct {
 	// Kind names the flow, such as "password_reset". It is in the log.
 	Kind    string
 	Content Content
+	// Address, if set, is where the message goes instead of the current address
+	// of the user. It is for a notice to an address that the user has left.
+	Address string
 	// TTL is how long the message is worth sending, MaxTTL at most.
 	TTL time.Duration
 }
@@ -108,8 +112,12 @@ func (q *Queue) Enqueue(ctx context.Context, e Email) error {
 		return errors.New("mail: tenant, kind and a positive ttl are required")
 	case e.Content.Subject == "" || strings.ContainsFunc(e.Content.Subject, unicode.IsControl):
 		return errors.New("mail: a subject is one line of text")
-	case !strings.HasPrefix(e.Content.Path, "/"):
+	case e.Content.Path != "" && !strings.HasPrefix(e.Content.Path, "/"):
 		return errors.New("mail: the path of a link starts with /")
+	case e.Content.Path != "" && e.Content.Action == "":
+		return errors.New("mail: a link has a label")
+	case e.Address != "" && !ValidAddress(e.Address):
+		return ErrNoRecipient
 	}
 	if _, err := q.Store.Effective(ctx, e.Tenant); err != nil {
 		return err
@@ -131,7 +139,7 @@ func (q *Queue) Enqueue(ctx context.Context, e Email) error {
 		if err != nil {
 			return err
 		}
-		m.To = to
+		m.To = cmp.Or(e.Address, to)
 		plain, err := json.Marshal(m)
 		if err != nil {
 			return err

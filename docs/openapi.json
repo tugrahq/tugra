@@ -763,6 +763,14 @@
             "description": "how long a session can be refreshed after sign-in; at most 365 days",
             "type": "integer"
           },
+          "security_notices": {
+            "description": "whether users get an email when their password, second factor or email address changes, or when someone else ends all their sessions: on or off; on for a new tenant, and a request that leaves it out keeps the current value. The message has no link",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "type": "string"
+          },
           "sso_idle_seconds": {
             "description": "how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out",
             "type": "integer"
