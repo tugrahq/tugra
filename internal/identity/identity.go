@@ -16,7 +16,17 @@ const (
 	maxUsername = 64
 )
 
-var tenantID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+// TenantIDPattern is the form of a tenant id, as a regular expression that
+// ECMA 262 (JSON Schema) and RE2 (Go) read the same way.
+const TenantIDPattern = `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
+
+var tenantID = regexp.MustCompile(TenantIDPattern)
+
+// Limits of the values that identity checks, for the API description.
+const (
+	MaxEmail    = maxEmail
+	MaxUsername = maxUsername
+)
 
 // Email returns the stored form of an email address.
 func Email(s string) (string, error) {

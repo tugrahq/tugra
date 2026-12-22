@@ -106,9 +106,26 @@ func plain(s string, max int) bool {
 	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= max && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+// The forms of a host name and of an address, which the API description shows
+// (ECMA 262 and RE2 read them the same way).
+const (
+	HostNamePattern = `^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$`
+	AddressPattern  = "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+)
+
+// Limits of the values, for the API description.
+const (
+	MaxAddress  = maxAddress
+	MaxHost     = maxHost
+	MaxUsername = maxUsername
+	MaxPassword = maxPassword
+	MaxFromName = maxFromName
+	MaxDomains  = maxDomains
+)
+
 var (
-	hostName = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$`)
-	address  = regexp.MustCompile("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+	hostName = regexp.MustCompile(HostNamePattern)
+	address  = regexp.MustCompile(AddressPattern)
 )
 
 // ValidAddress says whether s is a bare email address in ASCII. Anything that

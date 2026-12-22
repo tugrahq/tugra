@@ -4,10 +4,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"mime"
@@ -141,6 +143,9 @@ type route struct {
 	status            int
 	// paged adds the query parameters limit and after.
 	paged bool
+	// cursor is the value rule of the parameter after, if it is not plain
+	// text: the cursor of a list of users is a user id.
+	cursor string
 	// searches adds the query parameter q.
 	searches bool
 	// filters are further query parameters, all of them validated by the
@@ -420,7 +425,14 @@ func decode[T any](c *call) (T, error) {
 	if mt, _, err := mime.ParseMediaType(c.r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		return v, invalid("the Content-Type must be application/json")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, maxBody))
+	raw, err := io.ReadAll(http.MaxBytesReader(c.w, c.r.Body, maxBody))
+	if err != nil {
+		return v, invalid("the body could not be read: %v", err)
+	}
+	if err := refuseNull(raw); err != nil {
+		return v, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&v); err != nil {
 		return v, invalid("the body is not the expected JSON document: %v", err)
@@ -429,6 +441,15 @@ func decode[T any](c *call) (T, error) {
 		return v, invalid("the body has more than one JSON document")
 	}
 	return v, nil
+}
+
+// refuseNull refuses a body that is null: Go would read it as the empty value
+// and the request would change everything to nothing.
+func refuseNull(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return invalid("the body must be a JSON object, not null")
+	}
+	return nil
 }
 
 // pageOf reads limit and after from the query.

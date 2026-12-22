@@ -4,8 +4,8 @@ package api
 // these types.
 
 type tenantInput struct {
-	ID   string `json:"id" doc:"1 to 63 lower case letters, digits or inner hyphens; never system"`
-	Name string `json:"name"`
+	ID   string `json:"id" doc:"1 to 63 lower case letters, digits or inner hyphens; never system" rule:"tenant_id"`
+	Name string `json:"name" rule:"name"`
 }
 
 type tenantBody struct {
@@ -19,11 +19,11 @@ type tenantList struct {
 }
 
 type settingsBody struct {
-	RefreshIdleSeconds   int64 `json:"refresh_idle_seconds" doc:"how long a refresh token stays valid without use; at least 60"`
-	RefreshMaxSeconds    int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days"`
-	SSOIdleSeconds       int64 `json:"sso_idle_seconds,omitempty" doc:"how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out"`
-	SSOMaxSeconds        int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out"`
-	InvitationTTLSeconds int64 `json:"invitation_ttl_seconds,omitempty" doc:"how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out"`
+	RefreshIdleSeconds   int64 `json:"refresh_idle_seconds" doc:"how long a refresh token stays valid without use; at least 60" rule:"refresh"`
+	RefreshMaxSeconds    int64 `json:"refresh_max_seconds" doc:"how long a session can be refreshed after sign-in; at most 365 days" rule:"refresh"`
+	SSOIdleSeconds       int64 `json:"sso_idle_seconds,omitempty" doc:"how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out" rule:"refresh"`
+	SSOMaxSeconds        int64 `json:"sso_max_seconds,omitempty" doc:"how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out" rule:"refresh"`
+	InvitationTTLSeconds int64 `json:"invitation_ttl_seconds,omitempty" doc:"how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out" rule:"invitation_ttl"`
 
 	MFA string `json:"mfa,omitempty" enum:"off,optional,required" doc:"whether users need a second factor: off, optional or required; a request that leaves it out keeps the current value. With required, a new sign-in of a user without a factor only sets one up; refresh tokens that exist keep working until they expire"`
 
@@ -31,10 +31,10 @@ type settingsBody struct {
 
 	AccountPage string `json:"account_page,omitempty" enum:"on,off" doc:"whether the built-in account page <issuer>/account is served, where users change their password, end their sessions and manage their second factor: on or off; on for a new tenant, and a request that leaves it out keeps the current value"`
 
-	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list"`
+	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list" rule:"claim_keys" item:"claim_key"`
 
-	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out"`
-	Logo      string `json:"logo,omitempty" doc:"logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out"`
+	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out" rule:"page_title"`
+	Logo      string `json:"logo,omitempty" doc:"logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out" rule:"logo"`
 
 	Locked bool `json:"locked" doc:"read only: the configuration file defines the settings, for a tenant with the tenant, so they cannot be changed here. A request may send it back, as it was read, and it is ignored"`
 }
@@ -54,19 +54,19 @@ type smtpBody struct {
 }
 
 type smtpInput struct {
-	Host     string `json:"host" doc:"host name or IP address; a private, loopback or link-local address only for a system administrator"`
-	Port     int    `json:"port,omitempty" doc:"587 if left out, 465 for tls"`
+	Host     string `json:"host" doc:"host name or IP address; a private, loopback or link-local address only for a system administrator" rule:"host"`
+	Port     int    `json:"port,omitempty" doc:"587 if left out, 465 for tls" rule:"port"`
 	Security string `json:"security,omitempty" enum:"starttls,tls" doc:"starttls if left out, tls if the port is 465"`
-	Username string `json:"username,omitempty" doc:"empty for a server without authentication"`
-	Password string `json:"password,omitempty" doc:"write only; left out, the stored password stays if host, port, security and username do"`
-	From     string `json:"from"`
-	FromName string `json:"from_name,omitempty" doc:"at most 100 characters"`
+	Username string `json:"username,omitempty" doc:"empty for a server without authentication" rule:"smtp_username"`
+	Password string `json:"password,omitempty" doc:"write only; left out, the stored password stays if host, port, security and username do" rule:"smtp_password"`
+	From     string `json:"from" rule:"address"`
+	FromName string `json:"from_name,omitempty" doc:"at most 100 characters" rule:"from_name"`
 
-	AllowedSenderDomains []string `json:"allowed_sender_domains,omitempty" doc:"only for the tenant system"`
+	AllowedSenderDomains []string `json:"allowed_sender_domains,omitempty" doc:"only for the tenant system" rule:"domains" item:"domain"`
 }
 
 type smtpTestBody struct {
-	To string `json:"to" doc:"the one address the test message goes to"`
+	To string `json:"to" doc:"the one address the test message goes to" rule:"address"`
 }
 
 type userBody struct {
@@ -104,18 +104,18 @@ type sessionList struct {
 }
 
 type createUserBody struct {
-	Email    string         `json:"email,omitempty"`
-	Username string         `json:"username,omitempty"`
-	Name     string         `json:"name,omitempty"`
-	Metadata map[string]any `json:"metadata,omitempty"`
-	Password string         `json:"password,omitempty" doc:"without it the user is invited"`
+	Email    string         `json:"email,omitempty" rule:"email_or_empty"`
+	Username string         `json:"username,omitempty" rule:"username"`
+	Name     string         `json:"name,omitempty" rule:"name"`
+	Metadata map[string]any `json:"metadata,omitempty" rule:"metadata"`
+	Password string         `json:"password,omitempty" doc:"without it the user is invited" rule:"password"`
 }
 
 type profileBody struct {
-	Email    string         `json:"email,omitempty"`
-	Username string         `json:"username,omitempty"`
-	Name     string         `json:"name,omitempty"`
-	Metadata map[string]any `json:"metadata,omitempty"`
+	Email    string         `json:"email,omitempty" rule:"email_or_empty"`
+	Username string         `json:"username,omitempty" rule:"username"`
+	Name     string         `json:"name,omitempty" rule:"name"`
+	Metadata map[string]any `json:"metadata,omitempty" rule:"metadata"`
 }
 
 type stateBody struct {
@@ -123,13 +123,13 @@ type stateBody struct {
 }
 
 type passwordBody struct {
-	Password string `json:"password"`
+	Password string `json:"password" rule:"password"`
 }
 
 type roleInput struct {
-	ID          string   `json:"id" doc:"1 to 64 lower case letters, digits and inner _.-"`
-	Name        string   `json:"name,omitempty"`
-	Permissions []string `json:"permissions"`
+	ID          string   `json:"id" doc:"1 to 64 lower case letters, digits and inner _.-" rule:"role_id"`
+	Name        string   `json:"name,omitempty" rule:"name"`
+	Permissions []string `json:"permissions" item:"permission" optional:"yes"`
 }
 
 type roleBody struct {
@@ -143,12 +143,12 @@ type roleList struct {
 }
 
 type updateRoleBody struct {
-	Name        string   `json:"name,omitempty"`
-	Permissions []string `json:"permissions" doc:"replaces the permissions of the role"`
+	Name        string   `json:"name,omitempty" rule:"name"`
+	Permissions []string `json:"permissions" doc:"replaces the permissions of the role" item:"permission" optional:"yes"`
 }
 
 type permissionInput struct {
-	Name string `json:"name" doc:"lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix"`
+	Name string `json:"name" doc:"lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix" rule:"permission"`
 }
 
 type permissionBody struct {
@@ -186,34 +186,34 @@ type clientList struct {
 }
 
 type createClientBody struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name,omitempty"`
-	Audience      string   `json:"audience,omitempty"`
-	Grants        []string `json:"grants"`
+	ID            string   `json:"id" rule:"role_id"`
+	Name          string   `json:"name,omitempty" rule:"name"`
+	Audience      string   `json:"audience,omitempty" rule:"audience"`
+	Grants        []string `json:"grants" item:"grant"`
 	Public        bool     `json:"public,omitempty"`
 	ManagementAPI bool     `json:"management_api,omitempty"`
 	Disabled      bool     `json:"disabled,omitempty"`
 
-	RedirectURIs           []string `json:"redirect_uris,omitempty"`
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
-	Scopes                 []string `json:"scopes,omitempty"`
-	LoginURL               string   `json:"login_url,omitempty"`
-	LoginClient            string   `json:"login_client,omitempty"`
+	RedirectURIs           []string `json:"redirect_uris,omitempty" rule:"uris" item:"uri"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty" rule:"uris" item:"uri"`
+	Scopes                 []string `json:"scopes,omitempty" item:"scope"`
+	LoginURL               string   `json:"login_url,omitempty" rule:"uri_or_empty"`
+	LoginClient            string   `json:"login_client,omitempty" rule:"role_id_or_empty"`
 }
 
 type updateClientBody struct {
-	Name          string   `json:"name,omitempty"`
-	Audience      string   `json:"audience,omitempty"`
-	Grants        []string `json:"grants"`
-	Public        bool     `json:"public"`
-	ManagementAPI bool     `json:"management_api"`
-	Disabled      bool     `json:"disabled"`
+	Name          string   `json:"name,omitempty" rule:"name"`
+	Audience      string   `json:"audience,omitempty" rule:"audience"`
+	Grants        []string `json:"grants" item:"grant" optional:"yes"`
+	Public        bool     `json:"public" optional:"yes"`
+	ManagementAPI bool     `json:"management_api" optional:"yes"`
+	Disabled      bool     `json:"disabled" optional:"yes"`
 
-	RedirectURIs           []string `json:"redirect_uris"`
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
-	Scopes                 []string `json:"scopes"`
-	LoginURL               string   `json:"login_url"`
-	LoginClient            string   `json:"login_client"`
+	RedirectURIs           []string `json:"redirect_uris" rule:"uris" item:"uri" optional:"yes"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris" rule:"uris" item:"uri" optional:"yes"`
+	Scopes                 []string `json:"scopes" item:"scope" optional:"yes"`
+	LoginURL               string   `json:"login_url" rule:"uri_or_empty" optional:"yes"`
+	LoginClient            string   `json:"login_client" rule:"role_id_or_empty" optional:"yes"`
 }
 
 type secretBody struct {
@@ -227,10 +227,10 @@ type errorResponse struct {
 }
 
 type invitationInput struct {
-	Email     string   `json:"email"`
-	Name      string   `json:"name,omitempty" doc:"only for a user that the invitation creates"`
-	Roles     []string `json:"roles,omitempty" doc:"ids of the roles that the user gets; the caller must be able to assign each of them"`
-	ExpiresIn int64    `json:"expires_in_seconds,omitempty" doc:"how long the link works; 5 minutes to 30 days; the setting of the tenant if left out"`
+	Email     string   `json:"email" rule:"email"`
+	Name      string   `json:"name,omitempty" doc:"only for a user that the invitation creates" rule:"name"`
+	Roles     []string `json:"roles,omitempty" doc:"ids of the roles that the user gets; the caller must be able to assign each of them" item:"role_id"`
+	ExpiresIn int64    `json:"expires_in_seconds,omitempty" doc:"how long the link works; 5 minutes to 30 days; the setting of the tenant if left out" rule:"invitation_ttl"`
 }
 
 type invitationBody struct {
