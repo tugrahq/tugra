@@ -7,12 +7,21 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tugrahq/tugra/internal/clientip"
 )
 
 const keySize = 32
+
+// The audit retention is a number of days. A short one would let anyone who can
+// make events also make them disappear, so there is a floor.
+const (
+	MinAuditRetentionDays = 30
+	maxAuditRetentionDays = 36500
+)
 
 // Config holds the bootstrap settings.
 type Config struct {
@@ -26,6 +35,9 @@ type Config struct {
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is
 	// believed. It is empty by default.
 	TrustedProxies []netip.Prefix
+	// AuditRetention is how long audit events are kept, for the whole instance.
+	// Zero keeps them without limit.
+	AuditRetention time.Duration
 	// ConfigPath is the declarative configuration file, empty if there is none.
 	ConfigPath string
 
@@ -70,6 +82,15 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 	c.TrustedProxies = proxies
+
+	if v := strings.TrimSpace(getenv("TUGRA_AUDIT_RETENTION_DAYS")); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil || days < MinAuditRetentionDays || days > maxAuditRetentionDays {
+			errs = append(errs, fmt.Errorf("TUGRA_AUDIT_RETENTION_DAYS must be a whole number of days from %d to %d, or unset to keep audit events without limit", MinAuditRetentionDays, maxAuditRetentionDays))
+		} else {
+			c.AuditRetention = time.Duration(days) * 24 * time.Hour
+		}
+	}
 
 	if v := required("TUGRA_ENCRYPTION_KEY"); v != "" {
 		key, err := base64.StdEncoding.DecodeString(v)

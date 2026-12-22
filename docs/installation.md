@@ -166,6 +166,10 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. If a stored value was encrypted with a key that is not configured, Tugra still starts, because it checks a key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with a key that is not configured`. Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
 
+## Audit retention
+
+Audit events are kept without limit. To delete old ones, set `TUGRA_AUDIT_RETENTION_DAYS` (30 to 36500) on every replica. Tugra logs `audit events are deleted after the retention` at startup, and `audit events purged` with the count and the cut-off time for each run that deleted events. See [Retention](audit.md#retention). The first start of a release with the index `audit_events_by_age` builds it without blocking writes.
+
 ## Reset the second factor of a system administrator
 
 A system administrator who lost the device cannot be reset through the management API, which refuses users of the system realm. Run the command instead, on the host or in the container, with the environment of the server:

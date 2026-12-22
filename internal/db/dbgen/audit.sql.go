@@ -115,3 +115,30 @@ func (q *Queries) ListAuditEvents(ctx context.Context, arg ListAuditEventsParams
 	}
 	return items, nil
 }
+
+const purgeAuditEvents = `-- name: PurgeAuditEvents :execrows
+DELETE FROM audit_events
+WHERE id IN (
+    SELECT id FROM audit_events
+    WHERE at < $1::timestamptz
+    ORDER BY at, id
+    LIMIT $2::int
+    FOR UPDATE SKIP LOCKED
+)
+`
+
+type PurgeAuditEventsParams struct {
+	Cutoff  pgtype.Timestamptz
+	MaxRows int32
+}
+
+// Retention, over all tenants. One small batch, the oldest first. Rows that
+// another replica is deleting right now are skipped, so replicas never wait for
+// each other and never delete a row twice. Writing new events is not blocked.
+func (q *Queries) PurgeAuditEvents(ctx context.Context, arg PurgeAuditEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeAuditEvents, arg.Cutoff, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

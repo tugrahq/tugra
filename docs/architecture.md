@@ -129,7 +129,7 @@ Your application can build its own user and role screens in two ways:
 - Links and codes that work once (email verification, password reset, invitations) are one-time tokens: at least 256 random bits, stored as a hash, bound to a purpose, a tenant and a subject, with an expiry. Using one is a single atomic database update, so it works once also across replicas. Changing the email address of a user or deleting the user ends the user's unused tokens. The maintenance task deletes expired and used ones.
 - Authorization codes are not one-time tokens, because a used code has to stay for a while: a second use of it is told apart from an unknown code, and ends the session that the first use started. They have their own table. A code is 256 random bits, stored as a hash, lives for one minute and is consumed by one atomic database update. The row also records the client session that its use started, so that a second use ends it. The maintenance task deletes unused codes when they expire, and used ones a day after.
 - Multi-factor authentication (TOTP) applies to the whole system. Each tenant, and the system realm, sets it to off, optional or required.
-- Sign-ins, permission changes and administrator actions are written to the audit log. [Audit events](audit.md) lists what is recorded.
+- Sign-ins, permission changes and administrator actions are written to the audit log. [Audit events](audit.md) lists what is recorded. Events are kept without limit unless the operator sets `TUGRA_AUDIT_RETENTION_DAYS`; then the maintenance task deletes the older ones in small batches.
 
 ## Operations
 
@@ -143,6 +143,7 @@ Your application can build its own user and role screens in two ways:
 |---|---|
 | `TUGRA_DATABASE_URL` | PostgreSQL connection |
 | `TUGRA_PUBLIC_URL` | External URL, used in token issuers, and for the `Secure` flag of cookies and every link that Tugra sends. Never taken from the request or the `Host` header |
+| `TUGRA_AUDIT_RETENTION_DAYS` | Days that [audit events](audit.md#retention) are kept, from 30 to 36500, for all tenants. Unset keeps them without limit |
 | `TUGRA_TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` header is believed: comma separated CIDR ranges or addresses. Empty by default, see [Client IP address](installation.md#client-ip-address) |
 | `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets: 32 random bytes in base64 (`openssl rand -base64 32`) |
 | `TUGRA_ENCRYPTION_DECRYPT_KEYS` | Further keys that only decrypt, separated by commas. Empty by default, used to [rotate the key](installation.md#rotating-the-encryption-key) |

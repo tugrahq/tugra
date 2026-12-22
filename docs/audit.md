@@ -52,4 +52,15 @@ Reads are not recorded. A request without a valid token or without the permissio
 
 - Lists in the details are sorted and name each value once. A detail that cannot be stored, such as one that would take the details over 4 KB, is left out and the event has `truncated: true`.
 - An event is stored after what it describes, in its own write. If the write fails, Tugra logs an error with the action, actor and target, but not the details, and the action stands.
-- Nothing in Tugra changes or deletes events. The log is read through the [management API](management-api.md#audit-log), `GET /api/v1/tenants/{tenant}/audit-events`, which needs `tugra:audit:read`. Retention comes in a later issue of this phase.
+- Nothing in Tugra changes events. The log is read through the [management API](management-api.md#audit-log), `GET /api/v1/tenants/{tenant}/audit-events`, which needs `tugra:audit:read`.
+- Events are kept without limit, unless the operator sets a [retention](#retention).
+
+## Retention
+
+By default nothing deletes events, so an upgrade loses nothing. The table grows with use.
+
+The operator sets one retention for the whole instance with `TUGRA_AUDIT_RETENTION_DAYS`, a whole number of days from 30 to 36500. Unset or empty keeps events without limit. Any other value (`0`, a negative number, `90d`, text, less than 30) stops startup. There is no retention per tenant and no API to set it: a tenant administrator, or a system administrator with a token, cannot shorten the log. Changing it needs a restart of every replica, and a shorter value deletes the older events at once, so check the value before a rollout.
+
+With a retention, the maintenance task of every replica deletes the events that are older than that many days, from all tenants and realms, once a minute. It works in batches of 1000 events, the oldest first, at most 100 batches a run, so a large backlog goes over several runs. Each batch is a short delete that skips rows another replica is deleting, so replicas do not wait for each other and an event is deleted once, and writing new events is never blocked. The index `audit_events_by_age` serves it.
+
+A run that deleted events logs `audit events purged` with `count`, the `cutoff` time and `more` (`true` if the cap stopped the run). The log never names the events. Deleted events cannot be restored. Back up first, or export what you need through the API, if you must keep it longer.
