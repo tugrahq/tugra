@@ -22,6 +22,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -431,6 +432,6 @@ func (s *SecondFactor) record(r *http.Request, tenant, action, outcome string, d
 }
 
 func (s *SecondFactor) serverError(w http.ResponseWriter, message, tenant string, err error) {
-	s.o.Logger.Error(message, "tenant", tenant, "error", err.Error())
+	s.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 }

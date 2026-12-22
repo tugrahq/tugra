@@ -594,3 +594,66 @@ func TestForgotPage(t *testing.T) {
 		t.Errorf("%d messages, want 1", n)
 	}
 }
+
+// A reset that was done is not undone by a lockout that cannot be cleared; the
+// failure is logged with the tenant.
+func TestResetLogsALockoutThatCannotBeCleared(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	f.user(t, "acme", "ada")
+	link := f.link(t, "ada@acme.com")
+	f.signIn(t, "ada", "wrong password")
+	f.exec(t, `
+		CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_delete BEFORE DELETE ON rate_limits FOR EACH ROW EXECUTE FUNCTION refuse_delete()`)
+	if status := newBrowser(t).reset(t, link, "a brand new long password"); status != http.StatusOK {
+		t.Fatalf("reset: %d", status)
+	}
+	if logs := f.log.String(); !strings.Contains(logs, "cannot clear the sign-in lockout") || !strings.Contains(logs, "tenant=acme") {
+		t.Errorf("logs: %s", logs)
+	}
+}
+
+// A link that cannot be queued is logged with the tenant and tells the user
+// nothing.
+func TestRequestLogsALinkThatCannotBeQueued(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	f.user(t, "acme", "ada")
+	f.exec(t, `
+		CREATE FUNCTION refuse_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_insert BEFORE INSERT ON email_queue FOR EACH ROW EXECUTE FUNCTION refuse_insert()`)
+	if status, body := f.api(t, "acme", "/password-reset", map[string]string{"email": "ada@acme.com"}); status != http.StatusNoContent {
+		t.Fatalf("request: %d %s", status, body)
+	}
+	f.service.Wait()
+	if logs := f.log.String(); !strings.Contains(logs, "cannot send a password reset link") || !strings.Contains(logs, "tenant=acme") {
+		t.Errorf("logs: %s", logs)
+	}
+}
+
+// A failure of the pages is logged with the tenant and shows no detail.
+func TestPagesLogAFailureWithTheTenant(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	f.user(t, "acme", "ada")
+	link := f.link(t, "ada@acme.com")
+	f.exec(t, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+
+	f.exec(t, `CREATE TRIGGER refuse BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	if status := newBrowser(t).reset(t, link, "a brand new long password"); status != http.StatusInternalServerError {
+		t.Fatalf("reset: %d", status)
+	}
+	if logs := f.log.String(); !strings.Contains(logs, "cannot set a password through a link") || !strings.Contains(logs, "tenant=acme") {
+		t.Errorf("logs: %s", logs)
+	}
+
+	f.exec(t, `CREATE TRIGGER refuse BEFORE INSERT ON rate_limits FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	res, body := newBrowser(t).do(t, http.MethodPost, f.url+"/t/acme/forgot-password", url.Values{"email": {"ada@acme.com"}}, "same-origin")
+	if res.StatusCode != http.StatusInternalServerError || strings.Contains(body, "refused") {
+		t.Fatalf("forgot: %d %s", res.StatusCode, body)
+	}
+	if logs := f.log.String(); !strings.Contains(logs, "cannot reset a password") || !strings.Contains(logs, "tenant=acme") {
+		t.Errorf("logs: %s", logs)
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
@@ -175,7 +176,7 @@ func (s *Store) check(ctx context.Context, tenant string, user pgtype.UUID, inpu
 	}
 	// The code is used up, so failing now would only cost the user a code.
 	if err := attempt.Succeeded(ctx); err != nil {
-		s.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
+		s.logger.Error("cannot reset the attempts", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	return nil
 }
@@ -231,7 +232,7 @@ func (s *Store) Reset(ctx context.Context, tenant string, user pgtype.UUID) erro
 	}
 	// The reset is done, so failing now would only hide it from the audit log.
 	if err := s.limiter.ClearUser(ctx, ratelimit.TOTP, tenant, directory.UUIDString(user)); err != nil {
-		s.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
+		s.logger.Error("cannot reset the attempts", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	return nil
 }

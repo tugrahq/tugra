@@ -11,6 +11,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
@@ -79,7 +80,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 	}
 	for _, counted := range []*ratelimit.Attempt{attempt, byID} {
 		if err := counted.Succeeded(ctx); err != nil {
-			a.logger.Error("cannot reset the attempts", "tenant", tenant, "error", err.Error())
+			a.logger.Error("cannot reset the attempts", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
 	}
 	return user, nil

@@ -141,7 +141,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 				return
 			}
 			if err != nil {
-				logger.Error("cannot read signing keys", "tenant", realm, "error", err.Error())
+				logger.Error("cannot read signing keys", "tenant", logsafe.Clean(realm), "error", err.Error())
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
 			}

@@ -20,6 +20,7 @@ import (
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maillink"
 	"github.com/tugrahq/tugra/internal/onetime"
@@ -127,7 +128,7 @@ func (s *Service) Wait() { s.pending.Wait() }
 func (s *Service) Available(ctx context.Context, tenant string) bool {
 	_, err := s.o.SMTP.Effective(ctx, tenant)
 	if err != nil && !errors.Is(err, mail.ErrNotConfigured) {
-		s.o.Logger.Error("cannot read the SMTP settings", "tenant", tenant, "error", err.Error())
+		s.o.Logger.Error("cannot read the SMTP settings", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	return err == nil
 }
@@ -149,7 +150,7 @@ func (s *Service) send(ctx context.Context, tenant, email string) {
 	case errors.Is(err, mail.ErrNoRecipient):
 		s.requested(ctx, tenant, "", "no_recipient")
 	case err != nil:
-		s.o.Logger.Error("cannot send a password reset link", "tenant", tenant, "error", err.Error())
+		s.o.Logger.Error("cannot send a password reset link", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	default:
 		s.requested(ctx, tenant, user.Subject(), "")
 	}
@@ -257,7 +258,7 @@ func (s *Service) reset(ctx context.Context, tenant, token, password string) err
 	}
 	// Whoever reads the email of the account may try to sign in again.
 	if err := s.o.Limiter.ClearUser(ctx, ratelimit.SignIn, tenant, user.Subject(), user.Email, user.Username); err != nil {
-		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
+		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	s.o.Audit.Record(ctx, audit.Event{
 		Tenant: tenant, Action: "user.password_reset", Outcome: audit.Success,
@@ -268,7 +269,7 @@ func (s *Service) reset(ctx context.Context, tenant, token, password string) err
 }
 
 func (s *Service) serverError(w http.ResponseWriter, tenant string, err error) {
-	s.o.Logger.Error("cannot reset a password", "tenant", tenant, "error", err.Error())
+	s.o.Logger.Error("cannot reset a password", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 }
 

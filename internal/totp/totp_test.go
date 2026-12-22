@@ -466,3 +466,29 @@ func TestReset(t *testing.T) {
 	}
 	f.enrol(t) // not locked out
 }
+
+// A code that was right, and a reset that was done, are not undone by counters
+// that cannot be cleared; the failure is logged with the tenant.
+func TestCountersThatCannotBeClearedAreLogged(t *testing.T) {
+	f := setup(t)
+	var logs bytes.Buffer
+	f.store.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	secret := f.enrol(t)
+	if _, err := f.pool.Exec(ctx, `
+		CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_delete BEFORE DELETE ON rate_limits FOR EACH ROW EXECUTE FUNCTION refuse_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() error{
+		"verify": func() error { return f.store.Verify(ctx, "acme", f.ada, f.codeAt(t, secret, 0)) },
+		"reset":  func() error { return f.store.Reset(ctx, "acme", f.ada) },
+	} {
+		logs.Reset()
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !strings.Contains(logs.String(), "cannot reset the attempts") || !strings.Contains(logs.String(), `"tenant":"acme"`) {
+			t.Errorf("%s logs: %s", name, logs.String())
+		}
+	}
+}

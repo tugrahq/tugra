@@ -15,6 +15,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
@@ -225,7 +226,7 @@ func (p *Pages) complete(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	// The session that the browser had is replaced, not kept beside the new one.
 	before, err := p.o.SSO.FromRequest(ctx, r, tenant)
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
-		p.o.Logger.Error("cannot read the single sign-on session", "tenant", tenant, "error", err.Error())
+		p.o.Logger.Error("cannot read the single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	established, err := p.o.SSO.EstablishFor(ctx, w, tenant, account.ID, sso.SignIn{AMR: amr})
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
@@ -244,7 +245,7 @@ func (p *Pages) complete(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	})
 	if before.ID.Valid {
 		if err := p.o.SSO.Replace(ctx, tenant, before.ID, established.ID); err != nil {
-			p.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", tenant, "error", err.Error())
+			p.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
 	}
 	taken, err := p.o.Store.takeRef(ctx, tenant, ref)
@@ -287,7 +288,7 @@ func (p *Pages) available(w http.ResponseWriter) bool {
 }
 
 func (p *Pages) serverError(w http.ResponseWriter, message, tenant string, err error) {
-	p.o.Logger.Error(message, "tenant", tenant, "error", err.Error())
+	p.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 }
 

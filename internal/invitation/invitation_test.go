@@ -608,3 +608,21 @@ func TestLifetime(t *testing.T) {
 		t.Fatalf("pages: %v %v", first, rest)
 	}
 }
+
+// An accepted invitation is not undone by a lockout that cannot be cleared; the
+// failure is logged with the tenant.
+func TestAcceptLogsALockoutThatCannotBeCleared(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	link, _ := f.invite(t, "ada@acme.com")
+	f.signIn(t, "ada@acme.com")
+	f.exec(t, `
+		CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_delete BEFORE DELETE ON rate_limits FOR EACH ROW EXECUTE FUNCTION refuse_delete()`)
+	if status, body := f.accept(t, "acme", secretOf(link), password); status != http.StatusNoContent {
+		t.Fatalf("accept: %d %s", status, body)
+	}
+	if logs := f.log.String(); !strings.Contains(logs, "cannot clear the sign-in lockout") || !strings.Contains(logs, "tenant=acme") {
+		t.Errorf("logs: %s", logs)
+	}
+}

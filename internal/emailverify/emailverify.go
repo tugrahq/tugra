@@ -18,6 +18,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maillink"
 	"github.com/tugrahq/tugra/internal/onetime"
@@ -198,6 +199,6 @@ func (s *Service) invalid(w http.ResponseWriter, tenant string) {
 }
 
 func (s *Service) serverError(w http.ResponseWriter, tenant string, err error) {
-	s.o.Logger.Error("cannot verify an email address", "tenant", tenant, "error", err.Error())
+	s.o.Logger.Error("cannot verify an email address", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 }

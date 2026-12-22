@@ -19,6 +19,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -367,7 +368,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 func validPassword(s string) bool { return ValidPassword(s) }
 
 func (e *Endpoint) serverError(w http.ResponseWriter, message, tenant string, err error) {
-	e.logger.Error(message, "tenant", tenant, "error", err.Error())
+	e.logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	fail(w, http.StatusInternalServerError, "server_error", "")
 }
 
