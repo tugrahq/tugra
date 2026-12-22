@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.12.0](https://github.com/tugrahq/tugra/compare/v0.11.0...v0.12.0) (2026-12-22)
+
+
+### Features
+
+* built-in account page for password, sessions and second factor ([#217](https://github.com/tugrahq/tugra/issues/217)) ([867843d](https://github.com/tugrahq/tugra/commit/867843d896faa6ec5204cc04a76d8b9cae093b1a))
+* email notices for security-relevant account changes ([#212](https://github.com/tugrahq/tugra/issues/212)) ([01198db](https://github.com/tugrahq/tugra/commit/01198db9d02b29e30f3b5dcb0910dfd7c8b4a4b5))
+* **panel:** audit log viewer screen ([#211](https://github.com/tugrahq/tugra/issues/211)) ([2bf245b](https://github.com/tugrahq/tugra/commit/2bf245ba85501b24a95b10685ec24b8638722a32))
+* **panel:** screens for tenants, settings and SMTP ([#209](https://github.com/tugrahq/tugra/issues/209)) ([addb492](https://github.com/tugrahq/tugra/commit/addb492b550b6ce5b8b8a7d46384685c2a5abb6c))
+* **panel:** security notices and account page on the settings screen ([#219](https://github.com/tugrahq/tugra/issues/219)) ([cafbc30](https://github.com/tugrahq/tugra/commit/cafbc30b410c9f5693fb46ee085573ea851b65ac))
+* tugra config check and tugra version ([#216](https://github.com/tugrahq/tugra/issues/216)) ([db9e987](https://github.com/tugrahq/tugra/commit/db9e9870f9320d8a23e9a78ad7a197fe70960c0d))
+
+
+### Bug Fixes
+
+* **ci:** publish the compose test proxy on a free loopback port ([#221](https://github.com/tugrahq/tugra/issues/221)) ([aabc0e6](https://github.com/tugrahq/tugra/commit/aabc0e6c19d32efc836a2f0b08f66808a3b27aa7))
+
+
+### Performance Improvements
+
+* benchmark, footprint numbers and sizing guide ([#229](https://github.com/tugrahq/tugra/issues/229)) ([741171d](https://github.com/tugrahq/tugra/commit/741171db2fa5c5bf8f0395fdd64195a74d43ad4c)), refs [#196](https://github.com/tugrahq/tugra/issues/196)
+
 ## [0.11.0](https://github.com/tugrahq/tugra/compare/v0.10.0...v0.11.0) (2026-12-22)
 
 
