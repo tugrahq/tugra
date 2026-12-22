@@ -104,7 +104,8 @@ Run it after a change to discovery, the claims, the token endpoint, UserInfo, re
 | Client | Where it is tested |
 | --- | --- |
 | Grafana, [guide](docs/guides/grafana.md) | `clients` job, with `scripts/guides/grafana.sh` and the files of `examples/grafana` |
-| Gitea, oauth2-proxy | `clients` job; no guide yet, the configuration is in `scripts/clients/` |
+| Gitea, [guide](docs/guides/gitea.md) | `clients` job, with the files of `scripts/clients/gitea`; `TestClientGuidesMatchTheTestedFiles` fails when the guide and the files differ |
+| oauth2-proxy, [guide](docs/guides/oauth2-proxy.md) | the same, with the files of `scripts/clients/oauth2-proxy` |
 | Argo CD, [guide](docs/guides/argocd.md) | not in the nightly run, see above |
 
 The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same way (weekly and by hand, not a required check) and prints the numbers in the job summary. It has no threshold yet. Run it locally with Docker, Go and openssl, for example after a change to the hash, the token endpoint or the pool of database connections:
