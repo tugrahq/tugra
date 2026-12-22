@@ -72,7 +72,11 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 				t.Errorf("%s: policy %q lacks %q", target, csp, want)
 			}
 		}
-		if strings.Contains(csp, "unsafe") || strings.Contains(csp, "http") || strings.Contains(csp, "data:") || strings.Contains(csp, "*") {
+		// data: is for images only: the logo of a tenant is a data URI.
+		if !strings.Contains(csp, "img-src 'self' data:;") || strings.Count(csp, "data:") != 1 {
+			t.Errorf("%s: policy %q does not allow data: for images only", target, csp)
+		}
+		if strings.Contains(csp, "unsafe") || strings.Contains(csp, "http") || strings.Contains(csp, "*") {
 			t.Errorf("%s: policy %q allows inline code or another host", target, csp)
 		}
 	}

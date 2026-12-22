@@ -128,7 +128,7 @@ export function useAction(onLocked?: () => void): Action {
 }
 
 /** A dangerous action: a plain button that asks "Are you sure?" in place before it does anything. */
-export function ConfirmButton(props: { label: string; question: string; confirm: string; disabled?: boolean; onConfirm: () => Promise<boolean> }) {
+export function ConfirmButton(props: { label: string; question: ReactNode; confirm: string; disabled?: boolean; wide?: boolean; onConfirm: () => Promise<boolean> }) {
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -152,7 +152,7 @@ export function ConfirmButton(props: { label: string; question: string; confirm:
   };
   return (
     <span
-      className="confirm"
+      className={props.wide === true ? "confirm wide" : "confirm"}
       role="group"
       aria-label={props.label}
       onKeyDown={(e) => {

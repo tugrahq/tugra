@@ -6,6 +6,7 @@ import { contextOf } from "./context";
 import { me, tenantOf } from "./manage";
 import { RoleDetail } from "./RoleDetail";
 import { RolesScreen } from "./Roles";
+import { SettingsScreen } from "./Settings";
 import { screenPath, screens } from "./route";
 import { UserDetail } from "./UserDetail";
 import { UsersScreen } from "./Users";
@@ -65,6 +66,10 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
                 return <RolesScreen ctx={ctx} view={new URLSearchParams(window.location.search).get("view") === "permissions" ? "permissions" : "roles"} />;
               case "clients":
                 return first === undefined ? <ClientsScreen ctx={ctx} /> : <ClientDetail ctx={ctx} id={first} />;
+              case "settings": {
+                const wanted = new URLSearchParams(window.location.search).get("view");
+                return <SettingsScreen ctx={ctx} view={wanted === "smtp" || wanted === "tenants" ? wanted : "settings"} />;
+              }
               default:
                 return (
                   <>

@@ -49,3 +49,13 @@ test("roles and clients have a detail page, and the lists of roles are chosen in
   expect(clientsPath("")).toBe("/admin/clients");
   expect(clientPath("web", "acme")).toBe("/admin/clients/web?tenant=acme");
 });
+
+test("the settings screen has no detail page, and its tabs are chosen in the query", async () => {
+  const { settingsPath } = await import("./route");
+  expect(parse("/admin/settings")).toMatchObject({ kind: "screen", path: "settings", rest: [] });
+  expect(parse("/admin/settings/acme")).toEqual({ kind: "missing" });
+  expect(settingsPath("system")).toBe("/admin/settings");
+  expect(settingsPath("acme")).toBe("/admin/settings?tenant=acme");
+  expect(settingsPath("system", "smtp")).toBe("/admin/settings?view=smtp");
+  expect(settingsPath("acme", "tenants")).toBe("/admin/settings?view=tenants&tenant=acme");
+});

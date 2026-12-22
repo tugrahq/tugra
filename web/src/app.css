@@ -432,6 +432,7 @@ button.link {
 .form-actions,
 .inline-form {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -521,4 +522,48 @@ button.danger {
 
 .once input {
   min-width: 20rem;
+}
+
+/* A confirmation with more to say: wider, and the text reads from the left. */
+.confirm.wide {
+  max-width: 34rem;
+  flex: 1 1 100%;
+  justify-content: flex-start;
+}
+
+.confirm.wide > span {
+  text-align: left;
+}
+
+/* Settings: a logo that is only an image, and radio rows with a line of help. */
+.logo-preview {
+  display: block;
+  max-width: 16rem;
+  max-height: 4rem;
+  margin-top: var(--space-2);
+}
+
+.choice {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.choice input {
+  height: auto;
+  margin-top: var(--space-1);
+}
+
+.duration {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.duration input {
+  width: 6rem;
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
 }

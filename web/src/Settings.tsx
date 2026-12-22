@@ -1,0 +1,67 @@
+import { useState } from "react";
+import { TenantPicker, type Context } from "./context";
+import { holds } from "./manage";
+import { SmtpView } from "./Smtp";
+import { settingsPath, type SettingsView } from "./route";
+import { TenantsView } from "./Tenants";
+import { TenantSettingsView } from "./TenantSettings";
+import { Header } from "./ui";
+
+function Tabs(props: { ctx: Context; current: SettingsView }) {
+  const { ctx, current } = props;
+  const tabs: { view: SettingsView; label: string }[] = [
+    { view: "settings", label: "Settings" },
+    { view: "smtp", label: "Email server" },
+  ];
+  if (ctx.caller.system) {
+    tabs.push({ view: "tenants", label: "Tenants" });
+  }
+  return (
+    <nav aria-label="Settings views" className="tabs">
+      {tabs.map((t) => (
+        <a key={t.view} href={settingsPath(ctx.tenantParam, t.view)} aria-current={current === t.view ? "page" : undefined}>
+          {t.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+/** The settings of a tenant or of the system realm, its email server and, for a system administrator, the tenants. */
+export function SettingsScreen(props: { ctx: Context; view: SettingsView }) {
+  const { ctx } = props;
+  // Only a system administrator has the list of tenants.
+  const view: SettingsView = props.view === "tenants" && !ctx.caller.system ? "settings" : props.view;
+  const canRead = holds(ctx.caller, "tugra:settings:read");
+  const canWrite = holds(ctx.caller, "tugra:settings:write");
+  const [creating, setCreating] = useState(false);
+  return (
+    <>
+      <Header title="Settings">
+        {view === "tenants" && canWrite && (
+          <button type="button" className="primary" aria-expanded={creating} onClick={() => setCreating(!creating)}>
+            Create tenant
+          </button>
+        )}
+      </Header>
+      {ctx.caller.system && view !== "tenants" && (
+        <div className="toolbar">
+          <TenantPicker ctx={ctx} pathFor={(t) => settingsPath(t, view)} />
+        </div>
+      )}
+      <div className="tabbar">
+        <Tabs ctx={ctx} current={view} />
+      </div>
+      {!canRead ? (
+        <p className="muted">You do not have the right to read settings. Ask an administrator for it.</p>
+      ) : (
+        <>
+          {!canWrite && <p className="muted">You can read the settings but not change them.</p>}
+          {view === "settings" && <TenantSettingsView ctx={ctx} canWrite={canWrite} />}
+          {view === "smtp" && <SmtpView ctx={ctx} canWrite={canWrite} />}
+          {view === "tenants" && <TenantsView creating={creating} onDone={() => setCreating(false)} />}
+        </>
+      )}
+    </>
+  );
+}
