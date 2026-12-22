@@ -2,34 +2,19 @@ package oauth_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha1" // #nosec G505 -- RFC 6238 uses HMAC-SHA-1
-	"encoding/base32"
-	"encoding/binary"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
 
 func totpCode(t *testing.T, secret string, steps int) string {
 	t.Helper()
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], uint64(time.Now().Unix()/30)+uint64(int64(steps))) //nolint:gosec // small
-	m := hmac.New(sha1.New, key)
-	m.Write(msg[:])
-	sum := m.Sum(nil)
-	o := sum[len(sum)-1] & 0x0f
-	n := strconv.Itoa(int((binary.BigEndian.Uint32(sum[o:o+4]) & 0x7fffffff) % 1000000))
-	return strings.Repeat("0", 6-len(n)) + n
+	return totptest.Code(t, secret, steps)
 }
 
 // withFactor gives ada a confirmed factor and returns its secret.

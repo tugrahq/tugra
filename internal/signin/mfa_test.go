@@ -2,54 +2,35 @@ package signin_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha1" // #nosec G505 -- RFC 6238
-	"encoding/base32"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
-
-// hotp is RFC 4226 on the secret of an authenticator app.
-func hotp(t *testing.T, secret string, step int64) string {
-	t.Helper()
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mac := hmac.New(sha1.New, key)
-	_ = binary.Write(mac, binary.BigEndian, step)
-	sum := mac.Sum(nil)
-	value := binary.BigEndian.Uint32(sum[sum[len(sum)-1]&0x0f:]) & 0x7fffffff
-	return fmt.Sprintf("%06d", value%1_000_000)
-}
 
 func (f fixture) code(t *testing.T, secret string) string {
 	t.Helper()
 	// The store keeps the last step that it accepted. Each call is a new code
 	// for the test, so the step is forgotten.
 	f.exec(t, "UPDATE totp_factors SET last_used_step = 0")
-	return hotp(t, secret, time.Now().Unix()/30)
+	return totptest.Code(t, secret, 0)
 }
 
 // wrongCode is a code that no step around now has.
 func wrongCode(t *testing.T, secret string) string {
 	t.Helper()
-	now := time.Now().Unix() / 30
 	for n := range 1_000_000 {
 		c := fmt.Sprintf("%06d", n)
-		if !slices.Contains([]string{hotp(t, secret, now-1), hotp(t, secret, now), hotp(t, secret, now+1)}, c) {
+		if !slices.Contains([]string{totptest.Code(t, secret, -1), totptest.Code(t, secret, 0), totptest.Code(t, secret, 1)}, c) {
 			return c
 		}
 	}
@@ -195,7 +176,7 @@ func TestSecondFactorSignIn(t *testing.T) {
 		t.Error("the sign-in did not start one session")
 	}
 	// The challenge works once, and its code too.
-	if res := step(map[string]any{"code": hotp(t, secret, time.Now().Unix()/30+1)}); res.status != 400 || res.body["error"] != "invalid_challenge" {
+	if res := step(map[string]any{"code": totptest.Code(t, secret, 1)}); res.status != 400 || res.body["error"] != "invalid_challenge" {
 		t.Errorf("reused challenge: %d %s", res.status, res.raw)
 	}
 	// The claim survives a refresh.

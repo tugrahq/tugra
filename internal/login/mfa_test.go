@@ -2,41 +2,23 @@ package login_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha1" // #nosec G505 -- RFC 6238 uses HMAC-SHA-1
-	"encoding/base32"
-	"encoding/binary"
 	"html"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
 
 // totpCode is the code of a secret that the app shows steps*30 seconds from
 // now. A code works once, so a test that needs several takes later steps.
 func totpCode(t *testing.T, secret string, steps int) string {
 	t.Helper()
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(secret, " ", ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	counter := uint64(time.Now().Unix()/30) + uint64(int64(steps)) //nolint:gosec // small
-	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], counter)
-	m := hmac.New(sha1.New, key)
-	m.Write(msg[:])
-	sum := m.Sum(nil)
-	offset := sum[len(sum)-1] & 0x0f
-	value := (binary.BigEndian.Uint32(sum[offset:offset+4]) & 0x7fffffff) % 1000000
-	out := strconv.Itoa(int(value))
-	return strings.Repeat("0", 6-len(out)) + out
+	return totptest.Code(t, secret, steps)
 }
 
 // withFactor gives ada a confirmed factor and returns its secret.

@@ -43,6 +43,7 @@ import (
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
+	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
 
 const (
@@ -158,7 +159,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	logins := login.NewStore(pool)
 	recorder := audit.NewRecorder(pool, logger)
-	f.factors = totp.NewStore(pool, box, limiter, logger)
+	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now)
 	f.second = login.NewSecondFactor(login.SecondOptions{
 		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), SSO: f.sso, Audit: recorder,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,

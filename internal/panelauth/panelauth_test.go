@@ -3,10 +3,6 @@ package panelauth_test
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha1" // #nosec G505 -- RFC 6238
-	"encoding/base32"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,6 +34,7 @@ import (
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/totp"
+	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
 
 const (
@@ -98,7 +95,7 @@ func newFixture(t *testing.T) fixture {
 	box, err := encrypt.New(make([]byte, 32))
 	must(err)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
-	factors := totp.NewStore(pool, box, limiter, discard)
+	factors := totp.NewStore(pool, box, limiter, discard).WithClock(totptest.Now)
 	recorder := audit.NewRecorder(pool, discard)
 	recorder.Limiter = limiter
 	f.sessions, err = panelsession.NewService(panelsession.Options{Pool: pool, PublicURL: publicURL, CSRFKeys: box.DeriveAll("panel-csrf"), Audit: recorder, Logger: discard})
@@ -440,33 +437,19 @@ func TestSignInHasTheLimitsOfEverySignIn(t *testing.T) {
 	}
 }
 
-// hotp is RFC 4226 on the secret of an authenticator app.
-func hotp(t *testing.T, secret string, step int64) string {
-	t.Helper()
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mac := hmac.New(sha1.New, key)
-	_ = binary.Write(mac, binary.BigEndian, step)
-	sum := mac.Sum(nil)
-	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(sum[sum[len(sum)-1]&0x0f:])&0x7fffffff)%1_000_000)
-}
-
 // code is the code for now. The store accepts a code once, so the step it
 // remembers is forgotten: each call is a new code for the test.
 func (f fixture) code(t *testing.T, secret string) string {
 	t.Helper()
 	f.exec(t, "UPDATE totp_factors SET last_used_step = 0")
-	return hotp(t, secret, time.Now().Unix()/30)
+	return totptest.Code(t, secret, 0)
 }
 
 func wrongCode(t *testing.T, secret string) string {
 	t.Helper()
-	now := time.Now().Unix() / 30
 	for n := range 1_000_000 {
 		c := fmt.Sprintf("%06d", n)
-		if !slices.Contains([]string{hotp(t, secret, now-1), hotp(t, secret, now), hotp(t, secret, now+1)}, c) {
+		if !slices.Contains([]string{totptest.Code(t, secret, -1), totptest.Code(t, secret, 0), totptest.Code(t, secret, 1)}, c) {
 			return c
 		}
 	}
@@ -854,7 +837,7 @@ func TestSessionEndsWhenTheAccountChanges(t *testing.T) {
 		},
 		"reset of the second factor": func(t *testing.T, f fixture, u directory.User) {
 			// A factor that is there when the session starts; the reset ends it.
-			factors := totp.NewStore(f.pool, mustBox(t), ratelimit.New(f.pool, mustBox(t).Derive("ratelimit")), slog.New(slog.DiscardHandler))
+			factors := totp.NewStore(f.pool, mustBox(t), ratelimit.New(f.pool, mustBox(t).Derive("ratelimit")), slog.New(slog.DiscardHandler)).WithClock(totptest.Now)
 			enrolment, err := factors.Enroll(ctx, "acme", u.ID, "Tugra", "ann")
 			if err != nil {
 				t.Fatal(err)

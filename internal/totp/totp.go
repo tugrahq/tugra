@@ -86,6 +86,15 @@ func NewStore(pool *pgxpool.Pool, box *encrypt.Box, limiter *ratelimit.Limiter, 
 	return &Store{pool: pool, box: box, limiter: limiter, logger: logger, now: time.Now}
 }
 
+// WithClock makes the store read the time from now instead of the system
+// clock, and returns the store. Tests use it to keep the codes they make and
+// the codes the store accepts in the same time step: the system clock may cross
+// a step between the two.
+func (s *Store) WithClock(now func() time.Time) *Store {
+	s.now = now
+	return s
+}
+
 // Enroll makes a new secret for the user and returns it with the URI for the
 // app, which shows issuer and account. It replaces an enrolment that was not
 // confirmed. It returns ErrEnrolled if the user has a confirmed factor and
