@@ -67,6 +67,8 @@ extraEnv:
       secretKeyRef: {name: tugra-clients, key: provisioner}
 ```
 
+Check the file before you install or upgrade. `scripts/helm/config-check.sh` renders `config.inline` of a values file and runs `tugra config check` on it with the image, which has no shell: `scripts/helm/config-check.sh ghcr.io/tugrahq/tugra:<version> my-values.yaml`. The CI of this repository runs it on `ci/full.yaml`. The variables of `extraEnv` get a placeholder, because the check needs them present and not their value; see [Check the file](../../docs/declarative-config.md#check-the-file-before-you-deploy-it).
+
 Helm would read `${...}` as plain text, so no escaping is needed. Do not give a secret with `--set` or in `extraEnv.value`: the value would be stored in the release.
 
 ## Replicas, probes and updates

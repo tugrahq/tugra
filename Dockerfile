@@ -12,13 +12,14 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.5-alpine AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
+ARG COMMIT=
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 COPY --from=panel /src/internal/panel/dist ./internal/panel/dist
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/tugrahq/tugra/internal/version.Version=${VERSION}" -o /tugra ./cmd/tugra
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/tugrahq/tugra/internal/version.Version=${VERSION} -X github.com/tugrahq/tugra/internal/version.Commit=${COMMIT}" -o /tugra ./cmd/tugra
 
 FROM gcr.io/distroless/static-debian13:nonroot
 LABEL org.opencontainers.image.licenses="Apache-2.0"
