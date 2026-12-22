@@ -248,7 +248,7 @@ gh attestation verify "oci://ghcr.io/tugrahq/tugra:${VERSION}" --repo tugrahq/tu
   --signer-workflow tugrahq/tugra/.github/workflows/release-please.yml
 ```
 
-Releases that were published before signing was added have no signature, no SBOM file and no provenance.
+Releases that were published before signing was added have no signature, no SBOM file and no provenance. Every new release is pulled from the registry and checked with the commands above by the workflow `release-verify.yml`; a release that fails gets the note "Not verified" at the top of its notes.
 
 The licenses of everything inside the image are in [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md), also in the image as `/licenses/THIRD_PARTY_LICENSES.md`. CI checks that each Go package of the binary and each npm package of the panel has one of these licenses: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, 0BSD, Unlicense, and MPL-2.0 for build tools of the panel only.
 

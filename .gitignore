@@ -10,4 +10,5 @@ coverage.out
 /internal/panel/dist/*
 !/internal/panel/dist/.gitkeep
 /web/test-results/
+/web/test-results-release/
 /web/playwright-report/
