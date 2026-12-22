@@ -70,3 +70,42 @@ func TestMigrateReportsDatabaseErrors(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestProbeKeepsOneConnectionAndAnswersWhenThePoolIsBusy(t *testing.T) {
+	ctx := context.Background()
+	url := dbtest.New(t) + "&pool_max_conns=3&pool_min_conns=3"
+	probe, err := OpenProbe(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	if got := probe.Config().MaxConns; got != 1 {
+		t.Fatalf("MaxConns = %d, want 1", got)
+	}
+	if got := probe.Config().MinConns; got != 0 {
+		t.Fatalf("MinConns = %d, want 0", got)
+	}
+	// Another pool holds every one of its connections: the probe is unaffected.
+	busy, err := Open(ctx, dbtest.New(t)+"&pool_max_conns=1", discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	held, err := busy.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := probe.Ping(pingCtx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenProbeRejectsInvalidURL(t *testing.T) {
+	_, err := OpenProbe(context.Background(), "postgres://user:s3cret@host:notaport/x")
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("err = %v, want one without the password", err)
+	}
+}

@@ -135,3 +135,42 @@ func TestSignInFloodOverASlowDatabase(t *testing.T) {
 	}
 	t.Logf("flood of %d: answers %v, slowest %s, /readyz unready %d times, goroutines %.0f before and %.0f after", flood, counts, slowest.Round(time.Millisecond), unready.Load(), before, after)
 }
+
+// Every connection of the pool of the requests is busy for much longer than the
+// 2 seconds of the readiness check, and the database answers: /readyz says so
+// and stays 200. "Ready" means that the database answers, not that a
+// connection of the requests is free; otherwise a busy replica leaves rotation
+// and its load goes to the others (#241).
+func TestReadyzStaysReadyWhenThePoolIsBusy(t *testing.T) {
+	l := newLab(t)
+	pg := l.toxi.proxy(t, "pg", upstream(t, l.database))
+	// A pool of 2 and a slow database make the sign-ins queue for connections.
+	i := l.instance(through(t, l.database, pg) + "&pool_max_conns=2")
+	i.start()
+	const users = 20
+	logins := make([]string, users)
+	for n := range users {
+		_, logins[n] = l.user(n)
+	}
+	c := noRedirect(60 * time.Second)
+	pg.toxic("latency", map[string]any{"latency": 300})
+
+	var wg sync.WaitGroup
+	for n := range users {
+		wg.Go(func() { _ = i.signIn(c, logins[n], password, ip(n)) })
+	}
+	// Let the sign-ins take both connections, then watch for longer than the
+	// time limit of the check.
+	time.Sleep(500 * time.Millisecond)
+	var unready, checks int
+	for start := time.Now(); time.Since(start) < 8*time.Second; time.Sleep(200 * time.Millisecond) {
+		checks++
+		if status, _ := i.get("/readyz", 5*time.Second); status != http.StatusOK {
+			unready++
+		}
+	}
+	wg.Wait()
+	if unready > 0 {
+		t.Errorf("/readyz was not 200 in %d of %d checks while the pool of requests was busy and the database answered", unready, checks)
+	}
+}

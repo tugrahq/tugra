@@ -21,7 +21,7 @@ They start PostgreSQL and [Toxiproxy](https://github.com/Shopify/toxiproxy) (pin
 
 Without this limit, a database that stops answering without closing the connection would hold the requests for ever, use up the pool and keep the process from stopping on `SIGTERM` (the first run of this test found it). The 25 seconds are shorter than the write timeout of the server (30 seconds), so that the error can still be sent.
 
-**Not guaranteed:** a request that has changed the database before the failure is not undone, and a client that gets a `500` does not know whether its change happened. A sign-in that fails with `500` may have started a session whose tokens the client never saw (it expires like any session). `/readyz` shares the pool with the requests: when every connection is busy for more than 2 seconds, it answers `503` too, and a Kubernetes readiness probe takes the replica out of rotation until the load drops ([#241](https://github.com/tugrahq/tugra/issues/241)).
+**Not guaranteed:** a request that has changed the database before the failure is not undone, and a client that gets a `500` does not know whether its change happened. A sign-in that fails with `500` may have started a session whose tokens the client never saw (it expires like any session). `/readyz` has a connection of its own, so a replica whose pool of requests is busy stays ready while the database answers (`TestReadyzStaysReadyWhenThePoolIsBusy`).
 
 ## Mail
 

@@ -102,13 +102,13 @@ Most applications sign users in rarely and verify tokens locally, and for them o
 
 ## Database connections
 
-Each Tugra process holds a pool of connections. The pool has the default size of the driver, the larger of 4 and the number of CPUs that the process sees. The most that one Tugra on 2 cores used in the benchmark was 5 (4 in the pool, and one more at times). Plan:
+Each Tugra process holds a pool of connections. The pool has the default size of the driver, the larger of 4 and the number of CPUs that the process sees. The most that one Tugra on 2 cores used in the benchmark was 5 (4 in the pool, and one more at times). The readiness check (`/readyz`) has one connection of its own, outside that pool, so that it says "the database answers" even when every connection of the requests is busy. Plan:
 
 ```
-connections = replicas × max(4, CPUs per replica) + 1 per replica
+connections = replicas × (max(4, CPUs per replica) + 2)
 ```
 
-PostgreSQL allows 100 by default (`max_connections`), and some of that is kept for administrators. A rolling update runs old and new replicas at the same time, so count the replicas of both. With a pooler such as PgBouncer in transaction mode in front, Tugra's own pool can be small. Tugra takes the size from the connection string: add `pool_max_conns=<n>` to `TUGRA_DATABASE_URL` to change it.
+PostgreSQL allows 100 by default (`max_connections`), and some of that is kept for administrators. A rolling update runs old and new replicas at the same time, so count the replicas of both. With a pooler such as PgBouncer in transaction mode in front, Tugra's own pool can be small, and the connection of the readiness check counts once per replica against the pooler's client limit (`max_client_conn`). It only runs an empty query, which is safe in transaction mode, and it uses no server connection while it is idle. Tugra takes the size of the request pool from the connection string: add `pool_max_conns=<n>` to `TUGRA_DATABASE_URL` to change it. The connection of the readiness check is always one, whatever the string says.
 
 Tugra does not keep a connection open for each request. A request that waits for the database waits for a free connection of the pool, so too small a pool shows up as latency, not as errors.
 

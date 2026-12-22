@@ -54,6 +54,26 @@ func Open(ctx context.Context, databaseURL string, logger *slog.Logger) (*pgxpoo
 	}
 }
 
+// OpenProbe opens a pool of one connection for the readiness check, so that
+// /readyz says "the database answers" and not "a connection of the requests
+// is free". It connects when it is first used and again after a connection is
+// lost, and it only runs Ping (an empty simple query), which a pooler in
+// transaction mode such as PgBouncer passes on without pinning a server
+// connection. It costs one more connection per replica. Errors never contain
+// the password.
+func OpenProbe(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, errors.New("TUGRA_DATABASE_URL is not a valid PostgreSQL connection string")
+	}
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return pool, nil
+}
+
 // Migrate applies the pending migrations. A PostgreSQL advisory lock makes
 // replicas that start together take turns.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {

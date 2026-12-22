@@ -132,6 +132,13 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	defer pool.Close()
+	// The readiness check has a connection of its own: a busy pool of requests
+	// must not make /readyz unready while the database answers.
+	probe, err := db.OpenProbe(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer probe.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
 	}
@@ -283,7 +290,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		logger.Info("the admin panel is turned off")
 	}
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
-		Ready:      pool.Ping,
+		Ready:      probe.Ping,
 		Panel:      adminPanel,
 		PanelAPI:   adminPanelAPI,
 		Metrics:    meter.Handler(),
