@@ -1,0 +1,194 @@
+{{- $_ := required "publicUrl is required: the external URL of Tugra, such as https://id.example.com (it becomes part of every token issuer)" .Values.publicUrl }}
+{{- $db := required "database.existingSecret is required: the name of a Secret that holds the database URL" .Values.database.existingSecret }}
+{{- $enc := required "encryption.existingSecret is required: the name of a Secret that holds the encryption key" .Values.encryption.existingSecret }}
+{{- if and .Values.config.inline .Values.config.existingConfigMap }}
+{{- fail "set only one of config.inline and config.existingConfigMap" }}
+{{- end }}
+{{- $configMap := include "tugra.configMapName" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tugra.fullname" . }}
+  labels:
+    {{- include "tugra.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "tugra.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      annotations:
+        {{- if and .Values.config.inline (not .Values.config.existingConfigMap) }}
+        checksum/config: {{ .Values.config.inline | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "tugra.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "tugra.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # The server stops accepting after SIGTERM and lets requests finish for 15 seconds.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: tugra
+          image: {{ include "tugra.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: TUGRA_LISTEN_ADDR
+              value: ":8080"
+            - name: TUGRA_PUBLIC_URL
+              value: {{ .Values.publicUrl | quote }}
+            - name: TUGRA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $db | quote }}
+                  key: {{ .Values.database.urlKey | quote }}
+            - name: TUGRA_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $enc | quote }}
+                  key: {{ .Values.encryption.keyKey | quote }}
+            {{- if .Values.encryption.decryptKeysKey }}
+            - name: TUGRA_ENCRYPTION_DECRYPT_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $enc | quote }}
+                  key: {{ .Values.encryption.decryptKeysKey | quote }}
+            {{- end }}
+            {{- if .Values.trustedProxies }}
+            - name: TUGRA_TRUSTED_PROXIES
+              value: {{ join "," .Values.trustedProxies | quote }}
+            {{- end }}
+            {{- if .Values.auditRetentionDays }}
+            - name: TUGRA_AUDIT_RETENTION_DAYS
+              value: {{ .Values.auditRetentionDays | int | quote }}
+            {{- end }}
+            {{- if .Values.admin.email }}
+            - name: TUGRA_ADMIN_EMAIL
+              value: {{ .Values.admin.email | quote }}
+            {{- end }}
+            {{- if .Values.admin.username }}
+            - name: TUGRA_ADMIN_USERNAME
+              value: {{ .Values.admin.username | quote }}
+            {{- end }}
+            {{- if .Values.admin.existingSecret }}
+            - name: TUGRA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.admin.existingSecret | quote }}
+                  key: {{ .Values.admin.passwordKey | quote }}
+            {{- end }}
+            {{- if $configMap }}
+            - name: TUGRA_CONFIG
+              value: {{ printf "/etc/tugra/%s" .Values.config.key | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Tugra opens the database, migrates and applies the file before it
+          # listens, so the first probe can wait for a long time. Another
+          # replica may hold the migration lock.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ .Values.startupFailureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- if or $configMap .Values.extraVolumeMounts }}
+          volumeMounts:
+            {{- if $configMap }}
+            - name: config
+              mountPath: /etc/tugra
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      {{- if or $configMap .Values.extraVolumes }}
+      volumes:
+        {{- if $configMap }}
+        - name: config
+          configMap:
+            name: {{ $configMap }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

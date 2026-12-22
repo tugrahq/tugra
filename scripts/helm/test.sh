@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Template tests of the Helm chart. Needs only helm. Run from anywhere:
+#   scripts/helm/test.sh
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+chart="$root/charts/tugra"
+failed=0
+
+fail() { echo "FAIL: $*" >&2; failed=1; }
+render() { helm template t "$chart" "$@"; }
+
+required=(--set publicUrl=https://id.example.com --set database.existingSecret=db --set encryption.existingSecret=enc)
+
+echo "== lint"
+helm lint "$chart" -f "$chart/ci/minimal.yaml" --strict
+helm lint "$chart" -f "$chart/ci/full.yaml" --strict
+
+echo "== a missing or wrong required value is refused"
+expect_error() { # description, expected text, helm arguments...
+  local what=$1 text=$2 out
+  shift 2
+  if out=$(render "$@" 2>&1); then
+    fail "$what: helm template succeeded"
+  elif ! grep -q -- "$text" <<<"$out"; then
+    fail "$what: the error does not say '$text': $out"
+  fi
+}
+expect_error "no publicUrl" "publicUrl" --set database.existingSecret=db --set encryption.existingSecret=enc
+expect_error "no database secret" "database" --set publicUrl=https://id.example.com --set encryption.existingSecret=enc
+expect_error "no encryption secret" "encryption" --set publicUrl=https://id.example.com --set database.existingSecret=db
+expect_error "url with user info" "publicUrl" "${required[@]}" --set publicUrl=https://user:pw@id.example.com
+expect_error "url without scheme" "publicUrl" "${required[@]}" --set publicUrl=id.example.com
+expect_error "latest tag" "tag" "${required[@]}" --set image.tag=latest
+expect_error "retention too short" "auditRetentionDays" "${required[@]}" --set auditRetentionDays=7
+expect_error "proxy range of everything" "trustedProxies" "${required[@]}" --set 'trustedProxies={0.0.0.0/0}'
+expect_error "ingress without host" "hosts" "${required[@]}" --set ingress.enabled=true
+expect_error "two configuration sources" "only one of" "${required[@]}" --set config.inline=x --set config.existingConfigMap=y
+expect_error "unknown value" "additional" "${required[@]}" --set nope=1
+
+echo "== defaults"
+out=$(render -f "$chart/ci/minimal.yaml")
+grep -q 'image: "ghcr.io/tugrahq/tugra:'"$(sed -n 's/^appVersion: "\(.*\)".*/\1/p' "$chart/Chart.yaml")"'"' <<<"$out" || fail "the image tag is not the app version"
+grep -q 'kind: PodDisruptionBudget' <<<"$out" || fail "no PodDisruptionBudget by default"
+! grep -q 'kind: Ingress' <<<"$out" || fail "Ingress without being asked"
+! grep -q 'kind: ServiceMonitor' <<<"$out" || fail "ServiceMonitor without being asked"
+! grep -q 'kind: ConfigMap' <<<"$out" || fail "ConfigMap without a configuration file"
+! grep -q 'TUGRA_CONFIG' <<<"$out" || fail "TUGRA_CONFIG without a configuration file"
+! grep -q 'kind: Secret' <<<"$out" || fail "the chart renders a Secret"
+! grep -q 'latest' <<<"$out" || fail "latest in the output"
+for want in 'path: /healthz' 'path: /readyz' 'runAsUser: 65532' 'readOnlyRootFilesystem: true' \
+  'allowPrivilegeEscalation: false' 'drop: \[ALL\]' 'type: RuntimeDefault' 'automountServiceAccountToken: false' \
+  'maxUnavailable: 0' 'startupProbe:'; do
+  grep -q -- "$want" <<<"$out" || fail "missing: $want"
+done
+grep -q 'replicas: 2' <<<"$out" || fail "not two replicas by default"
+
+echo "== every variable of the binary"
+full=$(render -f "$chart/ci/full.yaml")
+for name in TUGRA_PUBLIC_URL TUGRA_DATABASE_URL TUGRA_ENCRYPTION_KEY TUGRA_ENCRYPTION_DECRYPT_KEYS \
+  TUGRA_TRUSTED_PROXIES TUGRA_AUDIT_RETENTION_DAYS TUGRA_LISTEN_ADDR TUGRA_CONFIG TUGRA_ADMIN_EMAIL TUGRA_ADMIN_PASSWORD; do
+  grep -q -- "name: $name\$" <<<"$full" || fail "$name is not set"
+done
+# The variables that the binary reads are all covered: keep this list in step with internal/config.
+for name in $(grep -o '"TUGRA_[A-Z_]*"' "$root/internal/config/config.go" | tr -d '"' | sort -u); do
+  grep -q -- "name: $name\$" <<<"$full" || fail "the binary reads $name and the chart does not set it"
+done
+grep -q 'TUGRA_ADMIN_USERNAME' <<<"$(render "${required[@]}" --set admin.username=root)" || fail "admin.username is not set"
+# Secrets are referenced, and the plain values are not secrets.
+grep -A3 'name: TUGRA_DATABASE_URL' <<<"$full" | grep -q secretKeyRef || fail "the database URL is not from a Secret"
+grep -A3 'name: TUGRA_ENCRYPTION_KEY' <<<"$full" | grep -q secretKeyRef || fail "the encryption key is not from a Secret"
+grep -A3 'name: TUGRA_ADMIN_PASSWORD' <<<"$full" | grep -q secretKeyRef || fail "the admin password is not from a Secret"
+grep -q 'value: "10.0.0.0/8,2001:db8::1"' <<<"$full" || fail "the trusted proxies are wrong"
+grep -q 'value: "365"' <<<"$full" || fail "the retention is wrong"
+! grep -q 'kind: Secret' <<<"$full" || fail "the chart renders a Secret"
+
+echo "== the configuration file"
+grep -q 'checksum/config:' <<<"$full" || fail "no checksum of the inline file, a change would not restart the pods"
+a=$(grep 'checksum/config' <<<"$full")
+b=$(render -f "$chart/ci/full.yaml" --set-string 'config.inline=version: 1' | grep 'checksum/config')
+[[ "$a" != "$b" ]] || fail "the checksum does not change with the file"
+existing=$(render "${required[@]}" --set config.existingConfigMap=mine --set config.key=my.yaml)
+grep -q 'name: mine' <<<"$existing" || fail "the existing ConfigMap is not mounted"
+grep -q 'value: "/etc/tugra/my.yaml"' <<<"$existing" || fail "TUGRA_CONFIG does not follow the key"
+! grep -q 'kind: ConfigMap' <<<"$existing" || fail "a ConfigMap next to an existing one"
+
+echo "== exposure"
+paths=$(grep -- '- path:' <<<"$full" | tr -d ' ' | sort | tr '\n' ' ')
+[[ "$paths" == "-path:/api -path:/system -path:/t " ]] || fail "ingress paths with the management API: $paths"
+paths=$(grep -- '- path:' <<<"$(render -f "$chart/ci/full.yaml" --set ingress.exposeManagementApi=false)" | tr -d ' ' | sort | tr '\n' ' ')
+[[ "$paths" == "-path:/system -path:/t " ]] || fail "ingress paths: $paths"
+for p in /metrics /healthz /readyz; do
+  ! grep -q -- "- path: ${p}" <<<"$full" || fail "the Ingress publishes $p"
+done
+grep -q 'kind: ServiceMonitor' <<<"$full" || fail "no ServiceMonitor"
+grep -A25 'kind: ServiceMonitor' <<<"$full" | grep -q 'path: /metrics' || fail "the ServiceMonitor does not scrape /metrics"
+
+echo "== switches"
+! grep -q 'kind: PodDisruptionBudget' <<<"$(render "${required[@]}" --set podDisruptionBudget.enabled=false)" || fail "PodDisruptionBudget cannot be turned off"
+grep -q 'minAvailable: 2' <<<"$full" || fail "minAvailable is not used"
+grep -q 'image: "ghcr.io/tugrahq/tugra:1.2.3@sha256:' <<<"$(render "${required[@]}" --set image.tag=1.2.3 --set image.digest=sha256:$(printf 'a%.0s' {1..64}))" || fail "the digest is not used"
+! grep -q 'kind: ServiceAccount' <<<"$(render "${required[@]}" --set serviceAccount.create=false)" || fail "ServiceAccount cannot be turned off"
+
+if [[ $failed != 0 ]]; then
+  echo "chart tests FAILED" >&2
+  exit 1
+fi
+echo "chart tests passed"

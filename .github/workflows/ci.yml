@@ -125,6 +125,23 @@ jobs:
           go-version-file: go.mod
       - run: scripts/upgrade-test.sh
 
+  chart:
+    # Template tests, then the chart in a throwaway kind cluster with a
+    # PostgreSQL of its own: two replicas, a sign-in, a rolling update.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/helm/test.sh
+      - run: docker build -t tugra:ci .
+      - name: Cluster
+        # kind, kubectl and helm are part of the runner image.
+        run: |
+          set -e
+          kind create cluster --name tugra --wait 120s
+          kind load docker-image --name tugra tugra:ci # PostgreSQL is pulled by the cluster
+      - run: scripts/helm/e2e.sh
+
   govulncheck:
     runs-on: ubuntu-latest
     env:
@@ -175,7 +192,7 @@ jobs:
 
   report:
     runs-on: ubuntu-latest
-    needs: [lint, test, fuzz, image, upgrade, govulncheck, sonar, conformance]
+    needs: [lint, test, fuzz, image, chart, upgrade, govulncheck, sonar, conformance]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     permissions:
       issues: write

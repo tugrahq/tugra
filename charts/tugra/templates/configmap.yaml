@@ -1,0 +1,11 @@
+{{- if and .Values.config.inline (not .Values.config.existingConfigMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tugra.configMapName" . }}
+  labels:
+    {{- include "tugra.labels" . | nindent 4 }}
+data:
+  {{ .Values.config.key }}: |
+    {{- .Values.config.inline | nindent 4 }}
+{{- end }}
