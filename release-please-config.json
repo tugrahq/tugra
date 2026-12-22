@@ -9,7 +9,12 @@
       "include-component-in-tag": false,
       "include-v-in-tag": true,
       "changelog-path": "CHANGELOG.md",
-      "extra-files": ["charts/tugra/Chart.yaml"]
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "charts/tugra/Chart.yaml"
+        }
+      ]
     }
   }
 }
