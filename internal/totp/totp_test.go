@@ -479,10 +479,27 @@ func TestCountersThatCannotBeClearedAreLogged(t *testing.T) {
 		CREATE TRIGGER refuse_delete BEFORE DELETE ON rate_limits FOR EACH ROW EXECUTE FUNCTION refuse_delete()`); err != nil {
 		t.Fatal(err)
 	}
-	for name, run := range map[string]func() error{
-		"verify": func() error { return f.store.Verify(ctx, "acme", f.ada, f.codeAt(t, secret, 0)) },
-		"reset":  func() error { return f.store.Reset(ctx, "acme", f.ada) },
+	// The order matters: a reset removes the factor that verify needs, so the
+	// cases run in a fixed order (a map would pick one at random). The failed
+	// attempt gives the user a counter that the reset has to delete; the trigger
+	// only fires for a row that exists.
+	wrong := "000000"
+	for _, offset := range []int64{-1, 0, 1} {
+		if wrong == f.codeAt(t, secret, offset) {
+			wrong = "111111"
+		}
+	}
+	if err := f.store.Verify(ctx, "acme", f.ada, wrong); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("wrong code: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		run  func() error
+	}{
+		{"verify", func() error { return f.store.Verify(ctx, "acme", f.ada, f.codeAt(t, secret, 0)) }},
+		{"reset", func() error { return f.store.Reset(ctx, "acme", f.ada) }},
 	} {
+		name, run := c.name, c.run
 		logs.Reset()
 		if err := run(); err != nil {
 			t.Fatalf("%s: %v", name, err)
