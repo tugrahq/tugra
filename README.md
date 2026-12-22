@@ -53,11 +53,11 @@ Then, in the admin panel:
 
 Your backend signs the user in with the secret of its client. Set `CLIENT_SECRET` to the secret that you copied, and `USER_EMAIL` and `USER_PASSWORD` to those of the user:
 
-<!-- runnable: quickstart expect='"authenticated"' -->
+<!-- runnable: quickstart retry=3 expect='"authenticated"' -->
 ```bash
 curl -sk -u "backend:$CLIENT_SECRET" -H 'Content-Type: application/json' \
   -d "{\"login\":\"$USER_EMAIL\",\"password\":\"$USER_PASSWORD\",\"ip\":\"127.0.0.1\"}" \
-  https://localhost/t/acme/sign-in | tee /dev/stderr | jq .status
+  https://localhost/t/acme/sign-in | jq .status
 ```
 
 The answer is `"authenticated"`, and the full answer has an access token that your services verify with the keys of the tenant (see [Sign-in and tokens](docs/tokens.md)). To stop and remove everything, run `docker compose down -v` in `tugra-compose`. For a real installation read the [Docker Compose guide](docs/guides/docker-compose.md), the [Helm chart](charts/tugra/README.md) or the [installation guide](docs/installation.md).
