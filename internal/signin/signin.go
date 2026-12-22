@@ -15,9 +15,11 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -52,13 +54,18 @@ type Endpoint struct {
 	challenges    *onetime.Store
 	audit         *audit.Recorder
 	logger        *slog.Logger
+	limiter       *ratelimit.Limiter
+	// ClientIP says where a request comes from, for the limit of the client
+	// authentication. Without it only the client is counted. Set it before the
+	// endpoint is used.
+	ClientIP *clientip.Resolver
 }
 
 // NewEndpoint returns the direct API. factors checks the second factor.
 func NewEndpoint(pool *pgxpool.Pool, sessions *session.Service, limiter *ratelimit.Limiter, factors *totp.Store, recorder *audit.Recorder, logger *slog.Logger) *Endpoint {
 	return &Endpoint{
 		pool: pool, sessions: sessions, authenticator: NewAuthenticator(pool, limiter, logger),
-		factors: factors, challenges: onetime.New(pool), audit: recorder, logger: logger,
+		factors: factors, challenges: onetime.New(pool), audit: recorder, logger: logger, limiter: limiter,
 	}
 }
 
@@ -327,7 +334,40 @@ func (e *Endpoint) authenticateClient(w http.ResponseWriter, r *http.Request, te
 		// Credentials are form-encoded in the header, as at the token endpoint.
 		id, secret = unescape(id), unescape(secret)
 	}
+	// Like the token endpoint: attempts are counted per client and per address
+	// before the secret is checked, and a right secret gives them back, so that
+	// only wrong secrets use up the limit.
+	var attempt *ratelimit.Attempt
+	if ok && e.limiter != nil {
+		var source netip.Addr
+		if e.ClientIP != nil {
+			source = e.ClientIP.Addr(r)
+		}
+		var err error
+		attempt, err = e.limiter.Allow(r.Context(), ratelimit.TokenClient, tenant, ratelimit.Subjects{User: id, Source: source})
+		var limited *ratelimit.LimitedError
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(err, &limited):
+			w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+			fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
+			return directory.Client{}, false
+		case errors.As(err, &pgErr) && pgErr.Code == "23503": // there is no such tenant
+			w.Header().Set("WWW-Authenticate", `Basic realm="tugra"`)
+			fail(w, http.StatusUnauthorized, "invalid_client", "")
+			return directory.Client{}, false
+		case err != nil:
+			e.serverError(w, "cannot count the client authentication", tenant, err)
+			return directory.Client{}, false
+		}
+	}
 	client, err := directory.AuthenticateClient(r.Context(), e.pool, tenant, id, secret)
+	if err == nil && attempt != nil {
+		// The client is right: counters that cannot be cleared do not undo that.
+		if cerr := attempt.Succeeded(r.Context()); cerr != nil {
+			e.logger.Error("cannot reset the client attempts", "tenant", logsafe.Clean(tenant), "error", cerr.Error())
+		}
+	}
 	switch {
 	case !ok || errors.Is(err, directory.ErrBadCredentials):
 		w.Header().Set("WWW-Authenticate", `Basic realm="tugra"`)

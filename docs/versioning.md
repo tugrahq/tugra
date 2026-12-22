@@ -26,7 +26,12 @@ What is added in a minor version, without a break:
 - A new path, a new optional field or parameter, a new claim, a new audit action or `details` key, a new metric, a new optional key of the file, a new value of the chart. A client has to ignore what it does not know: unknown fields in a JSON answer, unknown claims in a token, unknown `details` of an event.
 - A new `status` or error code for a case that did not exist before.
 
-A security fix may change behavior in a patch or minor version when there is no other way. The release notes and the advisory say so.
+A security fix may change behavior in a patch or minor version when there is no other way. The release notes and the advisory say so. These changes of 0.x can be noticed by an operator or a client:
+
+- **Audit events of anonymous failures are capped** per address and per realm, see [Failures of anonymous callers](audit.md#failures-of-anonymous-callers). A flood no longer writes a row for each request, and a `rate_limited` failure is written once when a lockout starts. Alerts that count `panel.sign_in` or `user.sign_in` failures in the audit log see fewer events during an attack; `tugra_audit_events_total` still counts them all.
+- **`429` `too_many_attempts` also means that Tugra was busy.** A password check that finds no free hash slot for 1.5 seconds (5 seconds for a known account) is answered with `429` and `Retry-After: 2`, and does not count against the account. Clients have to retry as they do for any `429`.
+- **The direct API limits wrong client secrets** (`/sign-in`, `/sign-out`, `/change-password`, `/password-reset`, `/invitations/accept`, the second-factor paths) like the token endpoint does: 30 wrong secrets from one address in 5 minutes, or 100 for one client, lock for 5 or 1 minutes. A client that sends the right secret is not affected. A client secret needs at least 32 characters; this was checked before and is unchanged, so no existing configuration is refused.
+- **The authorization endpoint limits the sign-in requests** of one address (120 in 5 minutes) and of one tenant, see [tokens.md](tokens.md#rate-limiting).
 
 ## What is not covered
 

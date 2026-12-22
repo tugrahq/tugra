@@ -128,6 +128,15 @@ var (
 		Name:   "panel_challenge",
 		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
 	}
+	// LoginRequest limits the sign-in requests that the authorization endpoint
+	// stores for the sign-in page, per IP address and per tenant. A request
+	// lives 15 minutes, so the tenant counter, which has the same window, is
+	// the most requests that wait in the table of one tenant: about 20 MB.
+	LoginRequest = Purpose{
+		Name:   "login_request",
+		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
+		Tenant: Rule{Max: 50000, Window: 15 * time.Minute, Lockout: time.Minute},
+	}
 	// TokenClient limits the authentication of confidential clients at the token
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a

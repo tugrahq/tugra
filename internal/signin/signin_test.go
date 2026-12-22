@@ -139,6 +139,7 @@ func newFixture(t *testing.T) fixture {
 	recorder := audit.NewRecorder(pool, logger)
 	f.inbox = noticetest.Attach(t, pool, recorder)
 	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger)
+	direct.ClientIP = clientip.New(nil)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
@@ -833,5 +834,38 @@ func TestSignInLogsCountersThatCannotBeCleared(t *testing.T) {
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, "cannot reset the attempts") || !strings.Contains(logs, `"tenant":"acme"`) {
 		t.Errorf("logs: %s", logs)
+	}
+}
+
+// Wrong client secrets are limited like they are at the token endpoint, for all
+// the paths that authenticate a client; right ones are not counted.
+func TestWrongClientSecretsAreRateLimited(t *testing.T) {
+	f := newFixture(t)
+	good := login("ada@acme.com", "correct horse battery")
+	// Many right requests do not use the limit up.
+	for range 40 {
+		if res := f.backend(t, good); res.status != http.StatusOK {
+			t.Fatalf("right secret: %d %s", res.status, res.raw)
+		}
+	}
+	paths := []string{"/t/acme/sign-in", "/t/acme/change-password", "/t/acme/sign-out"}
+	var last response
+	for i := range ratelimit.TokenClient.Source.Max {
+		last = f.send(t, request{path: paths[i%len(paths)], client: "backend", secret: "wrong secret", body: good})
+		if last.status != http.StatusUnauthorized || last.body["error"] != "invalid_client" {
+			t.Fatalf("wrong secret %d: %d %s", i, last.status, last.raw)
+		}
+	}
+	last = f.send(t, request{client: "backend", secret: "wrong secret", body: good})
+	if last.status != http.StatusTooManyRequests || last.body["error"] != "too_many_attempts" || last.header.Get("Retry-After") == "" {
+		t.Fatalf("over the limit: %d %s", last.status, last.raw)
+	}
+	// The address is locked, also for the right secret, as at the token endpoint.
+	if res := f.backend(t, good); res.status != http.StatusTooManyRequests {
+		t.Errorf("right secret while locked: %d", res.status)
+	}
+	// Another tenant is not affected.
+	if res := f.send(t, request{path: "/t/globex/sign-in", client: "backend", secret: "wrong secret", body: good}); res.status != http.StatusUnauthorized {
+		t.Errorf("another tenant: %d", res.status)
 	}
 }
