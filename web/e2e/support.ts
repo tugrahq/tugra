@@ -164,3 +164,14 @@ export async function panelSignInWithEnrolment(page: Page, realm: string, login:
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   return secret;
 }
+
+/** Calls the management API with the session of the page: its cookie, and its token against cross-site requests. */
+export async function api(page: Page, method: "PUT" | "DELETE", path: string, data?: object): Promise<void> {
+  const session = (await (await page.request.get("/api/v1/panel/session")).json()) as { csrf_token: string };
+  const response = await page.request.fetch(`/api/v1${path}`, {
+    method,
+    data,
+    headers: { "X-CSRF-Token": session.csrf_token, Origin: new URL(page.url()).origin },
+  });
+  expect(response.status(), `${method} ${path}`).toBeLessThan(300);
+}

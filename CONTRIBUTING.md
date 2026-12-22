@@ -45,7 +45,7 @@ The browser tests (`web/e2e/`, Playwright with axe) run the admin flows and the 
 TUGRA_E2E_DATABASE_URL=postgres://postgres@localhost:5432/e2e?sslmode=disable TUGRA_E2E_BIN=$PWD/../tugra npm run e2e
 ```
 
-A second run needs a new empty database. Pictures of the screens are in `web/test-results/`; the CI job `panel-e2e` keeps them as an artifact.
+A second run needs a new empty database. Pictures of the screens are in `web/test-results/`; the CI job `panel-e2e` keeps them as an artifact. The test of the code that comes by email starts a small SMTP server of its own (`web/e2e/mailsink.ts`) and gives Tugra a throwaway certificate to trust, made with `/usr/bin/openssl`.
 
 Fuzz tests (`Fuzz*` functions) run as plain tests with their seeds in `go test`. To fuzz one target for a while, name the package and the target; Go runs one target at a time:
 
