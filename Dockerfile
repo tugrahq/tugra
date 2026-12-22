@@ -1,3 +1,14 @@
+# The panel is built once, for every target platform: its files do not depend on
+# the CPU. The lock file pins every package and install scripts do not run.
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/node:24-alpine AS panel
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json web/.npmrc ./
+RUN npm ci --ignore-scripts
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
+COPY web/src ./src
+# The build writes to ../internal/panel/dist.
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.5-alpine AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
@@ -6,6 +17,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY --from=panel /src/internal/panel/dist ./internal/panel/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/tugrahq/tugra/internal/version.Version=${VERSION}" -o /tugra ./cmd/tugra
 
 FROM gcr.io/distroless/static-debian13:nonroot

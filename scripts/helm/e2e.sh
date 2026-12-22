@@ -100,6 +100,8 @@ pf=$!
 for _ in $(seq 30); do curl -sf localhost:18080/readyz >/dev/null && break; sleep 1; done
 curl -sf localhost:18080/readyz
 echo
+# The image holds the built panel, not the notice of a build without it.
+curl -sf localhost:18080/admin/ | grep -q 'id="root"'
 
 token=$(curl -sf -u "provisioner:$provisioner_secret" -d grant_type=client_credentials -d audience=tugra \
   localhost:18080/system/oauth/token | jq -r .access_token)

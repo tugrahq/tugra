@@ -61,7 +61,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 
 ## Admin panel
 
-Decided in [#151](https://github.com/tugrahq/tugra/issues/151). Not built yet.
+Decided in [#151](https://github.com/tugrahq/tugra/issues/151). The empty app and its build exist; sign-in and the screens are not built yet.
 
 - The panel is a React single-page app in TypeScript, embedded with `go:embed` and served by the binary.
 - The binary signs the administrator in and keeps the session in an `HttpOnly` cookie. The management API also accepts that session, so the browser never holds a token. A request that uses the cookie to change something needs CSRF protection.
@@ -80,6 +80,7 @@ Not chosen:
 
 - Vite builds the app, npm with a committed lock file installs it, and install scripts do not run.
 - Built assets are not committed. The `Dockerfile` and CI build them from source. The repository holds only a placeholder, so `go build` from a clean checkout needs no Node and gives a binary that says the panel was not built. The release image holds the built panel.
+- The panel is served at `/admin/`, and `TUGRA_PANEL_ENABLED=false` turns it off. The web project has no component library and no linter beyond the strict TypeScript check; the dependencies are React, React DOM, Vite, TypeScript, the Vite React plugin, Vitest and the type packages of React. The Node major is raised by hand, together with CI and the `Dockerfile`.
 - Committing the assets was not chosen: generated files cannot be reviewed, and a dependency update would leave them stale.
 
 ## OpenID Connect

@@ -23,6 +23,31 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+func TestPanelRoute(t *testing.T) {
+	panel := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "panel "+r.URL.Path) })
+	w := httptest.NewRecorder()
+	Handler(Options{Panel: panel}, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/users", nil))
+	if w.Code != http.StatusOK || w.Body.String() != "panel /admin/users" {
+		t.Errorf("got %d %q", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	Handler(Options{Panel: panel}, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin", nil))
+	if w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/admin/" {
+		t.Errorf("/admin: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	// The other routes keep working next to it, and without a panel the path is gone.
+	w = httptest.NewRecorder()
+	Handler(Options{Panel: panel}, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != http.StatusOK {
+		t.Errorf("/healthz: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	Handler(Options{}, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/", nil))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("without a panel: %d, want 404", w.Code)
+	}
+}
+
 func TestReadyz(t *testing.T) {
 	for name, c := range map[string]struct {
 		err  error

@@ -45,6 +45,11 @@ trustedProxies: []
 # Days that audit events are kept, 30 to 36500. Unset keeps them without limit.
 auditRetentionDays: null
 
+# The admin panel, served at /admin/. Turn it off for an installation that uses
+# only the API.
+panel:
+  enabled: true
+
 # Initial system administrator, created once on the first start. Give an email
 # address or a username. The password is read from an existing Secret.
 admin:

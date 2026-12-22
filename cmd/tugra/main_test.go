@@ -320,3 +320,52 @@ func TestReencryptTaskRunsOnlyDuringARotation(t *testing.T) {
 		t.Fatalf("pending = %d, %v", n, err)
 	}
 }
+
+func TestRunServesThePanelUnlessTurnedOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		setting string
+		status  int
+	}{"default": {"", http.StatusOK}, "on": {"true", http.StatusOK}, "off": {"false", http.StatusNotFound}} {
+		t.Run(name, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			address := l.Addr().String()
+			_ = l.Close()
+			env := map[string]string{
+				"TUGRA_DATABASE_URL":   dbtest.New(t),
+				"TUGRA_PUBLIC_URL":     "http://localhost:8080",
+				"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+				"TUGRA_LISTEN_ADDR":    address,
+				"TUGRA_PANEL_ENABLED":  c.setting,
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- run(ctx, func(k string) string { return env[k] }, discard) }()
+
+			client := &http.Client{Timeout: time.Second}
+			var res *http.Response
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				if res, err = client.Get("http://" + address + "/admin/"); err == nil {
+					break
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != c.status {
+				t.Errorf("/admin/: %d, want %d", res.StatusCode, c.status)
+			}
+			if c.status == http.StatusOK && !strings.Contains(res.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+				t.Errorf("policy = %q", res.Header.Get("Content-Security-Policy"))
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

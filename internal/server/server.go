@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/panel"
 )
 
 const (
@@ -87,6 +88,9 @@ type Options struct {
 	API http.Handler
 	// Metrics serves /metrics. It may be nil.
 	Metrics http.Handler
+	// Panel serves the admin panel below /admin/. It may be nil, and then the
+	// path is not served.
+	Panel http.Handler
 }
 
 // Handler returns the routes of the service.
@@ -111,6 +115,9 @@ func Handler(o Options, logger *slog.Logger) http.Handler {
 	issuers(mux, o, logger)
 	if o.API != nil {
 		mux.Handle("/api/v1/", o.API)
+	}
+	if o.Panel != nil {
+		mux.Handle(panel.Path, o.Panel)
 	}
 	return mux
 }

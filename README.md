@@ -6,7 +6,7 @@ A *tuğra* was the official signature of an Ottoman sultan: the mark that showed
 
 > **Status: early release, version 0.x.** It works: tenants, users, roles, sign-in through the HTTP API, OpenID Connect single sign-on with built-in pages, email verification, password reset and invitations, tokens, the management API and the YAML configuration. You can try it out and build against it. It is not stable yet. Between 0.x versions the API, the token claims and the configuration format may change, and every such change is announced in the release notes. We stay on 0.x until a security review is done. Feedback is welcome.
 >
-> To try it, follow the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`.
+> To try it, follow the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`. It also holds the start of the admin panel at `/admin/`, which has no screens yet.
 
 ## What it is for
 

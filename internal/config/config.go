@@ -38,6 +38,9 @@ type Config struct {
 	// AuditRetention is how long audit events are kept, for the whole instance.
 	// Zero keeps them without limit.
 	AuditRetention time.Duration
+	// Panel tells whether the admin panel is served at /admin/. It is on unless
+	// TUGRA_PANEL_ENABLED says false.
+	Panel bool
 	// ConfigPath is the declarative configuration file, empty if there is none.
 	ConfigPath string
 
@@ -64,6 +67,14 @@ func Load(getenv func(string) string) (Config, error) {
 	c.AdminEmail = getenv("TUGRA_ADMIN_EMAIL")
 	c.AdminUsername = getenv("TUGRA_ADMIN_USERNAME")
 	c.AdminPassword = getenv("TUGRA_ADMIN_PASSWORD")
+	c.Panel = true
+	if v := strings.TrimSpace(getenv("TUGRA_PANEL_ENABLED")); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, errors.New("TUGRA_PANEL_ENABLED must be true or false"))
+		}
+		c.Panel = on
+	}
 	if c.ListenAddr == "" {
 		c.ListenAddr = ":8080"
 	}

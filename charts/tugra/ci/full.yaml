@@ -8,6 +8,8 @@ encryption:
   decryptKeysKey: old-keys
 trustedProxies: ["10.0.0.0/8", "2001:db8::1"]
 auditRetentionDays: 365
+panel:
+  enabled: false
 admin:
   email: admin@example.com
   username: admin

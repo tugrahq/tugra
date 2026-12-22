@@ -36,6 +36,7 @@ To install from a clone of this repository, use `./charts/tugra` instead of the 
 | `encryption.decryptKeysKey` | `TUGRA_ENCRYPTION_DECRYPT_KEYS` | Key in the same Secret, only while you rotate the key. |
 | `trustedProxies` | `TUGRA_TRUSTED_PROXIES` | List of CIDR ranges or addresses. |
 | `auditRetentionDays` | `TUGRA_AUDIT_RETENTION_DAYS` | 30 to 36500. |
+| `panel.enabled` | `TUGRA_PANEL_ENABLED` | `true` by default. `false` turns the admin panel at `/admin/` off. |
 | `admin.email` or `admin.username`, `admin.existingSecret`, `admin.passwordKey` | `TUGRA_ADMIN_*` | Initial administrator. The password is read from a Secret. |
 | `config.inline` or `config.existingConfigMap` | `TUGRA_CONFIG` | The configuration file, mounted at `/etc/tugra/<config.key>`. |
 | `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` | | Values for `${NAME}` and `${file:/path}` in the file, from Secrets. |
@@ -73,7 +74,7 @@ Helm would read `${...}` as plain text, so no escaping is needed. Do not give a 
 
 ## Exposure
 
-`/metrics` has no authentication and shares the port of the sign-in endpoints. The Ingress of the chart routes only the prefixes `/t` (sign-in, tokens, discovery) and `/system`, plus `/api` with `ingress.exposeManagementApi=true`. `/metrics`, `/healthz` and `/readyz` are not published. If you write your own Ingress, Gateway route or proxy, do the same. `serviceMonitor.enabled` scrapes the pods inside the cluster (needs the Prometheus Operator).
+`/metrics` has no authentication and shares the port of the sign-in endpoints. The Ingress of the chart routes only the prefixes `/t` (sign-in, tokens, discovery) and `/system`, plus `/api` with `ingress.exposeManagementApi=true`. `/metrics`, `/healthz` and `/readyz` are not published. The admin panel at `/admin/` is not routed either: it has no screens yet, and it will be published together with its sign-in. If you write your own Ingress, Gateway route or proxy, do the same. `serviceMonitor.enabled` scrapes the pods inside the cluster (needs the Prometheus Operator).
 
 ## Security
 

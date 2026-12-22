@@ -103,6 +103,10 @@ spec:
             - name: TUGRA_AUDIT_RETENTION_DAYS
               value: {{ .Values.auditRetentionDays | int | quote }}
             {{- end }}
+            {{- if not .Values.panel.enabled }}
+            - name: TUGRA_PANEL_ENABLED
+              value: "false"
+            {{- end }}
             {{- if .Values.admin.email }}
             - name: TUGRA_ADMIN_EMAIL
               value: {{ .Values.admin.email | quote }}

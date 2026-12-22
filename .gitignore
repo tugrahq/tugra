@@ -3,3 +3,9 @@
 *.test
 coverage.out
 .env
+
+# The panel: dependencies, and the build that the binary embeds (only the
+# placeholder file is committed, so that go build works without Node).
+/web/node_modules/
+/internal/panel/dist/*
+!/internal/panel/dist/.gitkeep

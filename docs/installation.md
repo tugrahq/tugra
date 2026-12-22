@@ -18,6 +18,13 @@ Or build from source:
 go build -o tugra ./cmd/tugra
 ```
 
+This binary has no admin panel: `/admin/` says that it was not built. To include it, build it first with Node 24 or newer, then build the binary:
+
+```bash
+(cd web && npm ci --ignore-scripts && npm run build)
+go build -o tugra ./cmd/tugra
+```
+
 A container image is built with `docker build -t tugra .`. Pass `--build-arg VERSION=0.1.0` to set the version it reports. `tugra --version` prints the version; a build without one is `dev`.
 
 The steps below use the binary. With the image, pass the same environment variables to `docker run`, mount the configuration file, and publish port 8080:
@@ -257,6 +264,12 @@ The emails of the flows are not sent during a request. They wait in a queue in t
 - A server with a certificate of a private authority needs that authority in the trust store of the system, or in the file that `SSL_CERT_FILE` names.
 - A tenant administrator can use public addresses only. A system administrator and the configuration file can use a server in a private network.
 - A system administrator can limit the domains that tenant administrators may send from, with `allowed_sender_domains` in the system settings.
+
+## Admin panel
+
+The admin panel is served at `/admin/` by the same binary and port. It has no sign-in and no screens yet; this release only holds the empty app. The release image contains it. A binary that was built without Node shows a page that says so, and logs `this binary holds no built admin panel`.
+
+Set `TUGRA_PANEL_ENABLED=false` on every replica to turn it off, for an installation that uses only the API. `/admin/` then answers 404. The panel is the one page of Tugra that runs JavaScript, so its `Content-Security-Policy` differs from the built-in pages: it allows scripts, styles, images and requests from Tugra itself and nothing else. A reverse proxy must not add inline script or other hosts to it.
 
 ## Exposure
 
