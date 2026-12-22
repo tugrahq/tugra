@@ -11,3 +11,7 @@ coverage.out
 !/internal/panel/dist/.gitkeep
 /web/test-results/
 /web/playwright-report/
+
+# The client tests: failure artifacts and the Node packages of test/clients/node.
+/test-results/
+/test/clients/node/node_modules/
