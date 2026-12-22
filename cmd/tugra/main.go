@@ -287,12 +287,16 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		logger.Info("the admin panel is turned off")
 	}
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
-		Ready:      probe.Ping,
-		Panel:      adminPanel,
-		PanelAPI:   adminPanelAPI,
-		Metrics:    meter.Handler(),
-		PublicURL:  cfg.PublicURL,
-		PublicKeys: signingKeys.Public,
+		Ready: probe.Ping,
+		// Twice the connections of the pool: a request waits for a connection
+		// only a part of its time, and the ones beyond wait in line (see
+		// server.MaxInFlight).
+		MaxInFlight: 2 * int(pool.Config().MaxConns),
+		Panel:       adminPanel,
+		PanelAPI:    adminPanelAPI,
+		Metrics:     meter.Handler(),
+		PublicURL:   cfg.PublicURL,
+		PublicKeys:  signingKeys.Public,
 		API: api.New(pool, managers, signingKeys,
 			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices}, factors, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,

@@ -105,16 +105,60 @@ type Options struct {
 	// PanelAPI serves the sign-in and the session of the panel below
 	// /api/v1/panel/. It may be nil, and then the path is not served.
 	PanelAPI http.Handler
+	// MaxInFlight is the most requests that run at the same moment; the others
+	// wait in the order of their arrival, up to their deadline. The probes and
+	// /metrics never wait. 0 means no limit. Set it to a small multiple of the
+	// connections of the database pool.
+	MaxInFlight int
 }
 
 // Handler returns the routes of the service. Every request has a deadline of
 // requestTimeout.
 func Handler(o Options, logger *slog.Logger) http.Handler {
 	routes := routes(o, logger)
+	limited := routes
+	if o.MaxInFlight > 0 {
+		limited = limitInFlight(routes, o.MaxInFlight)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
-		routes.ServeHTTP(w, r.WithContext(ctx))
+		r = r.WithContext(ctx)
+		switch r.URL.Path {
+		case "/healthz", "/readyz", "/metrics":
+			routes.ServeHTTP(w, r)
+		default:
+			limited.ServeHTTP(w, r)
+		}
+	})
+}
+
+// limitInFlight lets n requests run at the same moment and makes the others
+// wait in the order of their arrival (the waiters of a channel are served in
+// order). A request that waits until its deadline gets 503 "busy" with
+// Retry-After and never reaches next.
+//
+// Without it, a flood of requests that each need many round trips to the
+// database share the few connections of the pool evenly: every request moves
+// forward a little, and when the work of all of them takes longer than the
+// request deadline, all of them end at the deadline and none is answered. With
+// it the first requests finish in full time and only the ones at the back wait
+// for their turn or give up.
+func limitInFlight(next http.Handler, n int) http.Handler {
+	slots := make(chan struct{}, n)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+			next.ServeHTTP(w, r)
+		case <-r.Context().Done():
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "1")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":"busy"}`)
+		}
 	})
 }
 
