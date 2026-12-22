@@ -57,6 +57,7 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.0.0-verifytest' }}
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
+  RELEASE_VERIFY_WAIT_MINUTES: 1 # TEMPORARY
 
 jobs:
   resolve:
