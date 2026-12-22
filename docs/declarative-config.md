@@ -169,7 +169,7 @@ tugra.yaml: the configuration file is wrong:
 line 8: tenants[0] (acme).roles[1] (admin): the id is used twice
 ```
 
-- **Exit code:** 0 for a valid file, 1 for an invalid one, 2 for a wrong command line. Every problem is reported at once, each with the line of the file where it is.
+- **Exit code:** 0 for a valid file, 1 for an invalid one, 2 for a wrong command line. Every problem is reported at once, each with the line of the file where it is. A line ends at a line feed, a carriage return (alone or before a line feed), or the Unicode line breaks NEL, LS and PS, as in YAML, so a file with such characters can show a higher number than an editor does.
 - **References:** `${NAME}` and `${file:path}` are resolved where the command runs, so give it the same variables and files as the server, or it reports them as missing. A valid file lists the names of the variables and the paths of the files that it reads. It never prints a value, and no message contains one.
 - **Ownership:** it lists the objects with `adopt: true`, and the references to roles and login clients that the file does not define, which have to exist when it is applied. Whether an object of the file collides with one that was made through the API is known only to the database, so the server reports that at startup (see [Outcomes](#outcomes)).
 - **In the image:** the distroless image has no shell, so run the command as the entrypoint, with the file mounted:
