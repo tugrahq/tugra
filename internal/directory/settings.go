@@ -57,6 +57,10 @@ type Settings struct {
 	// someone else. It is on unless the tenant sets it. Empty is only valid
 	// when settings are replaced: the current value then stays.
 	SecurityNotices NoticePolicy
+	// AccountPage says whether the built-in account page is served. It is on
+	// unless the tenant sets it. Empty is only valid when settings are replaced:
+	// the current value then stays.
+	AccountPage AccountPagePolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -64,7 +68,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -94,7 +98,38 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
+	if s.AccountPage != "" {
+		if err := ValidAccountPagePolicy(s.AccountPage); err != nil {
+			return err
+		}
+	}
 	return validateBranding(s.Branding)
+}
+
+// AccountPagePolicy says whether a tenant serves the built-in account page.
+type AccountPagePolicy string
+
+// The two values of the setting.
+const (
+	AccountPageOn  AccountPagePolicy = "on"
+	AccountPageOff AccountPagePolicy = "off"
+)
+
+// ValidAccountPagePolicy checks the value of the setting.
+func ValidAccountPagePolicy(p AccountPagePolicy) error {
+	if p != AccountPageOn && p != AccountPageOff {
+		return fmt.Errorf("%w: account_page is on or off", ErrInvalid)
+	}
+	return nil
+}
+
+// AccountPageEnabled says whether the tenant serves the built-in account page.
+func AccountPageEnabled(ctx context.Context, pool *pgxpool.Pool, tenantID string) (bool, error) {
+	v, err := dbgen.New(pool).TenantAccountPage(ctx, tenantID)
+	if err != nil {
+		return false, translate(err)
+	}
+	return AccountPagePolicy(v) == AccountPageOn, nil
 }
 
 // NoticePolicy says whether a tenant sends notices about changes to accounts.
@@ -211,6 +246,7 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		MFA:           MFAPolicy(row.MfaPolicy),
 
 		SecurityNotices: NoticePolicy(row.SecurityNotices),
+		AccountPage:     AccountPagePolicy(row.AccountPage),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -248,6 +284,7 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 			InvitationTtlSeconds: invitationSeconds(s.InvitationTTL),
 			MfaPolicy:            string(s.MFA),
 			SecurityNotices:      string(s.SecurityNotices),
+			AccountPage:          string(s.AccountPage),
 		})
 		return translate(err)
 	})

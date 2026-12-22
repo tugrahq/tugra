@@ -243,6 +243,7 @@ func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSet
 		InvitationTtlSeconds: int32(s.InvitationTTL / time.Second),
 		MfaPolicy:            string(s.MFA),
 		SecurityNotices:      string(s.SecurityNotices),
+		AccountPage:          string(s.AccountPage),
 	}
 }
 
@@ -596,6 +597,9 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out when on, for the same reason.
 		if s.SecurityNotices != string(directory.NoticesOn) {
 			field("security_notices", s.SecurityNotices)
+		}
+		if s.AccountPage != string(directory.AccountPageOn) {
+			field("account_page", s.AccountPage)
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {

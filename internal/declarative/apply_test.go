@@ -817,3 +817,29 @@ func TestSecurityNoticesOfATenantAreAppliedAndLocked(t *testing.T) {
 		t.Errorf("%v %v", actions(r), on())
 	}
 }
+
+func TestAccountPageOfATenantIsAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	on := func() bool {
+		t.Helper()
+		v, err := directory.AccountPageEnabled(ctx, pool, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	off := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      account_page: off\n", 1)
+	if r := mustApply(t, pool, off); !has(r, "created tenant acme") || on() {
+		t.Fatalf("%v %v", actions(r), on())
+	}
+	if again := mustApply(t, pool, off); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	if err := directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) || on() {
+		t.Errorf("%v %v", err, on())
+	}
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || !on() {
+		t.Errorf("%v %v", actions(r), on())
+	}
+}

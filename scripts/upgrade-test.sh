@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Starts the previous release on an empty database, creates data through the
+# Starts an older release on an empty database, creates data through the
 # management API, stops it, and starts the code of the working tree on the same
-# database. Then it checks that the data and the tokens of the previous release
-# still work.
+# database. Then it checks that the data and the tokens of the older release
+# still work (sign-in, refresh, the keys, discovery), and that the older release
+# starts again on the upgraded database, which is how an image is rolled back.
 #
 # Usage: scripts/upgrade-test.sh
 #
@@ -10,16 +11,38 @@
 # TUGRA_UPGRADE_DATABASE_URL, for example
 #   postgres://postgres@localhost:5432/upgrade?sslmode=disable
 #
-# The previous release is the newest tag v* before HEAD. Set TUGRA_PREVIOUS_REF
-# to use another tag or commit. Without one, there is nothing to upgrade from
-# and the script succeeds.
+# The release to upgrade from is chosen by TUGRA_UPGRADE_FROM, see
+# docs/versioning.md#upgrading:
+#   release         (default) the newest tag v* before HEAD.
+#   previous-minor  the last release of the minor version before the one of the
+#                   newest tag, so a minor version is skipped.
+# TUGRA_PREVIOUS_REF names another tag or commit and overrides both. Without a
+# release to upgrade from there is nothing to do and the script succeeds.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-previous="${TUGRA_PREVIOUS_REF:-$(git describe --tags --abbrev=0 --match 'v*' 'HEAD^' 2>/dev/null || true)}"
+# previous_minor prints the newest release of the minor version before the one
+# of the newest tag. A pre-release tag (v1.0.0-rc.1) is not a release.
+previous_minor() {
+  local latest minor before
+  latest="$(git describe --tags --abbrev=0 --match 'v*' 'HEAD^' 2>/dev/null || true)"
+  [[ -n "$latest" ]] || return 0
+  minor="$(sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/' <<< "$latest")"
+  before="$(git tag --merged 'HEAD^' --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
+    sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/' | sort -uV | grep -x -B1 "$minor" | head -n 1 || true)"
+  [[ -n "$before" && "$before" != "$minor" ]] || return 0
+  git tag --merged 'HEAD^' --list "v$before.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1
+}
+
+case "${TUGRA_UPGRADE_FROM:-release}" in
+  release) default_previous="$(git describe --tags --abbrev=0 --match 'v*' 'HEAD^' 2>/dev/null || true)" ;;
+  previous-minor) default_previous="$(previous_minor)" ;;
+  *) echo "TUGRA_UPGRADE_FROM is release or previous-minor" >&2; exit 2 ;;
+esac
+previous="${TUGRA_PREVIOUS_REF:-$default_previous}"
 if [[ -z "$previous" ]]; then
-  echo "No previous release, nothing to upgrade from."
+  echo "No release to upgrade from (${TUGRA_UPGRADE_FROM:-release}), nothing to do."
   exit 0
 fi
 : "${TUGRA_UPGRADE_DATABASE_URL:?set TUGRA_UPGRADE_DATABASE_URL to an empty database}"
@@ -124,7 +147,7 @@ stop
 echo "== Starting the current code on the same database"
 start "$work/tugra-current" "$work/current.log"
 
-echo "== Checking"
+echo "== Checking ($previous -> current)"
 new_keys="$(curl -fs "$base/t/acme/.well-known/jwks.json" | jq -S .)"
 [[ "$new_keys" == "$old_keys" ]] || fail "the signing keys changed by the upgrade"
 
@@ -143,5 +166,21 @@ curl -fs -u "backend:$BACKEND_SECRET" -d grant_type=refresh_token --data-urlenco
   "$base/t/acme/oauth/token" | jq -e .access_token > /dev/null || fail "the refresh token of the previous release is refused"
 sign_in | jq -e .access_token > /dev/null || fail "sign-in does not work"
 curl -fs -H "Authorization: Bearer $(management_token)" "$base/api/v1/tenants/acme" > /dev/null || fail "the tenant from the configuration is gone"
+
+# The smoke test: what an application sees of the upgraded instance.
+issuer="$base/t/acme"
+discovery="$(curl -fs "$issuer/.well-known/openid-configuration")" || fail "no discovery document"
+jq -e --arg issuer "$issuer" '.issuer == $issuer and (.jwks_uri | startswith($issuer))' <<< "$discovery" > /dev/null ||
+  fail "the discovery document does not name the issuer"
+[[ "$(curl -fs "$(jq -er .jwks_uri <<< "$discovery")" | jq -S .)" == "$new_keys" ]] || fail "the keys of the discovery document differ"
+curl -fs "$base/readyz" > /dev/null || fail "not ready"
+stop
+
+# Rolling back: the older release starts on the upgraded database and serves
+# the data that both know.
+echo "== Starting $previous again on the upgraded database"
+start "$work/tugra-previous" "$work/rollback.log"
+sign_in | jq -e .access_token > /dev/null || fail "sign-in does not work after the rollback"
+curl -fs -H "Authorization: Bearer $(management_token)" "$base/api/v1/tenants/acme" > /dev/null || fail "the tenant is gone after the rollback"
 
 echo "OK: $previous -> $(git rev-parse --short HEAD)"

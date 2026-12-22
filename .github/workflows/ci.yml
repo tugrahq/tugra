@@ -139,8 +139,12 @@ jobs:
       - run: docker build -t tugra:ci .
 
   upgrade:
-    # Starts the previous release, creates data, and starts this code on the same
-    # database. Without a tag there is nothing to upgrade from, and it passes.
+    # Starts a release, creates data, and starts this code on the same database,
+    # checks the smoke test, and starts the release again, as a rollback does.
+    # Twice, with its own database each time: from the latest release, and from
+    # the last release of the minor version before it (docs/versioning.md). The
+    # name of the job stays one, because it is a required check. Without a tag
+    # there is nothing to upgrade from, and it passes.
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -159,7 +163,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: scripts/upgrade-test.sh
+      - name: From the latest release
+        run: scripts/upgrade-test.sh
+      - name: From the last release of the previous minor version
+        run: |
+          docker run --rm --network host mirror.gcr.io/library/postgres:18-alpine \
+            psql "$TUGRA_UPGRADE_DATABASE_URL" -c 'CREATE DATABASE upgrade_minor'
+          TUGRA_UPGRADE_FROM=previous-minor \
+            TUGRA_UPGRADE_DATABASE_URL="${TUGRA_UPGRADE_DATABASE_URL%/postgres?*}/upgrade_minor?sslmode=disable" \
+            scripts/upgrade-test.sh
 
   chart:
     # Template tests, then the chart in a throwaway kind cluster with a

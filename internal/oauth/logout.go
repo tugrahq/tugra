@@ -69,7 +69,9 @@ var (
 {{end}}{{if .State}}<input type="hidden" name="state" value="{{.State}}">
 {{end}}<input type="hidden" name="csrf" value="{{.CSRF}}">
 <button type="submit">Sign out</button>
-</form>{{end}}`)
+</form>
+{{if .Account}}<p class="after"><a href="account">Manage your account instead</a></p>
+{{end}}{{end}}`)
 
 	signedOutPage = page.MustParse(`{{define "content"}}<h1>Signed out</h1>
 <p>You are signed out. You can close this window.</p>{{end}}`)
@@ -164,7 +166,17 @@ func (e *LogoutEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, i
 		e.fail(w, "cannot read the single sign-on session", tenant, err)
 		return
 	}
-	data := struct{ Client, Redirect, State, CSRF string }{CSRF: e.token(tenant, current.ID, client.ID, redirect, req.State)}
+	// The page of the account is a better place for somebody who wants to end one
+	// session or to change a password.
+	account, err := directory.AccountPageEnabled(r.Context(), e.o.Pool, tenant)
+	if err != nil {
+		e.fail(w, "cannot read the account page setting", tenant, err)
+		return
+	}
+	data := struct {
+		Client, Redirect, State, CSRF string
+		Account                       bool
+	}{CSRF: e.token(tenant, current.ID, client.ID, redirect, req.State), Account: account}
 	if redirect != "" {
 		data.Client, data.Redirect, data.State = client.ID, redirect, req.State
 	}
