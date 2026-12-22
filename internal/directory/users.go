@@ -257,6 +257,14 @@ func UserByEmail(ctx context.Context, pool *pgxpool.Pool, tenantID, address stri
 // that whoever held the old password is signed out. A user who is invited stays
 // invited.
 func SetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, secret string) error {
+	return ChangePassword(ctx, pool, tenantID, userID, secret, pgtype.UUID{})
+}
+
+// ChangePassword is SetPassword for a user who changes their own password in a
+// browser: the sign-in in the browser keep, and the sessions of clients that
+// belong to it, stay open, and everything else ends. An invalid keep ends all
+// sessions.
+func ChangePassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, secret string, keep pgtype.UUID) error {
 	hash, err := hashPassword(ctx, tenantID, secret)
 	if err != nil {
 		return err
@@ -274,6 +282,9 @@ func SetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userI
 		}
 		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
 			return err
+		}
+		if keep.Valid {
+			return endOtherSessions(ctx, q, tenantID, userID, keep)
 		}
 		return EndSessions(ctx, q, tenantID, userID)
 	})

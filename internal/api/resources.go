@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -181,6 +182,7 @@ func getSettings(c *call) (any, error) {
 		TokenMetadataClaims:  list(s.TokenMetadataClaims),
 		MFA:                  string(s.MFA),
 		SecurityNotices:      string(s.SecurityNotices),
+		AccountPage:          string(s.AccountPage),
 		PageTitle:            s.PageTitle, Logo: s.Logo,
 		Locked: locked,
 	}, nil
@@ -216,6 +218,7 @@ func putSettings(c *call) (any, error) {
 		TokenMetadataClaims: in.TokenMetadataClaims,
 		MFA:                 directory.MFAPolicy(in.MFA),
 		SecurityNotices:     directory.NoticePolicy(in.SecurityNotices),
+		AccountPage:         directory.AccountPagePolicy(in.AccountPage),
 		Branding:            directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
 	})
 	if err != nil {
@@ -226,15 +229,16 @@ func putSettings(c *call) (any, error) {
 		in.MFA = string(previous)
 	}
 	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
-	if in.SecurityNotices == "" {
-		// Also a request without it must show the value that is in force.
+	if in.SecurityNotices == "" || in.AccountPage == "" {
+		// Also a request without them must show the values that are in force.
 		now, err := directory.GetSessionSettings(c.ctx(), c.pool, c.tenant)
 		if err != nil {
 			return nil, err
 		}
-		in.SecurityNotices = string(now.SecurityNotices)
+		in.SecurityNotices = cmp.Or(in.SecurityNotices, string(now.SecurityNotices))
+		in.AccountPage = cmp.Or(in.AccountPage, string(now.AccountPage))
 	}
-	c.details["security_notices"] = in.SecurityNotices
+	c.details["security_notices"], c.details["account_page"] = in.SecurityNotices, in.AccountPage
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
 	in.Locked = false
 	return in, nil

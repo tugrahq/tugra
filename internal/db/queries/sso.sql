@@ -49,6 +49,9 @@ WHERE p.tenant_id = @tenant_id AND p.id = @previous_id AND p.user_id = next.user
 -- name: EndUserSSOSessions :exec
 UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND ended_at IS NULL;
 
+-- name: EndUserSSOSessionsExcept :exec
+UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id <> sqlc.arg(keep)::uuid AND ended_at IS NULL;
+
 -- name: EndExpiredSSOSessions :execrows
 -- Runs over all tenants. Ends the sessions that are past their idle or longest
 -- lifetime, with the client sessions that belong to them. Client sessions with

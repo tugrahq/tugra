@@ -307,6 +307,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		LoginSubmit:    pages.Submit,
 		LoginMFAPage:   secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
+		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
 
 		VerifyEmailPage:   verification.Show,
 		VerifyEmailSubmit: verification.Submit,

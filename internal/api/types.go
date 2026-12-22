@@ -29,6 +29,8 @@ type settingsBody struct {
 
 	SecurityNotices string `json:"security_notices,omitempty" enum:"on,off" doc:"whether users get an email when their password, second factor or email address changes, or when someone else ends all their sessions: on or off; on for a new tenant, and a request that leaves it out keeps the current value. The message has no link"`
 
+	AccountPage string `json:"account_page,omitempty" enum:"on,off" doc:"whether the built-in account page <issuer>/account is served, where users change their password, end their sessions and manage their second factor: on or off; on for a new tenant, and a request that leaves it out keeps the current value"`
+
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list"`
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out"`
