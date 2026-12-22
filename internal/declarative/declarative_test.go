@@ -485,3 +485,25 @@ func TestMFAPolicyInTheFile(t *testing.T) {
 		t.Errorf("%+v %v", file.System, err)
 	}
 }
+
+// The YAML decoder quotes the start of a value in a type error. A value that a
+// reference resolved to must not show, not even its first characters.
+func TestTypeErrorsDoNotQuoteValues(t *testing.T) {
+	const value = "TOPSECRETVALUE-123456789"
+	for name, data := range map[string]string{
+		"version":      "version: ${S}\n",
+		"redirect":     "version: 1\ntenants:\n  - id: a\n    clients:\n      - id: c\n        redirect_uris: ${S}\n",
+		"literal text": "version: " + value + "\n",
+	} {
+		_, err := declarative.Parse([]byte(data), declarative.Env{Lookup: func(string) (string, bool) { return value, true }})
+		if err == nil {
+			t.Fatalf("%s: no error", name)
+		}
+		if name != "literal text" && strings.Contains(err.Error(), value[:7]) {
+			t.Errorf("%s: the error shows the start of a value: %v", name, err)
+		}
+		if !strings.Contains(err.Error(), "cannot construct") {
+			t.Errorf("%s: the error lost its reason: %v", name, err)
+		}
+	}
+}

@@ -187,10 +187,15 @@ func parseFile(data []byte, env Env) (File, error) {
 	return file, nil
 }
 
-// describe words an error of the YAML decoder, which only names a line and a
-// kind of problem, and quotes at most the start of a value.
+// quoted matches what the YAML decoder quotes of a value in a type error, for
+// example: cannot construct !!str `TOPSECR...` into int. The start of a value
+// that a reference resolved to would show there.
+var quoted = regexp.MustCompile("`[^`]*`")
+
+// describe words an error of the YAML decoder, which names a line and a kind
+// of problem. It never quotes any part of a value.
 func describe(err error) string {
-	return err.Error()
+	return quoted.ReplaceAllString(err.Error(), "[value]")
 }
 
 // The raw types mirror the file. A field of the type yaml.Node is one that the
@@ -301,7 +306,7 @@ func (p *rawPermission) UnmarshalYAML(n *yaml.Node) error {
 	d := yaml.NewDecoder(&buf)
 	d.KnownFields(true)
 	if err := d.Decode(&full); err != nil {
-		return err
+		return errors.New(describe(err))
 	}
 	p.Name, p.Adopt = full.Name, full.Adopt
 	return nil

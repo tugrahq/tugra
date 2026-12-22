@@ -59,6 +59,7 @@ func FuzzParse(f *testing.F) {
 		"${\n", "${}", "${file:}", "$${", "{{{{", "\x00", "version: !!binary AAAA\n",
 		"version: 1\ntenants:\n  - id: a\n    name: \"${A\"\n",
 		"version: 1\nunknown: ${A}\n",
+		"version: ${A}\n", "version: 1\ntenants: ${A}\n", "version: 1\ntenants:\n  - id: a\n    clients:\n      - id: c\n        redirect_uris: ${A}\n",
 		"tenants:\r- id: \"\"\r", "tenants:\u2028- id: \"\"", "tenants:\u0085- id: \"\"", "tenants:\u2029- id: \"\"", "tenants:\r\n- id: \"\"\r\n",
 		"version: 1\ntenants:\n  - id: a\n    name: A\n  - id: a\n    name: B\n    settings:\n      password_min_length: 8\n",
 	} {
@@ -69,6 +70,10 @@ func FuzzParse(f *testing.F) {
 		if err != nil {
 			if strings.Contains(err.Error(), injected) {
 				t.Fatalf("an error contains an injected value: %v", err)
+			}
+			// The decoder quotes the start of a value in a type error.
+			if prefix := injected[:8]; strings.Contains(err.Error(), prefix) && !strings.Contains(string(data), prefix) {
+				t.Fatalf("an error contains the start of an injected value: %v", err)
 			}
 			// A line that an error names is a line of the file.
 			for _, m := range lineNumber.FindAllStringSubmatch(err.Error(), -1) {
