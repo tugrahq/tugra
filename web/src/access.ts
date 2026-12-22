@@ -333,7 +333,7 @@ export function roleBlock(caller: Caller, permissions: string[]): string {
 /** The permissions a role may be given by this caller: the application ones, and the `tugra:` ones the caller holds. */
 export function grantable(caller: Caller, application: string[]): string[] {
   const own = caller.permissions.filter(isManagement);
-  return [...own.sort(), ...application];
+  return [...own.sort((a, b) => a.localeCompare(b)), ...application];
 }
 
 /** The ids of the clients that name `id` as their `login_client`. */
