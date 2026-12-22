@@ -119,3 +119,10 @@ function query(tenant: string, extra: Record<string, string>): string {
 function tenantQuery(tenant: string): string {
   return query(tenant, {});
 }
+
+export type SettingsView = "settings" | "smtp" | "tenants";
+
+/** The address of the settings screen. `view` is the tab: the settings, the email server or (system only) the tenants. */
+export function settingsPath(tenant: string, view: SettingsView = "settings"): string {
+  return screenPath("settings") + query(tenant, view === "settings" ? {} : { view });
+}

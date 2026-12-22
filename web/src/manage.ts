@@ -312,6 +312,8 @@ export function describeAction(error: unknown): string {
       return "The configuration file manages this, so it cannot be changed here. Change it in the file.";
     case "smtp_not_configured":
       return "No email server is set up, so no message can be sent. Set up SMTP first, then try again.";
+    case "smtp_failed":
+      return smtpReason(error.description);
     case "rate_limited":
       return `Too many requests. Try again ${later}.`;
     case "busy":
@@ -356,4 +358,24 @@ export function tenantOf(caller: Caller, search: string): string {
   }
   const wanted = new URLSearchParams(search).get("tenant");
   return wanted === null || wanted === "" ? "system" : wanted;
+}
+
+/** Why a test message was not sent. The server names the step and never repeats what the mail server said. */
+export function smtpReason(step: string | undefined): string {
+  switch (step) {
+    case "address_not_allowed":
+      return "The server address is not allowed: it is not a public address. Only a system administrator can use a server in a private network.";
+    case "sender_not_allowed":
+      return "The sender address is not allowed. Use an address of a domain that the system administrator permits.";
+    case "connection_failed":
+      return "Tugra could not connect to the email server. Check the host and the port, and that the server can be reached.";
+    case "tls_failed":
+      return "The secure connection to the email server failed. Check the security setting and the port.";
+    case "authentication_failed":
+      return "The email server did not accept the username or password. Enter the password again.";
+    case "message_rejected":
+      return "The email server connected but did not accept the message. Check the sender and the recipient address.";
+    default:
+      return "The test message was not sent. Check the email settings and try again.";
+  }
 }

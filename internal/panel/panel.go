@@ -25,8 +25,11 @@ var embedded embed.FS
 
 // policy lets scripts, styles, images and requests come from Tugra itself and
 // from nowhere else. There is no inline script or style and no eval. The panel
-// is never framed, and its forms and base URL stay on its own origin.
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
+// is never framed, and its forms and base URL stay on its own origin. The one
+// exception is `data:` for images: the settings screen shows the logo of a
+// tenant, which the API stores as a data URI, and previews a file before it is
+// saved. An image cannot run code, and `data:` is allowed for no other kind.
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; " +
 	"manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 const notBuilt = `<!doctype html>
