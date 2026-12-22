@@ -2,7 +2,8 @@ name: Release
 
 # Opens and updates the release pull request from the Conventional Commits on
 # main. Merging that pull request creates the tag and the GitHub release. The
-# image is built and pushed by the job below, only when a release was created.
+# image and the Helm chart are pushed by the jobs below, only when a release
+# was created.
 
 on:
   push:
@@ -104,3 +105,37 @@ jobs:
           sbom: true
       - name: Show the image
         run: echo "Pushed ${IMAGE}:${VERSION} (${{ steps.build.outputs.digest }})"
+
+  chart:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Helm adds the chart name: oci://ghcr.io/tugrahq/charts/tugra
+      CHART_REPO: oci://ghcr.io/tugrahq/charts
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+      - name: Check the chart version
+        # release-please sets both versions through extra-files. A mismatch
+        # would publish a chart that does not match its image.
+        run: |
+          set -euo pipefail
+          chart=$(helm show chart charts/tugra)
+          [[ "$(grep '^version:' <<<"$chart" | awk '{print $2}')" == "$VERSION" ]]
+          [[ "$(grep '^appVersion:' <<<"$chart" | awk '{print $2}' | tr -d '"')" == "$VERSION" ]]
+      - run: scripts/helm/test.sh
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Package and push the chart
+        run: |
+          set -euo pipefail
+          helm package charts/tugra --destination "$RUNNER_TEMP/chart"
+          helm push "$RUNNER_TEMP/chart/tugra-${VERSION}.tgz" "$CHART_REPO"
