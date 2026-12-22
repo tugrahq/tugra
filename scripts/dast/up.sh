@@ -41,7 +41,7 @@ network=$NAME-net
 docker network create "$network" >/dev/null
 docker run -d --name "$NAME-pg" --network "$network" \
   -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" -e POSTGRES_DB=tugra \
-  mirror.gcr.io/library/postgres:18-alpine >/dev/null
+  mirror.gcr.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 >/dev/null
 for _ in $(seq 60); do
   docker exec "$NAME-pg" pg_isready -U postgres -d tugra >/dev/null 2>&1 && break
   sleep 1
@@ -67,11 +67,14 @@ done
 curl -sf "$URL/readyz" >/dev/null
 
 # A user of the tenant, so that the pages and the API have something to show.
-token=$(curl -sf -u "dast:$DAST_SECRET" -d grant_type=client_credentials -d audience=tugra "$URL/system/oauth/token" |
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-ADA_ID=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+# The answers are read from a variable, not from a pipe, so that no download is
+# piped into an interpreter (OpenSSF Scorecard: Pinned-Dependencies).
+reply=$(curl -sf -u "dast:$DAST_SECRET" -d grant_type=client_credentials -d audience=tugra "$URL/system/oauth/token")
+token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$reply")
+reply=$(curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   -d "{\"username\":\"ada\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$(secret)\"}" \
-  "$URL/api/v1/tenants/scan/users" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  "$URL/api/v1/tenants/scan/users")
+ADA_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$reply")
 
 umask 077
 cat >"$DAST_DIR/env" <<ENV

@@ -14,8 +14,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 DAST_DIR=${DAST_DIR:-${RUNNER_TEMP:-/tmp}/tugra-dast}
 mkdir -p "$DAST_DIR"
 mode=${1:?image or fs}
-# v0.77.0
-trivy=ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+trivy=ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 # The database comes from the first registry that answers: the one of GitHub
 # rate-limits the runners at times.
 db=public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
