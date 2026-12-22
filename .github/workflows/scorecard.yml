@@ -1,0 +1,51 @@
+name: Scorecard
+
+# The OpenSSF Scorecard of the repository: the score is published to
+# https://scorecard.dev and the findings go to the Security tab. It is a
+# workflow of its own, because a workflow that publishes the score may hold
+# nothing but this job (the service refuses it otherwise), and it needs the
+# `id-token` permission, which the other workflows do not get.
+# Not a required check. The badge goes into the README when the score is
+# something we want to show (#224).
+
+on:
+  schedule:
+    - cron: "31 3 * * 2" # Tuesdays
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scorecard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      security-events: write # uploads the findings
+      id-token: write # publishes the score
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 14
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: results.sarif
+          category: scorecard

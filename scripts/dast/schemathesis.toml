@@ -1,0 +1,18 @@
+# Settings of the Schemathesis run. An accepted case is listed with its reason
+# and the date of the review. Without a reason it does not belong here.
+color = false
+
+# The tenant that scripts/dast/tugra.yaml creates, so that most requests reach
+# the code behind the lookup of the tenant instead of its 404.
+[parameters]
+tenant = "scan"
+
+# Accepted: "positive_data_acceptance" is not run (scripts/dast/schemathesis.sh
+# excludes it, because the command line wins over this file). It fails when a
+# request that the schema allows is answered with 400. docs/openapi.json
+# describes the types of the fields; the rules of the values (the pattern of an
+# id, an email address, a range, a cursor) are in the text of the documentation,
+# so a generated empty id or a random cursor is "valid" for the schema and
+# invalid for Tugra, which answers 400 invalid_request as documented. Open: put
+# the rules into the schema (pattern, minLength, format) and run the check.
+# Reviewed 2026-12-22, issue #224.

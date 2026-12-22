@@ -23,6 +23,19 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+// Every answer says that its type is not to be guessed, the JSON documents of
+// the issuers included (found by the ZAP scan of #224).
+func TestNoSniffOnEveryAnswer(t *testing.T) {
+	h := Handler(Options{Ready: func(context.Context) error { return nil }}, slog.New(slog.DiscardHandler))
+	for _, path := range []string{"/healthz", "/readyz", "/nothing"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s (%d): X-Content-Type-Options = %q", path, w.Code, got)
+		}
+	}
+}
+
 func TestPanelRoute(t *testing.T) {
 	panel := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "panel "+r.URL.Path) })
 	w := httptest.NewRecorder()

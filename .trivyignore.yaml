@@ -1,0 +1,22 @@
+# What Trivy (scripts/dast/trivy.sh) does not fail on. Every entry has a
+# statement with the reason and the date of the review, and `expired_at`: the
+# day by which it is looked at again. After that day the finding fails again.
+# An entry for a finding that no longer exists is removed.
+#
+# vulnerabilities:
+#   - id: CVE-0000-00000
+#     statement: "Not reachable: ... Reviewed 2026-12-22, issue #224."
+#     expired_at: 2027-03-22
+
+misconfigurations:
+  # scripts/helm/postgres.yaml is the throwaway PostgreSQL of the chart test in
+  # CI (kind cluster, trust authentication, deleted after the job). It is not
+  # shipped and runs nothing of the product.
+  - id: KSV-0014
+    paths: [scripts/helm/postgres.yaml]
+    statement: "Test fixture of the chart job, not shipped. Reviewed 2026-12-22, issue #224."
+    expired_at: 2027-06-22
+  - id: KSV-0118
+    paths: [scripts/helm/postgres.yaml]
+    statement: "Test fixture of the chart job, not shipped. Reviewed 2026-12-22, issue #224."
+    expired_at: 2027-06-22

@@ -16,3 +16,7 @@ coverage.out
 # The client tests: failure artifacts and the Node packages of test/clients/node.
 /test-results/
 /test/clients/node/node_modules/
+
+# Python bytecode, never committed (Scorecard flags it as a binary).
+__pycache__/
+*.pyc
