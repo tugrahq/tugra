@@ -8,9 +8,14 @@
 //   TUGRA_E2E_BROWSERS      chromium (default), firefox, webkit, or a list: panel.spec.ts in each
 //   TUGRA_E2E_VISUAL=1      only visual.spec.ts, in Chromium: pictures against the committed baselines
 // and runs them in the pinned Playwright image (scripts/e2e/playwright.sh).
-// The administrator and the encryption key are throwaway values made for the run.
+// The administrator, the encryption key and the certificate of the test mail server are throwaway values
+// made for the run (the certificate needs the openssl command).
 
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const port = Number(process.env.TUGRA_E2E_PORT ?? 18180);
@@ -21,6 +26,21 @@ process.env.TUGRA_E2E_ORIGIN ??= origin;
 process.env.TUGRA_E2E_ADMIN ??= "admin@e2e.test";
 process.env.TUGRA_E2E_ADMIN_PASSWORD ??= `${randomBytes(18).toString("base64url")}-Aa1`;
 const key = randomBytes(32).toString("base64");
+
+// The certificate of the mail server of the tests (e2e/mailsink.ts). Tugra only sends over TLS and
+// verifies the certificate, so the server trusts this one and nothing else; the workers load this
+// file again and use the same directory.
+let mailDir = process.env.TUGRA_E2E_MAIL_DIR;
+if (mailDir === undefined) {
+  mailDir = mkdtempSync(join(tmpdir(), "tugra-e2e-mail-"));
+  process.env.TUGRA_E2E_MAIL_DIR = mailDir;
+  execFileSync(
+    "openssl",
+    ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+      "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost", "-keyout", join(mailDir, "key.pem"), "-out", join(mailDir, "cert.pem")],
+    { stdio: "ignore" },
+  );
+}
 
 type Browser = "chromium" | "firefox" | "webkit";
 const known: Browser[] = ["chromium", "firefox", "webkit"];
@@ -93,6 +113,7 @@ export default defineConfig({
       TUGRA_ENCRYPTION_KEY: key,
       TUGRA_ADMIN_EMAIL: process.env.TUGRA_E2E_ADMIN,
       TUGRA_ADMIN_PASSWORD: process.env.TUGRA_E2E_ADMIN_PASSWORD,
+      SSL_CERT_FILE: join(mailDir, "cert.pem"),
     },
   },
 });

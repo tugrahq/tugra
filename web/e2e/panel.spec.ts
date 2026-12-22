@@ -7,13 +7,14 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { admin, asAdmin, codeFor, inspect, issueCode, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, proveEnrolment, tabStops, totp } from "./support";
+import { startMailSink } from "./mailsink";
+import { admin, api, asAdmin, codeFor, enrolmentSecret, inspect, issueCode, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, proveEnrolment, tabStops, totp } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
 let tenant = "";
 let suffix = "";
-const password = { ann: newPassword(), bob: newPassword(), cy: newPassword() };
+const password = { ann: newPassword(), bob: newPassword(), cy: newPassword(), dee: newPassword(), eve: newPassword() };
 const markup = `<img src=x onerror="window.__pwned=1"><script>window.__pwned=2</script>`;
 
 test.beforeAll(({}, info) => {
@@ -329,6 +330,76 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   await page.getByRole("button", { name: /sign in/i }).click();
   await expect(page.getByLabel(/code/i)).toBeVisible();
   await inspect(page, info, "builtin-mfa-code");
+});
+
+test("the code for the first second factor comes by email, in the panel and on the built-in page", async ({ page, browser }, info) => {
+  const sink = await startMailSink();
+  const mail = (key: string) => `${key}-${suffix}@e2e.test`;
+  const context = await browser.newContext(info.project.use);
+  try {
+    // Dee and Eve may open the panel, and their email address is not verified yet.
+    await asAdmin(page);
+    const ids: Record<string, string> = {};
+    for (const [key, name] of [["dee", "Dee Panel"], ["eve", "Eve Page"]] as const) {
+      await createUser(page, mail(key), name, password[key], "viewer");
+      ids[key] = /\/users\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? "";
+      expect(ids[key], `the id of ${key} is in the address`).not.toBe("");
+    }
+    await api(page, "PUT", `/tenants/${tenant}/smtp`, { host: "127.0.0.1", port: sink.port, security: "starttls", from: "no-reply@e2e.test" });
+
+    // The panel. An address that nobody verified gets no email, although a server is set up.
+    const dee = await context.newPage();
+    const send = dee.getByRole("button", { name: "Send me a code by email" });
+    await panelSignIn(dee, tenant, mail("dee"), password.dee);
+    await send.click();
+    await expect(dee.getByRole("alert")).toContainText("Ask an administrator");
+    expect(sink.to(mail("dee"))).toHaveLength(0);
+    await dee.getByRole("button", { name: "Start again" }).click();
+    // A verified address gets it, and the code sets the factor up.
+    await api(page, "PUT", `/tenants/${tenant}/users/${ids.dee}/email-verified`);
+    await panelSignIn(dee, tenant, mail("dee"), password.dee);
+    await send.click();
+    await expect(dee.getByRole("status")).toContainText("A code was sent");
+    await proveEnrolment(dee, await sink.code(mail("dee")));
+    await expect(dee.getByRole("button", { name: "Turn on and sign in" })).toBeEnabled();
+    await dee.getByLabel("Code", { exact: true }).fill(totp(await enrolmentSecret(dee)));
+    await dee.getByRole("button", { name: "Turn on and sign in" }).click();
+    await expect(dee.getByRole("navigation", { name: "Main" })).toBeVisible();
+    await panelSignOut(dee);
+
+    // The built-in page. Five wrong codes discard the one that was sent, and a new email brings another.
+    await api(page, "PUT", `/tenants/${tenant}/users/${ids.eve}/email-verified`);
+    const origin = info.project.use.baseURL ?? "";
+    const challenge = createHash("sha256").update("e2e-" + "y".repeat(50)).digest("base64url");
+    const eve = await context.newPage();
+    await eve.goto(`/t/${tenant}/authorize?response_type=code&client_id=app&redirect_uri=${encodeURIComponent(`${origin}/cb`)}&scope=openid&state=s&code_challenge=${challenge}&code_challenge_method=S256`);
+    await eve.getByLabel(/email or username/i).fill(mail("eve"));
+    await eve.getByLabel(/password/i).fill(password.eve);
+    await eve.getByRole("button", { name: /sign in/i }).click();
+    await eve.getByRole("button", { name: "Send a code by email" }).click();
+    await expect(eve.getByText("A code was sent to your email address")).toBeVisible();
+    const first = await sink.code(mail("eve"));
+    for (let i = 0; i < 5; i++) {
+      await eve.getByLabel("Enrolment code").fill(first === "00000000" ? "11111111" : "00000000");
+      await eve.getByRole("button", { name: "Continue" }).click();
+      await expect(eve.getByRole("alert")).toContainText("not right");
+    }
+    await eve.getByLabel("Enrolment code").fill(first);
+    await eve.getByRole("button", { name: "Continue" }).click();
+    await expect(eve.getByRole("alert")).toContainText("not right");
+    await expect(eve.getByRole("heading", { name: "Set up a second factor" })).toHaveCount(0);
+    await eve.getByRole("button", { name: "Send a code by email" }).click();
+    await eve.getByLabel("Enrolment code").fill(await sink.code(mail("eve"), 1));
+    await eve.getByRole("button", { name: "Continue" }).click();
+    await eve.getByRole("button", { name: "Set up" }).click();
+    await eve.getByLabel(/code/i).fill(totp(await enrolmentSecret(eve)));
+    await eve.getByRole("button", { name: "Confirm" }).click();
+    await eve.waitForURL(/\/cb\?/);
+  } finally {
+    await context.close();
+    await sink.close();
+    await api(page, "DELETE", `/tenants/${tenant}/smtp`);
+  }
 });
 
 test("the chosen tenant stays while moving through the menu, and is gone after another sign-in", async ({ page, browser }, info) => {
