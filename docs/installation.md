@@ -32,6 +32,19 @@ docker run --rm -p 8080:8080 \
 
 From inside a container, the database is not `localhost`; use its address in `TUGRA_DATABASE_URL`.
 
+### Kubernetes
+
+The [Helm chart](../charts/tugra/README.md) installs Tugra with several replicas, probes and a disruption budget. It does not run PostgreSQL, and it takes the database URL and the encryption key from Secrets that already exist (for example from Sealed Secrets). It never creates or shows a secret. Its Ingress publishes the sign-in and token endpoints, not `/metrics`.
+
+```bash
+helm install tugra ./charts/tugra \
+  --set publicUrl=https://id.example.com \
+  --set database.existingSecret=tugra-database \
+  --set encryption.existingSecret=tugra-encryption
+```
+
+The steps below describe the settings. The chart README says how each one is given to the chart. The chart is not published yet.
+
 ## 2. Create a database
 
 Create an empty database and a user that owns it. Tugra creates its tables at startup.
@@ -161,7 +174,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Probes:** `/healthz` says the process runs, `/readyz` that the database answers.
 - **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
-- **Replicas:** run as many as you need against the same database. Migrations and the configuration file are applied by one replica at a time.
+- **Replicas:** run as many as you need against the same database. Migrations (a PostgreSQL advisory lock) and the configuration file are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` with it, separately.
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. If a stored value was encrypted with a key that is not configured, Tugra still starts, because it checks a key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with a key that is not configured`. Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.

@@ -1,0 +1,14 @@
+Tugra {{ .Chart.AppVersion }} is installed as {{ include "tugra.fullname" . }}.
+
+Issuer of a tenant: {{ .Values.publicUrl }}/t/<tenant>
+Do not change publicUrl later: it is part of every token issuer.
+
+/metrics shares the port of the sign-in endpoints and has no authentication.
+{{- if .Values.ingress.enabled }}
+The Ingress routes only /t, /system{{ if .Values.ingress.exposeManagementApi }} and /api{{ end }}, so /metrics is not published.
+{{- else }}
+Do not publish /metrics to the internet if you add your own Ingress or route.
+{{- end }}
+
+Reset the second factor of a system administrator:
+  kubectl exec deploy/{{ include "tugra.fullname" . }} -- /tugra mfa reset <login>

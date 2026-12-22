@@ -1,0 +1,5 @@
+publicUrl: https://id.example.com
+database:
+  existingSecret: tugra-database
+encryption:
+  existingSecret: tugra-encryption

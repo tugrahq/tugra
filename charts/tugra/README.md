@@ -1,0 +1,87 @@
+# Tugra Helm chart
+
+Installs [Tugra](https://github.com/tugrahq/tugra) on Kubernetes. The chart does not run PostgreSQL: use a database that already exists, such as a CloudNativePG cluster behind PgBouncer. The chart never creates a Secret and never contains a secret value. It only names Secrets that you made, for example from Sealed Secrets.
+
+## Install
+
+Make the Secrets first. The names and keys below are the defaults:
+
+```bash
+kubectl create secret generic tugra-database --from-literal=database-url='postgres://tugra:...@pgbouncer:5432/tugra?sslmode=require'
+kubectl create secret generic tugra-encryption --from-literal=encryption-key="$(openssl rand -base64 32)"
+```
+
+Back up the encryption key: without it the stored secrets cannot be read. Then, from a clone of this repository:
+
+```bash
+helm install tugra ./charts/tugra \
+  --set publicUrl=https://id.example.com \
+  --set database.existingSecret=tugra-database \
+  --set encryption.existingSecret=tugra-encryption
+```
+
+`publicUrl` is required. It becomes part of every token issuer, so choose it once.
+
+## Values
+
+[values.yaml](values.yaml) has every value with a comment, and [values.schema.json](values.schema.json) checks them: an unknown value, a missing required one or a wrong one stops `helm install`. The main ones:
+
+| Value | Environment variable | Notes |
+|---|---|---|
+| `publicUrl` | `TUGRA_PUBLIC_URL` | Required. |
+| `database.existingSecret`, `database.urlKey` | `TUGRA_DATABASE_URL` | Required. Key `database-url` by default. |
+| `encryption.existingSecret`, `encryption.keyKey` | `TUGRA_ENCRYPTION_KEY` | Required. Key `encryption-key` by default. |
+| `encryption.decryptKeysKey` | `TUGRA_ENCRYPTION_DECRYPT_KEYS` | Key in the same Secret, only while you rotate the key. |
+| `trustedProxies` | `TUGRA_TRUSTED_PROXIES` | List of CIDR ranges or addresses. |
+| `auditRetentionDays` | `TUGRA_AUDIT_RETENTION_DAYS` | 30 to 36500. |
+| `admin.email` or `admin.username`, `admin.existingSecret`, `admin.passwordKey` | `TUGRA_ADMIN_*` | Initial administrator. The password is read from a Secret. |
+| `config.inline` or `config.existingConfigMap` | `TUGRA_CONFIG` | The configuration file, mounted at `/etc/tugra/<config.key>`. |
+| `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` | | Values for `${NAME}` and `${file:/path}` in the file, from Secrets. |
+
+SMTP is not an environment variable: set it in the configuration file or through the management API.
+
+## The configuration file
+
+With `config.inline` the chart makes a ConfigMap and puts a checksum of it on the pods, so a change restarts them. With `config.existingConfigMap` the chart cannot see a change: run `kubectl rollout restart deploy/<name>`. Put no secret in the file. Write `${PROVISIONER_SECRET}` and give the variable with `extraEnv` from a Secret:
+
+```yaml
+config:
+  inline: |
+    version: 1
+    system:
+      clients:
+        - id: provisioner
+          secret: ${PROVISIONER_SECRET}
+          grants: [client_credentials]
+          management_api: true
+extraEnv:
+  - name: PROVISIONER_SECRET
+    valueFrom:
+      secretKeyRef: {name: tugra-clients, key: provisioner}
+```
+
+Helm would read `${...}` as plain text, so no escaping is needed. Do not give a secret with `--set` or in `extraEnv.value`: the value would be stored in the release.
+
+## Replicas, probes and updates
+
+- `replicaCount` is 2 by default. Replicas share the database. The first start of every replica waits for a database lock, so migrations and the file are applied by one replica at a time, and a rolling update is safe: migrations only add.
+- `/healthz` is the liveness probe and `/readyz` (the database answers) the readiness probe. Tugra opens the database, migrates and applies the file before it listens, so a startup probe on `/healthz` allows up to `startupFailureThreshold * 5` seconds (five minutes by default) before liveness starts.
+- The rolling update has `maxUnavailable: 0` and `maxSurge: 1`: the old pod stays until the new one is ready. A stopping pod lets running requests finish for 15 seconds.
+- `podDisruptionBudget` allows one pod to be unavailable. A single replica with the budget on blocks a node drain: set `podDisruptionBudget.enabled=false` then.
+
+## Exposure
+
+`/metrics` has no authentication and shares the port of the sign-in endpoints. The Ingress of the chart routes only the prefixes `/t` (sign-in, tokens, discovery) and `/system`, plus `/api` with `ingress.exposeManagementApi=true`. `/metrics`, `/healthz` and `/readyz` are not published. If you write your own Ingress, Gateway route or proxy, do the same. `serviceMonitor.enabled` scrapes the pods inside the cluster (needs the Prometheus Operator).
+
+## Security
+
+The pod runs as user 65532 with a read-only root filesystem, no privilege escalation, all capabilities dropped, the `RuntimeDefault` seccomp profile, and no token of the Kubernetes API. The image tag is the app version of the chart, never `latest`: set `image.tag` and `image.digest` to pin something else.
+
+## Tests
+
+```bash
+scripts/helm/test.sh     # lint and template tests, needs only helm
+scripts/helm/e2e.sh      # installs the chart in the cluster of the current kubectl context, see the script
+```
+
+`e2e.sh` deletes and creates a namespace and runs a PostgreSQL without a password: use a cluster made for the test, such as kind or k3d with its own `KUBECONFIG`. CI does this in the job `chart`.

@@ -1,0 +1,46 @@
+replicaCount: 3
+publicUrl: https://id.example.com
+database:
+  existingSecret: tugra-database
+  urlKey: url
+encryption:
+  existingSecret: tugra-encryption
+  decryptKeysKey: old-keys
+trustedProxies: ["10.0.0.0/8", "2001:db8::1"]
+auditRetentionDays: 365
+admin:
+  email: admin@example.com
+  username: admin
+  existingSecret: tugra-admin
+config:
+  inline: |
+    version: 1
+    system:
+      clients:
+        - id: provisioner
+          secret: ${PROVISIONER_SECRET}
+          grants: [client_credentials]
+          management_api: true
+extraEnv:
+  - name: PROVISIONER_SECRET
+    valueFrom:
+      secretKeyRef: {name: tugra-clients, key: provisioner}
+extraVolumes:
+  - name: clients
+    secret: {secretName: tugra-clients}
+extraVolumeMounts:
+  - name: clients
+    mountPath: /secrets
+    readOnly: true
+ingress:
+  enabled: true
+  className: nginx
+  hosts: [id.example.com]
+  exposeManagementApi: true
+  tls:
+    - secretName: id-example-com
+      hosts: [id.example.com]
+serviceMonitor:
+  enabled: true
+podDisruptionBudget:
+  minAvailable: 2

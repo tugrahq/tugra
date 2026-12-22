@@ -1,0 +1,137 @@
+# Default values of the Tugra chart. No value here is a secret: the database URL,
+# the encryption keys and the administrator password come from Secrets that
+# already exist, and the chart only names them.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Replicas share one database. Migrations and the configuration file are applied
+# by one replica at a time, so any number is safe.
+replicaCount: 2
+revisionHistoryLimit: 5
+
+image:
+  repository: ghcr.io/tugrahq/tugra
+  # Empty: the app version of the chart. Never "latest".
+  tag: ""
+  # Optional, "sha256:...". Pins the image next to the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# REQUIRED. The external URL that users and backends use, https outside of a
+# test. It becomes part of every token issuer: choose it once.
+publicUrl: ""
+
+database:
+  # REQUIRED. Name of an existing Secret with the PostgreSQL connection URL.
+  # Use the PgBouncer or PostgreSQL address that this cluster reaches.
+  existingSecret: ""
+  urlKey: database-url
+
+encryption:
+  # REQUIRED. Name of an existing Secret with the encryption key: 32 random
+  # bytes in base64 (openssl rand -base64 32). Back it up.
+  existingSecret: ""
+  keyKey: encryption-key
+  # Key in the same Secret with further keys that only decrypt, separated by
+  # commas. Set it only while you rotate the key (docs/installation.md).
+  decryptKeysKey: ""
+
+# Reverse proxies whose X-Forwarded-For is believed, CIDR ranges or addresses,
+# such as the range of your ingress controller. Empty trusts no proxy.
+trustedProxies: []
+
+# Days that audit events are kept, 30 to 36500. Unset keeps them without limit.
+auditRetentionDays: null
+
+# Initial system administrator, created once on the first start. Give an email
+# address or a username. The password is read from an existing Secret.
+admin:
+  email: ""
+  username: ""
+  existingSecret: ""
+  passwordKey: admin-password
+
+# The configuration file (declarative configuration). Tugra reads it at start.
+# Set one of two. Secrets do not belong in it: write ${NAME} or ${file:/path}
+# and give the value with extraEnv, extraEnvFrom or extraVolumes.
+config:
+  # The content of the file. The chart makes a ConfigMap, and a change restarts
+  # the pods.
+  inline: ""
+  # Or the name of a ConfigMap that exists. After a change, restart the
+  # Deployment (kubectl rollout restart), or change a pod annotation.
+  existingConfigMap: ""
+  # The key of the file in the ConfigMap. It is mounted at /etc/tugra/<key>.
+  key: tugra.yaml
+
+# More environment variables, for the ${NAME} references of the file.
+# Take values from Secrets:
+#   - name: PROVISIONER_SECRET
+#     valueFrom:
+#       secretKeyRef: {name: tugra-clients, key: provisioner}
+extraEnv: []
+# Or all keys of a Secret at once:
+#   - secretRef: {name: tugra-clients}
+extraEnvFrom: []
+# Files for ${file:/path}, such as a Secret mounted under /secrets.
+extraVolumes: []
+extraVolumeMounts: []
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Host names. The Ingress routes only /t (sign-in, tokens, discovery) and
+  # /system. /metrics, /healthz and /readyz are not published.
+  hosts: []
+  # Also route /api (the management API). Leave it off when only backends in
+  # the cluster use it.
+  exposeManagementApi: false
+  tls: []
+
+serviceMonitor:
+  # Needs the Prometheus Operator CRDs. Scrapes /metrics of every pod.
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+podDisruptionBudget:
+  enabled: true
+  # Set minAvailable (a number or a percentage) to use it in place of maxUnavailable.
+  maxUnavailable: 1
+  minAvailable: null
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+
+# The pod runs as 65532 with a read-only root filesystem and no token of the
+# Kubernetes API (fixed in the templates).
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+# Startup may wait for the database and for the migration lock of another
+# replica: failureThreshold * 5 seconds.
+startupFailureThreshold: 60
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

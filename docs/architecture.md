@@ -14,7 +14,7 @@
 - **Backend:** Go.
 - **Web:** the sign-in pages are Go templates. The admin panel is a React app in TypeScript. Both are embedded in the binary.
 - **Database:** an external PostgreSQL. It is the only required dependency.
-- **Distribution:** binary, container image, Helm chart.
+- **Distribution:** binary, container image, Helm chart ([charts/tugra](../charts/tugra/README.md)).
 
 There is one authentication core. The built-in pages use separate browser endpoints of that core, bound to a pending sign-in request and protected against CSRF, because a browser cannot hold a client secret.
 
