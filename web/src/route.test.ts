@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { parse, signInPath, userPath, usersPath } from "./route";
+import { keptTenant } from "./context";
+import { menuPath, parse, signInPath, userPath, usersPath } from "./route";
 
 test("the system realm signs in at the start and a tenant under /t/", () => {
   expect(parse("/admin/")).toEqual({ kind: "start" });
@@ -58,4 +59,22 @@ test("the settings screen has no detail page, and its tabs are chosen in the que
   expect(settingsPath("acme")).toBe("/admin/settings?tenant=acme");
   expect(settingsPath("system", "smtp")).toBe("/admin/settings?view=smtp");
   expect(settingsPath("acme", "tenants")).toBe("/admin/settings?view=tenants&tenant=acme");
+});
+
+test("a menu entry carries the chosen tenant, and none for the system realm", () => {
+  expect(menuPath("clients", "acme")).toBe("/admin/clients?tenant=acme");
+  expect(menuPath("audit-log", "a b&c")).toBe("/admin/audit-log?tenant=a%20b%26c");
+  expect(menuPath("users", "")).toBe("/admin/users");
+  expect(menuPath("users", "system")).toBe("/admin/users");
+  expect(parse("/admin/clients")).toMatchObject({ kind: "screen", path: "clients" });
+});
+
+test("only a system administrator's pick is kept for the menu", () => {
+  const system = { realm: "system", system: true, permissions: [] };
+  const acme = { realm: "acme", system: false, permissions: [] };
+  expect(keptTenant(system, "?tenant=acme")).toBe("acme");
+  expect(keptTenant(system, "")).toBe("system");
+  expect(keptTenant(system, "?tenant=")).toBe("system");
+  expect(keptTenant(acme, "?tenant=other")).toBe("");
+  expect(keptTenant(null, "?tenant=acme")).toBe("");
 });
