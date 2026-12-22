@@ -4,7 +4,7 @@ This guide goes from an empty database to a first access token, and then to a ba
 
 ## 1. Get the binary or the image
 
-Tugra is 0.x: between minor versions the API, the token claims and the configuration format may change. The release notes say what changed, so read them before you upgrade.
+Tugra is 0.x: between minor versions the API, the token claims and the configuration format may change. The release notes say what changed, so read them before you upgrade. [Versioning, compatibility and upgrades](versioning.md) says what `1.0` will promise, how to upgrade and how to roll back.
 
 Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production.
 
@@ -185,6 +185,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Probes:** `/healthz` says the process runs, `/readyz` that the database answers.
 - **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
+- **Upgrades:** [Versioning, compatibility and upgrades](versioning.md#upgrading) says which versions you can upgrade from, and how to roll back.
 - **Replicas:** run as many as you need against the same database. Migrations (a PostgreSQL advisory lock) and the configuration file are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
