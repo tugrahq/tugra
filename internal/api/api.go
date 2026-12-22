@@ -107,6 +107,9 @@ type route struct {
 	paged bool
 	// searches adds the query parameter q.
 	searches bool
+	// filters are further query parameters, all of them validated by the
+	// handler. A request with any other parameter is refused.
+	filters []queryParam
 	// self is a request about the caller: any valid management token, from the
 	// system realm or a tenant, and no permission.
 	self bool
@@ -124,6 +127,12 @@ type route struct {
 	// are not recorded.
 	audit  string
 	handle func(*call) (any, error)
+}
+
+// queryParam documents one query parameter of a list.
+type queryParam struct {
+	name, doc string
+	schema    map[string]any
 }
 
 // call is a request that is authorized.
