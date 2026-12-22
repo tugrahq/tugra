@@ -11,7 +11,7 @@ kubectl create secret generic tugra-database --from-literal=database-url='postgr
 kubectl create secret generic tugra-encryption --from-literal=encryption-key="$(openssl rand -base64 32)"
 ```
 
-Back up the encryption key: without it the stored secrets cannot be read. Then install the chart of a release (the chart version is the Tugra version; `helm show chart oci://ghcr.io/tugrahq/charts/tugra --version <version>` shows it):
+Back up the encryption key: without it the stored secrets cannot be read, and Tugra does not start on a database that holds them. [Backup, restore and a lost encryption key](../../docs/guides/backup-and-restore.md) says how to restore a database and what a lost key costs. Then install the chart of a release (the chart version is the Tugra version; `helm show chart oci://ghcr.io/tugrahq/charts/tugra --version <version>` shows it):
 
 ```bash
 helm install tugra oci://ghcr.io/tugrahq/charts/tugra --version <version> \

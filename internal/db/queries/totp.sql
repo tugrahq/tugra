@@ -49,6 +49,15 @@ ORDER BY tenant_id, user_id LIMIT 500;
 SELECT count(*) FROM totp_factors
 WHERE substring(secret FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea;
 
+-- name: CountTOTPSecretsUnderUnknownKey :one
+-- Across all tenants: the values that begin like a value of none of the
+-- configured encryption keys. Nothing can read them.
+SELECT count(*) FROM totp_factors
+WHERE NOT EXISTS (
+    SELECT 1 FROM unnest(@known_prefixes::bytea[]) AS known
+    WHERE substring(secret FROM 1 FOR octet_length(known)) = known
+);
+
 -- name: ReencryptTOTPSecret :execrows
 -- Writes only over the value that was read.
 UPDATE totp_factors SET secret = @secret

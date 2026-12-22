@@ -81,6 +81,23 @@ func (q *Queries) CountTOTPSecretsToReencrypt(ctx context.Context, currentPrefix
 	return count, err
 }
 
+const countTOTPSecretsUnderUnknownKey = `-- name: CountTOTPSecretsUnderUnknownKey :one
+SELECT count(*) FROM totp_factors
+WHERE NOT EXISTS (
+    SELECT 1 FROM unnest($1::bytea[]) AS known
+    WHERE substring(secret FROM 1 FOR octet_length(known)) = known
+)
+`
+
+// Across all tenants: the values that begin like a value of none of the
+// configured encryption keys. Nothing can read them.
+func (q *Queries) CountTOTPSecretsUnderUnknownKey(ctx context.Context, knownPrefixes [][]byte) (int64, error) {
+	row := q.db.QueryRow(ctx, countTOTPSecretsUnderUnknownKey, knownPrefixes)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteTOTPFactor = `-- name: DeleteTOTPFactor :execrows
 DELETE FROM totp_factors WHERE tenant_id = $1 AND user_id = $2
 `

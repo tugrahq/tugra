@@ -74,7 +74,7 @@ export TUGRA_PUBLIC_URL="http://localhost:8080"   # the URL that your users and 
 export TUGRA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ```
 
-Keep `TUGRA_ENCRYPTION_KEY` and back it up: without it the stored secrets cannot be read. `TUGRA_PUBLIC_URL` becomes part of every token issuer, so choose it once. Use `https` outside of a test.
+Keep `TUGRA_ENCRYPTION_KEY` and back it up: without it the stored secrets cannot be read, and Tugra does not start on a database that holds them. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) says how. `TUGRA_PUBLIC_URL` becomes part of every token issuer, so choose it once. Use `https` outside of a test.
 
 ## 4. Describe tenants and clients
 
@@ -186,8 +186,8 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
 - **Replicas:** run as many as you need against the same database. Migrations (a PostgreSQL advisory lock) and the configuration file are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
-- **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` with it, separately.
-- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. If a stored value was encrypted with a key that is not configured, Tugra still starts, because it checks a key only when it uses a stored value. Then it fails to sign tokens, and logs `the value was encrypted with a key that is not configured`. Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
+- **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
+- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
 
 ## Audit retention
@@ -243,14 +243,14 @@ A rolling update runs old and new replicas at the same time, so a key must be re
 
 1. Make the new key with `openssl rand -base64 32` and back it up. Keep the old key as `TUGRA_ENCRYPTION_KEY` and add the new one: `TUGRA_ENCRYPTION_DECRYPT_KEYS=<new>`. Roll out.
 2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys, SMTP passwords, queued emails and TOTP secrets once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
-3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured; the log names it.
+3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured, or cannot be read; the log names it, and a replica that starts then stops at the [key check](guides/backup-and-restore.md#a-key-that-does-not-fit).
 4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
 
 Notes:
 
 - After step 2, a replica that knows only the old key cannot read the stored values. To go back, keep both keys and swap them again.
 - Do not skip step 1, also with one replica: during a rolling update the old replica still runs while the new one starts.
-- Database backups made before step 3 need the old key. Keep it as long as you keep them.
+- Database backups made before step 3 need the old key. Keep it as long as you keep them, see [Keys and old dumps](guides/backup-and-restore.md#keys-and-old-dumps).
 - The rate limit counters are keyed with the current key. Step 2 resets them: lockouts in effect end, and while replicas of step 1 and step 2 run together, each group counts on its own.
 - Forms of the sign-in and sign-out pages are accepted with any configured key, so they keep working during the rotation.
 - Releases before the one that added TOTP factors do not know their secrets. Start a rotation only when every replica runs a release that does.

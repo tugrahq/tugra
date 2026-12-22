@@ -38,6 +38,23 @@ func (q *Queries) CountSigningKeysToReencrypt(ctx context.Context, currentPrefix
 	return count, err
 }
 
+const countSigningKeysUnderUnknownKey = `-- name: CountSigningKeysUnderUnknownKey :one
+SELECT count(*) FROM signing_keys
+WHERE NOT EXISTS (
+    SELECT 1 FROM unnest($1::bytea[]) AS known
+    WHERE substring(private_key FROM 1 FOR octet_length(known)) = known
+)
+`
+
+// Across all tenants: the values that begin like a value of none of the
+// configured encryption keys. Nothing can read them.
+func (q *Queries) CountSigningKeysUnderUnknownKey(ctx context.Context, knownPrefixes [][]byte) (int64, error) {
+	row := q.db.QueryRow(ctx, countSigningKeysUnderUnknownKey, knownPrefixes)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSigningKey = `-- name: CreateSigningKey :exec
 INSERT INTO signing_keys (tenant_id, kid, private_key, public_key) VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id) WHERE retired_at IS NULL DO NOTHING

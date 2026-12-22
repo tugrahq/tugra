@@ -37,6 +37,15 @@ ORDER BY tenant_id;
 SELECT count(*) FROM smtp_settings
 WHERE password <> ''::bytea AND substring(password FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea;
 
+-- name: CountSMTPPasswordsUnderUnknownKey :one
+-- Across all tenants: the values that begin like a value of none of the
+-- configured encryption keys. Nothing can read them.
+SELECT count(*) FROM smtp_settings
+WHERE password <> ''::bytea AND NOT EXISTS (
+    SELECT 1 FROM unnest(@known_prefixes::bytea[]) AS known
+    WHERE substring(password FROM 1 FOR octet_length(known)) = known
+);
+
 -- name: ReencryptSMTPPassword :execrows
 -- Writes only over the value that was read, so that replicas do not get in each
 -- other's way.

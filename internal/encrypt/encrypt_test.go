@@ -114,3 +114,22 @@ func TestDeriveIsStableAndSeparated(t *testing.T) {
 		t.Fatal("the derived key is the encryption key")
 	}
 }
+
+func TestPrefixesAreTheBeginningOfEveryKeysValues(t *testing.T) {
+	a, b := key, other
+	box, err := encrypt.New(a, b, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefixes := box.Prefixes()
+	if len(prefixes) != 2 || !bytes.Equal(prefixes[0], box.CurrentPrefix()) {
+		t.Fatalf("prefixes = %x", prefixes)
+	}
+	other, err := encrypt.New(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(other.Seal([]byte("x"), "use"), prefixes[1]) || bytes.Equal(prefixes[0], prefixes[1]) {
+		t.Error("the second prefix is not how the values of the second key begin")
+	}
+}

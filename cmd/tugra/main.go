@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -123,10 +124,6 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
 	}
-	admin := directory.Admin{Email: cfg.AdminEmail, Username: cfg.AdminUsername, Password: cfg.AdminPassword}
-	if err := directory.EnsureInitialAdmin(ctx, pool, admin, logger); err != nil {
-		return err
-	}
 	recorder := audit.NewRecorder(pool, logger)
 	meter := metrics.New(pool)
 	recorder.Observe = meter.Event
@@ -135,11 +132,6 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	smtp := mail.NewStore(pool, box)
-	if file != nil {
-		if _, err := declarative.Apply(ctx, pool, *file, smtp, recorder, logger); err != nil {
-			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
-		}
-	}
 	signingKeys := keys.NewStore(pool, box)
 	emails := mail.NewQueue(mail.QueueOptions{
 		Pool: pool, Store: smtp, Box: box, PublicURL: cfg.PublicURL, Logger: logger, Observe: meter.Email,
@@ -148,6 +140,20 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	factors := totp.NewStore(pool, box, limiter, logger)
 	// Every stored secret is in this list, so that a key rotation moves it.
 	secrets := []secretStore{signingKeys, smtp, emails, factors}
+	// Before anything is written: a key that does not fit the database must not
+	// show up later, at the first sign-in that needs a stored secret.
+	if err := checkEncryptionKeys(ctx, secrets...); err != nil {
+		return err
+	}
+	admin := directory.Admin{Email: cfg.AdminEmail, Username: cfg.AdminUsername, Password: cfg.AdminPassword}
+	if err := directory.EnsureInitialAdmin(ctx, pool, admin, logger); err != nil {
+		return err
+	}
+	if file != nil {
+		if _, err := declarative.Apply(ctx, pool, *file, smtp, recorder, logger); err != nil {
+			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
+		}
+	}
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
@@ -321,6 +327,32 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 type secretStore interface {
 	Reencrypt(context.Context) (int, error)
 	Pending(context.Context) (int64, error)
+	// Unreadable counts the secrets that no configured key can read.
+	Unreadable(context.Context) (int64, error)
+	// Name says what the secrets are, in the plural.
+	Name() string
+}
+
+// checkEncryptionKeys stops the start when a stored secret was encrypted with a
+// key that is not configured, for example after a restore with the wrong key.
+// The message names how many secrets of which kind, and never a value.
+func checkEncryptionKeys(ctx context.Context, stores ...secretStore) error {
+	var lost []string
+	for _, s := range stores {
+		n, err := s.Unreadable(ctx)
+		if err != nil {
+			return fmt.Errorf("checking the encryption key: %w", err)
+		}
+		if n > 0 {
+			lost = append(lost, fmt.Sprintf("%s: %d", s.Name(), n))
+		}
+	}
+	if len(lost) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the database holds secrets that no configured encryption key can read (%s): "+
+		"set the key that encrypted them as TUGRA_ENCRYPTION_KEY or in TUGRA_ENCRYPTION_DECRYPT_KEYS, "+
+		"see docs/guides/backup-and-restore.md", strings.Join(lost, ", "))
 }
 
 // pendingSecrets counts the secrets that are not under the current key.

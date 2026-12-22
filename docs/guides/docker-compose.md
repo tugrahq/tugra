@@ -105,7 +105,7 @@ Any proxy that terminates TLS works. Remove the service `caddy` and the `Caddyfi
 
 ## Backups
 
-Back up the database with `pg_dump`, and `.env` as described above:
+Back up the database with `pg_dump`, and `.env` as described above. [Backup, restore and a lost encryption key](backup-and-restore.md) says what is in a backup, what happens after a restore, and what to do without the key:
 
 ```bash
 mkdir -p backups
@@ -120,7 +120,7 @@ docker compose exec -T postgres pg_restore -U tugra -d tugra --no-owner --exit-o
 docker compose up -d
 ```
 
-The first command creates the empty database `tugra`, the second fills it. A dump taken during or after a [key rotation](#rotate-the-encryption-key) needs the keys of that time.
+The first command creates the empty database `tugra`, the second fills it. A dump taken during or after a [key rotation](#rotate-the-encryption-key) needs the keys of that time. With a key that does not fit the dump, Tugra stops at the start and says so, see [A key that does not fit](backup-and-restore.md#a-key-that-does-not-fit).
 
 ## Upgrade
 
