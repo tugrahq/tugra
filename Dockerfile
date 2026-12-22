@@ -21,7 +21,9 @@ COPY --from=panel /src/internal/panel/dist ./internal/panel/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/tugrahq/tugra/internal/version.Version=${VERSION}" -o /tugra ./cmd/tugra
 
 FROM gcr.io/distroless/static-debian13:nonroot
+LABEL org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /tugra /tugra
+COPY LICENSE NOTICE /licenses/
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/tugra"]

@@ -79,8 +79,6 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Tugra is licensed under [AGPL-3.0-or-later](LICENSE). If you modify it and offer it to others, including as a network service, you have to share your changes under the same license. Applications that talk to Tugra over its API or standard protocols are separate works.
+Tugra is licensed under the [Apache License 2.0](LICENSE). See also [NOTICE](NOTICE).
 
-The files under [examples/](examples/) are licensed under [Apache-2.0](examples/LICENSE), so you can copy them into your own projects.
-
-The license does not grant rights to the Tugra name or logo.
+The license does not grant rights to the Tugra name or logo. See [TRADEMARK.md](TRADEMARK.md).

@@ -88,3 +88,7 @@ scripts/helm/e2e.sh      # installs the chart in the cluster of the current kube
 ```
 
 `e2e.sh` deletes and creates a namespace and runs a PostgreSQL without a password: use a cluster made for the test, such as kind or k3d with its own `KUBECONFIG`. CI does this in the job `chart`.
+
+## License
+
+Apache-2.0, like the rest of the repository. See the [LICENSE](https://github.com/tugrahq/tugra/blob/main/LICENSE).

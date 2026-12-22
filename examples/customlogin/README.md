@@ -2,7 +2,7 @@
 
 An application that signs users in itself for a client with a `login_url`. The protocol is described in [Custom login page](../../docs/tokens.md#custom-login-page).
 
-This directory is Apache-2.0 (see the SPDX header of each file). Copy `customlogin.go` into your own project. It needs only the standard library.
+This directory is Apache-2.0, like the rest of the repository (see the SPDX header of each file). Copy `customlogin.go` into your own project. It needs only the standard library.
 
 ## Try it
 
