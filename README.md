@@ -62,6 +62,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Scope and phases](docs/scope.md)
 - [Installation guide](docs/installation.md)
 - [Sizing and benchmark](docs/sizing.md)
+- [What happens when things go wrong](docs/resilience.md)
 - [Dashboard and alerts](docs/observability.md) (Grafana, Prometheus)
 - [Versioning, compatibility and upgrades](docs/versioning.md)
 - Install with [Docker Compose](docs/guides/docker-compose.md), the [Helm chart](charts/tugra/README.md) or [Argo CD](docs/guides/argocd-install.md)

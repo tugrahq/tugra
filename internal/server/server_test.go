@@ -127,3 +127,19 @@ func TestServeReportsListenerFailure(t *testing.T) {
 		t.Fatal("want an error")
 	}
 }
+
+// A request that waits for a database that does not answer ends: its context
+// has a deadline, which the database driver honours.
+func TestEveryRequestHasADeadline(t *testing.T) {
+	var deadline time.Time
+	var ok bool
+	panel := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { deadline, ok = r.Context().Deadline() })
+	before := time.Now()
+	Handler(Options{Panel: panel}, nil).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/admin/", nil))
+	if !ok {
+		t.Fatal("the request has no deadline")
+	}
+	if left := deadline.Sub(before); left > requestTimeout+time.Second || left < requestTimeout-time.Second {
+		t.Errorf("the deadline is %s away, want %s", left, requestTimeout)
+	}
+}
