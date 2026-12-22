@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.3](https://github.com/tugrahq/tugra/compare/v0.12.2...v0.12.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* answer 400 or 404 instead of 500 for NUL bytes, and JSON for unknown API paths ([#250](https://github.com/tugrahq/tugra/issues/250)) ([6ad7024](https://github.com/tugrahq/tugra/commit/6ad7024a87e26a3285211df4d1ebbc33513d344e))
+* count lines like YAML in the FuzzParse line assertion ([#259](https://github.com/tugrahq/tugra/issues/259)) ([7583c10](https://github.com/tugrahq/tugra/commit/7583c10b8d929ab1c62f17f4821493d9b94e7460))
+* do not cut TestRunFails address in use at 2 s ([#235](https://github.com/tugrahq/tugra/issues/235)) ([33eb6f8](https://github.com/tugrahq/tugra/commit/33eb6f86420aab53eba9d025fbcb9e7c3e39e37f))
+* give /readyz a database connection of its own ([#251](https://github.com/tugrahq/tugra/issues/251)) ([6742829](https://github.com/tugrahq/tugra/commit/67428291120ae8a944bbe2af7ccfc6158d866d0d))
+* log in to the registry for cosign when signing the chart ([#247](https://github.com/tugrahq/tugra/issues/247)) ([c4485bc](https://github.com/tugrahq/tugra/commit/c4485bc8830a6441b7b00592167d04102df4f863))
+* **panel:** keep the chosen tenant when moving between screens ([#256](https://github.com/tugrahq/tugra/issues/256)) ([6d08053](https://github.com/tugrahq/tugra/commit/6d08053ea0abb5d611deb163a2da72954dac4bee))
+* **test:** do not cut TestRunFails address in use at 2 s ([33eb6f8](https://github.com/tugrahq/tugra/commit/33eb6f86420aab53eba9d025fbcb9e7c3e39e37f))
+
 ## [0.12.2](https://github.com/tugrahq/tugra/compare/v0.12.1...v0.12.2) (2026-12-22)
 
 
