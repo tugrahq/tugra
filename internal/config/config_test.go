@@ -8,7 +8,16 @@ import (
 	"time"
 )
 
-var key = base64.StdEncoding.EncodeToString(make([]byte, 32))
+// goodKey is 32 different bytes.
+func goodKey() []byte {
+	k := make([]byte, 32)
+	for i := range k {
+		k[i] = byte(i*7 + 3)
+	}
+	return k
+}
+
+var key = base64.StdEncoding.EncodeToString(goodKey())
 
 func env(overrides map[string]string) func(string) string {
 	m := map[string]string{
@@ -100,7 +109,7 @@ func TestLoadInitialAdmin(t *testing.T) {
 func TestLoadConfigPath(t *testing.T) {
 	base := map[string]string{
 		"TUGRA_DATABASE_URL": "postgres://localhost/tugra", "TUGRA_PUBLIC_URL": "https://id.example.com",
-		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"TUGRA_ENCRYPTION_KEY": key,
 	}
 	if c, err := Load(env(base)); err != nil || c.ConfigPath != "" {
 		t.Errorf("%q %v", c.ConfigPath, err)
@@ -131,9 +140,11 @@ func TestLoadDecryptKeys(t *testing.T) {
 	if err != nil || len(c.DecryptKeys) != 0 {
 		t.Fatalf("DecryptKeys = %d, %v", len(c.DecryptKeys), err)
 	}
-	one, two := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	k1, k2 := goodKey(), goodKey()
+	k1[0], k2[0] = 1, 2 // the first byte of these two is not in the others
+	one, two := base64.StdEncoding.EncodeToString(k1), base64.StdEncoding.EncodeToString(k2)
 	c, err = Load(env(map[string]string{"TUGRA_ENCRYPTION_DECRYPT_KEYS": " " + one + ", " + two + ",\n"}))
-	if err != nil || len(c.DecryptKeys) != 2 || !bytes.Equal(c.DecryptKeys[0], bytes.Repeat([]byte{1}, 32)) || !bytes.Equal(c.DecryptKeys[1], bytes.Repeat([]byte{2}, 32)) {
+	if err != nil || len(c.DecryptKeys) != 2 || !bytes.Equal(c.DecryptKeys[0], k1) || !bytes.Equal(c.DecryptKeys[1], k2) {
 		t.Fatalf("DecryptKeys = %d, %v", len(c.DecryptKeys), err)
 	}
 }
@@ -168,5 +179,37 @@ func TestLoadAuditRetention(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "TUGRA_AUDIT_RETENTION_DAYS") {
 			t.Errorf("%q: want an error that names the setting, got %v", bad, err)
 		}
+	}
+}
+
+func TestLoadRefusesWeakKeys(t *testing.T) {
+	enc := base64.StdEncoding.EncodeToString
+	few := goodKey()
+	for i := range few {
+		few[i] = byte(i % 15) // 15 different values
+	}
+	sixteen := goodKey()
+	for i := range sixteen {
+		sixteen[i] = byte(i % 16) // exactly 16: accepted
+	}
+	for name, k := range map[string][]byte{
+		"zeros":        make([]byte, 32),
+		"one byte":     []byte(strings.Repeat("k", 32)),
+		"two bytes":    []byte(strings.Repeat("ab", 16)),
+		"15 different": few,
+	} {
+		_, err := Load(env(map[string]string{"TUGRA_ENCRYPTION_KEY": enc(k)}))
+		if err == nil || !strings.Contains(err.Error(), "TUGRA_ENCRYPTION_KEY") || !strings.Contains(err.Error(), "too weak") {
+			t.Errorf("%s: err = %v, want a weak key error", name, err)
+		} else if strings.Contains(err.Error(), enc(k)) {
+			t.Errorf("%s: the error shows the key", name)
+		}
+		// A weak key may still decrypt, so that an instance can move away from it.
+		if _, err := Load(env(map[string]string{"TUGRA_ENCRYPTION_DECRYPT_KEYS": enc(k)})); err != nil {
+			t.Errorf("%s as a decrypt key: %v", name, err)
+		}
+	}
+	if _, err := Load(env(map[string]string{"TUGRA_ENCRYPTION_KEY": enc(sixteen)})); err != nil {
+		t.Errorf("a key with 16 different bytes: %v", err)
 	}
 }

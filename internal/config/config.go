@@ -107,6 +107,8 @@ func Load(getenv func(string) string) (Config, error) {
 		key, err := base64.StdEncoding.DecodeString(v)
 		if err != nil || len(key) != keySize {
 			errs = append(errs, fmt.Errorf("TUGRA_ENCRYPTION_KEY must be %d random bytes in base64", keySize))
+		} else if weakKey(key) {
+			errs = append(errs, errors.New(weakKeyMessage("TUGRA_ENCRYPTION_KEY")))
 		}
 		c.EncryptionKey = key
 	}
@@ -121,6 +123,7 @@ func Load(getenv func(string) string) (Config, error) {
 		if err != nil || len(key) != keySize {
 			errs = append(errs, fmt.Errorf("TUGRA_ENCRYPTION_DECRYPT_KEYS: key %d must be %d random bytes in base64", n, keySize))
 		}
+		// A weak key is allowed here: it is how an instance moves away from one.
 		c.DecryptKeys = append(c.DecryptKeys, key)
 	}
 
@@ -128,4 +131,28 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// minDistinctKeyBytes is how many different byte values a key must have. A
+// random 32 byte key has about 28 of them, and one with fewer than 16 is as
+// likely as winning a lottery many times in a row: it was made by hand, such as
+// all zeros or one repeated character.
+const minDistinctKeyBytes = 16
+
+// weakKey reports whether key is obviously not random: all bytes the same, or
+// fewer than minDistinctKeyBytes different values.
+func weakKey(key []byte) bool {
+	var seen [256]bool
+	distinct := 0
+	for _, b := range key {
+		if !seen[b] {
+			seen[b] = true
+			distinct++
+		}
+	}
+	return distinct < minDistinctKeyBytes
+}
+
+func weakKeyMessage(name string) string {
+	return name + " is too weak: it repeats a few byte values, it is not random. Make one with: openssl rand -base64 32. To replace a key that is in use, see \"Rotating the encryption key\" in docs/installation.md: the old key goes to TUGRA_ENCRYPTION_DECRYPT_KEYS"
 }

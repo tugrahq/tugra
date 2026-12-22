@@ -198,7 +198,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Sizing:** [Sizing and benchmark](sizing.md) has the memory, the throughput, the number of replicas and the database connections.
 - **Replicas:** run as many as you need against the same database. Migrations (a PostgreSQL advisory lock) and the configuration file are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
-- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
+- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. It is 32 random bytes in base64 (`openssl rand -base64 32`). Tugra refuses to start with a key that is obviously not random: all bytes the same, such as all zeros, or fewer than 16 different byte values. A key from `openssl rand` is never refused. A key like that that is in use is replaced by [rotation](#rotating-the-encryption-key). Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
 
 ## Verify what you pull
@@ -314,6 +314,8 @@ A rolling update runs old and new replicas at the same time, so a key must be re
 2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys, SMTP passwords, queued emails and TOTP secrets once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
 3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured, or cannot be read; the log names it, and a replica that starts then stops at the [key check](guides/backup-and-restore.md#a-key-that-does-not-fit).
 4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
+
+If the current key is refused as too weak, Tugra does not start with it as `TUGRA_ENCRYPTION_KEY`, so step 1 is not possible. Stop all replicas, make the new key, and start with step 2: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. A key in `TUGRA_ENCRYPTION_DECRYPT_KEYS` is not checked for strength. Then go on with steps 3 and 4.
 
 Notes:
 
