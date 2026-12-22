@@ -6,7 +6,61 @@ A *tuğra* was the official signature of an Ottoman sultan: the mark that showed
 
 > **Status: early release, version 0.x.** It works: tenants, users, roles, sign-in through the HTTP API, OpenID Connect single sign-on with built-in pages, email verification, password reset and invitations, tokens, the management API and the YAML configuration. You can try it out and build against it. It is not stable yet. Between 0.x versions the API, the token claims and the configuration format may change, and every such change is announced in the release notes. We stay on 0.x until a security review is done. Feedback is welcome.
 >
-> To try it, follow the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`. It also holds the start of the admin panel at `/admin/`, which has no screens yet.
+> To try it, follow the quick start below, or the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`. It holds the admin panel at `/admin/`.
+
+## Quick start
+
+Try Tugra on your machine with Docker Compose: Tugra, PostgreSQL and a reverse proxy, with a certificate that the proxy makes for `localhost`. You need Docker with the Compose plugin (2.24 or newer), `git`, `openssl`, `curl` and `jq`, and nothing on the ports 80 and 443. The [Docker Compose guide](docs/guides/docker-compose.md) is the same for a real host and a real domain name.
+
+<!-- x-release-please-start-version -->
+<!-- runnable: quickstart -->
+```bash
+git clone --depth 1 --branch v0.12.1 https://github.com/tugrahq/tugra.git
+cp -r tugra/examples/compose tugra-compose
+cd tugra-compose
+```
+<!-- x-release-please-end -->
+
+Make the settings, with random secrets, and start. The first start creates the administrator of `.env`:
+
+<!-- runnable: quickstart -->
+```bash
+umask 077
+cat > .env <<EOF
+TUGRA_DOMAIN=localhost
+TUGRA_ENCRYPTION_KEY=$(openssl rand -base64 32)
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+TUGRA_ADMIN_EMAIL=admin@example.com
+TUGRA_ADMIN_PASSWORD=$(openssl rand -hex 16)
+PROVISIONER_SECRET=$(openssl rand -hex 32)
+EOF
+```
+
+<!-- runnable: quickstart retry=45 expect='"https://localhost/system"' -->
+```bash
+docker compose up -d
+curl -sk https://localhost/system/.well-known/openid-configuration | jq .issuer
+```
+
+Then, in the admin panel:
+
+1. Open <https://localhost/admin/>. Your browser warns about the certificate, which the proxy made for itself: continue. Sign in with `TUGRA_ADMIN_EMAIL` and `TUGRA_ADMIN_PASSWORD` of the file `.env`.
+2. Open **Settings**, then **Tenants**, choose **Create tenant**, give it the id `acme` and the name `Acme`, and create it.
+3. Open **Users**, choose the tenant `acme` in the list **Tenant**, choose **Create user**, and create the user `ada@acme.test` with a password of at least 12 characters.
+4. Open **Clients**, choose the tenant `acme` in the list **Tenant** again (each screen starts with the system realm), choose **Create client**, give it the id `backend`, tick the grant `direct_sign_in` and create it. On its page choose **Add secret** and copy the secret: it is shown once.
+
+<!-- runnable-step: panel -->
+
+Your backend signs the user in with the secret of its client. Set `CLIENT_SECRET` to the secret that you copied, and `USER_EMAIL` and `USER_PASSWORD` to those of the user:
+
+<!-- runnable: quickstart retry=3 expect='"authenticated"' -->
+```bash
+curl -sk -u "backend:$CLIENT_SECRET" -H 'Content-Type: application/json' \
+  -d "{\"login\":\"$USER_EMAIL\",\"password\":\"$USER_PASSWORD\",\"ip\":\"127.0.0.1\"}" \
+  https://localhost/t/acme/sign-in | jq .status
+```
+
+The answer is `"authenticated"`, and the full answer has an access token that your services verify with the keys of the tenant (see [Sign-in and tokens](docs/tokens.md)). To stop and remove everything, run `docker compose down -v` in `tugra-compose`. For a real installation read the [Docker Compose guide](docs/guides/docker-compose.md), the [Helm chart](charts/tugra/README.md) or the [installation guide](docs/installation.md).
 
 ## What it is for
 
@@ -31,6 +85,7 @@ Grafana, Argo CD, ...  -- OpenID Connect -->  Tugra
 
 A declarative configuration looks like this:
 
+<!-- runnable: config file=tugra.yaml -->
 ```yaml
 version: 1
 tenants:

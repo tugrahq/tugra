@@ -16,6 +16,7 @@ One host is one point of failure. For several replicas use the [Helm chart](../i
 ## 1. Get the files
 
 <!-- x-release-please-start-version -->
+<!-- runnable: compose -->
 ```bash
 git clone --depth 1 --branch v0.12.2 https://github.com/tugrahq/tugra.git
 cp -r tugra/examples/compose tugra-compose
@@ -29,6 +30,7 @@ Use the tag of the release you want: the image in `compose.yaml` has the same ve
 
 The settings and secrets are in the file `.env`, which Compose reads and which you never commit. `.env.example` shows its keys without values. Make `.env` with random values, readable by you only. Tugra reads its secrets from environment variables, so there is no `*_FILE` variant to set up.
 
+<!-- runnable: compose -->
 ```bash
 umask 077
 cat > .env <<EOF
@@ -50,6 +52,7 @@ Replace `id.example.com` and the email address. Then:
 
 ## 3. Start
 
+<!-- runnable: compose retry=45 expect='"https://[^"]+/system"' -->
 ```bash
 docker compose up -d
 docker compose ps
@@ -60,8 +63,9 @@ On the first start Tugra waits for PostgreSQL, runs its migrations, creates the 
 
 ## 4. Sign in as the first administrator, and create a tenant
 
-The administrator of `TUGRA_ADMIN_EMAIL` exists from the first start, and later starts never change it. The admin panel has no screens yet, so you sign in through the system realm with the client `provisioner` of `tugra.yaml`, which has the grant `direct_sign_in`:
+The administrator of `TUGRA_ADMIN_EMAIL` exists from the first start, and later starts never change it. Sign in to the admin panel at `https://<domain>/admin/` with it (the [quick start](../../README.md#quick-start) walks through the panel). To check the sign-in without a browser, use the system realm with the client `provisioner` of `tugra.yaml`, which has the grant `direct_sign_in`:
 
+<!-- runnable: compose expect='"authenticated"' -->
 ```bash
 set -a; . ./.env; set +a
 curl -s -u "provisioner:$PROVISIONER_SECRET" -H 'Content-Type: application/json' \
@@ -71,6 +75,7 @@ curl -s -u "provisioner:$PROVISIONER_SECRET" -H 'Content-Type: application/json'
 
 The answer is `"authenticated"`. For the management API, the same client asks for a token with `client_credentials` and the audience `tugra`. This creates the first tenant:
 
+<!-- runnable: compose expect='"id": ?"acme"' -->
 ```bash
 TOKEN=$(curl -s -u "provisioner:$PROVISIONER_SECRET" \
   -d grant_type=client_credentials -d audience=tugra \
@@ -107,6 +112,7 @@ Any proxy that terminates TLS works. Remove the service `caddy` and the `Caddyfi
 
 Back up the database with `pg_dump`, and `.env` as described above. [Backup, restore and a lost encryption key](backup-and-restore.md) says what is in a backup, what happens after a restore, and what to do without the key:
 
+<!-- runnable: compose -->
 ```bash
 mkdir -p backups
 docker compose exec -T postgres pg_dump -U tugra -Fc tugra > "backups/tugra-$(date +%F).dump"
