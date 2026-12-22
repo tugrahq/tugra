@@ -400,3 +400,24 @@ func TestSecondFactorPagesWithoutADatabase(t *testing.T) {
 		t.Errorf("step: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A user whose account is locked and who has a session sees why the password
+// is refused, not a page that asks to sign in.
+func TestAccountPageSaysThatTheAccountIsLocked(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	cookie := f.browser(t)
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	v := url.Values{"csrf": form["csrf"], "action": {"setup"}, "password": {"wrong password"}}
+	for range 5 {
+		if res := f.accountPost(t, cookie, v); res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.body, "The password is not right.") {
+			t.Fatalf("wrong password: %d", res.StatusCode)
+		}
+	}
+	v.Set("password", password)
+	res := f.accountPost(t, cookie, v)
+	if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" ||
+		!strings.Contains(res.body, "Too many attempts") || strings.Contains(res.body, "Sign in first") {
+		t.Errorf("locked: %d %q", res.StatusCode, res.body)
+	}
+}
