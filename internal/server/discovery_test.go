@@ -15,6 +15,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 const publicURL = "https://id.example.com/auth"
@@ -81,6 +82,26 @@ func TestJWKS(t *testing.T) {
 		}
 		if w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "public, max-age=300" {
 			t.Errorf("%s: headers %v", path, w.Header())
+		}
+	}
+}
+
+// The documents are for applications of other origins: the policy says so, and
+// the system realm, which has no such applications, keeps them to itself.
+func TestPublicDocumentsAreReadableByOtherOrigins(t *testing.T) {
+	publicKeys := fakeKeys(t)
+	for path, want := range map[string]string{
+		"/t/acme/.well-known/openid-configuration": "cross-origin",
+		"/t/acme/.well-known/jwks.json":            "cross-origin",
+		"/system/.well-known/openid-configuration": "same-origin",
+		"/system/.well-known/jwks.json":            "same-origin",
+	} {
+		w := get(t, publicKeys, path)
+		if w.Code != http.StatusOK || w.Header().Get("Cross-Origin-Resource-Policy") != want {
+			t.Errorf("%s: %d, Cross-Origin-Resource-Policy = %q, want %q", path, w.Code, w.Header().Get("Cross-Origin-Resource-Policy"), want)
+		}
+		if w.Header().Get("Permissions-Policy") != secheaders.PermissionsPolicy {
+			t.Errorf("%s: Permissions-Policy = %q", path, w.Header().Get("Permissions-Policy"))
 		}
 	}
 }

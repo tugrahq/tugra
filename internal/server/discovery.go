@@ -20,6 +20,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/passwordreset"
+	"github.com/tugrahq/tugra/internal/secheaders"
 	"github.com/tugrahq/tugra/internal/signin"
 )
 
@@ -74,9 +75,15 @@ type discoveryDocument struct {
 
 // allowOrigin lets a page read the public documents of a tenant if it is at the
 // origin of a redirect URI of one of the tenant's clients. The answers differ by
-// origin, so they say so. The system realm has no such clients.
+// origin, so they say so. The documents are meant for other origins, so they
+// are not kept from no-CORS loads either (Cross-Origin-Resource-Policy). The
+// system realm has no such clients.
 func allowOrigin(w http.ResponseWriter, r *http.Request, o Options, logger *slog.Logger, realm string) {
-	if o.AllowOrigin == nil || realm == directory.SystemTenant {
+	if realm == directory.SystemTenant {
+		return
+	}
+	secheaders.ReadableByOtherOrigins(w.Header())
+	if o.AllowOrigin == nil {
 		return
 	}
 	w.Header().Add("Vary", "Origin")

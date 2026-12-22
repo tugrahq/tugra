@@ -506,6 +506,9 @@ func TestTokenCORS(t *testing.T) {
 		res.header.Get("Access-Control-Allow-Credentials") != "" || res.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("allowed: %d %v", res.status, res.header)
 	}
+	if res.header.Get("Cross-Origin-Resource-Policy") != "cross-origin" {
+		t.Errorf("allowed: Cross-Origin-Resource-Policy = %q", res.header.Get("Cross-Origin-Resource-Policy"))
+	}
 	// The error of the same client is readable by the page too.
 	bad := f.exchange(t, "acme", "spa", "", codeForm("garbage", "redirect_uri", "https://spa.example.com/cb"), withOrigin(origin))
 	if bad.status != http.StatusBadRequest || bad.header.Get("Access-Control-Allow-Origin") != origin {

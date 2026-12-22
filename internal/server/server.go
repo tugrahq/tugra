@@ -12,6 +12,7 @@ import (
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/panel"
 	"github.com/tugrahq/tugra/internal/panelauth"
+	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
 const (
@@ -150,6 +151,9 @@ func routes(o Options, logger *slog.Logger) http.Handler {
 		// The type of an answer is what it says: a browser must not guess that
 		// a JSON document of an issuer is something else.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// No browser feature, and no load by another origin without CORS. The
+		// answers that applications read say otherwise themselves.
+		secheaders.Default(w.Header())
 		mux.ServeHTTP(w, r)
 	})
 }

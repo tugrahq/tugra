@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/secheaders"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
 )
@@ -170,6 +171,7 @@ func (a *answer) WriteHeader(status int) {
 			h.Add("Vary", "Origin")
 			if a.st.client != nil && originAllowed(a.st.client.RedirectURIs, a.st.origin) {
 				h.Set("Access-Control-Allow-Origin", a.st.origin)
+				secheaders.ReadableByOtherOrigins(h)
 			}
 		}
 	}
