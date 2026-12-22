@@ -291,7 +291,9 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, clie
 	switch {
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		e.recordFailure(r, tenant, action, client, "rate_limited")
+		if !limited.Busy { // no attempt was made, so there is nothing to record
+			e.recordFailure(r, tenant, action, client, "rate_limited")
+		}
 		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
 	case errors.Is(err, ErrBadCredentials):
 		e.recordFailure(r, tenant, action, client, "invalid_credentials")

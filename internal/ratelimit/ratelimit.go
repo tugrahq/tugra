@@ -88,6 +88,23 @@ var (
 		Name:   "login_challenge",
 		Source: Rule{Max: 100, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// AnonymousSignIn is a budget of the work for logins that are no account, for
+	// each realm: the decoy hashes of sign-ins with an unknown login, or with an
+	// account that is locked. It is checked before the hash. Beyond it the
+	// answer is the one of a wrong password, after a pause and without a hash.
+	// Ordinary use stays far below it, as it counts only the attempts that
+	// cannot work.
+	AnonymousSignIn = Purpose{
+		Name:   "anonymous_sign_in",
+		Tenant: Rule{Max: 600, Window: time.Minute, Lockout: time.Minute},
+	}
+	// AnonymousSignInAll is the same budget for the whole instance, counted in
+	// the system realm: the sum over the realms, so that many realms do not
+	// multiply it.
+	AnonymousSignInAll = Purpose{
+		Name:   "anonymous_sign_in_all",
+		Tenant: Rule{Max: 3000, Window: time.Minute, Lockout: time.Minute},
+	}
 	// AnonymousFailure limits how many failures of callers that are not known
 	// are written to the audit log: per address, and per realm for all
 	// addresses together. A failure that is not written is still answered
@@ -172,6 +189,9 @@ type LimitedError struct {
 	// Counter says which counter refused: "ip", "ip48", "account", "id",
 	// "address" or "tenant".
 	Counter string
+	// Busy says that nothing counted against the caller: the server had no
+	// capacity to check the attempt, and the caller should try again later.
+	Busy bool
 }
 
 func (e *LimitedError) Error() string {
@@ -250,6 +270,7 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 		clear       bool
 	}{
 		{"ip", prefix(subjects.Source), purpose.Source, subjects.Source.IsValid(), false},
+		{"ip48", prefix48(subjects.Source), aggregate(purpose.Source), is6(subjects.Source), false},
 		{"account", identity.Normalize(subjects.User), purpose.User, subjects.User != "", true},
 		{"id", subjects.ID, purpose.User, subjects.ID != "", true},
 		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
@@ -299,6 +320,21 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 		return nil, &LimitedError{RetryAfter: time.Duration(retry) * time.Second, Started: started, Counter: refusedBy}
 	}
 	return a, nil
+}
+
+// Cancel gives every counter its attempt back, for an attempt that was not
+// checked after all, because the server was too busy. The account and the
+// address are not to blame, and must not come nearer to their limit.
+func (a *Attempt) Cancel(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, a.limiter.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		for _, c := range a.counters {
+			if err := q.RefundAttempt(ctx, dbgen.RefundAttemptParams{TenantID: a.tenant, Key: c.key}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Succeeded tells that the attempt used the right password, or its token. The
@@ -352,6 +388,31 @@ func prefix(ip netip.Addr) string {
 		return ip.String()
 	}
 	return netip.PrefixFrom(ip, 64).Masked().String()
+}
+
+// AggregateFactor is how many times the limit of an IPv6 /64 the whole /48 of
+// it may use. One subscriber has a /64, a site has a /48, and an attacker who is
+// given a /48 has 65,536 of them, so the /64 counters alone would not limit
+// them.
+const AggregateFactor = 10
+
+// aggregate is the rule of a /48: that of a /64, AggregateFactor times as many
+// attempts.
+func aggregate(r Rule) Rule {
+	if r.Max > 0 {
+		r.Max *= AggregateFactor
+	}
+	return r
+}
+
+func is6(ip netip.Addr) bool { return ip.IsValid() && !ip.Unmap().Is4() }
+
+// prefix48 is the /48 of an IPv6 address, and empty for others.
+func prefix48(ip netip.Addr) string {
+	if !is6(ip) {
+		return ""
+	}
+	return netip.PrefixFrom(ip.Unmap().WithZone(""), 48).Masked().String()
 }
 
 // key maps what is counted to a keyed hash, so that the table holds no personal
