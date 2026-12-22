@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.13.0](https://github.com/tugrahq/tugra/compare/v0.12.3...v0.13.0) (2026-12-22)
+
+
+### Features
+
+* describe the value rules of requests in the OpenAPI document ([#279](https://github.com/tugrahq/tugra/issues/279)) ([9cdf8c5](https://github.com/tugrahq/tugra/commit/9cdf8c57f816290622e4f82f4675b84e63cfc27e)), refs [#261](https://github.com/tugrahq/tugra/issues/261)
+* send Permissions-Policy and cross-origin policies ([#272](https://github.com/tugrahq/tugra/issues/272)) ([ec6023c](https://github.com/tugrahq/tugra/commit/ec6023ca10bb62ad40d3c49dd908a7294385f08a)), refs [#263](https://github.com/tugrahq/tugra/issues/263)
+
+
+### Bug Fixes
+
+* ask a second proof for the first second factor under the required policy ([#277](https://github.com/tugrahq/tugra/issues/277)) ([24f1cd4](https://github.com/tugrahq/tugra/commit/24f1cd456af65fab7666e165061a382c112ad304))
+* bound the wait for a hash slot and reserve capacity for known accounts ([#273](https://github.com/tugrahq/tugra/issues/273)) ([df59abe](https://github.com/tugrahq/tugra/commit/df59abe2e8a7e5c91a2c44243025d59970c43725)), refs [#267](https://github.com/tugrahq/tugra/issues/267)
+* cap audit writes for anonymous failures per address and realm ([#270](https://github.com/tugrahq/tugra/issues/270)) ([5e2863a](https://github.com/tugrahq/tugra/commit/5e2863a78aa46cce541bf513321045999d00a2a5))
+* count wrong passwords per account and address, and lock an account for all addresses at ten times as many ([7b54b64](https://github.com/tugrahq/tugra/commit/7b54b64acd0636c057267c8b13215080d03bdf26)), refs [#267](https://github.com/tugrahq/tugra/issues/267)
+* limit sign-in requests of the authorization endpoint and wrong client secrets of the direct API ([#276](https://github.com/tugrahq/tugra/issues/276)) ([651ed83](https://github.com/tugrahq/tugra/commit/651ed83a0da922ad7129efca78535520643f95e4)), refs [#267](https://github.com/tugrahq/tugra/issues/267)
+* lock an account for all addresses only at ten times the attempts of one address ([#278](https://github.com/tugrahq/tugra/issues/278)) ([7b54b64](https://github.com/tugrahq/tugra/commit/7b54b64acd0636c057267c8b13215080d03bdf26))
+* make the TOTP tests independent of the 30 second step ([#274](https://github.com/tugrahq/tugra/issues/274)) ([9e45ed2](https://github.com/tugrahq/tugra/commit/9e45ed2e7ca1abd687a9de2ccdba4d45f9ed1e8c))
+* serve a flood in order and wait for the new user in the quick start ([#268](https://github.com/tugrahq/tugra/issues/268)) ([cb1e2c9](https://github.com/tugrahq/tugra/commit/cb1e2c94bd5306dfb60b24707500a6a58f1ec022))
+* small hardening from the second internal review ([#269](https://github.com/tugrahq/tugra/issues/269)) ([525028e](https://github.com/tugrahq/tugra/commit/525028e62bc967061c55f9435337a4200c83dd8b))
+
 ## [0.12.3](https://github.com/tugrahq/tugra/compare/v0.12.2...v0.12.3) (2026-12-22)
 
 
