@@ -24,6 +24,10 @@ To install from a clone of this repository, use `./charts/tugra` instead of the 
 
 `publicUrl` is required. It becomes part of every token issuer, so choose it once.
 
+## Versions
+
+The chart version is the Tugra version, and the values follow [semantic versioning](../../docs/versioning.md#what-is-covered) from 1.0. To upgrade, change `--version`, and see [Upgrading](../../docs/versioning.md#upgrading) for the versions you can upgrade from and how to roll back (install the earlier chart `--version`).
+
 ## Values
 
 [values.yaml](values.yaml) has every value with a comment, and [values.schema.json](values.schema.json) checks them: an unknown value, a missing required one or a wrong one stops `helm install`. The main ones:
