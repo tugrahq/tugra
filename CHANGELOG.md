@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/tugrahq/tugra/compare/v0.13.0...v0.13.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* repair the failures of the nightly run of 2026-12-22 ([#283](https://github.com/tugrahq/tugra/issues/283)) ([21c99ce](https://github.com/tugrahq/tugra/commit/21c99ce4581ee014a10e7c2ff2c84216570a1f6d))
+
 ## [0.13.0](https://github.com/tugrahq/tugra/compare/v0.12.3...v0.13.0) (2026-12-22)
 
 
