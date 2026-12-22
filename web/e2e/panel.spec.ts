@@ -295,6 +295,57 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   await inspect(page, info, "builtin-mfa-code");
 });
 
+test("the chosen tenant stays while moving through the menu, and is gone after another sign-in", async ({ page }, info) => {
+  await asAdmin(page);
+  const picker = page.getByLabel("Tenant", { exact: true });
+  await expect(picker).toHaveValue("system");
+  await picker.selectOption(tenant);
+  await expect(page.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
+  await expect(picker).toHaveValue(tenant);
+
+  // Every entry of the menu, by mouse: the address and the picker keep the tenant.
+  const menu = page.getByRole("navigation", { name: "Main" });
+  for (const entry of ["Roles", "Clients", "Audit log", "Settings", "Users"]) {
+    await menu.getByRole("link", { name: entry }).click();
+    await expect(page.getByRole("heading", { name: entry, level: 1 })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("tenant"), entry).toBe(tenant);
+    await expect(page.getByLabel("Tenant", { exact: true }), entry).toHaveValue(tenant);
+  }
+  await inspect(page, info, "menu-keeps-tenant");
+
+  // By keyboard: focus a menu link and press Enter.
+  await menu.getByRole("link", { name: "Clients" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Clients", level: 1 })).toBeVisible();
+  await expect(page.getByLabel("Tenant", { exact: true })).toHaveValue(tenant);
+  await expect(page.getByRole("list", { name: "Clients" })).toContainText("app");
+
+  // An address with another tenant wins over the one before, and a reload keeps it.
+  await page.goto("/admin/roles?tenant=other-tenant");
+  expect(new URL(page.url()).searchParams.get("tenant")).toBe("other-tenant");
+  await page.goto(at("roles"));
+  await page.reload();
+  await expect(page.getByLabel("Tenant", { exact: true })).toHaveValue(tenant);
+
+  // Another sign-in starts clean: no tenant in the address, nothing kept in the browser.
+  await panelSignOut(page);
+  expect(await page.evaluate(() => JSON.stringify([window.localStorage, window.sessionStorage]))).not.toContain(tenant);
+  await asAdmin(page);
+  await expect(page.getByLabel("Tenant", { exact: true })).toHaveValue("system");
+  await menu.getByRole("link", { name: "Clients" }).click();
+  await expect(page.getByLabel("Tenant", { exact: true })).toHaveValue("system");
+  expect(new URL(page.url()).searchParams.has("tenant")).toBe(false);
+  await panelSignOut(page);
+
+  // A tenant user in the same tab sees their own tenant, whatever was chosen before.
+  // The policy of the tenant asks for a second factor by now, so Cy sets one up.
+  await panelSignInWithEnrolment(page, tenant, `cy-${suffix}@e2e.test`, password.cy);
+  await menu.getByRole("link", { name: "Users" }).click();
+  expect(new URL(page.url()).searchParams.has("tenant")).toBe(false);
+  await expect(page.getByLabel("Tenant", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Users" })).toContainText("Cy Viewer");
+});
+
 test("signing out ends the session", async ({ page }, info) => {
   await asAdmin(page);
   await page.goto("/admin/settings");

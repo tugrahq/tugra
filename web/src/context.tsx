@@ -2,7 +2,7 @@
 // screen shows. A tenant user sees their own tenant. A system administrator
 // names the tenant in the address (`?tenant=<id>`), so a reload keeps the pick.
 
-import { tenantIds, type Caller } from "./manage";
+import { tenantIds, tenantOf, type Caller } from "./manage";
 import { useLoad } from "./ui";
 
 export interface Context {
@@ -14,6 +14,11 @@ export interface Context {
 
 export function contextOf(caller: Caller, tenant: string): Context {
   return { caller, tenant, tenantParam: caller.system ? tenant : "" };
+}
+
+/** The tenant that the menu links repeat: only a system administrator's pick in the address, and nothing before the caller is known. */
+export function keptTenant(caller: Caller | null, search: string): string {
+  return caller === null ? "" : contextOf(caller, tenantOf(caller, search)).tenantParam;
 }
 
 /** A system administrator picks the tenant. `pathFor` builds the address of the same screen in another tenant. */
