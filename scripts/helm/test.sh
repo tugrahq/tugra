@@ -44,6 +44,8 @@ grep -q 'image: "ghcr.io/tugrahq/tugra:'"$(sed -n 's/^appVersion: "\(.*\)".*/\1/
 grep -q 'kind: PodDisruptionBudget' <<<"$out" || fail "no PodDisruptionBudget by default"
 ! grep -q 'kind: Ingress' <<<"$out" || fail "Ingress without being asked"
 ! grep -q 'kind: ServiceMonitor' <<<"$out" || fail "ServiceMonitor without being asked"
+! grep -q 'kind: PrometheusRule' <<<"$out" || fail "PrometheusRule without being asked"
+! grep -q 'grafana_dashboard' <<<"$out" || fail "dashboard ConfigMap without being asked"
 ! grep -q 'kind: ConfigMap' <<<"$out" || fail "ConfigMap without a configuration file"
 ! grep -q 'TUGRA_CONFIG' <<<"$out" || fail "TUGRA_CONFIG without a configuration file"
 ! grep -q 'kind: Secret' <<<"$out" || fail "the chart renders a Secret"
@@ -54,6 +56,14 @@ for want in 'path: /healthz' 'path: /readyz' 'runAsUser: 65532' 'readOnlyRootFil
   grep -q -- "$want" <<<"$out" || fail "missing: $want"
 done
 grep -q 'replicas: 2' <<<"$out" || fail "not two replicas by default"
+
+echo "== alert rules and dashboard"
+obs=$(render "${required[@]}" --set prometheusRule.enabled=true --set grafana.dashboard.enabled=true --set 'grafana.dashboard.annotations.grafana_folder=Tugra')
+grep -q 'kind: PrometheusRule' <<<"$obs" || fail "no PrometheusRule when asked"
+grep -q 'alert: TugraSignInFailureSpike' <<<"$obs" || fail "the rules are not in the PrometheusRule"
+grep -q 'grafana_dashboard: "1"' <<<"$obs" || fail "the dashboard ConfigMap has no sidecar label"
+grep -q 'grafana_folder: Tugra' <<<"$obs" || fail "the dashboard annotation is missing"
+grep -q '"uid": "tugra-overview"' <<<"$obs" || fail "the dashboard is not in the ConfigMap"
 
 echo "== every variable of the binary"
 full=$(render -f "$chart/ci/full.yaml")

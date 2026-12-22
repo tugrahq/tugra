@@ -112,6 +112,22 @@ serviceMonitor:
   scrapeTimeout: 10s
   labels: {}
 
+prometheusRule:
+  # Needs the Prometheus Operator CRDs. Alert rules for Tugra, the same as
+  # examples/observability/prometheus-rules.yaml (docs/observability.md).
+  enabled: false
+  labels: {}
+
+grafana:
+  dashboard:
+    # A ConfigMap with the Tugra dashboard, for the dashboard sidecar of Grafana
+    # (it reads ConfigMaps with the label grafana_dashboard). Set labels or
+    # annotations to match your sidecar, for example grafana_folder.
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
+
 podDisruptionBudget:
   enabled: true
   # Set minAvailable (a number or a percentage) to use it in place of maxUnavailable.
