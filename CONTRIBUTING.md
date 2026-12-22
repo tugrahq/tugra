@@ -80,6 +80,13 @@ scripts/conformance/run.sh oidcc-refresh-token   # one test
 
 Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release.
 
+The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same way (weekly and by hand, not a required check) and prints the numbers in the job summary. It has no threshold yet. Run it locally with Docker, Go and openssl, for example after a change to the hash, the token endpoint or the pool of database connections:
+
+```sh
+scripts/bench/run.sh                              # about 6 minutes
+DURATION=5s SKIP_COST=1 scripts/bench/run.sh      # a quick run
+```
+
 Container images are pulled through `mirror.gcr.io`, because Docker Hub rejects pulls from CI runners at times.
 
 Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto --squash`); only release pull requests are merged by hand.
@@ -99,6 +106,7 @@ Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto 
 
 - **A maintainer merges the release pull request**, by hand, when it is time to release. This is the only pull request that is not merged by auto-merge. The merge creates the tag `vX.Y.Z` and the GitHub release with the notes. The workflow `Release` then builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/tugrahq/tugra` as `X.Y.Z`, `X.Y` and `latest`, with provenance and SBOM attestations. The binary gets its version from the tag (`tugra --version`).
 - **The checks run on the release pull request**, including the title check. Pull requests that the default `GITHUB_TOKEN` opens do not start other workflows, so the workflow uses the repository secret `RELEASE_PLEASE_TOKEN` (a fine-grained personal access token with Contents and Pull requests write, or a token of a GitHub App). Without the secret, the workflow logs a warning and the checks do not run until the secret is set. The `dco` check is skipped for this pull request.
+- **The configuration file can be checked offline.** `tugra config check <file>` uses the code of the startup check, so keep every rule of the file in `internal/declarative` and not in `apply.go` when it needs no database. The `chart` job runs it on the file of `charts/tugra/ci/full.yaml` with the image.
 - **Versioning is written down** in [docs/versioning.md](docs/versioning.md): what is covered by the version number, how a name is deprecated, and which versions can be upgraded from. A change that touches a covered surface follows it from 1.0 on.
 - **0.x may break.** Between 0.x versions the API, the token claims and the configuration format can change. A commit that does so is marked `!` or has a `BREAKING CHANGE:` footer, so that the release notes show it.
 - **Upgrades are tested.** The `upgrade` job starts a release on an empty database, creates data through the management API, stops it, and starts the code of the pull request on the same database. It runs twice, from the latest release and from the last release of the minor version before it. It checks that the signing keys, the users, the old access and refresh tokens and the configuration still work, runs a smoke test of the discovery document and the keys, and starts the old release again on the upgraded database, as a rollback does. Run it locally with `TUGRA_UPGRADE_DATABASE_URL=postgres://... scripts/upgrade-test.sh` (the database must be empty; `TUGRA_UPGRADE_FROM=previous-minor` upgrades from the minor version before; `TUGRA_PREVIOUS_REF` picks another tag or commit). Because of it, a migration must keep working with the previous release's data, and a change must not make the tokens of the previous release invalid. Without a tag the job passes with "No previous release". Once the first tag exists, `upgrade` becomes a required check.

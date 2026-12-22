@@ -2,6 +2,8 @@ package declarative
 
 import (
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,6 +14,8 @@ import (
 // injected is what every reference resolves to in the fuzz tests. It must
 // never appear in an error.
 const injected = "FUZZ-INJECTED-9f3a1c77d2b04e55a8c6e1f0b7d93a42"
+
+var lineNumber = regexp.MustCompile(`(?m)^line (\d+): `)
 
 func fuzzEnv() Env {
 	return Env{
@@ -40,6 +44,7 @@ func FuzzParse(f *testing.F) {
 		"${\n", "${}", "${file:}", "$${", "{{{{", "\x00", "version: !!binary AAAA\n",
 		"version: 1\ntenants:\n  - id: a\n    name: \"${A\"\n",
 		"version: 1\nunknown: ${A}\n",
+		"version: 1\ntenants:\n  - id: a\n    name: A\n  - id: a\n    name: B\n    settings:\n      password_min_length: 8\n",
 	} {
 		f.Add([]byte(seed))
 	}
@@ -48,6 +53,12 @@ func FuzzParse(f *testing.F) {
 		if err != nil {
 			if strings.Contains(err.Error(), injected) {
 				t.Fatalf("an error contains an injected value: %v", err)
+			}
+			// A line that an error names is a line of the file.
+			for _, m := range lineNumber.FindAllStringSubmatch(err.Error(), -1) {
+				if n, _ := strconv.Atoi(m[1]); n < 1 || n > strings.Count(string(data), "\n")+1 {
+					t.Fatalf("line %d is not in a file of %d lines: %v", n, strings.Count(string(data), "\n")+1, err)
+				}
 			}
 			return
 		}

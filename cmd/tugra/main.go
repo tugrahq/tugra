@@ -59,6 +59,12 @@ func execute(args []string, getenv func(string) string, stdout, stderr io.Writer
 	if len(args) > 0 && args[0] == "mfa" {
 		return executeMFA(args[1:], getenv, stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "version" {
+		return executeVersion(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "config" {
+		return executeConfig(args[1:], stdout, stderr)
+	}
 	done, err := handleArgs(args, stdout)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "tugra:", err)
