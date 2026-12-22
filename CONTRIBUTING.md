@@ -78,8 +78,11 @@ The checks of `ci.yml` also run every week, and a failure opens an issue.
 | Pull request | `ci.yml` | every pull request and push to `main` | fast and deterministic checks: lint, tests, build, fuzz seeds, upgrade, restore, chart, compose, browser tests | yes (the list above) |
 | Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks: the OpenID conformance suite, the failure tests, the load trend, the soak test, the browser tests in Firefox and WebKit, the visual baselines, the runnable documentation and the fresh-install journey | no |
 | Release | `release-please.yml` | when a release pull request is merged | the multi-architecture image, with provenance and SBOM attestations | no |
+| Verify release | `release-verify.yml` | when a release is published, and by hand | the published image and chart, as a user pulls them | no |
 
 A check that is slow, or that can flake, does not belong in the first layer: a flaky required check blocks every merge. It runs nightly instead. A failed nightly job opens one issue labelled `nightly-failure`, with the job, the link to the run and the names of the failed tests; later failures add a comment, and the next green run closes it. Start the workflow by hand with `gh workflow run nightly.yml --ref <branch>` (add `-f report=true` to see the issue for a run that is not on `main`). To add a nightly job, follow the comment at the top of `.github/workflows/nightly.yml`.
+
+`release-verify.yml` checks every published release after the fact: it pulls the image and the chart from ghcr.io without a login, verifies the signatures, the SBOMs and the provenance with the commands of "Verify what you pull" in `docs/installation.md` (it reads them from that file, so a wrong or removed command fails), installs the chart on k3d with a PostgreSQL and signs in through the panel and through a plain OpenID Connect client, runs the Docker Compose example with the published image, and upgrades from the release before. It waits for the jobs of `release-please.yml` to push the release first. A failure opens an issue labelled `release-failure` for the tag (the mechanism of `scripts/nightly-report.sh`) and starts the notes of the release with "Not verified: see issue N"; a green run adds nothing and closes the issue of an earlier failed run. Run it by hand with `gh workflow run release-verify.yml -f tag=v0.12.1` (`--ref <branch>` for a branch, `-f report=true` to see the issue and the note). The releases before signing existed fail the signature checks, which is the intended result. The packages `ghcr.io/tugrahq/tugra` and `ghcr.io/tugrahq/charts/tugra` have to be public, and the job says so if they are not. The scripts are in `scripts/release-verify/`; each runs on its own against a tag (see its header).
 
 The `test` job includes `TestTwoReplicas` (`cmd/tugra`), which races two instances on one database. The `conformance` job of `nightly.yml` runs the OpenID conformance suite every night and when the workflow is started by hand (`gh workflow run nightly.yml --ref <branch>`), so it is not a required check. Run it locally with Docker, openssl and Python 3:
 
@@ -89,6 +92,20 @@ scripts/conformance/run.sh oidcc-refresh-token   # one test
 ```
 
 Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release.
+
+The `clients` job of `nightly.yml` signs in with real OpenID clients, one entry of the matrix each: Grafana (the configuration of [docs/guides/grafana.md](docs/guides/grafana.md)), Gitea, oauth2-proxy, and small relying parties built with go-oidc and `x/oauth2`, `openid-client` and Authlib (`test/clients/go`, `node` and `python`, with pinned versions). Everything runs in local containers and a scripted browser; a failure keeps the pages and the container logs as an artifact. Run one entry locally with Docker, openssl and Python 3 (and Go, Node or pip for a library):
+
+```sh
+scripts/clients/run.sh gitea          # grafana, gitea, oauth2-proxy, go, node or python
+```
+
+Run it after a change to discovery, the claims, the token endpoint, UserInfo, revocation or the end session endpoint. The Argo CD guide has no entry: its sign-in needs a Kubernetes cluster with the Argo CD images, which is too heavy for this job, so the guide test of the Argo CD install (`scripts/guides/argocd-install.sh`) covers the installation and the sign-in is checked by hand before a release. The guides that have a client are tested as follows.
+
+| Client | Where it is tested |
+| --- | --- |
+| Grafana, [guide](docs/guides/grafana.md) | `clients` job, with `scripts/guides/grafana.sh` and the files of `examples/grafana` |
+| Gitea, oauth2-proxy | `clients` job; no guide yet, the configuration is in `scripts/clients/` |
+| Argo CD, [guide](docs/guides/argocd.md) | not in the nightly run, see above |
 
 The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same way (weekly and by hand, not a required check) and prints the numbers in the job summary. It has no threshold yet. Run it locally with Docker, Go and openssl, for example after a change to the hash, the token endpoint or the pool of database connections:
 

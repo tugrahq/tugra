@@ -1,0 +1,25 @@
+# Tugra configuration for the Gitea client test.
+version: 1
+revision: 1
+
+system:
+  clients:
+    - id: provisioner            # creates the users of the test
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+      management_api: true
+
+tenants:
+  - id: acme
+    name: Acme
+    roles:
+      - id: gitea-admin          # becomes an administrator of Gitea
+        name: Gitea admin
+    clients:
+      - id: gitea
+        name: Gitea
+        secret: ${GITEA_CLIENT_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://localhost:13000/user/oauth2/tugra/callback]
+        post_logout_redirect_uris: [http://localhost:13000/]
+        scopes: [openid, profile, email]

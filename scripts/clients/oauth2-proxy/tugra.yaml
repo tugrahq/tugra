@@ -1,0 +1,25 @@
+# Tugra configuration for the oauth2-proxy client test.
+version: 1
+revision: 1
+
+system:
+  clients:
+    - id: provisioner            # creates the users of the test
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+      management_api: true
+
+tenants:
+  - id: acme
+    name: Acme
+    roles:
+      - id: proxy-user           # the group that oauth2-proxy allows
+        name: Proxy user
+    clients:
+      - id: proxy
+        name: oauth2-proxy
+        secret: ${PROXY_CLIENT_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://localhost:14180/oauth2/callback]
+        post_logout_redirect_uris: [http://localhost:14180/signed-out]
+        scopes: [openid, profile, email]

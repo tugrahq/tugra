@@ -65,7 +65,7 @@ Sign-in, token and every other request never wait for a mail server. A request t
 **Not guaranteed:**
 
 - Tugra does not shed load. When requests arrive faster than the database and the hash can serve them, all of them wait in line, and past 25 seconds the ones at the back get `500`. Scale with replicas (see [sizing](sizing.md)), not with patience.
-- The limit counts attempts when they start and gives them back when the password was right. So at most 5 sign-ins of one account can be running at the same moment, and the others get `429 too_many_attempts` at once even if the password is right (20 requests at once: 5 work, 15 are refused; the account works again afterwards, it is not locked). A service that signs in one account with many parallel requests should sign in once and keep the tokens ([#240](https://github.com/tugrahq/tugra/issues/240)).
+- The limit counts attempts when they start and gives them back when the password was right. So at most 5 sign-ins of one account can be running at the same moment, and the others get `429 too_many_attempts` at once even if the password is right (20 requests at once: 5 work, 15 are refused; the account works again afterwards, it is not locked). This is on purpose and stays: see [parallel sign-ins of one account](tokens.md#rate-limiting). A service that signs in one account with many parallel requests should use the `client_credentials` grant, or sign in once and keep the tokens.
 
 ## Load trend and soak
 

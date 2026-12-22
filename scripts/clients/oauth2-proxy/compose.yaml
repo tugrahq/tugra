@@ -1,0 +1,66 @@
+# Tugra and oauth2-proxy for the oauth2-proxy client test
+# (scripts/clients/oauth2-proxy/run.py). Plain HTTP, throwaway data. The browser
+# of the test and the containers use the same address for Tugra, tugra.test
+# (a network alias, and for the test process an address on the loopback
+# interface). Started by run.sh.
+name: tugra-clients-oauth2-proxy
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust # throwaway database, not published
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+
+  tugra:
+    image: ${TUGRA_IMAGE:?run scripts/clients/run.sh}
+    environment:
+      TUGRA_DATABASE_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+      TUGRA_PUBLIC_URL: http://tugra.test:18082
+      TUGRA_LISTEN_ADDR: ":18082"
+      TUGRA_ENCRYPTION_KEY: ${TUGRA_ENCRYPTION_KEY:?}
+      TUGRA_CONFIG: /etc/tugra/tugra.yaml
+      PROVISIONER_SECRET: ${PROVISIONER_SECRET:?}
+      PROXY_CLIENT_SECRET: ${PROXY_CLIENT_SECRET:?}
+    volumes:
+      - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+    networks:
+      default:
+        aliases: [tugra.test]
+    ports: ["127.0.0.1:18082:18082"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    # The proxy fetches the discovery document when it starts, which may be
+    # before Tugra listens: it starts again until that works.
+    restart: on-failure
+    # The answer of the upstream is an empty 200: the test reads the headers
+    # that the proxy sets for it at /oauth2/auth.
+    environment:
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: http://tugra.test:18082/t/acme
+      OAUTH2_PROXY_CLIENT_ID: proxy
+      OAUTH2_PROXY_CLIENT_SECRET: ${PROXY_CLIENT_SECRET:?}
+      OAUTH2_PROXY_COOKIE_SECRET: ${COOKIE_SECRET:?}
+      OAUTH2_PROXY_COOKIE_SECURE: "false" # plain HTTP on this machine only
+      OAUTH2_PROXY_REDIRECT_URL: http://localhost:14180/oauth2/callback
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:14180
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_OIDC_GROUPS_CLAIM: roles
+      OAUTH2_PROXY_ALLOWED_GROUPS: proxy-user
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_UPSTREAMS: static://200
+      OAUTH2_PROXY_SKIP_AUTH_ROUTES: ^/signed-out$
+      OAUTH2_PROXY_WHITELIST_DOMAINS: tugra.test:18082
+      # Ends the single sign-on session with id_token_hint, so the browser is not asked.
+      OAUTH2_PROXY_BACKEND_LOGOUT_URL: http://tugra.test:18082/t/acme/logout?id_token_hint={id_token}
+    ports: ["127.0.0.1:14180:14180"]
+    depends_on: [tugra]

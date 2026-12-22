@@ -1,0 +1,52 @@
+# Tugra and Gitea for the Gitea client test (scripts/clients/gitea/run.py).
+# Plain HTTP, throwaway data. The browser of the test and the containers use the
+# same address for Tugra, tugra.test (a network alias, and for the test
+# process an address on the loopback interface). Started by run.sh.
+name: tugra-clients-gitea
+
+services:
+  postgres:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust # throwaway database, not published
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+
+  tugra:
+    image: ${TUGRA_IMAGE:?run scripts/clients/run.sh}
+    environment:
+      TUGRA_DATABASE_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+      TUGRA_PUBLIC_URL: http://tugra.test:18081
+      TUGRA_LISTEN_ADDR: ":18081"
+      TUGRA_ENCRYPTION_KEY: ${TUGRA_ENCRYPTION_KEY:?}
+      TUGRA_CONFIG: /etc/tugra/tugra.yaml
+      PROVISIONER_SECRET: ${PROVISIONER_SECRET:?}
+      GITEA_CLIENT_SECRET: ${GITEA_CLIENT_SECRET:?}
+    volumes:
+      - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+    networks:
+      default:
+        aliases: [tugra.test]
+    ports: ["127.0.0.1:18081:18081"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  gitea:
+    image: gitea/gitea:28.5.0@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__server__DOMAIN: localhost
+      GITEA__server__ROOT_URL: http://localhost:13000/
+      GITEA__server__HTTP_PORT: "13000"
+      GITEA__database__DB_TYPE: sqlite3
+      # Only the single sign-on creates accounts, from the claims of the ID token.
+      GITEA__service__ALLOW_ONLY_EXTERNAL_REGISTRATION: "true"
+      GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION: "true"
+      GITEA__oauth2_client__USERNAME: preferred_username
+      GITEA__oauth2_client__ACCOUNT_LINKING: disabled
+      GITEA__oauth2_client__UPDATE_AVATAR: "false"
+      GITEA__openid__ENABLE_OPENID_SIGNIN: "false"
+    ports: ["127.0.0.1:13000:13000"]
+    depends_on: [tugra]

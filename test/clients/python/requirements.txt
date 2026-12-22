@@ -1,0 +1,10 @@
+Authlib==1.10.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==51.0.1
+idna==3.22
+joserfc==1.8.0
+pycparser==3.12
+requests==2.34.2
+urllib3==2.8.1
