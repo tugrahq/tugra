@@ -22,8 +22,19 @@ import (
 // Inbox is the SMTP server that the notices go to.
 type Inbox struct {
 	queue  *mail.Queue
+	store  *mail.Store
 	server *mailtest.Server
 }
+
+// Queue is the queue that sends the notices. Other flows of a test may use it,
+// and the server of the Inbox gets what they send.
+func (i *Inbox) Queue() *mail.Queue { return i.queue }
+
+// Server is the SMTP server of the test.
+func (i *Inbox) Server() *mailtest.Server { return i.server }
+
+// Store holds the SMTP settings, which are those of the system realm.
+func (i *Inbox) Store() *mail.Store { return i.store }
 
 // Attach makes recorder queue the notices of its events, and the system realm
 // send them to a server of the test. It replaces the SMTP settings of the system
@@ -48,7 +59,7 @@ func Attach(t testing.TB, pool *pgxpool.Pool, recorder *audit.Recorder) *Inbox {
 		}},
 	})
 	recorder.Notify = notice.New(notice.Options{Pool: pool, Queue: queue, Logger: logger}).Observe
-	return &Inbox{queue: queue, server: server}
+	return &Inbox{queue: queue, store: store, server: server}
 }
 
 // Messages delivers what is queued and returns every message so far.

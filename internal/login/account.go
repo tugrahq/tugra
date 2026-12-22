@@ -13,7 +13,9 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
@@ -35,6 +37,9 @@ type AccountOptions struct {
 	SSO           *sso.Service
 	Audit         *audit.Recorder
 	ClientIP      *clientip.Resolver
+	// Enrol sends and checks the codes that set up the first factor under the
+	// required policy. Without it nobody can set one up there on this page.
+	Enrol *enrolcode.Service
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
 	PublicURL string
 	// CSRFKeys sign the tokens of the forms.
@@ -57,6 +62,7 @@ func NewAccount(o AccountOptions) *Account {
 const (
 	stateOff       = "off"       // no factor, and the tenant offers none
 	stateNone      = "none"      // no factor, and the user may set one up
+	stateProof     = "proof"     // no factor, and the tenant requires one: a code comes first
 	stateEnrolled  = "enrolled"  // a factor, which the user may remove
 	stateMandatory = "mandatory" // a factor that the tenant requires
 )
@@ -66,6 +72,21 @@ var accountPage = page.MustParse(`{{define "content"}}<h1>Second factor</h1>
 {{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
 {{end}}{{if eq .State "off"}}<p>This site does not offer a second factor.</p>
 {{else if eq .State "mandatory"}}<p>You have a second factor, and this site requires it. An administrator can reset it if you lose it.</p>
+{{else if eq .State "proof"}}<p>This site requires a second factor. To set up the first one, you need a code besides your password.</p>
+<form method="post" action="mfa">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="action" value="send">
+<p>We can send a code to your email address.</p>
+<button type="submit">Send a code by email</button>
+</form>
+<form method="post" action="mfa">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="action" value="prove">
+<label for="enrolment-code">Enrolment code</label>
+<input id="enrolment-code" name="enrolment_code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 \-]*" required{{if .Error}} aria-describedby="error"{{end}}>
+<button type="submit">Continue</button>
+</form>
+<p class="muted">If you cannot get email, ask an administrator for a code.</p>
 {{else if eq .State "none"}}<p>You have no second factor. Type your password to set one up with an authenticator app.</p>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -109,7 +130,7 @@ func (a *Account) signedIn(w http.ResponseWriter, r *http.Request, tenant string
 }
 
 // state says what the user can do.
-func (a *Account) state(ctx context.Context, tenant string, user pgtype.UUID) (string, error) {
+func (a *Account) state(ctx context.Context, tenant string, s sso.Session, user pgtype.UUID) (string, error) {
 	confirmed, err := a.o.Factors.Confirmed(ctx, tenant, user)
 	if err != nil {
 		return "", err
@@ -124,6 +145,15 @@ func (a *Account) state(ctx context.Context, tenant string, user pgtype.UUID) (s
 		return stateEnrolled, nil
 	case policy == directory.MFAOff:
 		return stateOff, nil
+	case policy == directory.MFARequired:
+		// The first factor needs a second proof besides the password.
+		proved := false
+		if a.o.Enrol != nil {
+			proved, err = a.o.Enrol.Store.Proved(ctx, tenant, user, bondOf(s))
+		}
+		if !proved {
+			return stateProof, err
+		}
 	}
 	return stateNone, nil
 }
@@ -140,7 +170,7 @@ func (a *Account) Show(w http.ResponseWriter, r *http.Request, tenant, _ string)
 }
 
 func (a *Account) view(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string) {
-	state, err := a.state(r.Context(), tenant, user)
+	state, err := a.state(r.Context(), tenant, s, user)
 	if err != nil {
 		a.serverError(w, "cannot read the second factor", tenant, err)
 		return
@@ -167,12 +197,16 @@ func (a *Account) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		page.Error(w, http.StatusForbidden, "Cannot change the second factor", "The form has expired. Open the page again.")
 		return
 	}
-	state, err := a.state(r.Context(), tenant, user.ID)
+	state, err := a.state(r.Context(), tenant, s, user.ID)
 	if err != nil {
 		a.serverError(w, "cannot read the second factor", tenant, err)
 		return
 	}
 	switch values.Get("action") {
+	case "send":
+		a.send(w, r, tenant, s, user, state)
+	case "prove":
+		a.prove(w, r, tenant, s, user, state, values.Get("enrolment_code"))
 	case "setup":
 		a.setup(w, r, tenant, s, user, state, values.Get("password"))
 	case "confirm":
@@ -224,6 +258,10 @@ func (a *Account) verify(w http.ResponseWriter, r *http.Request, tenant, action 
 }
 
 func (a *Account) setup(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, secret string) {
+	if state == stateProof {
+		a.needCode(w, r, tenant, s, user)
+		return
+	}
 	if state != stateNone {
 		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A second factor cannot be set up now.")
 		return
@@ -249,6 +287,10 @@ func (a *Account) showNew(w http.ResponseWriter, r *http.Request, status int, te
 }
 
 func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, code string) {
+	if state == stateProof {
+		a.needCode(w, r, tenant, s, user)
+		return
+	}
 	if state != stateNone {
 		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A second factor cannot be set up now.")
 		return
@@ -257,6 +299,7 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 	switch err := a.o.Factors.Confirm(r.Context(), tenant, user.ID, code); {
 	case err == nil:
 		a.record(r, tenant, "user.mfa_enroll", audit.Success, user, "")
+		a.usedUp(r, tenant, user.ID)
 		// The code proved the factor in this session, so it counts as signed in
 		// with it: the next request of an application does not ask again.
 		if _, err := a.o.SSO.SetAMR(r.Context(), tenant, s.ID, session.PasswordAndTOTP); err != nil {
@@ -329,4 +372,91 @@ func (a *Account) record(r *http.Request, tenant, action, outcome string, user d
 func (a *Account) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	a.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+}
+
+// needCode answers a set-up that came without the enrolment code.
+func (a *Account) needCode(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User) {
+	a.record(r, tenant, "user.mfa_enroll", audit.Failure, user, "enrolment_code_required")
+	a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "Type the enrolment code first.")
+}
+
+// send queues a code for the user.
+func (a *Account) send(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state string) {
+	if state != stateProof {
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A code is not needed now.")
+		return
+	}
+	err := mail.ErrNotConfigured
+	if a.o.Enrol != nil {
+		err = a.o.Enrol.Send(r.Context(), tenant, user)
+	}
+	var limited *ratelimit.LimitedError
+	switch {
+	case err == nil:
+		a.record(r, tenant, "user.mfa_enrol_code_send", audit.Success, user, "")
+		a.view(w, r, http.StatusOK, tenant, s, user.ID, "A code was sent to your email address. It works for 10 minutes.", "")
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		a.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, user, "rate_limited")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+	case errors.Is(err, mail.ErrNotConfigured), errors.Is(err, mail.ErrNoRecipient):
+		a.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, user, "unavailable")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A code cannot be sent to your email address. Ask an administrator for a code.")
+	default:
+		a.serverError(w, "cannot send an enrolment code", tenant, err)
+	}
+}
+
+// prove checks the code that the user typed. A right one lets this session set
+// up the factor.
+func (a *Account) prove(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, input string) {
+	if state != stateProof {
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A code is not needed now.")
+		return
+	}
+	if a.o.Enrol == nil {
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right, or it has expired. Ask for a new one.")
+		return
+	}
+	source, err := a.o.Enrol.Prove(r.Context(), tenant, user.ID, input, bondOf(s))
+	var limited *ratelimit.LimitedError
+	switch {
+	case err == nil:
+		a.recordProof(r, tenant, audit.Success, user, source, "")
+		a.view(w, r, http.StatusOK, tenant, s, user.ID, "The code is right. Type your password to set up your authenticator app.", "")
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		a.recordProof(r, tenant, audit.Failure, user, "", "rate_limited")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+	case errors.Is(err, enrolcode.ErrInvalid):
+		a.recordProof(r, tenant, audit.Failure, user, "", "invalid_code")
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right, or it has expired. Ask for a new one.")
+	default:
+		a.serverError(w, "cannot check an enrolment code", tenant, err)
+	}
+}
+
+func (a *Account) recordProof(r *http.Request, tenant, outcome string, user directory.User, source, reason string) {
+	details := map[string]any{"via": "account"}
+	if source != "" {
+		details["source"] = source
+	}
+	if reason != "" {
+		details["reason"] = reason
+	}
+	a.o.Audit.Record(r.Context(), audit.Event{
+		Tenant: tenant, Action: "user.mfa_enrol_proof", Outcome: outcome,
+		Actor: audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant}, Target: audit.Target{Type: "user", ID: user.Subject()},
+		Details: details,
+	})
+}
+
+// usedUp deletes the code of a user whose factor is set up now.
+func (a *Account) usedUp(r *http.Request, tenant string, user pgtype.UUID) {
+	if a.o.Enrol == nil {
+		return
+	}
+	if err := a.o.Enrol.Store.Forget(r.Context(), tenant, user); err != nil {
+		a.o.Logger.Error("cannot delete an enrolment code", "tenant", logsafe.Clean(tenant), "error", err.Error())
+	}
 }

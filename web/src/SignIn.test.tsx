@@ -4,8 +4,8 @@ import { groups, SignInForm, type View } from "./SignIn";
 
 const noop = () => {};
 
-function html(view: View, error = "", realm = "system", busy = false): string {
-  return renderToString(<SignInForm realm={realm} view={view} busy={busy} error={error} onPassword={noop} onCode={noop} onBack={noop} />);
+function html(view: View, error = "", realm = "system", busy = false, notice = ""): string {
+  return renderToString(<SignInForm realm={realm} view={view} busy={busy} error={error} notice={notice} onPassword={noop} onCode={noop} onBack={noop} onSend={noop} />);
 }
 
 test("the sign-in is the word Tugra above one form with two fields", () => {
@@ -52,4 +52,15 @@ test("a key is grouped by four", () => {
   expect(groups("ABCDEFGH")).toBe("ABCD EFGH");
   expect(groups("ABCDEFGHI")).toBe("ABCD EFGH I");
   expect(groups("")).toBe("");
+});
+
+test("the proof step asks for the enrolment code, offers one by email and shows no key", () => {
+  const page = html({ kind: "proof", challenge: "c" }, "", "acme", false, "A code was sent to your email address.");
+  expect(page).toContain("Enrolment code");
+  expect(page).toContain('autoComplete="one-time-code"');
+  expect(page).toContain("Send me a code by email");
+  expect(page).toContain("ask an administrator");
+  expect(page).toContain('role="status"');
+  expect(page).not.toContain("<svg");
+  expect(page).not.toContain("secret");
 });

@@ -27,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/notice/noticetest"
 	"github.com/tugrahq/tugra/internal/oauth"
@@ -72,6 +73,7 @@ type fixture struct {
 	sessionService *session.Service
 	factors        *totp.Store
 	inbox          *noticetest.Inbox
+	kit            *enrolcodetest.Kit
 	logs           *syncBuffer
 }
 
@@ -138,7 +140,8 @@ func newFixture(t *testing.T) fixture {
 	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now)
 	recorder := audit.NewRecorder(pool, logger)
 	f.inbox = noticetest.Attach(t, pool, recorder)
-	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger)
+	f.kit = enrolcodetest.OnInbox(pool, box, limiter, f.inbox)
+	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger).WithEnrolment(f.kit.Service)
 	direct.ClientIP = clientip.New(nil)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
@@ -150,6 +153,7 @@ func newFixture(t *testing.T) fixture {
 		SignIn: direct.Serve, SignOut: direct.SignOut, ChangePassword: direct.ChangePassword,
 		SignInMFA: direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
 		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove,
+		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

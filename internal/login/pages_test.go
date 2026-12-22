@@ -23,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -69,6 +70,7 @@ type fixture struct {
 	factors *totp.Store
 	second  *login.SecondFactor
 	account *login.Account
+	kit     *enrolcodetest.Kit
 	ada     directory.User
 	logs    *syncBuffer
 
@@ -114,12 +116,13 @@ func newFixture(t *testing.T) *fixture {
 	recorder := audit.NewRecorder(pool, logger)
 	recorder.Limiter = limiter
 	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	f.kit = enrolcodetest.New(t, pool, box, limiter, logger)
 	f.second = login.NewSecondFactor(login.SecondOptions{
-		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), SSO: f.sso, Audit: recorder,
+		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), Enrol: f.kit.Service, SSO: f.sso, Audit: recorder,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 	})
 	f.account = login.NewAccount(login.AccountOptions{
-		Pool: pool, Factors: f.factors, Authenticator: f.auth, SSO: f.sso, Audit: recorder, ClientIP: resolver,
+		Pool: pool, Factors: f.factors, Authenticator: f.auth, SSO: f.sso, Audit: recorder, ClientIP: resolver, Enrol: f.kit.Service,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	pages := login.NewPages(login.Options{

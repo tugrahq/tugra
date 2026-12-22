@@ -126,7 +126,7 @@ export async function currentSession(): Promise<Session | null> {
 export type Step =
   | { kind: "session"; session: Session }
   | { kind: "code"; challenge: string }
-  | { kind: "enrol"; challenge: string };
+  | { kind: "enrol"; challenge: string; proof?: true };
 
 function stepOf(answer: Answer): Step {
   const challenge = typeof answer.challenge === "string" ? answer.challenge : "";
@@ -136,7 +136,8 @@ function stepOf(answer: Answer): Step {
     case "mfa_required":
       return { kind: "code", challenge };
     case "mfa_enrollment_required":
-      return { kind: "enrol", challenge };
+      // proof says that a code besides the password comes before the set-up.
+      return answer.proof === "enrolment_code" ? { kind: "enrol", challenge, proof: true } : { kind: "enrol", challenge };
     default:
       throw new ApiError(500, "server_error");
   }
@@ -162,13 +163,23 @@ export interface Enrolment {
   qr: { size: number; path: string };
 }
 
-export async function startEnrolment(realm: string, challenge: string): Promise<Enrolment> {
-  const answer = await call("POST", "/panel/sign-in/mfa/enroll", { realm: realmField(realm), challenge });
+/** The code that proves who sets up the first factor goes with the first call; the server remembers it for this sign-in. */
+export async function startEnrolment(realm: string, challenge: string, enrolmentCode?: string): Promise<Enrolment> {
+  const answer = await call("POST", "/panel/sign-in/mfa/enroll", {
+    realm: realmField(realm),
+    challenge,
+    ...(enrolmentCode === undefined ? {} : { enrolment_code: enrolmentCode }),
+  });
   const qr = (answer.qr ?? {}) as { size?: unknown; path?: unknown };
   if (typeof answer.secret !== "string" || typeof answer.uri !== "string" || typeof qr.size !== "number" || typeof qr.path !== "string") {
     throw new ApiError(500, "server_error");
   }
   return { secret: answer.secret, uri: answer.uri, qr: { size: qr.size, path: qr.path } };
+}
+
+/** Asks for the enrolment code to be sent to the email address of the user. */
+export async function sendEnrolmentCode(realm: string, challenge: string): Promise<void> {
+  await call("POST", "/panel/sign-in/mfa/enrol-code", { realm: realmField(realm), challenge });
 }
 
 export async function confirmEnrolment(realm: string, challenge: string, code: string): Promise<Step> {
@@ -197,6 +208,12 @@ export function describe(error: unknown): string {
         : `Too many attempts. Try again in ${wait(error.retryAfter)}.`;
     case "invalid_code":
       return "The code is not right. Check the code in your app and try again.";
+    case "invalid_enrolment_code":
+      return "The enrolment code is not right, or it has expired. Check it, or ask for a new one.";
+    case "enrolment_code_required":
+      return "Enter the enrolment code first.";
+    case "enrolment_code_unavailable":
+      return "A code cannot be sent to your email address. Ask an administrator for an enrolment code.";
     case "invalid_challenge":
       return "This sign-in has expired. Enter your email or username and password again.";
     case "mfa_already_enrolled":

@@ -22,7 +22,9 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -63,6 +65,9 @@ const (
 	SourcePassword = "password"
 	// SourceLoginURL is the custom login page of a client.
 	SourceLoginURL = "login_url"
+	// SourceInvitation is the page that accepts an invitation. It sets up the
+	// first factor of the invited user and signs nobody in.
+	SourceInvitation = "invitation"
 )
 
 // stepData is what the one-time token of a step holds, besides the user, which
@@ -77,6 +82,10 @@ type stepData struct {
 	Binding  []byte `json:"binding"`
 	// Payload is what the source needs to go on. The step does not read it.
 	Payload []byte `json:"payload"`
+	// Proved says that the first factor needs no enrolment code: the step was
+	// made right after the user proved control of the email address, by
+	// accepting an invitation.
+	Proved bool `json:"proved,omitempty"`
 }
 
 // Passed is what a source gets when the user has proved the second factor.
@@ -103,6 +112,9 @@ type SecondOptions struct {
 	Factors *totp.Store
 	// Steps keeps the steps that wait.
 	Steps *onetime.Store
+	// Enrol sends and checks the codes that set up the first factor under the
+	// required policy. Without it only an invitation sets one up there.
+	Enrol *enrolcode.Service
 	SSO   *sso.Service
 	Audit *audit.Recorder
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
@@ -124,7 +136,7 @@ type SecondFactor struct {
 // NewSecondFactor returns the second step. Sources register themselves with
 // Handle before the server starts.
 func NewSecondFactor(o SecondOptions) *SecondFactor {
-	return &SecondFactor{o: o, csrf: page.NewCSRF(o.CSRFKeys...), finishers: map[string]Finisher{}}
+	return &SecondFactor{o: o, csrf: page.NewCSRF(o.CSRFKeys...), finishers: map[string]Finisher{SourceInvitation: invitationDone}}
 }
 
 // Handle says how the sign-ins of source go on after the second step.
@@ -156,6 +168,17 @@ func (s *SecondFactor) Needs(ctx context.Context, tenant string, user pgtype.UUI
 // exist yet. The step is bound to this browser by a cookie of its own. It
 // answers with a page if it cannot do that.
 func (s *SecondFactor) Begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte) {
+	s.begin(w, r, tenant, issuerURL, user, kind, source, client, payload, false)
+}
+
+// BeginEnrolment is Begin for the set-up of the first factor of a user who just
+// proved control of the email address, which is what accepting an invitation
+// does. It asks for no enrolment code, and the source is SourceInvitation.
+func (s *SecondFactor) BeginEnrolment(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) {
+	s.begin(w, r, tenant, issuerURL, user, StepEnroll, SourceInvitation, "", nil, true)
+}
+
+func (s *SecondFactor) begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte, proved bool) {
 	value := make([]byte, 32)
 	_, _ = rand.Read(value) // never fails since Go 1.24
 	cookie := base64.RawURLEncoding.EncodeToString(value)
@@ -166,7 +189,7 @@ func (s *SecondFactor) Begin(w http.ResponseWriter, r *http.Request, tenant, iss
 		ttl = enrollTTL
 	}
 	cookieID := hex.EncodeToString(id)
-	data, err := json.Marshal(stepData{Kind: kind, Source: source, Client: client, CookieID: cookieID, Binding: hashOf(cookie), Payload: payload})
+	data, err := json.Marshal(stepData{Kind: kind, Source: source, Client: client, CookieID: cookieID, Binding: hashOf(cookie), Payload: payload, Proved: proved})
 	var step string
 	if err == nil {
 		step, err = s.o.Steps.Issue(r.Context(), onetime.Params{
@@ -198,6 +221,32 @@ var verifyPage = page.MustParse(`{{define "content"}}<h1>Enter your code</h1>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required autofocus{{if .Error}} aria-describedby="error"{{end}}>
 <button type="submit">Continue</button>
 </form>{{end}}`)
+
+// proofPage asks for the code that proves who is setting up the first factor.
+// The page of the account uses it as well: both have forms that go to "mfa".
+var proofPage = page.MustParse(`{{define "content"}}<h1>Confirm that it is you</h1>
+<p>This site requires a second factor. To set up the first one, you need a code besides your password.</p>
+{{if .Message}}<p role="status" id="status">{{.Message}}</p>
+{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+{{end}}<form method="post" action="mfa">
+{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{end}}<input type="hidden" name="action" value="send">
+<p>We can send a code to your email address.</p>
+<button type="submit">Send a code by email</button>
+</form>
+<form method="post" action="mfa">
+{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{end}}<input type="hidden" name="action" value="prove">
+<label for="enrolment-code">Enrolment code</label>
+<input id="enrolment-code" name="enrolment_code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 \-]*" required{{if .Error}} aria-describedby="error"{{end}}>
+<button type="submit">Continue</button>
+</form>
+<p class="muted">If you cannot get email, ask an administrator for a code.</p>{{end}}`)
+
+// invitationPage is what the user sees when the first factor is set up right
+// after accepting an invitation.
+var invitationPage = page.MustParse(`{{define "content"}}<h1>Your second factor is on</h1>
+<p>Go to the application and sign in with your email address and password. It will ask for a code of your app.</p>{{end}}`)
 
 var startPage = page.MustParse(`{{define "content"}}<h1>Set up a second factor</h1>
 <p>This site requires a second factor. You need an authenticator app on your phone or computer.</p>
@@ -236,26 +285,75 @@ type setupData struct {
 
 type stepForm struct{ Step, CSRF, Error string }
 
+type proofForm struct {
+	Fields         []field
+	Message, Error string
+}
+
+// invitationDone ends the set-up that follows an invitation: nobody signs in, as
+// the person did not type the password.
+func invitationDone(w http.ResponseWriter, _ *http.Request, _ Passed) {
+	invitationPage.Render(w, http.StatusOK, "Your second factor is on", nil)
+}
+
 // bound is what the form tokens of a step are bound to.
 func bound(step string) string { return "mfa:" + step }
+
+// bindingOf names the step for the proof of an enrolment code. The step is a
+// secret of the browser that holds it.
+func bindingOf(step string) string { return "step:" + step }
 
 // Show serves GET: the page of the second step.
 func (s *SecondFactor) Show(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	step := r.URL.Query().Get("step")
-	data, _, ok := s.open(w, r, tenant, step)
+	data, user, ok := s.open(w, r, tenant, step)
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, tenant, step, data.Kind, "")
+	s.render(w, r, http.StatusOK, tenant, step, data, user, "")
 }
 
-func (s *SecondFactor) render(w http.ResponseWriter, _ *http.Request, status int, tenant, step string, kind Step, message string) {
+// proved says whether the user of the step may set up the first factor: the step
+// came from an invitation, or an enrolment code was proved for it. It answers
+// and returns false on an error.
+func (s *SecondFactor) proved(w http.ResponseWriter, r *http.Request, tenant, step string, data stepData, user pgtype.UUID) (bool, bool) {
+	if data.Proved {
+		return true, true
+	}
+	if s.o.Enrol == nil {
+		return false, true
+	}
+	ok, err := s.o.Enrol.Store.Proved(r.Context(), tenant, user, bindingOf(step))
+	if err != nil {
+		s.serverError(w, "cannot read the enrolment code", tenant, err)
+		return false, false
+	}
+	return ok, true
+}
+
+func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message string) {
 	f := stepForm{Step: step, CSRF: s.csrf.Token(tenant, bound(step)), Error: message}
-	if kind == StepEnroll {
+	if data.Kind == StepEnroll {
+		proved, ok := s.proved(w, r, tenant, step, data, user)
+		if !ok {
+			return
+		}
+		if !proved {
+			s.askProof(w, status, tenant, step, "", message)
+			return
+		}
 		startPage.Render(w, status, "Set up a second factor", f)
 		return
 	}
 	verifyPage.Render(w, status, "Enter your code", f)
+}
+
+// askProof shows the page that asks for an enrolment code.
+func (s *SecondFactor) askProof(w http.ResponseWriter, status int, tenant, step, notice, problem string) {
+	proofPage.Render(w, status, "Confirm that it is you", proofForm{
+		Fields:  []field{{"step", step}, {"csrf", s.csrf.Token(tenant, bound(step))}},
+		Message: notice, Error: problem,
+	})
 }
 
 // open reads the step and checks that this browser is the one that passed the
@@ -307,6 +405,16 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 		return
 	}
 	code := values.Get("code")
+	if data.Kind == StepEnroll {
+		proved, ok := s.proved(w, r, tenant, step, data, user)
+		if !ok {
+			return
+		}
+		if !proved {
+			s.proof(w, r, tenant, step, data, user, values)
+			return
+		}
+	}
 	switch {
 	case data.Kind == StepVerify:
 		if err := s.o.Factors.Verify(r.Context(), tenant, user, code); err != nil {
@@ -320,6 +428,7 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 		switch err := s.o.Factors.Confirm(r.Context(), tenant, user, code); {
 		case err == nil:
 			s.record(r, tenant, "user.mfa_enroll", audit.Success, data, user, "")
+			s.usedUp(r, tenant, user)
 		case errors.Is(err, totp.ErrNoFactor):
 			// The set-up is gone: it is too old, or somebody reset the factor.
 			s.setup(w, r, tenant, step, user, "The set-up has expired. Scan the new code.")
@@ -365,7 +474,7 @@ func (s *SecondFactor) refused(w http.ResponseWriter, r *http.Request, tenant, s
 // cannot show its secret again, so it makes a new one.
 func (s *SecondFactor) again(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message string) {
 	if data.Kind == StepVerify {
-		s.render(w, r, status, tenant, step, data.Kind, message)
+		s.render(w, r, status, tenant, step, data, user, message)
 		return
 	}
 	s.setupAs(w, r, status, tenant, step, user, message+" A new key was made, so scan the new code.")
@@ -434,4 +543,95 @@ func (s *SecondFactor) record(r *http.Request, tenant, action, outcome string, d
 func (s *SecondFactor) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	s.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+}
+
+// proof handles a form of the step of a user who has not proved an enrolment
+// code yet: the request for a code by email, or the code. Anything else shows
+// the page that asks for it, and sets nothing up.
+func (s *SecondFactor) proof(w http.ResponseWriter, r *http.Request, tenant, step string, data stepData, user pgtype.UUID, values url.Values) {
+	switch values.Get("action") {
+	case "send":
+		s.send(w, r, tenant, step, data, user)
+	case "prove":
+		s.prove(w, r, tenant, step, data, user, values.Get("enrolment_code"))
+	default:
+		s.record(r, tenant, "user.mfa_enroll", audit.Failure, data, user, "enrolment_code_required")
+		s.askProof(w, http.StatusUnauthorized, tenant, step, "", "Type the code that you got, or ask for one first.")
+	}
+}
+
+// send queues a code for the user.
+func (s *SecondFactor) send(w http.ResponseWriter, r *http.Request, tenant, step string, data stepData, user pgtype.UUID) {
+	account, err := directory.GetUser(r.Context(), s.o.Pool, tenant, user)
+	if err == nil && s.o.Enrol != nil {
+		err = s.o.Enrol.Send(r.Context(), tenant, account)
+	} else if err == nil {
+		err = mail.ErrNotConfigured
+	}
+	var limited *ratelimit.LimitedError
+	switch {
+	case err == nil:
+		s.record(r, tenant, "user.mfa_enrol_code_send", audit.Success, data, user, "")
+		s.askProof(w, http.StatusOK, tenant, step, "A code was sent to your email address. It works for 10 minutes.", "")
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		s.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, data, user, "rate_limited")
+		s.askProof(w, http.StatusTooManyRequests, tenant, step, "", "Too many attempts. Wait a while and try again.")
+	case errors.Is(err, mail.ErrNotConfigured), errors.Is(err, mail.ErrNoRecipient), errors.Is(err, directory.ErrNotFound):
+		s.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, data, user, "unavailable")
+		s.askProof(w, http.StatusConflict, tenant, step, "", "A code cannot be sent to your email address. Ask an administrator for a code.")
+	default:
+		s.serverError(w, "cannot send an enrolment code", tenant, err)
+	}
+}
+
+// prove checks the code that the user typed. A right one lets this step, and no
+// other, set up the factor.
+func (s *SecondFactor) prove(w http.ResponseWriter, r *http.Request, tenant, step string, data stepData, user pgtype.UUID, input string) {
+	if s.o.Enrol == nil {
+		s.askProof(w, http.StatusUnauthorized, tenant, step, "", "The code is not right, or it has expired. Ask for a new one.")
+		return
+	}
+	source, err := s.o.Enrol.Prove(r.Context(), tenant, user, input, bindingOf(step))
+	var limited *ratelimit.LimitedError
+	switch {
+	case err == nil:
+		s.recordProof(r, tenant, audit.Success, data, user, source, "")
+		s.render(w, r, http.StatusOK, tenant, step, data, user, "")
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		s.recordProof(r, tenant, audit.Failure, data, user, "", "rate_limited")
+		s.askProof(w, http.StatusTooManyRequests, tenant, step, "", "Too many attempts. Wait a while and try again.")
+	case errors.Is(err, enrolcode.ErrInvalid):
+		s.recordProof(r, tenant, audit.Failure, data, user, "", "invalid_code")
+		s.askProof(w, http.StatusUnauthorized, tenant, step, "", "The code is not right, or it has expired. Ask for a new one.")
+	default:
+		s.serverError(w, "cannot check an enrolment code", tenant, err)
+	}
+}
+
+func (s *SecondFactor) recordProof(r *http.Request, tenant, outcome string, data stepData, user pgtype.UUID, source, reason string) {
+	subject := directory.UUIDString(user)
+	details := map[string]any{"client": data.Client, "via": "browser"}
+	if source != "" {
+		details["source"] = source
+	}
+	if reason != "" {
+		details["reason"] = reason
+	}
+	s.o.Audit.Record(r.Context(), audit.Event{
+		Tenant: tenant, Action: "user.mfa_enrol_proof", Outcome: outcome,
+		Actor: audit.Actor{Type: audit.User, ID: subject, Realm: tenant}, Target: audit.Target{Type: "user", ID: subject},
+		Details: details,
+	})
+}
+
+// usedUp deletes the code of a user whose factor is set up now.
+func (s *SecondFactor) usedUp(r *http.Request, tenant string, user pgtype.UUID) {
+	if s.o.Enrol == nil {
+		return
+	}
+	if err := s.o.Enrol.Store.Forget(r.Context(), tenant, user); err != nil {
+		s.o.Logger.Error("cannot delete an enrolment code", "tenant", logsafe.Clean(tenant), "error", err.Error())
+	}
 }

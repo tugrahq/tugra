@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
@@ -82,6 +83,8 @@ type Mail struct {
 	Invitations *invitation.Service
 	// Notices tells users of a new email address. It may be nil.
 	Notices *notice.Notifier
+	// EnrolCodes issues the one-time codes that set up the first second factor.
+	EnrolCodes *enrolcode.Store
 }
 
 // New returns the management API of the instance served at publicURL.
@@ -274,6 +277,14 @@ func (systemRealmError) Is(target error) bool { return target == management.ErrS
 // which only the command line of the binary does.
 var errCommandLine = errors.New("the second factor of a user of the system realm is reset from the command line: tugra mfa reset <login>")
 
+// commandLineError refuses something that only the command line of the binary
+// does, with its own text.
+type commandLineError string
+
+func (e commandLineError) Error() string { return string(e) }
+
+func (commandLineError) Is(target error) bool { return target == errCommandLine }
+
 // lock takes the management lock of the tenant, or gives up after lockWait.
 func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, lockWait)
@@ -391,6 +402,8 @@ func (c *call) fail(err error) {
 		status, body = http.StatusBadRequest, errorBody{"invalid_request", err.Error()}
 	case errors.Is(err, errCommandLine):
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
+	case errors.Is(err, enrolcode.ErrNoUser):
+		status, body = http.StatusConflict, errorBody{"conflict", "the user is not active"}
 	case errors.Is(err, directory.ErrNotFound), errors.Is(err, totp.ErrNoFactor), errors.Is(err, totp.ErrNoUser):
 		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
 	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets):

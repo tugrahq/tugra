@@ -40,6 +40,7 @@ type Options struct {
 	// the path is not served.
 	SignInMFA, SignInMFAEnroll, SignInMFAConfirm IssuerHandler
 	MFAEnroll, MFAConfirm, MFARemove             IssuerHandler
+	SignInMFAEnrolCode, MFAEnrolCode             IssuerHandler
 	// Revoke is the revocation endpoint of every issuer. It may be nil, and then
 	// discovery does not name the endpoint. TokenPreflight answers its preflight
 	// requests too.

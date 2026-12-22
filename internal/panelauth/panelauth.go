@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
@@ -70,7 +71,10 @@ type Options struct {
 	Challenges    *onetime.Store
 	Audit         *audit.Recorder
 	// Limiter counts the lookups of challenges. Without it they are not limited.
-	Limiter  *ratelimit.Limiter
+	Limiter *ratelimit.Limiter
+	// Enrol sends and checks the codes that set up the first factor under the
+	// required policy. Without it nobody can set one up there.
+	Enrol    *enrolcode.Service
 	ClientIP *clientip.Resolver
 	Logger   *slog.Logger
 }
@@ -90,6 +94,7 @@ func (e *Endpoint) Handler() http.Handler {
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa", e.MFA)
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/enroll", e.MFAEnroll)
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/confirm", e.MFAConfirm)
+	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/enrol-code", e.MFAEnrolCode)
 	mux.HandleFunc(Prefix, func(w http.ResponseWriter, _ *http.Request) {
 		headers(w)
 		fail(w, http.StatusNotFound, "not_found")
@@ -108,12 +113,17 @@ type challengeRequest struct {
 	Realm     string `json:"realm"`
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	// EnrolmentCode is the one-time code that sets up the first factor.
+	EnrolmentCode string `json:"enrolment_code"`
 }
 
 type challengeResponse struct {
 	Status    string `json:"status"`
 	Challenge string `json:"challenge"`
 	ExpiresIn int    `json:"expires_in"`
+	// Proof is set when the user has to prove something besides the password
+	// before the factor is set up: enrolment_code.
+	Proof string `json:"proof,omitempty"`
 }
 
 type qrBody struct {
@@ -273,11 +283,11 @@ func (e *Endpoint) SignIn(w http.ResponseWriter, r *http.Request) {
 		e.serverError(w, "cannot issue a challenge", realm, err)
 		return
 	}
-	status := statusMFARequired
+	status, proof := statusMFARequired, ""
 	if step == kindEnroll {
-		status = statusMFAEnrollmentRequired
+		status, proof = statusMFAEnrollmentRequired, "enrolment_code"
 	}
-	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds())})
+	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof})
 }
 
 // next says what the user has to do after the password: type a code if they
@@ -513,7 +523,7 @@ func (e *Endpoint) MFAEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	realm, user, ok := e.open(w, r, req, kindEnroll)
-	if !ok {
+	if !ok || !e.proved(w, r, realm, user, req) {
 		return
 	}
 	account, err := directory.GetUser(r.Context(), e.o.Pool, realm, user)
@@ -545,7 +555,7 @@ func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	realm, user, ok := e.open(w, r, req, kindEnroll)
-	if !ok || !codeGiven(w, req.Code) {
+	if !ok || !e.proved(w, r, realm, user, req) || !codeGiven(w, req.Code) {
 		return
 	}
 	switch err := e.o.Factors.Confirm(r.Context(), realm, user, req.Code); {
@@ -566,6 +576,7 @@ func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request) {
 		e.codeRefused(w, r, realm, "user.mfa_enroll", user, err)
 		return
 	}
+	e.usedUp(r, realm, user)
 	e.finish(w, r, realm, user, req.Challenge)
 }
 

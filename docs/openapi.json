@@ -461,6 +461,24 @@
         },
         "type": "object"
       },
+      "enrolmentCodeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "eight digits, shown once; Tugra stores only a keyed hash; give it to the user, who types it where they set up the second factor",
+            "type": "string"
+          },
+          "expires_in": {
+            "description": "seconds that the code works",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "expires_in"
+        ],
+        "type": "object"
+      },
       "errorResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4108,6 +4126,73 @@
           }
         ],
         "summary": "Reset the second factor of a user, which ends their sessions; not for users of the system realm",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/mfa/enrolment-code": {
+      "post": {
+        "operationId": "issueEnrolmentCode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/enrolmentCodeBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Issue a one-time code, shown once, that lets a user without a second factor set up the first one while the tenant requires it; it works for 10 minutes; not for users of the system realm",
         "tags": [
           "Users"
         ],

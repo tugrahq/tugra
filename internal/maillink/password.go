@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/onetime"
@@ -40,7 +42,13 @@ type PasswordPage struct {
 	// Set uses the token up and sets the password. It returns
 	// directory.ErrInvalid for a password that the policy refuses and
 	// onetime.ErrInvalid for a token that does not work.
-	Set    func(ctx context.Context, tenant, token, password string) error
+	Set func(ctx context.Context, tenant, token, password string) error
+	// SetUser is Set for a page that goes on with the user whose password was
+	// set. If it is set, Set is not used.
+	SetUser func(ctx context.Context, tenant, token, password string) (pgtype.UUID, error)
+	// Then, if set, may answer instead of the done page, once the password is
+	// set and SetUser returned the user. It returns true if it answered.
+	Then   func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) bool
 	Texts  PasswordTexts
 	Logger *slog.Logger
 }
@@ -82,7 +90,7 @@ func (p *PasswordPage) Show(w http.ResponseWriter, r *http.Request, tenant, issu
 }
 
 // Submit serves POST: it uses the token up and sets the password.
-func (p *PasswordPage) Submit(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+func (p *PasswordPage) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	token := p.Links.Token(r, tenant)
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 	if !page.SameOrigin(r, p.PublicURL) || !p.CSRF.Valid(tenant, token, r.PostFormValue("csrf")) {
@@ -98,7 +106,13 @@ func (p *PasswordPage) Submit(w http.ResponseWriter, r *http.Request, tenant, _ 
 		p.form(w, http.StatusBadRequest, tenant, token, lengthRule)
 		return
 	}
-	err := p.Set(r.Context(), tenant, token, password)
+	var user pgtype.UUID
+	var err error
+	if p.SetUser != nil {
+		user, err = p.SetUser(r.Context(), tenant, token, password)
+	} else {
+		err = p.Set(r.Context(), tenant, token, password)
+	}
 	switch {
 	case errors.Is(err, directory.ErrInvalid):
 		p.form(w, http.StatusBadRequest, tenant, token, lengthRule)
@@ -108,6 +122,9 @@ func (p *PasswordPage) Submit(w http.ResponseWriter, r *http.Request, tenant, _ 
 		p.serverError(w, tenant, err)
 	default:
 		p.Links.Forget(w, tenant)
+		if p.Then != nil && p.Then(w, r, tenant, issuerURL, user) {
+			return
+		}
 		passwordDone.Render(w, http.StatusOK, p.Texts.DoneTitle, p.Texts)
 	}
 }

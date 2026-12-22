@@ -109,6 +109,17 @@ type LoginRequest struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
+type MfaEnrolmentCode struct {
+	TenantID  string
+	UserID    pgtype.UUID
+	Source    string
+	CodeHash  []byte
+	Failures  int16
+	ProvedFor []byte
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
 type OneTimeToken struct {
 	TenantID   string
 	Hash       []byte

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/api"
@@ -44,6 +45,8 @@ var ctx = context.Background()
 const password = "correct horse battery"
 
 type fixture struct {
+	// then is what the invitation page does after the invitation was accepted.
+	then          func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) bool
 	pool          *pgxpool.Pool
 	queue         *mail.Queue
 	mails         *mailtest.Server
@@ -93,6 +96,9 @@ func newFixture(t *testing.T) *fixture {
 	service, err := invitation.New(invitation.Options{
 		Pool: pool, SMTP: smtp, Queue: f.queue, Limiter: limiter, Audit: recorder,
 		PublicURL: f.url, CSRFKeys: box.DeriveAll("invitation-csrf"), Logger: logger,
+		Then: func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) bool {
+			return f.then != nil && f.then(w, r, tenant, issuerURL, user)
+		},
 	})
 	must(err)
 	direct := signin.NewEndpoint(pool, session.NewService(pool, box, token.NewIssuer(signing)), limiter, totp.NewStore(pool, box, limiter, logger), recorder, logger)
@@ -624,5 +630,29 @@ func TestAcceptLogsALockoutThatCannotBeCleared(t *testing.T) {
 	}
 	if logs := f.log.String(); !strings.Contains(logs, "cannot clear the sign-in lockout") || !strings.Contains(logs, "tenant=acme") {
 		t.Errorf("logs: %s", logs)
+	}
+}
+
+// A page that goes on after the invitation was accepted gets the user whose
+// password was just set, and answers in place of the page that says it is done.
+// The link works once all the same.
+func TestAcceptedInvitationGoesOnWithTheUser(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	link, id := f.invite(t, "ada@acme.com", "staff")
+	var gotTenant, gotIssuer, gotUser string
+	f.then = func(w http.ResponseWriter, _ *http.Request, tenant, issuerURL string, user pgtype.UUID) bool {
+		gotTenant, gotIssuer, gotUser = tenant, issuerURL, directory.UUIDString(user)
+		w.WriteHeader(http.StatusTeapot)
+		return true
+	}
+	if status := newBrowser(t).acceptPage(t, link, password); status != http.StatusTeapot {
+		t.Fatalf("accept: %d", status)
+	}
+	if gotTenant != "acme" || gotUser != id || !strings.HasPrefix(gotIssuer, f.url) {
+		t.Errorf("tenant %q, issuer %q, user %q, want user %q", gotTenant, gotIssuer, gotUser, id)
+	}
+	if status := newBrowser(t).acceptPage(t, link, "another long password"); status != http.StatusBadRequest {
+		t.Fatalf("second use of the link: %d", status)
 	}
 }

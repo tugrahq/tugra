@@ -7,7 +7,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { admin, asAdmin, inspect, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, tabStops, totp } from "./support";
+import { admin, asAdmin, codeFor, inspect, issueCode, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, proveEnrolment, tabStops, totp } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
@@ -162,9 +162,24 @@ test("a second factor is set up at the sign-in, and an administrator resets it",
   await mfa.getByRole("button", { name: "Change policy" }).click();
   await expect(mfa).toContainText("required.");
 
+  // The password alone does not set up the first factor: the sign-in asks for a code that an administrator issues.
   const context = await browser.newContext(info.project.use);
   const ann = await context.newPage();
-  await panelSignInWithEnrolment(ann, tenant, `ann-${suffix}@e2e.test`, password.ann, () => inspect(ann, info, "sign-in-enrol"));
+  await panelSignIn(ann, tenant, `ann-${suffix}@e2e.test`, password.ann);
+  await expect(ann.getByLabel("Enrolment code")).toBeVisible();
+  await expect(ann.getByRole("button", { name: "Send me a code by email" })).toBeVisible();
+  await expect(ann.locator(".secret")).toHaveCount(0);
+  await inspect(ann, info, "sign-in-enrol-proof");
+  // A wrong code leaves the person where they are.
+  await proveEnrolment(ann, "00000000");
+  await expect(ann.getByRole("alert")).toContainText("enrolment code is not right");
+  await expect(ann.locator(".secret")).toHaveCount(0);
+  // No email server is set up, so the code by email is not available: the page says whom to ask.
+  await ann.getByRole("button", { name: "Send me a code by email" }).click();
+  await expect(ann.getByRole("alert")).toContainText("Ask an administrator");
+  await ann.getByRole("button", { name: "Start again" }).click();
+  const code = await codeFor(browser, info, at("users"), "Ann Support");
+  await panelSignInWithEnrolment(ann, tenant, `ann-${suffix}@e2e.test`, password.ann, code, () => inspect(ann, info, "sign-in-enrol"));
   await expect(ann.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
   await panelSignOut(ann);
   await context.close();
@@ -176,6 +191,18 @@ test("a second factor is set up at the sign-in, and an administrator resets it",
   await factor.getByRole("button", { name: "Reset second factor" }).click();
   await factor.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(factor).toContainText("Not set up");
+
+  // A user without a factor gets an enrolment code, shown once and not kept by the browser.
+  await expect(factor.getByRole("button", { name: "Reset second factor" })).toHaveCount(0);
+  const issued = await issueCode(page);
+  expect(issued).toMatch(/^\d{8}$/);
+  await inspect(page, info, "user-enrolment-code");
+  const kept = await page.evaluate(() => JSON.stringify([window.localStorage, window.sessionStorage, document.cookie]));
+  expect(kept).not.toContain(issued);
+  expect(page.url()).not.toContain(issued);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Second factor" })).toContainText("Not set up");
+  await expect(page.locator("#enrolment-code")).toHaveCount(0);
 });
 
 test("the audit log shows what happened, with filters, paging, details as text and links", async ({ page }, info) => {
@@ -248,7 +275,8 @@ test("the audit log shows what happened, with filters, paging, details as text a
   await expect(list.getByRole("listitem").first()).toContainText("anonymous");
 });
 
-test("the built-in pages of the tenant have no violation, and the second factor of a user works there", async ({ page }, info) => {
+test("the built-in pages of the tenant have no violation, and the second factor of a user works there", async ({ page, browser }, info) => {
+  const bobCode = await codeFor(browser, info, at("users"), "Bob Plain");
   const origin = info.project.use.baseURL ?? "";
   const verifier = "e2e-" + "x".repeat(50);
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -260,6 +288,14 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   await page.getByLabel(/email or username/i).fill(`bob-${suffix}@e2e.test`);
   await page.getByLabel(/password/i).fill(password.bob);
   await page.getByRole("button", { name: /sign in/i }).click();
+  // The password is not enough: the page asks for a code first.
+  await expect(page.getByRole("heading", { name: "Confirm that it is you" })).toBeVisible();
+  await inspect(page, info, "builtin-mfa-proof");
+  await page.getByLabel("Enrolment code").fill("00000000");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("alert")).toContainText("not right");
+  await page.getByLabel("Enrolment code").fill(bobCode);
+  await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Set up a second factor" })).toBeVisible();
   await inspect(page, info, "builtin-mfa-offer");
   await page.getByRole("button", { name: "Set up" }).click();
@@ -295,7 +331,8 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   await inspect(page, info, "builtin-mfa-code");
 });
 
-test("the chosen tenant stays while moving through the menu, and is gone after another sign-in", async ({ page }, info) => {
+test("the chosen tenant stays while moving through the menu, and is gone after another sign-in", async ({ page, browser }, info) => {
+  const cyCode = await codeFor(browser, info, at("users"), "Cy Viewer");
   await asAdmin(page);
   const picker = page.getByLabel("Tenant", { exact: true });
   await expect(picker).toHaveValue("system");
@@ -339,7 +376,7 @@ test("the chosen tenant stays while moving through the menu, and is gone after a
 
   // A tenant user in the same tab sees their own tenant, whatever was chosen before.
   // The policy of the tenant asks for a second factor by now, so Cy sets one up.
-  await panelSignInWithEnrolment(page, tenant, `cy-${suffix}@e2e.test`, password.cy);
+  await panelSignInWithEnrolment(page, tenant, `cy-${suffix}@e2e.test`, password.cy, cyCode);
   await menu.getByRole("link", { name: "Users" }).click();
   expect(new URL(page.url()).searchParams.has("tenant")).toBe(false);
   await expect(page.getByLabel("Tenant", { exact: true })).toHaveCount(0);

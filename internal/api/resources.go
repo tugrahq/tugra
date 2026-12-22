@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/management"
@@ -71,6 +73,7 @@ func (a *API) routes() []route {
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
 		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user, which ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
+		{method: "POST", path: user + "/mfa/enrolment-code", permission: usersWrite, tag: "Users", summary: "Issue a one-time code, shown once, that lets a user without a second factor set up the first one while the tenant requires it; it works for 10 minutes; not for users of the system realm", response: enrolmentCodeBody{}, status: created, guarded: true, audit: "user.mfa_enrol_code_issue", handle: issueEnrolmentCode},
 		{method: "GET", path: sessions, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
@@ -367,6 +370,34 @@ func resetMFA(c *call) (any, error) {
 		return nil, err
 	}
 	return nil, c.factors.Reset(c.ctx(), c.tenant, id)
+}
+
+// issueEnrolmentCode makes a code that lets the user set up the first factor,
+// for a user who cannot get it by email. It replaces the code that the user had.
+func issueEnrolmentCode(c *call) (any, error) {
+	if c.tenant == directory.SystemTenant {
+		return nil, commandLineError("the enrolment code of a user of the system realm is issued from the command line: tugra mfa enrol-code <login>")
+	}
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	confirmed, err := c.factors.Confirmed(c.ctx(), c.tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	if confirmed {
+		return nil, fmt.Errorf("%w: the user has a second factor already; reset it first", directory.ErrExists)
+	}
+	if c.mail.EnrolCodes == nil {
+		return nil, errors.New("enrolment codes are not set up")
+	}
+	code, err := c.mail.EnrolCodes.Issue(c.ctx(), c.tenant, id, enrolcode.SourceAdmin)
+	if err != nil {
+		return nil, err
+	}
+	c.details = map[string]any{"expires_in": int(enrolcode.TTL.Seconds())}
+	return enrolmentCodeBody{Code: code, ExpiresIn: int(enrolcode.TTL.Seconds())}, nil
 }
 
 // user reads a user. A deleted user does not exist for the API.

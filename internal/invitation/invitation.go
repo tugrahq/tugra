@@ -45,6 +45,11 @@ type Options struct {
 	// accepted.
 	CSRFKeys [][]byte
 	Logger   *slog.Logger
+	// Then, if set, may answer after an invitation was accepted, instead of
+	// the page that says it is done. It returns true if it answered. It is how a
+	// tenant that requires a second factor sets up the first one right away: the
+	// invitation proved control of the email address.
+	Then func(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) bool
 }
 
 // Service sends invitations and serves the page of their links.
@@ -64,7 +69,7 @@ func New(o Options) (*Service, error) {
 	s := &Service{o: o, tokens: onetime.New(o.Pool), links: links}
 	s.page = &maillink.PasswordPage{
 		Links: links, Tokens: s.tokens, Purpose: directory.PurposeInvitation, CSRF: page.NewCSRF(o.CSRFKeys...),
-		PublicURL: o.PublicURL, Set: s.Accept, Logger: o.Logger,
+		PublicURL: o.PublicURL, SetUser: s.accept, Then: o.Then, Logger: o.Logger,
 		Texts: maillink.PasswordTexts{
 			Title: "Accept your invitation", Note: "Choose a password for your account.", Button: "Create account",
 			DoneTitle: "Invitation accepted", Done: "Go to the application and sign in with your email address and password.",
@@ -199,16 +204,22 @@ func (s *Service) send(ctx context.Context, tenant string, user directory.User, 
 // directory.ErrInvalid for a password that the policy refuses, which leaves the
 // token unused.
 func (s *Service) Accept(ctx context.Context, tenant, token, password string) error {
+	_, err := s.accept(ctx, tenant, token, password)
+	return err
+}
+
+// accept is Accept that returns the id of the user.
+func (s *Service) accept(ctx context.Context, tenant, token, password string) (pgtype.UUID, error) {
 	// Before the password is hashed, which is costly on purpose.
 	if _, err := s.tokens.Peek(ctx, tenant, directory.PurposeInvitation, token); err != nil {
-		return err
+		return pgtype.UUID{}, err
 	}
 	if !signin.ValidPassword(password) {
-		return fmt.Errorf("%w: the password is too short or too long", directory.ErrInvalid)
+		return pgtype.UUID{}, fmt.Errorf("%w: the password is too short or too long", directory.ErrInvalid)
 	}
 	user, err := directory.AcceptInvitation(ctx, s.o.Pool, tenant, token, password)
 	if err != nil {
-		return err
+		return pgtype.UUID{}, err
 	}
 	// Attempts to sign in before there was a password do not lock the user out.
 	if err := s.o.Limiter.ClearUser(ctx, ratelimit.SignIn, tenant, user.Subject(), user.Email, user.Username); err != nil {
@@ -219,7 +230,7 @@ func (s *Service) Accept(ctx context.Context, tenant, token, password string) er
 		Actor:  audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
 		Target: audit.Target{Type: "user", ID: user.Subject()},
 	})
-	return nil
+	return user.ID, nil
 }
 
 // Show serves GET of the page of a link.

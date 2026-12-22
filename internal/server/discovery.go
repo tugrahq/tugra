@@ -223,6 +223,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	for path, h := range map[string]IssuerHandler{
 		signin.MFAPath: o.SignInMFA, signin.MFAEnrollPath: o.SignInMFAEnroll, signin.MFAConfirmPath: o.SignInMFAConfirm,
 		signin.SelfEnrollPath: o.MFAEnroll, signin.SelfConfirmPath: o.MFAConfirm, signin.SelfRemovePath: o.MFARemove,
+		signin.MFAEnrolCodePath: o.SignInMFAEnrolCode, signin.SelfEnrolCodePath: o.MFAEnrolCode,
 	} {
 		if h != nil {
 			handle(http.MethodPost, path, h)

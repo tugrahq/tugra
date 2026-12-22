@@ -338,10 +338,15 @@ func TestRequiredPolicyEnrolsThroughTheChallenge(t *testing.T) {
 	if res := post("", map[string]any{"code": "123456"}); res.status != 400 || res.body["error"] != "invalid_challenge" {
 		t.Errorf("code step: %d %s", res.status, res.raw)
 	}
-	if res := post("/confirm", map[string]any{"code": "123456"}); res.status != 409 || res.body["error"] != "mfa_not_enrolled" {
+	if res := post("/confirm", map[string]any{"code": "123456"}); res.status != 401 || res.body["error"] != "enrolment_code_required" {
+		t.Errorf("confirm before the enrolment code: %d %s", res.status, res.raw)
+	}
+	code := f.adminCode(t)
+	if res := post("/confirm", map[string]any{"code": "123456", "enrolment_code": code}); res.status != 409 || res.body["error"] != "mfa_not_enrolled" {
 		t.Errorf("confirm before enrolling: %d %s", res.status, res.raw)
 	}
 
+	// The code proved once is enough for the whole set-up of this sign-in.
 	first := post("/enroll", nil)
 	second := post("/enroll", nil)
 	secret, _ := second.body["secret"].(string)
@@ -665,7 +670,15 @@ func TestSystemRealmSecondFactor(t *testing.T) {
 	if res.body["status"] != "mfa_enrollment_required" {
 		t.Fatalf("%s", res.raw)
 	}
-	enrol := post("/sign-in/mfa/enroll", map[string]any{"challenge": res.body["challenge"]})
+	if bare := post("/sign-in/mfa/enroll", map[string]any{"challenge": res.body["challenge"]}); bare.status != 401 || bare.body["error"] != "enrolment_code_required" {
+		t.Fatalf("without a code: %d %s", bare.status, bare.raw)
+	}
+	// The system realm has no mail: an administrator issues the code.
+	code, err := f.kit.Store.Issue(ctx, directory.SystemTenant, root.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrol := post("/sign-in/mfa/enroll", map[string]any{"challenge": res.body["challenge"], "enrolment_code": code})
 	factor, _ := enrol.body["secret"].(string)
 	if enrol.status != 200 || !strings.Contains(enrol.body["uri"].(string), "Tugra") || !strings.Contains(enrol.body["uri"].(string), "root") {
 		t.Fatalf("%d %s", enrol.status, enrol.raw)
@@ -794,4 +807,14 @@ func TestRequiredPolicyKeepsRefreshTokensAndAsksAtTheNextSignIn(t *testing.T) {
 	if policy, err := directory.GetMFAPolicy(ctx, f.pool, "acme"); err != nil || policy != directory.MFARequired {
 		t.Errorf("%q %v", policy, err)
 	}
+}
+
+// adminCode issues an enrolment code of ada as an administrator would.
+func (f fixture) adminCode(t *testing.T) string {
+	t.Helper()
+	code, err := f.kit.Store.Issue(context.Background(), "acme", f.ada.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
 }
