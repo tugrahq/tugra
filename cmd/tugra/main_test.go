@@ -93,9 +93,16 @@ func TestRunFails(t *testing.T) {
 	}
 	defer func() { _ = busy.Close() }()
 
-	for name, c := range map[string]struct{ databaseURL, listen, want string }{
-		"database unreachable": {"postgres://u@127.0.0.1:1/x", "127.0.0.1:0", "database not reachable"},
-		"address in use":       {dbtest.New(t), busy.Addr().String(), "address already in use"},
+	// The timeout is a limit for a hang, not part of the check. Startup reaches
+	// the listener only after the migrations, and how long they take depends on
+	// the machine, so "address in use" waits for the real error. An unreachable
+	// database is only reported when the context ends, so that case is short.
+	for name, c := range map[string]struct {
+		databaseURL, listen, want string
+		timeout                   time.Duration
+	}{
+		"database unreachable": {"postgres://u@127.0.0.1:1/x", "127.0.0.1:0", "database not reachable", 2 * time.Second},
+		"address in use":       {dbtest.New(t), busy.Addr().String(), "address already in use", 2 * time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := map[string]string{
@@ -104,7 +111,7 @@ func TestRunFails(t *testing.T) {
 				"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
 				"TUGRA_LISTEN_ADDR":    c.listen,
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 			defer cancel()
 			err := run(ctx, func(k string) string { return env[k] }, discard)
 			if err == nil || !strings.Contains(err.Error(), c.want) {

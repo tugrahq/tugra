@@ -214,6 +214,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        # cosign pushes the signature to the registry and reads the login of
+        # Docker. helm registry login keeps its own, so without this step the
+        # signature of the chart fails with UNAUTHORIZED (release 0.12.1).
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Package and push the chart
         run: |
           set -euo pipefail

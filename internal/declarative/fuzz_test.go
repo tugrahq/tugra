@@ -17,6 +17,21 @@ const injected = "FUZZ-INJECTED-9f3a1c77d2b04e55a8c6e1f0b7d93a42"
 
 var lineNumber = regexp.MustCompile(`(?m)^line (\d+): `)
 
+// countLines is the number of lines of a file the way YAML counts them, which
+// is the line that an error names. A line break is "\n", "\r\n", a lone "\r",
+// NEL (U+0085), LS (U+2028) or PS (U+2029).
+func countLines(data []byte) int {
+	n := 1
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	for _, r := range text {
+		switch r {
+		case '\n', '\r', '\u0085', '\u2028', '\u2029':
+			n++
+		}
+	}
+	return n
+}
+
 func fuzzEnv() Env {
 	return Env{
 		Lookup:   func(string) (string, bool) { return injected, true },
@@ -44,6 +59,7 @@ func FuzzParse(f *testing.F) {
 		"${\n", "${}", "${file:}", "$${", "{{{{", "\x00", "version: !!binary AAAA\n",
 		"version: 1\ntenants:\n  - id: a\n    name: \"${A\"\n",
 		"version: 1\nunknown: ${A}\n",
+		"tenants:\r- id: \"\"\r", "tenants:\u2028- id: \"\"", "tenants:\u0085- id: \"\"", "tenants:\u2029- id: \"\"", "tenants:\r\n- id: \"\"\r\n",
 		"version: 1\ntenants:\n  - id: a\n    name: A\n  - id: a\n    name: B\n    settings:\n      password_min_length: 8\n",
 	} {
 		f.Add([]byte(seed))
@@ -56,8 +72,8 @@ func FuzzParse(f *testing.F) {
 			}
 			// A line that an error names is a line of the file.
 			for _, m := range lineNumber.FindAllStringSubmatch(err.Error(), -1) {
-				if n, _ := strconv.Atoi(m[1]); n < 1 || n > strings.Count(string(data), "\n")+1 {
-					t.Fatalf("line %d is not in a file of %d lines: %v", n, strings.Count(string(data), "\n")+1, err)
+				if n, _ := strconv.Atoi(m[1]); n < 1 || n > countLines(data) {
+					t.Fatalf("line %d is not in a file of %d lines: %v", n, countLines(data), err)
 				}
 			}
 			return
@@ -110,4 +126,12 @@ func FuzzExpandString(f *testing.F) {
 			t.Fatalf("%q changed to %q although it has no reference", s, out)
 		}
 	})
+}
+
+func TestCountLines(t *testing.T) {
+	for in, want := range map[string]int{"": 1, "a": 1, "a\n": 2, "a\r\nb": 2, "a\rb": 2, "a\u0085b": 2, "a b c": 3, "\r\n\r\n": 3} {
+		if got := countLines([]byte(in)); got != want {
+			t.Errorf("countLines(%q) = %d, want %d", in, got, want)
+		}
+	}
 }
