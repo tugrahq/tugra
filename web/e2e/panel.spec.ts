@@ -1,0 +1,306 @@
+// The flow of administrators through the panel, in one run per colour scheme,
+// each in its own tenant: sign in, a tenant with roles, a client and users, a
+// second factor and its reset, the audit log (filters, paging, an event with
+// markup, a caller without the right), sign out. Every screen on the way is
+// checked with axe and photographed. The steps depend on each other (the
+// tenant, then its users), so they run in order; each signs in by itself.
+
+import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { admin, asAdmin, inspect, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, tabStops, totp } from "./support";
+
+test.describe.configure({ mode: "serial" });
+
+let tenant = "";
+let suffix = "";
+const password = { ann: newPassword(), bob: newPassword(), cy: newPassword() };
+const markup = `<img src=x onerror="window.__pwned=1"><script>window.__pwned=2</script>`;
+
+test.beforeAll(({}, info) => {
+  suffix = `${info.project.name}-${Date.now().toString(36)}`;
+  tenant = `e2e-${suffix}`;
+});
+
+/** The address of a screen for the tenant of this run. */
+const at = (path: string) => `/admin/${path}${path.includes("?") ? "&" : "?"}tenant=${tenant}`;
+
+async function createUser(page: Page, email: string, name: string, pass: string, role?: string): Promise<void> {
+  await page.goto(at("users"));
+  await page.getByRole("button", { name: "Create user" }).first().click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.locator("#create-name").fill(name);
+  await page.getByLabel("Password", { exact: true }).fill(pass);
+  await page.getByRole("button", { name: "Create user" }).last().click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  if (role !== undefined) {
+    const roles = page.getByRole("region", { name: "Roles" });
+    await roles.getByLabel("Role to add").selectOption(role);
+    await roles.getByRole("button", { name: "Add role" }).click();
+    await expect(roles.getByText(role, { exact: true }).first()).toBeVisible();
+  }
+}
+
+test("the sign-in page works with a keyboard and has no violation", async ({ page }, info) => {
+  await page.goto("/admin/");
+  await expect(page.getByLabel("Email or username")).toBeFocused();
+  await inspect(page, info, "sign-in");
+  // A wrong password says so, in words that do not tell what exists.
+  await page.getByLabel("Email or username").fill(admin.login);
+  await page.getByLabel("Password").fill("not-the-password");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("not right");
+  expect(await tabStops(page, 3)).toEqual(["Email or username", "Password", "Sign in"]);
+});
+
+test("the administrator signs in, and the menu has five entries in a sensible tab order", async ({ page }, info) => {
+  await asAdmin(page);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText(["Users", "Roles", "Clients", "Audit log", "Settings"]);
+  await expect(page.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
+  await inspect(page, info, "users-system");
+  expect(await tabStops(page, 6)).toEqual(["Users", "Roles", "Clients", "Audit log", "Settings", "Sign out"]);
+});
+
+test("a tenant is created and its settings are changed, with markup in the page title", async ({ page }, info) => {
+  await asAdmin(page);
+  await page.goto("/admin/settings?view=tenants");
+  await expect(page.getByRole("button", { name: "Create tenant" })).toBeVisible();
+  await inspect(page, info, "tenants");
+  await page.getByRole("button", { name: "Create tenant" }).click();
+  await page.getByLabel("Id", { exact: true }).fill(tenant);
+  await page.getByLabel("Name").fill(`E2E ${suffix}`);
+  await page.getByRole("button", { name: "Create tenant" }).last().click();
+  await expect(page.getByRole("list", { name: "Tenants" })).toContainText(tenant);
+
+  await page.goto(at("settings"));
+  await expect(page.getByRole("region", { name: "MFA policy" })).toBeVisible();
+  await inspect(page, info, "settings");
+  const title = page.getByRole("region", { name: "Page title and logo" });
+  await title.getByRole("button", { name: "Edit page title and logo" }).click();
+  await title.getByLabel("Page title").fill(markup);
+  await title.getByRole("button", { name: "Save" }).click();
+  await expect(title).toContainText(markup);
+  await expect(page.locator("main img, main script")).toHaveCount(0);
+
+  await page.goto(at("settings?view=smtp"));
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await inspect(page, info, "smtp");
+});
+
+test("roles and a client are created", async ({ page }, info) => {
+  await asAdmin(page);
+  const make = async (id: string, permissions: string[]) => {
+    await page.goto(at("roles"));
+    await page.getByRole("button", { name: "Create role" }).first().click();
+    await page.getByLabel("Id", { exact: true }).fill(id);
+    for (const p of permissions) await page.getByLabel(p, { exact: true }).check();
+    await page.getByRole("button", { name: "Create role" }).last().click();
+    await expect(page.getByRole("heading", { name: id, level: 1 })).toBeVisible();
+  };
+  await make("support", ["tugra:users:read", "tugra:users:write", "tugra:roles:read", "tugra:audit:read"]);
+  await inspect(page, info, "role");
+  await make("viewer", ["tugra:users:read"]);
+  await page.goto(at("roles"));
+  await expect(page.getByRole("list", { name: "Roles" })).toContainText("support");
+  await inspect(page, info, "roles");
+  await page.goto(at("roles?view=permissions"));
+  await expect(page.getByText("There are no application permissions yet.")).toBeVisible();
+  await inspect(page, info, "permissions");
+
+  await page.goto(at("clients"));
+  await page.getByRole("button", { name: "Create client" }).first().click();
+  await page.getByLabel("Id", { exact: true }).fill("app");
+  await page.getByLabel("Public client").check();
+  await page.getByLabel("authorization_code").check();
+  await page.getByLabel("openid").check();
+  await page.getByLabel("Redirect URIs", { exact: true }).fill(`${info.project.use.baseURL}/cb`);
+  await page.getByRole("button", { name: "Create client" }).last().click();
+  await expect(page.getByRole("heading", { name: "app", level: 1 })).toBeVisible();
+  await inspect(page, info, "client");
+  await page.goto(at("clients"));
+  await expect(page.getByRole("list", { name: "Clients" })).toContainText("app");
+  await inspect(page, info, "clients");
+});
+
+test("users are created, an invitation says that there is no email server, and a caller without the audit right does not see the log", async ({ page, browser }, info) => {
+  await asAdmin(page);
+  await createUser(page, `ann-${suffix}@e2e.test`, "Ann Support", password.ann, "support");
+  await inspect(page, info, "user");
+  await createUser(page, `bob-${suffix}@e2e.test`, "Bob Plain", password.bob);
+  await createUser(page, `cy-${suffix}@e2e.test`, "Cy Viewer", password.cy, "viewer");
+  await page.goto(at("users"));
+  await expect(page.getByRole("list", { name: "Users" })).toContainText("Cy Viewer");
+  await inspect(page, info, "users");
+  await page.getByRole("button", { name: "Invite user" }).first().click();
+  await page.getByLabel("Email", { exact: true }).fill(`new-${suffix}@e2e.test`);
+  await page.getByRole("button", { name: "Send invitation" }).click();
+  await expect(page.getByRole("alert")).toContainText("No email server is set up");
+  await inspect(page, info, "invite");
+  await page.goto(at("users/invitations"));
+  await inspect(page, info, "invitations");
+
+  // Cy may read users, but not the audit log: no menu entry, and a plain note at the address.
+  const context = await browser.newContext(info.project.use);
+  const cy = await context.newPage();
+  await panelSignIn(cy, tenant, `cy-${suffix}@e2e.test`, password.cy);
+  const menu = cy.getByRole("navigation", { name: "Main" });
+  await expect(menu.getByRole("link", { name: "Users" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Audit log" })).toHaveCount(0);
+  await cy.goto("/admin/audit-log");
+  await expect(cy.getByText("You do not have the right to read the audit log.")).toBeVisible();
+  await expect(cy.getByRole("list", { name: "Audit events" })).toHaveCount(0);
+  await inspect(cy, info, "audit-without-right");
+  await context.close();
+});
+
+test("a second factor is set up at the sign-in, and an administrator resets it", async ({ page, browser }, info) => {
+  await asAdmin(page);
+  await page.goto(at("settings"));
+  const mfa = page.getByRole("region", { name: "MFA policy" });
+  await mfa.getByRole("button", { name: "Edit mfa policy" }).click();
+  await mfa.getByLabel(/^required/).check();
+  await mfa.getByRole("button", { name: "Save policy" }).click();
+  await mfa.getByRole("button", { name: "Change policy" }).click();
+  await expect(mfa).toContainText("required.");
+
+  const context = await browser.newContext(info.project.use);
+  const ann = await context.newPage();
+  await panelSignInWithEnrolment(ann, tenant, `ann-${suffix}@e2e.test`, password.ann, () => inspect(ann, info, "sign-in-enrol"));
+  await expect(ann.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
+  await panelSignOut(ann);
+  await context.close();
+
+  await page.goto(at("users"));
+  await page.getByRole("link", { name: "Ann Support" }).click();
+  const factor = page.getByRole("region", { name: "Second factor" });
+  await expect(factor).toContainText("Set up");
+  await factor.getByRole("button", { name: "Reset second factor" }).click();
+  await factor.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(factor).toContainText("Not set up");
+});
+
+test("the audit log shows what happened, with filters, paging, details as text and links", async ({ page }, info) => {
+  await asAdmin(page);
+  // Enough events for a second page: two events for each toggle.
+  await page.goto(at("users"));
+  await page.getByRole("link", { name: "Bob Plain" }).click();
+  const state = page.getByRole("region", { name: "Status" });
+  for (let i = 0; i < 20; i++) {
+    const suspend = state.getByRole("button", { name: "Suspend" });
+    await suspend.click(); // asks first
+    await suspend.click();
+    await state.getByRole("button", { name: "Activate" }).click();
+    await expect(suspend).toBeVisible();
+  }
+
+  await page.goto(at("audit-log"));
+  const list = page.getByRole("list", { name: "Audit events" });
+  await expect(list.getByRole("listitem")).toHaveCount(50);
+  await inspect(page, info, "audit-log");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(list.getByRole("listitem")).not.toHaveCount(50);
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+
+  // A filter is in the address, and a link with it shows the same list.
+  await page.getByLabel("Action").fill("user.mfa_reset");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  expect(page.url()).toContain("action=user.mfa_reset");
+  const reset = list.getByRole("listitem").first();
+  await reset.getByRole("button", { name: "user.mfa_reset" }).click();
+  await expect(reset).toContainText("Success");
+  await expect(reset).toContainText("UTC");
+  await expect(reset.getByRole("link", { name: /^user / }).last()).toHaveAttribute("href", /\/admin\/users\//);
+  await inspect(page, info, "audit-log-event");
+  await page.goto(page.url());
+  await expect(page.getByLabel("Action")).toHaveValue("user.mfa_reset");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+
+  // The outcome, behind the same bar, and the filters behind "More filters".
+  await page.getByLabel("Action").fill("");
+  await page.getByLabel("Outcome").selectOption("failure");
+  await page.getByRole("button", { name: "More filters" }).click();
+  await page.getByLabel("Target type").fill("no-such-type");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page.getByText("No event matches these filters.")).toBeVisible();
+  await inspect(page, info, "audit-log-empty");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(list.getByRole("listitem").first()).toBeVisible();
+
+  // A range that ends before it starts is refused on the page.
+  await page.getByLabel("From").fill("2030-01-02T00:00");
+  await page.getByLabel("To").fill("2030-01-01T00:00");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page.getByRole("alert")).toContainText("must be before");
+
+  // The event whose details hold markup is text: no element is made and no script runs.
+  await page.goto(at("audit-log?action=settings.update"));
+  const items = list.getByRole("listitem");
+  await expect(items.first()).toBeVisible();
+  for (const item of await items.all()) await item.getByRole("button").first().click();
+  // The details are JSON text, so the quotes are escaped. Both changes of the settings carry the title.
+  await expect(list.locator("pre").filter({ hasText: JSON.stringify(markup).slice(1, -1) })).toHaveCount(2);
+  await expect(page.locator("main img, main script")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  expect(await tabStops(page, 1)).toEqual(["Users"]);
+
+  // The system realm has its own log, with the failed sign-in of the first test.
+  await page.goto("/admin/audit-log?outcome=failure&action=panel.sign_in");
+  await expect(list.getByRole("listitem").first()).toContainText("anonymous");
+});
+
+test("the built-in pages of the tenant have no violation, and the second factor of a user works there", async ({ page }, info) => {
+  const origin = info.project.use.baseURL ?? "";
+  const verifier = "e2e-" + "x".repeat(50);
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const authorize = `/t/${tenant}/authorize?response_type=code&client_id=app&redirect_uri=${encodeURIComponent(`${origin}/cb`)}&scope=openid&state=s&code_challenge=${challenge}&code_challenge_method=S256`;
+
+  await page.goto(authorize);
+  await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+  await inspect(page, info, "builtin-sign-in");
+  await page.getByLabel(/email or username/i).fill(`bob-${suffix}@e2e.test`);
+  await page.getByLabel(/password/i).fill(password.bob);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page.getByRole("heading", { name: "Set up a second factor" })).toBeVisible();
+  await inspect(page, info, "builtin-mfa-offer");
+  await page.getByRole("button", { name: "Set up" }).click();
+  await inspect(page, info, "builtin-mfa-enrol");
+  const secret = (await page.locator(".secret").textContent()) ?? "";
+  expect(secret.replace(/\s/g, "")).toMatch(/^[A-Z2-7]{16,}$/);
+  await page.getByLabel(/code/i).fill(totp(secret));
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await page.waitForURL(/\/cb\?/);
+
+  await page.goto(`/t/${tenant}/account/mfa`);
+  await expect(page.getByRole("heading").first()).toBeVisible();
+  await inspect(page, info, "builtin-account");
+
+  for (const [name, path] of [
+    ["builtin-forgot-password", `/t/${tenant}/forgot-password`],
+    ["builtin-reset-password", `/t/${tenant}/reset-password`],
+    ["builtin-invitation", `/t/${tenant}/accept-invitation`],
+    ["builtin-sign-out", `/t/${tenant}/logout`],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.locator("body")).not.toBeEmpty();
+    await inspect(page, info, name);
+  }
+
+  // A second sign-in of the same user asks for the code.
+  await page.context().clearCookies();
+  await page.goto(authorize);
+  await page.getByLabel(/email or username/i).fill(`bob-${suffix}@e2e.test`);
+  await page.getByLabel(/password/i).fill(password.bob);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page.getByLabel(/code/i)).toBeVisible();
+  await inspect(page, info, "builtin-mfa-code");
+});
+
+test("signing out ends the session", async ({ page }, info) => {
+  await asAdmin(page);
+  await page.goto("/admin/settings");
+  await panelSignOut(page);
+  await page.goto("/admin/users");
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  await inspect(page, info, "signed-out");
+});

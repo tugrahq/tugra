@@ -9,3 +9,5 @@ coverage.out
 /web/node_modules/
 /internal/panel/dist/*
 !/internal/panel/dist/.gitkeep
+/web/test-results/
+/web/playwright-report/

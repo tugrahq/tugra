@@ -38,6 +38,15 @@ cd .. && go build ./cmd/tugra
 
 `npm run dev` starts Vite on http://localhost:5173/admin/ and forwards `/api` to a Tugra on port 8080. Do not commit anything below `internal/panel/dist` except `.gitkeep`. Add a package only when the panel cannot do without it, commit `package-lock.json` with it, and name the package in the pull request. `npm audit --audit-level=high` has to stay clean.
 
+The browser tests (`web/e2e/`, Playwright with axe) run the admin flows and the built-in pages against the real binary and an EMPTY PostgreSQL database, in light and dark, and check every screen for serious accessibility violations. Build the panel and the binary first, then:
+
+```bash
+./node_modules/.bin/playwright install chromium-headless-shell   # once, and after a Playwright update
+TUGRA_E2E_DATABASE_URL=postgres://postgres@localhost:5432/e2e?sslmode=disable TUGRA_E2E_BIN=$PWD/../tugra npm run e2e
+```
+
+A second run needs a new empty database. Pictures of the screens are in `web/test-results/`; the CI job `panel-e2e` keeps them as an artifact.
+
 Fuzz tests (`Fuzz*` functions) run as plain tests with their seeds in `go test`. To fuzz one target for a while, name the package and the target; Go runs one target at a time:
 
 ```bash
@@ -58,7 +67,7 @@ A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` 
 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, npm packages, images and actions current. The Node major (`Dockerfile`, `panel` job) and the PostgreSQL major are raised by hand. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
-The `panel` job type-checks, tests and builds the web code, runs `npm audit` and checks that the build leaves nothing to commit and ends up in the binary. The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
+The `panel` job type-checks, tests and builds the web code, runs `npm audit` and checks that the build leaves nothing to commit and ends up in the binary. The `panel-e2e` job runs the browser tests. The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
 
 The checks also run every week, and a failure opens an issue.
 
