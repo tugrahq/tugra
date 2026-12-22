@@ -125,6 +125,8 @@ jobs:
       - name: Install the browser
         working-directory: web
         run: ./node_modules/.bin/playwright install --with-deps chromium-headless-shell
+      - name: The Playwright image of the nightly tests matches the version
+        run: scripts/e2e/playwright.sh check-image
       - name: Browser tests
         working-directory: web
         run: npm run e2e
