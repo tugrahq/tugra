@@ -19,7 +19,7 @@ The image holds one static binary and nothing else. The start time is from `dock
 
 The peak is high compared with the idle value because of password hashing. Each hash needs 19 MiB for a few milliseconds, and the Go garbage collector lets the garbage of finished hashes pile up before it runs. Two things keep the peak the same on a small and a large node:
 
-- **At most 4 hashes run at once** in one process, whatever the number of CPUs (fewer on a machine with fewer than 4). The hash cost is unchanged. More sign-ins at the same moment wait for a slot, or end with their request when the client gives up; they are not refused and do not use memory while they wait. Before this limit the number was `GOMAXPROCS`, so a pod without a CPU limit on a 16 core node ran 16 hashes at once and was killed by its 256 MiB limit.
+- **At most 4 hashes run at once** in one process, whatever the number of CPUs (fewer on a machine with fewer than 4). The hash cost is unchanged. More sign-ins at the same moment wait for a slot and do not use memory while they wait. The wait is bounded (see [Load from callers who are not known](#load-from-callers-who-are-not-known)): after 5 seconds for a known account and after 1.5 seconds for a login that is no account, the answer is `429` with `Retry-After: 2`. Before this limit the number was `GOMAXPROCS`, so a pod without a CPU limit on a 16 core node ran 16 hashes at once and was killed by its 256 MiB limit.
 - **The memory limit of the Go runtime is set at start to 80% of the memory limit of the container** (cgroup v2 or v1, standard library only; the log line "memory limit of the Go runtime set from the container" says so). The collector then runs earlier before the container reaches its limit. It does nothing when there is no container limit or when you set `GOMEMLIMIT` yourself, and then your value is used. This is done in the program and not in the chart, because it then also works with `docker run --memory`, Compose and any chart, and it follows a changed `resources.limits.memory` without a second setting.
 
 Peak RSS under 32 concurrent sign-ins, the 256 MiB limit of the chart, the number of CPUs that Tugra sees (3 runs each on the 20 core machine, median and range, `MEMCHECK=1 scripts/bench/run.sh`):
@@ -82,6 +82,19 @@ The same hashes, timed alone, on a machine with 2 workers: 17.5 ms and 91 per se
 Some work can be asked for by anybody who reaches the port, and Tugra bounds it, so that the sizes above hold under attack too.
 
 - **Audit events of failures.** The failures of callers who proved nothing write at most about 73 events in 5 minutes for each realm (see [Failures of anonymous callers](audit.md#failures-of-anonymous-callers)), about 10 MB a day, whatever the number of requests. Measured with 3000 wrong sign-ins to the admin panel from one address, on 2 cores: 3000 audit rows before, 7 after.
+
+- **Hash slots.** A sign-in with a login that is no account (an unknown login, a sign-in to an unknown realm, a locked account) still computes a hash, so that its time does not give the account away. That work is anonymous: it may use at most all slots but one (with one slot, the one), and waits at most 1.5 seconds for it, then gets `429` `too_many_attempts` with `Retry-After: 2`, and the attempt is not counted against the account or the address. The work of known accounts, and of operators who set passwords, always has the last slot, and waits at most 5 seconds. A budget for such checks is counted before the hash: 600 a minute for each realm and 3000 a minute for the instance. Beyond it a sign-in with such a login is answered like a wrong password after the time of a hash, without computing one, so a flood costs no CPU and tells nothing. The cost of the hash is unchanged. IPv6 addresses count by /64 as before and also by /48, which may use 10 times the limit of a /64.
+
+  Measured with a flood of wrong sign-ins from many addresses against one realm, while an administrator signs in, on 2 cores:
+
+  | Attackers at once | Hash work | Administrator sign-in, median | Administrator sign-in, worst |
+  |---|---|---|---|
+  | 64, before | 158 a second | 455 ms | 510 ms |
+  | 64, after | 531 answers a second, most without a hash | 47 ms | 98 ms |
+  | 400, before | 139 a second | 8.8 s | 8.8 s |
+  | 400, after | 600 answers a second | 58 ms | 3.5 s |
+
+  The worst time after is the wait for a database connection when 400 requests start at once, not for a hash slot.
 
 ## How many replicas
 

@@ -49,10 +49,24 @@ func Decoy(ctx context.Context, secret string) error {
 // gets the answer, and takes the time, of a wrong password.
 type Admit func(id string) (bool, error)
 
+// Budget says whether the check of a login that is no account may use a hash:
+// false if the budget for such checks is used up. The check is then not made.
+type Budget func(ctx context.Context) (bool, error)
+
 // AuthenticateUser returns the active user whose email address or username is
 // login, if the password is right. Invited, suspended and deleted users cannot
 // sign in.
 func AuthenticateUser(ctx context.Context, pool *pgxpool.Pool, tenantID, login, secret string, admit Admit) (User, error) {
+	return AuthenticateUserWithin(ctx, pool, tenantID, login, secret, admit, nil)
+}
+
+// AuthenticateUserWithin is AuthenticateUser with a budget for the checks of
+// logins that are no account, for an unknown login, a user who cannot sign in
+// and a user who is not admitted. Such a check hashes a decoy, in the share of
+// the hash slots that is for them (password.Anonymous). When the budget is used
+// up it takes the time of a hash without computing one, and the answer is the
+// same, ErrBadLogin: a flood of them costs no CPU and tells nothing.
+func AuthenticateUserWithin(ctx context.Context, pool *pgxpool.Pool, tenantID, login, secret string, admit Admit, budget Budget) (User, error) {
 	row, err := findByLogin(ctx, dbgen.New(pool), tenantID, login)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return User{}, err
@@ -74,6 +88,19 @@ func AuthenticateUser(ctx context.Context, pool *pgxpool.Pool, tenantID, login, 
 		if !admitted {
 			hash, usable = decoyHash(), false
 		}
+	}
+	if !usable {
+		if budget != nil {
+			within, err := budget(ctx)
+			if err != nil {
+				return User{}, err
+			}
+			if !within {
+				password.Pad(ctx)
+				return User{}, ErrBadLogin
+			}
+		}
+		ctx = password.Anonymous(ctx)
 	}
 	ok, err := password.Verify(ctx, hash, secret)
 	if err != nil {

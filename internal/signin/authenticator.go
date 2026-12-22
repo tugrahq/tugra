@@ -12,6 +12,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/password"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
@@ -45,6 +46,25 @@ func NewAuthenticator(pool *pgxpool.Pool, limiter *ratelimit.Limiter, logger *sl
 	return &Authenticator{pool: pool, limiter: limiter, logger: logger}
 }
 
+// withinBudget counts a check for a login that is no account against the budget
+// of the realm and of the instance, and says whether it is within both.
+func (a *Authenticator) withinBudget(ctx context.Context, tenant string) (bool, error) {
+	for _, c := range []struct {
+		purpose ratelimit.Purpose
+		tenant  string
+	}{{ratelimit.AnonymousSignInAll, directory.SystemTenant}, {ratelimit.AnonymousSignIn, tenant}} {
+		_, err := a.limiter.Allow(ctx, c.purpose, c.tenant, ratelimit.Subjects{})
+		var limited *ratelimit.LimitedError
+		if errors.As(err, &limited) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // Reject answers a sign-in to a realm that does not exist as a sign-in with a
 // wrong password: the attempt counts against the limits of ip, and a hash is
 // computed, so that neither the answer nor its time tells an unknown realm from
@@ -53,10 +73,23 @@ func NewAuthenticator(pool *pgxpool.Pool, limiter *ratelimit.Limiter, logger *sl
 func (a *Authenticator) Reject(ctx context.Context, secret string, ip netip.Addr) error {
 	// The counters are of the system realm, which every installation has. The
 	// attempt is not about an account, so only the address counts.
-	if _, err := a.limiter.Begin(ctx, directory.SystemTenant, "", ip); err != nil {
+	attempt, err := a.limiter.Begin(ctx, directory.SystemTenant, "", ip)
+	if err != nil {
 		return err
 	}
-	if err := directory.Decoy(ctx, secret); err != nil {
+	if within, err := a.withinBudget(ctx, directory.SystemTenant); err != nil {
+		return err
+	} else if !within {
+		password.Pad(ctx)
+		return ErrBadCredentials
+	}
+	if err := directory.Decoy(password.Anonymous(ctx), secret); err != nil {
+		if errors.Is(err, password.ErrBusy) {
+			if err := attempt.Cancel(ctx); err != nil {
+				a.logger.Error("cannot give the attempt back", "error", err.Error())
+			}
+			return &ratelimit.LimitedError{RetryAfter: password.RetryAfter, Busy: true}
+		}
 		return err
 	}
 	return ErrBadCredentials
@@ -77,7 +110,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 	// time tell them apart. Over this limit the answer is the one of a wrong
 	// password: a 429 would tell that two logins belong to one user.
 	var byID *ratelimit.Attempt
-	user, err := directory.AuthenticateUser(ctx, a.pool, tenant, login, secret, func(id string) (bool, error) {
+	user, err := directory.AuthenticateUserWithin(ctx, a.pool, tenant, login, secret, func(id string) (bool, error) {
 		if id == "" {
 			id = "login:" + identity.Normalize(login)
 		}
@@ -88,9 +121,21 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 			return false, nil
 		}
 		return err == nil, err
-	})
+	}, func(ctx context.Context) (bool, error) { return a.withinBudget(ctx, tenant) })
 	if errors.Is(err, directory.ErrBadLogin) {
 		return directory.User{}, ErrBadCredentials
+	}
+	if errors.Is(err, password.ErrBusy) {
+		// No hash was made, so the attempt is not the caller's to pay for.
+		for _, counted := range []*ratelimit.Attempt{attempt, byID} {
+			if counted == nil {
+				continue
+			}
+			if err := counted.Cancel(ctx); err != nil {
+				a.logger.Error("cannot give the attempts back", "tenant", logsafe.Clean(tenant), "error", err.Error())
+			}
+		}
+		return directory.User{}, &ratelimit.LimitedError{RetryAfter: password.RetryAfter, Busy: true}
 	}
 	if err != nil {
 		return directory.User{}, err

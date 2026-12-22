@@ -608,3 +608,59 @@ func TestOnlyTheAttemptThatStartsALockIsMarked(t *testing.T) {
 		t.Fatalf("the second lockout: %+v", second)
 	}
 }
+
+func TestIPv6PrefixesOfOneSiteShareALargerLimit(t *testing.T) {
+	f := newFixture(t)
+	small := ratelimit.Purpose{Name: "small", Source: ratelimit.Rule{Max: 2, Window: time.Hour, Lockout: 10 * time.Minute}}
+	// Each /64 of one /48 has its own limit of 2, and the /48 allows 20 in all.
+	allowed := 0
+	for i := 0; i < 40; i++ {
+		ip := netip.MustParseAddr(fmt.Sprintf("2001:db8:1:%x::1", i+1))
+		if _, limited := f.allow(t, small, "acme", ratelimit.Subjects{Source: ip}); limited == nil {
+			allowed++
+		}
+	}
+	if want := 2 * ratelimit.AggregateFactor; allowed != want {
+		t.Fatalf("%d attempts allowed from one /48, want %d", allowed, want)
+	}
+	_, limited := f.allow(t, small, "acme", ratelimit.Subjects{Source: netip.MustParseAddr("2001:db8:1:ffff::9")})
+	if limited == nil || limited.Counter != "ip48" {
+		t.Errorf("the refusal: %+v", limited)
+	}
+	// Another /48 and IPv4 are not affected.
+	for _, other := range []string{"2001:db8:2::1", "192.0.2.77"} {
+		if _, limited := f.allow(t, small, "acme", ratelimit.Subjects{Source: netip.MustParseAddr(other)}); limited != nil {
+			t.Errorf("%s is limited: %+v", other, limited)
+		}
+	}
+	// A /64 alone is still limited as before.
+	one := netip.MustParseAddr("2001:db8:3::1")
+	_, _ = f.allow(t, small, "acme", ratelimit.Subjects{Source: one})
+	_, _ = f.allow(t, small, "acme", ratelimit.Subjects{Source: one})
+	if _, limited := f.allow(t, small, "acme", ratelimit.Subjects{Source: one}); limited == nil || limited.Counter != "ip" {
+		t.Errorf("a single /64: %+v", limited)
+	}
+}
+
+func TestCancelGivesEveryAttemptBack(t *testing.T) {
+	f := newFixture(t)
+	ip := netip.MustParseAddr("192.0.2.5")
+	for range 4 {
+		attempt, ok := f.try(t, "acme", "ada@acme.com", ip)
+		if !ok {
+			t.Fatal("refused")
+		}
+		if err := attempt.Cancel(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Four cancelled attempts used nothing: the account still has all 5.
+	for i := 1; i <= 5; i++ {
+		if _, ok := f.try(t, "acme", "ada@acme.com", ip); !ok {
+			t.Fatalf("attempt %d was refused after cancelled ones", i)
+		}
+	}
+	if _, ok := f.try(t, "acme", "ada@acme.com", ip); ok {
+		t.Error("the sixth attempt was allowed")
+	}
+}
