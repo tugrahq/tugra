@@ -52,6 +52,40 @@ jobs:
           go-version-file: go.mod
       - run: go test -race ./...
 
+  panel:
+    # The admin panel in web/: types, tests, the build, and the audit of the
+    # packages. The lock file is the only source of versions, and install scripts
+    # of packages do not run.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - run: npm run build
+      - name: The build leaves nothing to commit
+        run: test -z "$(git status --porcelain)"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The binary holds the build
+        working-directory: .
+        run: |
+          set -e
+          go build -o /tmp/tugra ./cmd/tugra
+          grep -q 'Tugra admin panel' /tmp/tugra
+          # the name of the script of the build is in the binary
+          grep -q "$(basename internal/panel/dist/assets/*.js)" /tmp/tugra
+
   fuzz:
     # A short run on every change. The seeds also run as part of the test job.
     runs-on: ubuntu-latest
@@ -192,7 +226,7 @@ jobs:
 
   report:
     runs-on: ubuntu-latest
-    needs: [lint, test, fuzz, image, chart, upgrade, govulncheck, sonar, conformance]
+    needs: [lint, test, panel, fuzz, image, chart, upgrade, govulncheck, sonar, conformance]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     permissions:
       issues: write

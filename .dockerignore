@@ -3,3 +3,12 @@
 !go.sum
 !cmd
 !internal
+!web/package.json
+!web/package-lock.json
+!web/.npmrc
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src
+# Built panel files come from the panel stage, never from the working tree.
+internal/panel/dist

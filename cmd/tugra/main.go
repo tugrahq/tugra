@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -33,6 +34,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/panel"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -235,8 +237,18 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("logout-csrf"), Logger: logger,
 	})
 	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
+	var adminPanel http.Handler
+	if cfg.Panel {
+		adminPanel = panel.Handler()
+		if !panel.Built() {
+			logger.Warn("this binary holds no built admin panel; /admin/ shows a notice")
+		}
+	} else {
+		logger.Info("the admin panel is turned off")
+	}
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
 		Ready:      pool.Ping,
+		Panel:      adminPanel,
 		Metrics:    meter.Handler(),
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,

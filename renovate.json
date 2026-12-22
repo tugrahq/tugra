@@ -24,6 +24,13 @@
       "groupName": "go toolchain"
     },
     {
+      "description": "The Node major of the panel build is raised by hand, together with CI and the docs, and only to a long-term support release",
+      "matchDatasources": ["docker", "node-version"],
+      "matchDepNames": ["node", "mirror.gcr.io/library/node"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "The PostgreSQL major is raised by hand, together with the docs; minor and patch updates stay enabled",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["postgres", "mirror.gcr.io/library/postgres"],

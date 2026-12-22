@@ -25,6 +25,19 @@ TUGRA_TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=di
 go build ./cmd/tugra
 ```
 
+The admin panel is a React app in `web/`. A plain `go build` and `go test` work without Node and give a binary whose `/admin/` says that the panel was not built. To build the panel into the binary you need Node 24 or newer:
+
+```bash
+cd web
+npm ci --ignore-scripts   # install scripts of packages never run
+npm run typecheck         # strict TypeScript, also the lint of the web code
+npm test                  # Vitest
+npm run build             # writes internal/panel/dist, which git ignores
+cd .. && go build ./cmd/tugra
+```
+
+`npm run dev` starts Vite on http://localhost:5173/admin/ and forwards `/api` to a Tugra on port 8080. Do not commit anything below `internal/panel/dist` except `.gitkeep`. Add a package only when the panel cannot do without it, commit `package-lock.json` with it, and name the package in the pull request. `npm audit --audit-level=high` has to stay clean.
+
 Fuzz tests (`Fuzz*` functions) run as plain tests with their seeds in `go test`. To fuzz one target for a while, name the package and the target; Go runs one target at a time:
 
 ```bash
@@ -43,9 +56,9 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.31.1 g
 
 A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The jobs `fuzz`, `upgrade`, `dco` and `codeql` also run; they become required checks once the first release exists. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
 
-[Renovate](https://docs.renovatebot.com/) keeps Go, modules, images and actions current. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
+[Renovate](https://docs.renovatebot.com/) keeps Go, modules, npm packages, images and actions current. The Node major (`Dockerfile`, `panel` job) and the PostgreSQL major are raised by hand. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
-The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
+The `panel` job type-checks, tests and builds the web code, runs `npm audit` and checks that the build leaves nothing to commit and ends up in the binary. The `fuzz` job fuzzes each target for 20 seconds. CodeQL scans the Go code in its own workflow and reports to the Security tab.
 
 The checks also run every week, and a failure opens an issue.
 

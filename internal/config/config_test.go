@@ -35,6 +35,18 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestLoadPanel(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "true": true, "1": true, "false": false, " FALSE ": false, "0": false} {
+		c, err := Load(env(map[string]string{"TUGRA_PANEL_ENABLED": value}))
+		if err != nil || c.Panel != want {
+			t.Errorf("TUGRA_PANEL_ENABLED=%q: Panel = %v, err = %v, want %v", value, c.Panel, err, want)
+		}
+	}
+	if _, err := Load(env(map[string]string{"TUGRA_PANEL_ENABLED": "off"})); err == nil || !strings.Contains(err.Error(), "TUGRA_PANEL_ENABLED") {
+		t.Errorf("err = %v, want one that names the setting", err)
+	}
+}
+
 func TestLoadListenAddr(t *testing.T) {
 	c, err := Load(env(map[string]string{"TUGRA_LISTEN_ADDR": "127.0.0.1:9000"}))
 	if err != nil || c.ListenAddr != "127.0.0.1:9000" {

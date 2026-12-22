@@ -32,13 +32,14 @@ The built-in pages (the admin panel is not one of them) are server-rendered HTML
 
 ## Admin panel
 
-Planned for `v1.0`, not built yet. The reasons are in [decisions.md](decisions.md#admin-panel).
+Planned for `v1.0`. So far only the empty app and its build exist: no sign-in and no screens. The reasons are in [decisions.md](decisions.md#admin-panel).
 
-- A React single-page app in TypeScript, built with Vite and embedded with `go:embed`. Nothing is read from disk or other hosts at run time.
-- The built assets are not committed: the `Dockerfile` and CI build them. A plain `go build` needs no Node and gives a binary with a placeholder in place of the panel.
+- A React single-page app in TypeScript, built with Vite and embedded with `go:embed`. Nothing is read from disk or other hosts at run time. The source is in `web/`, the Go package that embeds and serves it is `internal/panel`.
+- It is served at `/admin/`, which does not overlap `/t/`, `/system`, `/api/v1/` or `/metrics`. A file that the build made is sent as it is; a path without a file extension is a screen of the app and gets the start page; every other path is 404. Only `GET` and `HEAD` are answered. `TUGRA_PANEL_ENABLED=false` removes the path.
+- The built assets are not committed: the `Dockerfile` and CI build them. A plain `go build` needs no Node and gives a binary with a placeholder in place of the panel: `/admin/` then says that the panel was not built, and the log warns at startup.
 - The binary signs the administrator in and keeps the session on the server. The browser holds only a random id in an `HttpOnly`, `SameSite=Strict` cookie, never a token.
 - The panel changes data only through the management API, so its permission and escalation rules apply. A request that uses the session and changes something is protected against CSRF. CORS stays closed.
-- It is the one page of Tugra that needs JavaScript. Its `Content-Security-Policy` allows scripts and styles only from Tugra itself, never inline.
+- It is the one page of Tugra that needs JavaScript. Its `Content-Security-Policy` allows scripts, styles, images, fonts and requests only from Tugra itself, never inline, and nothing else (`default-src 'none'`, no framing, `base-uri 'none'`). It sends the other headers of the built-in pages too: `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. The start page is `no-store`; the files below `assets/` have a hash of their content in the name and are cached for a year.
 
 ## Tenants
 
@@ -147,6 +148,7 @@ Your application can build its own user and role screens in two ways:
 | `TUGRA_TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` header is believed: comma separated CIDR ranges or addresses. Empty by default, see [Client IP address](installation.md#client-ip-address) |
 | `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets: 32 random bytes in base64 (`openssl rand -base64 32`) |
 | `TUGRA_ENCRYPTION_DECRYPT_KEYS` | Further keys that only decrypt, separated by commas. Empty by default, used to [rotate the key](installation.md#rotating-the-encryption-key) |
+| `TUGRA_PANEL_ENABLED` | `false` turns the [admin panel](#admin-panel) at `/admin/` off, for an installation that uses only the API. On by default |
 | `TUGRA_LISTEN_ADDR` | Address to listen on, `:8080` by default |
 | `TUGRA_CONFIG` | Path to the YAML file (optional) |
 | `TUGRA_ADMIN_EMAIL` / `TUGRA_ADMIN_USERNAME` | Initial administrator |
