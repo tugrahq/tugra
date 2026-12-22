@@ -247,7 +247,7 @@ func (s *Service) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 
 // Submit serves POST of that page: it uses the token up and sets the password.
 func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
-	s.password.Submit(w, r, tenant, issuerURL)
+	s.password.Submit(w, r.WithContext(ratelimit.WithSource(r.Context(), s.o.ClientIP.Addr(r))), tenant, issuerURL)
 }
 
 // reset is the Set of the page of a link.

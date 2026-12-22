@@ -37,3 +37,15 @@ WHERE tenant_id = $1 AND key = $2 AND attempts > 0 AND locked_until IS NULL;
 DELETE FROM rate_limits
 WHERE window_start + make_interval(secs => window_seconds) <= now()
   AND (locked_until IS NULL OR locked_until <= now());
+
+-- name: KnownSources :many
+-- The markers among keys that have not run out. A marker is a row without
+-- attempts, written after a right password.
+SELECT key FROM rate_limits
+WHERE tenant_id = @tenant_id AND key = ANY(@keys::bytea[]) AND attempts = 0
+  AND window_start + make_interval(secs => window_seconds) > now();
+
+-- name: MarkKnownSource :exec
+INSERT INTO rate_limits (tenant_id, key, attempts, window_start, window_seconds)
+VALUES (@tenant_id, @key, 0, now(), @window_seconds::int)
+ON CONFLICT (tenant_id, key) DO UPDATE SET attempts = 0, window_start = now(), window_seconds = @window_seconds::int, locked_until = NULL;

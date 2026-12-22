@@ -96,7 +96,15 @@ Not chosen: the double-submit cookie (a second cookie to keep apart) and a token
 - The panel is served at `/admin/`, and `TUGRA_PANEL_ENABLED=false` turns it off. The web project has no component library and no linter beyond the strict TypeScript check; the dependencies are React, React DOM, Vite, TypeScript, the Vite React plugin, Vitest and the type packages of React. The Node major is raised by hand, together with CI and the `Dockerfile`.
 - Committing the assets was not chosen: generated files cannot be reviewed, and a dependency update would leave them stale.
 
-## OpenID Connect
+## Account lockout by address
+
+A lock of 5 attempts for each account lets anybody who knows a login keep its owner out for ever, with one request every 15 minutes from anywhere. The counters are now of two kinds:
+
+- **Per account and address** (an IPv4 address or an IPv6 /64): 5 attempts in 15 minutes. This is the old limit, so a single source is not allowed one guess more than before.
+- **Per account, over all addresses:** 50 attempts in 15 minutes, 10 times as many. One address cannot reach it before the first limit stops it, so it takes about 10 addresses. Its lock is skipped by an address that signed in to the account with a right password in the last 30 days (a marker row without attempts, written only after the password was checked, kept 30 days). Such an address still has its own 5 attempts.
+
+Why 10: a person mistypes a few times a day, so 5 for one place is plenty; a number near it would let a few addresses lock an account. Fifty is 4,800 guesses a day for the account, which is nothing for a password of the length that Tugra requires, and the limit of the address and of the realm come first for a bot that has to hide in one place. What is lost is the old bound of 5 guesses in all for an attacker with many addresses. The price of the marker is that a user who signs in from a new address while somebody guesses against the account sees a `429` for up to 15 minutes. Nothing else tells the real user from the attacker without a device cookie, which a sign-in from a new browser does not have.
+
 
 Phase 2 added these. Details are in [tokens.md](tokens.md).
 

@@ -23,6 +23,56 @@ func (q *Queries) ClearAttempts(ctx context.Context, arg ClearAttemptsParams) er
 	return err
 }
 
+const knownSources = `-- name: KnownSources :many
+SELECT key FROM rate_limits
+WHERE tenant_id = $1 AND key = ANY($2::bytea[]) AND attempts = 0
+  AND window_start + make_interval(secs => window_seconds) > now()
+`
+
+type KnownSourcesParams struct {
+	TenantID string
+	Keys     [][]byte
+}
+
+// The markers among keys that have not run out. A marker is a row without
+// attempts, written after a right password.
+func (q *Queries) KnownSources(ctx context.Context, arg KnownSourcesParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, knownSources, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var key []byte
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markKnownSource = `-- name: MarkKnownSource :exec
+INSERT INTO rate_limits (tenant_id, key, attempts, window_start, window_seconds)
+VALUES ($1, $2, 0, now(), $3::int)
+ON CONFLICT (tenant_id, key) DO UPDATE SET attempts = 0, window_start = now(), window_seconds = $3::int, locked_until = NULL
+`
+
+type MarkKnownSourceParams struct {
+	TenantID      string
+	Key           []byte
+	WindowSeconds int32
+}
+
+func (q *Queries) MarkKnownSource(ctx context.Context, arg MarkKnownSourceParams) error {
+	_, err := q.db.Exec(ctx, markKnownSource, arg.TenantID, arg.Key, arg.WindowSeconds)
+	return err
+}
+
 const purgeRateLimits = `-- name: PurgeRateLimits :execrows
 DELETE FROM rate_limits
 WHERE window_start + make_interval(secs => window_seconds) <= now()
