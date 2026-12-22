@@ -99,6 +99,10 @@ ingress:
   # Also route /api (the management API). Leave it off when only backends in
   # the cluster use it.
   exposeManagementApi: false
+  # Also route /admin (the admin panel). The panel works through the management
+  # API, so this routes /api too, as exposeManagementApi does. It needs
+  # panel.enabled and a publicUrl on https.
+  exposePanel: false
   tls: []
 
 serviceMonitor:

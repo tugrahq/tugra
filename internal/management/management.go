@@ -19,6 +19,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/panelsession"
 )
 
 var (
@@ -42,6 +43,9 @@ type Principal struct {
 	Subject string
 	// Permissions are those the caller holds now, not those in the token.
 	Permissions []string
+	// Panel is true if the caller is signed in to the admin panel and used its
+	// session cookie, not a token.
+	Panel bool
 }
 
 // System reports whether the caller is a system administrator or system client.
@@ -122,6 +126,50 @@ type Authenticator struct {
 	pool   *pgxpool.Pool
 	keys   *keys.Store
 	logger *slog.Logger
+	panel  *panelsession.Service
+}
+
+// AcceptPanelSessions makes the authenticator accept the session cookie of the
+// admin panel from a request that has no Authorization header. A request with a
+// token is judged by the token, whatever cookie it carries. Call it before the
+// first request.
+func (a *Authenticator) AcceptPanelSessions(sessions *panelsession.Service) { a.panel = sessions }
+
+// panelRequest reports whether the request is one of the admin panel: it has the
+// cookie and no Authorization header.
+func (a *Authenticator) panelRequest(r *http.Request) bool {
+	return a.panel != nil && r.Header.Get("Authorization") == "" && a.panel.HasCookie(r)
+}
+
+// authorizePanel authenticates a request of the admin panel. The realm of the
+// session is the realm of the caller, and what the caller may do is read from
+// the database, as for a token. A request that changes something also has to
+// prove that it comes from the panel, see panelsession.Service.Verify. If it
+// returns false it has answered the request.
+func (a *Authenticator) authorizePanel(w http.ResponseWriter, r *http.Request, permission string) (Principal, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	sess, err := a.panel.Resolve(r.Context(), r)
+	if err == nil {
+		err = a.panel.Verify(r, sess)
+	}
+	switch {
+	case errors.Is(err, panelsession.ErrNoSession):
+		a.panel.Forget(w)
+		reply(w, http.StatusUnauthorized, "invalid_session")
+	case errors.Is(err, panelsession.ErrCSRF):
+		reply(w, http.StatusForbidden, "csrf_failed")
+	case err != nil:
+		a.logger.Error("cannot check the panel session", "error", err.Error())
+		reply(w, http.StatusInternalServerError, "server_error")
+	default:
+		p := Principal{Realm: sess.Realm, Subject: sess.Subject(), Permissions: sess.Access.Permissions, Panel: true}
+		if permission != "" && !p.Has(permission) {
+			reply(w, http.StatusForbidden, "insufficient_permission")
+			return Principal{}, false
+		}
+		return p, true
+	}
+	return Principal{}, false
 }
 
 // NewAuthenticator returns an Authenticator for the tokens signed with keys.
@@ -256,15 +304,24 @@ func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm,
 // requires that issuer, so the choice grants nothing. An empty tenant means a
 // request about the instance, which only the system realm can make.
 func (a *Authenticator) AuthorizeTenant(w http.ResponseWriter, r *http.Request, tenant, publicURL, permission string) (Principal, bool) {
-	realm := tenant
-	if tenant == "" || unverifiedIssuer(r) == publicURL+"/system" {
-		realm = directory.SystemTenant
+	var (
+		p  Principal
+		ok bool
+	)
+	if a.panelRequest(r) {
+		// The session names its realm.
+		p, ok = a.authorizePanel(w, r, permission)
+	} else {
+		realm := tenant
+		if tenant == "" || unverifiedIssuer(r) == publicURL+"/system" {
+			realm = directory.SystemTenant
+		}
+		issuer := publicURL + "/t/" + realm
+		if realm == directory.SystemTenant {
+			issuer = publicURL + "/system"
+		}
+		p, ok = a.Authorize(w, r, realm, issuer, permission)
 	}
-	issuer := publicURL + "/t/" + realm
-	if realm == directory.SystemTenant {
-		issuer = publicURL + "/system"
-	}
-	p, ok := a.Authorize(w, r, realm, issuer, permission)
 	if !ok {
 		return p, false
 	}
@@ -282,6 +339,9 @@ func (a *Authenticator) AuthorizeTenant(w http.ResponseWriter, r *http.Request, 
 // grants nothing. A token of an unknown realm is as invalid as a bad one. If it
 // returns false it has answered the request.
 func (a *Authenticator) AuthorizeSelf(w http.ResponseWriter, r *http.Request, publicURL string) (Principal, bool) {
+	if a.panelRequest(r) {
+		return a.authorizePanel(w, r, "")
+	}
 	realm, issuer := directory.SystemTenant, publicURL+"/system"
 	if iss := unverifiedIssuer(r); iss != issuer {
 		id, ok := strings.CutPrefix(iss, publicURL+"/t/")

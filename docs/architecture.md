@@ -32,13 +32,15 @@ The built-in pages (the admin panel is not one of them) are server-rendered HTML
 
 ## Admin panel
 
-Planned for `v1.0`. So far only the empty app and its build exist: no sign-in and no screens. The reasons are in [decisions.md](decisions.md#admin-panel).
+Planned for `v1.0`. So far the app, its build and its sign-in exist; the screens do not. The reasons are in [decisions.md](decisions.md#admin-panel).
 
 - A React single-page app in TypeScript, built with Vite and embedded with `go:embed`. Nothing is read from disk or other hosts at run time. The source is in `web/`, the Go package that embeds and serves it is `internal/panel`.
 - It is served at `/admin/`, which does not overlap `/t/`, `/system`, `/api/v1/` or `/metrics`. A file that the build made is sent as it is; a path without a file extension is a screen of the app and gets the start page; every other path is 404. Only `GET` and `HEAD` are answered. `TUGRA_PANEL_ENABLED=false` removes the path.
 - The built assets are not committed: the `Dockerfile` and CI build them. A plain `go build` needs no Node and gives a binary with a placeholder in place of the panel: `/admin/` then says that the panel was not built, and the log warns at startup.
-- The binary signs the administrator in and keeps the session on the server. The browser holds only a random id in an `HttpOnly`, `SameSite=Strict` cookie, never a token.
-- The panel changes data only through the management API, so its permission and escalation rules apply. A request that uses the session and changes something is protected against CSRF. CORS stays closed.
+- The binary signs the administrator in and keeps the session on the server, in the table `panel_sessions`. The browser holds only a random id in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, never a token. Only a hash of the id is stored.
+- The system realm signs in at `/admin/`. A tenant's user signs in at `/admin/t/<tenant>` and needs at least one `tugra:` permission. The sign-in has the limits, the lockout and the second factor (also the set-up when the policy is `required`) of the other sign-ins.
+- The panel changes data only through the management API, which accepts the session cookie when a request has no `Authorization` header. The realm of the session decides what is allowed, as the realm of a token does, and the permission and escalation rules apply. A request that changes something needs a per-session CSRF token in the `X-CSRF-Token` header and must come from the public origin. CORS stays closed. See [management-api.md](management-api.md#the-admin-panel-session).
+- A session ends at sign-out, a password change or reset, a reset of the second factor, a suspension, a deletion, the loss of the last `tugra:` permission, 30 minutes without a request, or 8 hours after the sign-in. A maintenance task ends the old ones, records `panel.session_end` once for each, and deletes ended sessions after 30 days.
 - It is the one page of Tugra that needs JavaScript. Its `Content-Security-Policy` allows scripts, styles, images, fonts and requests only from Tugra itself, never inline, and nothing else (`default-src 'none'`, no framing, `base-uri 'none'`). It sends the other headers of the built-in pages too: `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. The start page is `no-store`; the files below `assets/` have a hash of their content in the name and are cached for a year.
 
 ## Tenants

@@ -1,0 +1,82 @@
+/*
+ * The tokens of the admin panel: colors, spacing, radius and type scale. This is
+ * the only file that holds a raw color or a size in px/rem that other files
+ * share; every other stylesheet reads these custom properties. See DESIGN.md.
+ *
+ * Light and dark follow the system (prefers-color-scheme). There is no toggle.
+ * Text and its background meet WCAG AA (4.5:1) in both modes, and the border of
+ * a control meets 3:1; src/theme.test.ts checks it.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Colors, light. */
+  --color-bg: #ffffff;
+  --color-bg-hover: #f2f4f7;
+  --color-text: #1b1f24;
+  --color-text-muted: #596270;
+  --color-hairline: #e1e4e8; /* separators between rows and sections */
+  --color-border: #7d8693; /* the edge of a control */
+  --color-danger: #b42318;
+  --color-status-ok: #1a7f37;
+  --color-status-warn: #9a6700;
+  --color-status-off: #6e7781;
+
+  /* TEMPORARY BRAND: the accent color is a placeholder until the brand is decided (#190). */
+  --color-accent: #2f5bd8;
+  --color-accent-text: #ffffff; /* text on the accent */
+
+  /* A QR code needs black on white in both modes, or scanners fail. */
+  --color-qr-bg: #ffffff;
+  --color-qr-fg: #000000;
+
+  --color-focus: var(--color-accent);
+
+  /* Spacing: a 4 px scale. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  --radius: 6px;
+
+  /* Type scale. */
+  --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-size-small: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-title: 1.5rem;
+  --font-size-wordmark: 1.75rem;
+  --font-weight-normal: 400;
+  --font-weight-strong: 600;
+  --line-height: 1.5;
+
+  /* Sizes of the layout. */
+  --width-form: 22rem;
+  --width-menu: 12rem;
+  --width-content: 56rem;
+  --control-height: 2.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #14171c;
+    --color-bg-hover: #1f242b;
+    --color-text: #e8eaed;
+    --color-text-muted: #9aa3af;
+    --color-hairline: #2b313a;
+    --color-border: #77808d;
+    --color-danger: #f97066;
+    --color-status-ok: #4ac26b;
+    --color-status-warn: #d4a72c;
+    --color-status-off: #8b949e;
+
+    /* TEMPORARY BRAND */
+    --color-accent: #7c9cf5;
+    --color-accent-text: #0b1020;
+  }
+}

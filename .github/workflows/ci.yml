@@ -121,6 +121,8 @@ jobs:
           ./internal/oauth FuzzOriginAllowed
           ./internal/sso FuzzToken
           ./internal/sso FuzzNewCookies
+          ./internal/panelsession FuzzVerify
+          ./internal/panelsession FuzzToken
           ./internal/api FuzzDecode
           ./internal/api FuzzSearchText
           ./internal/api FuzzAuditFilter

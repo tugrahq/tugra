@@ -271,7 +271,11 @@ The emails of the flows are not sent during a request. They wait in a queue in t
 
 ## Admin panel
 
-The admin panel is served at `/admin/` by the same binary and port. It has no sign-in and no screens yet; this release only holds the empty app. The release image contains it. A binary that was built without Node shows a page that says so, and logs `this binary holds no built admin panel`.
+The admin panel is served at `/admin/` by the same binary and port. It has a sign-in and no screens yet. A system administrator signs in at `/admin/`, and a tenant's user at `/admin/t/<tenant>` if they hold at least one `tugra:` permission. The release image contains it. A binary that was built without Node shows a page that says so, and logs `this binary holds no built admin panel`.
+
+The session is a cookie named `__Host-tugra_panel` (`Secure`, `HttpOnly`, `SameSite=Strict`). It needs `TUGRA_PUBLIC_URL` to be the address that people open, and HTTPS: a browser keeps a `Secure` cookie only on HTTPS, or on `localhost`. If the public URL has a path prefix, the cookie is named `__Secure-tugra_panel` and is limited to that path. A session ends after 30 minutes without use and 8 hours after the sign-in; these times are fixed. Keep the proxy from removing the `Origin`, `Sec-Fetch-Site` and `Cookie` headers.
+
+The Helm chart does not route `/admin` or `/api/v1/panel` unless `ingress.panel.enabled` is `true`, see the [chart README](../charts/tugra/README.md).
 
 Set `TUGRA_PANEL_ENABLED=false` on every replica to turn it off, for an installation that uses only the API. `/admin/` then answers 404. The panel is the one page of Tugra that runs JavaScript, so its `Content-Security-Policy` differs from the built-in pages: it allows scripts, styles, images and requests from Tugra itself and nothing else. A reverse proxy must not add inline script or other hosts to it.
 

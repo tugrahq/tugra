@@ -3,7 +3,11 @@
 {{- $port := .Values.service.port }}
 {{- /* Only these prefixes are routed. /metrics, /healthz and /readyz are not. */}}
 {{- $paths := list "/t" "/system" }}
-{{- if .Values.ingress.exposeManagementApi }}
+{{- /* The panel calls the management API with its session cookie, so it needs /api too. */}}
+{{- if .Values.ingress.exposePanel }}
+{{- $paths = append $paths "/admin" }}
+{{- end }}
+{{- if or .Values.ingress.exposeManagementApi .Values.ingress.exposePanel }}
 {{- $paths = append $paths "/api" }}
 {{- end }}
 apiVersion: networking.k8s.io/v1

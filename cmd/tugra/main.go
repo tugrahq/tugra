@@ -35,6 +35,8 @@ import (
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/panel"
+	"github.com/tugrahq/tugra/internal/panelauth"
+	"github.com/tugrahq/tugra/internal/panelsession"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -154,6 +156,12 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
+	panelSessions, err := panelsession.NewService(panelsession.Options{
+		Pool: pool, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("panel-csrf"), Audit: recorder, Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
 	logins := login.NewStore(pool)
 	resolver := clientip.New(cfg.TrustedProxies)
 	codes := oauth.NewCodes(pool)
@@ -208,6 +216,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
 			maintenance.Task{Name: "refresh tokens", Run: func(ctx context.Context) error { return session.Purge(ctx, pool) }},
 			maintenance.Task{Name: "single sign-on sessions", Run: func(ctx context.Context) error { return sso.Purge(ctx, pool) }},
+			maintenance.Task{Name: "admin panel sessions", Run: panelSessions.Purge},
 			maintenance.Task{Name: "sign-in requests", Run: func(ctx context.Context) error { return login.Purge(ctx, pool) }},
 			maintenance.Task{Name: "authorization codes", Run: func(ctx context.Context) error { return oauth.PurgeCodes(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
@@ -237,9 +246,17 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("logout-csrf"), Logger: logger,
 	})
 	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
-	var adminPanel http.Handler
+	managers := management.NewAuthenticator(pool, signingKeys, logger)
+	var adminPanel, adminPanelAPI http.Handler
 	if cfg.Panel {
 		adminPanel = panel.Handler()
+		adminPanelAPI = panelauth.New(panelauth.Options{
+			Pool: pool, Sessions: panelSessions, Authenticator: authenticator, Factors: factors, Challenges: oneTime,
+			Audit: recorder, ClientIP: resolver, Logger: logger,
+		}).Handler()
+		// The cookie of the panel is the one thing besides a token that the
+		// management API accepts, and only while the panel is on.
+		managers.AcceptPanelSessions(panelSessions)
 		if !panel.Built() {
 			logger.Warn("this binary holds no built admin panel; /admin/ shows a notice")
 		}
@@ -249,10 +266,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
 		Ready:      pool.Ping,
 		Panel:      adminPanel,
+		PanelAPI:   adminPanelAPI,
 		Metrics:    meter.Handler(),
 		PublicURL:  cfg.PublicURL,
 		PublicKeys: signingKeys.Public,
-		API: api.New(pool, management.NewAuthenticator(pool, signingKeys, logger), signingKeys,
+		API: api.New(pool, managers, signingKeys,
 			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations}, factors, cfg.PublicURL, recorder, logger).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,

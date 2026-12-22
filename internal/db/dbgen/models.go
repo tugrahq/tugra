@@ -120,6 +120,17 @@ type OneTimeToken struct {
 	ConsumedAt pgtype.Timestamptz
 }
 
+type PanelSession struct {
+	TenantID   string
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	TokenHash  []byte
+	Amr        []string
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	EndedAt    pgtype.Timestamptz
+}
+
 type Permission struct {
 	TenantID  string
 	Name      string

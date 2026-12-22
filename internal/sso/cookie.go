@@ -131,3 +131,11 @@ func validToken(v string) bool {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(v)
 	return err == nil && len(v) == tokenLength && len(raw) == 32
 }
+
+// Secure reports whether cookies are Secure: always, except for plain HTTP at a
+// loopback address.
+func (c Cookies) Secure() bool { return c.secure }
+
+// PathPrefix is the path of the public URL without a trailing slash, empty if
+// Tugra is served at the root of its host.
+func (c Cookies) PathPrefix() string { return c.prefix }

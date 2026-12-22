@@ -89,6 +89,7 @@
         "annotations": {"type": "object"},
         "hosts": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "exposeManagementApi": {"type": "boolean"},
+        "exposePanel": {"type": "boolean"},
         "tls": {"type": "array"}
       },
       "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
