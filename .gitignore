@@ -12,3 +12,7 @@ coverage.out
 /web/test-results/
 /web/test-results-release/
 /web/playwright-report/
+
+# The client tests: failure artifacts and the Node packages of test/clients/node.
+/test-results/
+/test/clients/node/node_modules/

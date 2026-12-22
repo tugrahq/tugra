@@ -93,6 +93,20 @@ scripts/conformance/run.sh oidcc-refresh-token   # one test
 
 Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release.
 
+The `clients` job of `nightly.yml` signs in with real OpenID clients, one entry of the matrix each: Grafana (the configuration of [docs/guides/grafana.md](docs/guides/grafana.md)), Gitea, oauth2-proxy, and small relying parties built with go-oidc and `x/oauth2`, `openid-client` and Authlib (`test/clients/go`, `node` and `python`, with pinned versions). Everything runs in local containers and a scripted browser; a failure keeps the pages and the container logs as an artifact. Run one entry locally with Docker, openssl and Python 3 (and Go, Node or pip for a library):
+
+```sh
+scripts/clients/run.sh gitea          # grafana, gitea, oauth2-proxy, go, node or python
+```
+
+Run it after a change to discovery, the claims, the token endpoint, UserInfo, revocation or the end session endpoint. The Argo CD guide has no entry: its sign-in needs a Kubernetes cluster with the Argo CD images, which is too heavy for this job, so the guide test of the Argo CD install (`scripts/guides/argocd-install.sh`) covers the installation and the sign-in is checked by hand before a release. The guides that have a client are tested as follows.
+
+| Client | Where it is tested |
+| --- | --- |
+| Grafana, [guide](docs/guides/grafana.md) | `clients` job, with `scripts/guides/grafana.sh` and the files of `examples/grafana` |
+| Gitea, oauth2-proxy | `clients` job; no guide yet, the configuration is in `scripts/clients/` |
+| Argo CD, [guide](docs/guides/argocd.md) | not in the nightly run, see above |
+
 The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same way (weekly and by hand, not a required check) and prints the numbers in the job summary. It has no threshold yet. Run it locally with Docker, Go and openssl, for example after a change to the hash, the token endpoint or the pool of database connections:
 
 ```sh

@@ -1,0 +1,9 @@
+{
+  "name": "tugra-client-test-node",
+  "private": true,
+  "type": "module",
+  "description": "A relying party built with openid-client, for scripts/clients/libraries.py",
+  "dependencies": {
+    "openid-client": "6.9.1"
+  }
+}

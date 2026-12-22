@@ -1,0 +1,33 @@
+# Tugra configuration for the library tests. One tenant, two clients: a
+# confidential one (secret in the header or in the body) and a public one.
+version: 1
+revision: 1
+
+system:
+  clients:
+    - id: provisioner            # creates the user of the test
+      secret: ${PROVISIONER_SECRET}
+      grants: [client_credentials]
+      management_api: true
+
+tenants:
+  - id: acme
+    name: Acme
+    roles:
+      - id: lib-admin
+        name: Library test role
+    clients:
+      - id: lib
+        name: Library test, confidential
+        secret: ${LIB_CLIENT_SECRET}
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://127.0.0.1:8085/callback]
+        post_logout_redirect_uris: [http://127.0.0.1:8085/logged-out]
+        scopes: [openid, profile, email, offline_access]
+      - id: lib-public
+        name: Library test, public
+        public: true
+        grants: [authorization_code, refresh_token]
+        redirect_uris: [http://127.0.0.1:8085/callback]
+        post_logout_redirect_uris: [http://127.0.0.1:8085/logged-out]
+        scopes: [openid, profile, email, offline_access]
