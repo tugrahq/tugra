@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -170,6 +171,50 @@ func TestClientGuidesMatchTheTestedFiles(t *testing.T) {
 		}
 		if !strings.Contains(command, "https://id.example.com/t/acme/.well-known/openid-configuration") {
 			t.Error("the command of the guide has no discovery URL")
+		}
+	})
+
+	t.Run("Argo CD", func(t *testing.T) {
+		guide := read("../../docs/guides/argocd.md")
+		repl := strings.NewReplacer("https://localhost:8081", "https://argocd.example.com", "TUGRA_URL", "https://id.example.com", "ARGOCD_URL", "https://argocd.example.com")
+		all := blocks(guide, "yaml")
+		find := func(contains string) string {
+			for _, b := range all {
+				if strings.Contains(b, contains) {
+					return b
+				}
+			}
+			t.Fatalf("no YAML block with %q in the guide", contains)
+			return ""
+		}
+		lines := func(text string, skip ...string) []string {
+			var out []string
+			for _, line := range strings.Split(text, "\n") {
+				line = strings.TrimSpace(regexp.MustCompile(`\s+#.*$`).ReplaceAllString(line, ""))
+				if line == "" || strings.HasPrefix(line, "#") || line == "data:" || slices.Contains(skip, line) {
+					continue
+				}
+				out = append(out, line)
+			}
+			sort.Strings(out)
+			return out
+		}
+		for _, id := range []string{"argocd", "argocd-cli"} {
+			got := clientLines(find("- id: argocd-cli"), id)
+			want := clientLines(repl.Replace(read("../../examples/argocd/tugra.yaml")), id)
+			if len(want) == 0 || !reflect.DeepEqual(got, want) {
+				t.Errorf("client %s of the guide\n%q\ndiffers from examples/argocd/tugra.yaml\n%q", id, got, want)
+			}
+		}
+		// The certificate is only for an authority of your own, the guide says so in words.
+		cmGuide := lines(find("oidc.config"))
+		cmExample := lines(repl.Replace(read("../../examples/argocd/argocd-cm.yaml")), "rootCA: |", "TUGRA_CA")
+		if !reflect.DeepEqual(cmGuide, cmExample) {
+			t.Errorf("argocd-cm of the guide\n%q\ndiffers from examples/argocd/argocd-cm.yaml\n%q", cmGuide, cmExample)
+		}
+		rbacGuide, rbacExample := lines(find("policy.csv")), lines(read("../../examples/argocd/argocd-rbac-cm.yaml"))
+		if !reflect.DeepEqual(rbacGuide, rbacExample) {
+			t.Errorf("argocd-rbac-cm of the guide\n%q\ndiffers from examples/argocd/argocd-rbac-cm.yaml\n%q", rbacGuide, rbacExample)
 		}
 	})
 

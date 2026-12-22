@@ -99,14 +99,14 @@ The `clients` job of `nightly.yml` signs in with real OpenID clients, one entry 
 scripts/clients/run.sh gitea          # grafana, gitea, oauth2-proxy, go, node or python
 ```
 
-Run it after a change to discovery, the claims, the token endpoint, UserInfo, revocation or the end session endpoint. The Argo CD guide has no entry: its sign-in needs a Kubernetes cluster with the Argo CD images, which is too heavy for this job, so the guide test of the Argo CD install (`scripts/guides/argocd-install.sh`) covers the installation and the sign-in is checked by hand before a release. The guides that have a client are tested as follows.
+Run it after a change to discovery, the claims, the token endpoint, UserInfo, revocation or the end session endpoint. The Argo CD guide has no entry: it needs a Kubernetes cluster with the Argo CD images, which is too heavy for this matrix. It has a job of its own in `nightly.yml`, `argocd-guide`, which runs `scripts/guides/argocd.sh` (a k3d cluster, Argo CD from its official manifest at a pinned version, the sign-in in the web interface and with `argocd login --sso`, the rights of each group, the sign-out; about 5 minutes). The guide test of the Argo CD install (`scripts/guides/argocd-install.sh`) covers the installation of Tugra with Argo CD. The guides that have a client are tested as follows.
 
 | Client | Where it is tested |
 | --- | --- |
 | Grafana, [guide](docs/guides/grafana.md) | `clients` job, with `scripts/guides/grafana.sh` and the files of `examples/grafana` |
 | Gitea, [guide](docs/guides/gitea.md) | `clients` job, with the files of `scripts/clients/gitea`; `TestClientGuidesMatchTheTestedFiles` fails when the guide and the files differ |
 | oauth2-proxy, [guide](docs/guides/oauth2-proxy.md) | the same, with the files of `scripts/clients/oauth2-proxy` |
-| Argo CD, [guide](docs/guides/argocd.md) | not in the nightly run, see above |
+| Argo CD, [guide](docs/guides/argocd.md) | `argocd-guide` job of `nightly.yml`, with `scripts/guides/argocd.sh` and the files of `examples/argocd` |
 
 The `bench` job runs the benchmark of [docs/sizing.md](docs/sizing.md) the same way (weekly and by hand, not a required check) and prints the numbers in the job summary. It has no threshold yet. Run it locally with Docker, Go and openssl, for example after a change to the hash, the token endpoint or the pool of database connections:
 

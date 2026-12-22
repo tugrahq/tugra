@@ -59,7 +59,7 @@ jobs:
     # docs/guides/grafana.md), Gitea and oauth2-proxy (their guides use the files of
     # scripts/clients), and relying parties built with
     # go-oidc, openid-client and Authlib (test/clients). Argo CD has no entry,
-    # see CONTRIBUTING.md. A failure keeps the pages and the container logs.
+    # it has the job argocd-guide. A failure keeps the pages and the container logs.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -83,6 +83,40 @@ jobs:
         with:
           name: clients-${{ matrix.client }}
           path: test-results/clients/
+          retention-days: 14
+
+  # ---- #243: the Argo CD guide ------------------------------------------------
+  argocd-guide:
+    # docs/guides/argocd.md, step by step (scripts/guides/argocd.sh): a k3d cluster
+    # of its own with a kubeconfig of its own, Argo CD from its official manifest at
+    # a pinned version, Tugra with TLS next to it, and sign-in through Tugra in the
+    # web interface and with `argocd login --sso`, with the rights of each group
+    # and the sign-out. It takes about 5 minutes, most of it for the images of
+    # Argo CD, so it is not a job of ci.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      K3D_VERSION: v5.9.0
+      # The checksum of k3d-linux-amd64 of that version (checksums.txt of the release).
+      K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install k3d
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/k3d" "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          echo "${K3D_SHA256}  $RUNNER_TEMP/k3d" | sha256sum -c -
+          install -m 0755 "$RUNNER_TEMP/k3d" /usr/local/bin/k3d
+      - name: Build the image of this commit
+        run: docker build -t tugra:ci .
+      - name: Run the guide
+        run: TUGRA_IMAGE=tugra:ci scripts/guides/argocd.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: argocd-guide
+          path: test-results/guides/
+          if-no-files-found: ignore
           retention-days: 14
 
   # ---- #225: failure tests, load trend and soak ------------------------------
@@ -335,7 +369,7 @@ jobs:
     # run of main by hand) a failure opens or updates the issue, and a green run
     # closes it. A run by hand on another branch reports only with `report`.
     runs-on: ubuntu-latest
-    needs: [conformance, clients, resilience, load-trend, soak, panel-e2e-browsers, visual, docs-examples, docs-links, fresh-install]
+    needs: [conformance, clients, argocd-guide, resilience, load-trend, soak, panel-e2e-browsers, visual, docs-examples, docs-links, fresh-install]
     if: >-
       always() && !cancelled() &&
       (github.ref == 'refs/heads/main' || inputs.report == true)
