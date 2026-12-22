@@ -567,3 +567,70 @@ button.danger {
   color: var(--color-text-muted);
   font-size: var(--font-size-small);
 }
+
+/* The audit log: a quiet filter bar, and rows that open to show one event. */
+.filters {
+  margin-bottom: var(--space-4);
+}
+
+.filter-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.rows > li.event {
+  flex-wrap: wrap;
+}
+
+.event-line {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.event-line .muted {
+  font-size: var(--font-size-small);
+}
+
+button.event-toggle {
+  text-align: left;
+  font-family: var(--font-family-mono);
+  color: var(--color-text);
+}
+
+.event-detail {
+  flex-basis: 100%;
+  padding-bottom: var(--space-2);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+pre.json {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  max-height: 20rem;
+  overflow: auto;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

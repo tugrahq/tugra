@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { signOut, type Session } from "./api";
+import { AuditScreen } from "./AuditLog";
 import { ClientDetail } from "./ClientDetail";
 import { ClientsScreen } from "./Clients";
 import { contextOf } from "./context";
-import { me, tenantOf } from "./manage";
+import { holds, me, tenantOf } from "./manage";
 import { RoleDetail } from "./RoleDetail";
 import { RolesScreen } from "./Roles";
 import { SettingsScreen } from "./Settings";
 import { screenPath, screens } from "./route";
 import { UserDetail } from "./UserDetail";
 import { UsersScreen } from "./Users";
-import { Gate, Header, useLoad } from "./ui";
+import { Gate, useLoad } from "./ui";
 
 /** The panel after sign-in: the left menu and the title. The screens come with later issues. */
 export function Shell(props: { session: Session; active: string; rest?: string[]; onSignedOut: () => void }) {
@@ -18,6 +19,9 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
   const caller = useLoad(me, []);
   const [failed, setFailed] = useState(false);
   const current = screens.find((s) => s.path === active) ?? screens[0];
+
+  // The audit log is hidden from a caller who may not read it. The server decides anyway.
+  const shown = (s: { path: string }) => s.path !== "audit-log" || (caller.state.kind === "ready" && holds(caller.state.data, "tugra:audit:read"));
 
   const leave = async () => {
     try {
@@ -32,7 +36,7 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
     <div className="shell">
       <nav className="menu" aria-label="Main">
         <div className="wordmark">Tugra</div>
-        {screens.map((s) => (
+        {screens.filter(shown).map((s) => (
           <a key={s.path} href={screenPath(s.path)} aria-current={s.path === current.path ? "page" : undefined}>
             {s.title}
           </a>
@@ -66,17 +70,12 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
                 return <RolesScreen ctx={ctx} view={new URLSearchParams(window.location.search).get("view") === "permissions" ? "permissions" : "roles"} />;
               case "clients":
                 return first === undefined ? <ClientsScreen ctx={ctx} /> : <ClientDetail ctx={ctx} id={first} />;
+              case "audit-log":
+                return <AuditScreen ctx={ctx} />;
               case "settings": {
                 const wanted = new URLSearchParams(window.location.search).get("view");
                 return <SettingsScreen ctx={ctx} view={wanted === "smtp" || wanted === "tenants" ? wanted : "settings"} />;
               }
-              default:
-                return (
-                  <>
-                    <Header title={current.title} />
-                    <p className="muted">This screen is not built yet.</p>
-                  </>
-                );
             }
           }}
         </Gate>
