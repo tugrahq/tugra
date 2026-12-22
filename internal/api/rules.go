@@ -81,6 +81,18 @@ func withoutPrefix(alphabet, prefix string) string {
 	return "^(" + strings.Join(alternatives, "|") + ")$"
 }
 
+// permissionPattern is the pattern of a permission name: withoutPrefix, and not "." or "..", which
+// directory.ValidatePermission refuses (a path cannot carry a dot segment). The first alternative
+// of the pattern, the names that do not start with t, is the one that allowed them.
+func permissionPattern() string {
+	base := withoutPrefix(permissionAlphabet, directory.ManagementPrefix)
+	const from, to = "^([a-su-z0-9_.:-][a-z0-9_.:-]*|", `^([a-su-z0-9_:-][a-z0-9_.:-]*|\.[a-z0-9_:-][a-z0-9_.:-]*|\.\.[a-z0-9_.:-]+|`
+	if !strings.HasPrefix(base, from) {
+		panic("api: the pattern of a permission changed shape")
+	}
+	return to + strings.TrimPrefix(base, from)
+}
+
 // regexpQuote escapes what the characters of a name mean in a pattern.
 func regexpQuote(s string) string {
 	return strings.NewReplacer(".", `\.`, "-", `\-`).Replace(s)
@@ -95,7 +107,7 @@ func optional(pattern string) string {
 var rules = map[string]map[string]any{
 	"tenant_id":  {"pattern": identity.TenantIDPattern},
 	"role_id":    {"pattern": directory.RoleIDPattern},
-	"permission": {"minLength": 1, "maxLength": directory.MaxPermission, "pattern": withoutPrefix(permissionAlphabet, directory.ManagementPrefix)},
+	"permission": {"minLength": 1, "maxLength": directory.MaxPermission, "pattern": permissionPattern()},
 	"name":       {"maxLength": directory.MaxName, "pattern": directory.NoControlPattern},
 	"text":       {"pattern": directory.NoControlPattern},
 	"email":      {"format": "email", "maxLength": identity.MaxEmail},
@@ -137,9 +149,11 @@ var rules = map[string]map[string]any{
 // noNULPattern is text without a NUL byte, which the database cannot store.
 const noNULPattern = `^[^\x00]*$`
 
-// metadataValue is any JSON value, with no NUL byte in a string or a key. The
-// size limit (directory.MaxMetadataBytes) is in bytes of JSON, which no schema
-// can say: a client has to check it.
+// metadataValue is any JSON value, with no NUL byte in a string. A key may not
+// hold one either, and the size limit (directory.MaxMetadataBytes) is in bytes
+// of JSON, but OpenAPI 3.0 has no way to say the first (patternProperties is a
+// keyword of later drafts) and no schema can say the second: a client has to
+// check them.
 func metadataValue() map[string]any {
 	value := map[string]any{"$ref": "#/components/schemas/MetadataValue"}
 	return map[string]any{"anyOf": []any{
@@ -147,7 +161,7 @@ func metadataValue() map[string]any {
 		map[string]any{"type": "number"},
 		map[string]any{"type": "boolean"},
 		map[string]any{"type": "array", "items": value},
-		map[string]any{"type": "object", "patternProperties": map[string]any{noNULPattern: value}, "additionalProperties": false},
+		map[string]any{"type": "object", "additionalProperties": value},
 	}}
 }
 

@@ -148,7 +148,7 @@ type updateRoleBody struct {
 }
 
 type permissionInput struct {
-	Name string `json:"name" doc:"lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix" rule:"permission"`
+	Name string `json:"name" doc:"lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix, and not . or .." rule:"permission"`
 }
 
 type permissionBody struct {

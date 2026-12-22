@@ -10,6 +10,7 @@ import random
 
 import requests
 import schemathesis
+from schemathesis.specs.openapi.checks import negative_data_rejection
 
 
 @schemathesis.auth(refresh_interval=120)
@@ -74,3 +75,29 @@ def valid_data_accepted(ctx, response, case):
         + response.text[:200]
         + ")"
     )
+
+
+# The check "negative_data_rejection" of Schemathesis, except for the deletion
+# of a permission. The name goes into the path. The stateful phase takes the
+# name of the permission that it just made from the answer and writes it into
+# the path, with a ":" as %3A. In a case that it meant as invalid for another
+# reason it then compares that encoded text with the pattern of the name, sees a
+# violation (the pattern has no "%"), and calls the 204 of a correct deletion a
+# request that was accepted although it is invalid. The request is valid: the
+# server decodes the path first, and the name is allowed. Found by the nightly
+# of 2026-12-22 (case nszM6q), and reproduced with
+# `--phases stateful --include-path-regex /permissions` on five of six seeds.
+# The refusal of an invalid name is still asserted where nothing is encoded: the
+# creation of a permission, which has the same pattern in its body, and
+# internal/api/rules_test.go. The built-in check cannot be switched off for one
+# operation (not by the configuration file either, because `--checks all` of
+# scripts/dast/schemathesis.sh names it), so it is excluded there and this one
+# takes its place. Reviewed 2026-12-23.
+ENCODED_NAME = {"DELETE /tenants/{tenant}/permissions/{permission}"}
+
+
+@schemathesis.check
+def invalid_data_rejected(ctx, response, case):
+    if case.operation.label in ENCODED_NAME:
+        return None
+    return negative_data_rejection(ctx, response, case)

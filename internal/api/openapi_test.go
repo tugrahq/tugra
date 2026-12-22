@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,4 +92,42 @@ func TestOpenAPIDescribesEveryEndpoint(t *testing.T) {
 			t.Errorf("%s does not resolve", name)
 		}
 	}
+}
+
+// The document is OpenAPI 3.0.3, whose schema is a subset of JSON Schema: a
+// keyword of a later draft makes the document invalid (the validator of
+// scripts/docs/openapi.sh, which runs nightly, refuses it), and Schemathesis and
+// generators ignore it. This finds one on the pull request.
+func TestOpenAPIUsesOnlyTheKeywordsOfVersion3_0(t *testing.T) {
+	raw, err := api.OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	later := map[string]bool{
+		"patternProperties": true, "propertyNames": true, "const": true, "if": true, "then": true, "else": true,
+		"$defs": true, "prefixItems": true, "contains": true, "unevaluatedProperties": true, "unevaluatedItems": true,
+		"dependentRequired": true, "dependentSchemas": true, "contentMediaType": true, "$schema": true,
+	}
+	var walk func(path string, node any, names bool)
+	walk = func(path string, node any, names bool) {
+		switch n := node.(type) {
+		case map[string]any:
+			for k, v := range n {
+				// The keys of "properties" are names of fields, not keywords.
+				if !names && later[k] {
+					t.Errorf("%s: %q is not a keyword of OpenAPI 3.0", path, k)
+				}
+				walk(path+"/"+k, v, !names && k == "properties")
+			}
+		case []any:
+			for i, v := range n {
+				walk(fmt.Sprintf("%s[%d]", path, i), v, false)
+			}
+		}
+	}
+	walk("", doc, false)
 }

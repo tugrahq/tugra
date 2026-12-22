@@ -87,7 +87,7 @@ System credentials are never given to tenant applications or customers.
 
 - Permissions are tenant-level strings, for example `invoice:read`.
 - Roles group permissions. A role may have no permissions.
-- A permission name uses lower case letters, digits and `_.:-`, up to 128 characters. A role `id` uses lower case letters, digits and inner `_.-`, up to 64 characters.
+- A permission name uses lower case letters, digits and `_.:-`, up to 128 characters, and is not `.` or `..` (a path cannot carry them). A role `id` uses lower case letters, digits and inner `_.-`, up to 64 characters.
 - Deleting a permission or a role also removes it from the roles and users that had it.
 - Users and confidential clients are assigned roles. Public clients cannot have roles.
 - The `tugra:` prefix is reserved for Tugra's own management permissions.

@@ -203,7 +203,7 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 			}
 			if rule := f.Tag.Get("rule"); rule != "" && !answers[f.Name] {
 				if rule == "metadata" {
-					prop = map[string]any{"type": "object", "patternProperties": map[string]any{noNULPattern: map[string]any{"$ref": "#/components/schemas/MetadataValue"}}, "additionalProperties": false}
+					prop = map[string]any{"type": "object", "additionalProperties": map[string]any{"$ref": "#/components/schemas/MetadataValue"}}
 					schemas["MetadataValue"] = metadataValue()
 				} else {
 					apply(prop, rule)

@@ -132,7 +132,7 @@ func TestOpenAPIRulesAreWhatTheCodeChecks(t *testing.T) {
 		{name: "tenant id", field: property(t, doc, "tenantInput", "id"), accepts: func(s string) bool { return identity.TenantID(s) == nil }, exact: true, skipReserved: true},
 		{name: "role id", field: property(t, doc, "roleInput", "id"), accepts: func(s string) bool { return directory.ValidateRole(directory.Role{ID: s}) == nil }, exact: true},
 		{name: "role name", field: property(t, doc, "roleInput", "name"), accepts: func(s string) bool { return directory.ValidateRole(directory.Role{ID: "a", Name: s}) == nil }, exact: true},
-		{name: "permission", field: property(t, doc, "permissionInput", "name"), accepts: func(s string) bool { return directory.ValidatePermission(s) == nil }, exact: true, extra: []string{"tugra:users:read", "tugra:x", "tugra", "tugr", "tugra:", "tug:a", "a:tugra:", "t", "tu", "ttugra:"}},
+		{name: "permission", field: property(t, doc, "permissionInput", "name"), accepts: func(s string) bool { return directory.ValidatePermission(s) == nil }, exact: true, extra: []string{"tugra:users:read", "tugra:x", "tugra", "tugr", "tugra:", "tug:a", "a:tugra:", "t", "tu", "ttugra:", ".", "..", "...", ".a", "..a", "a.", "a..", "-", ".:", "..-"}},
 		{name: "username", field: property(t, doc, "createUserBody", "username"), accepts: func(s string) bool { _, err := identity.Username(s); return err == nil }},
 		{name: "smtp from", field: property(t, doc, "smtpInput", "from"), accepts: mail.ValidAddress, exact: true, extra: []string{"a@b.example", "no-reply@example.com", "a@b..c", "a@-b.c", strings.Repeat("a", 64) + "@x.y", strings.Repeat("a", 65) + "@x.y"}},
 		{name: "smtp host", field: property(t, doc, "smtpInput", "host"), accepts: func(s string) bool {

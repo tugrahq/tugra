@@ -103,11 +103,8 @@
             "type": "array"
           },
           {
-            "additionalProperties": false,
-            "patternProperties": {
-              "^[^\\x00]*$": {
-                "$ref": "#/components/schemas/MetadataValue"
-              }
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetadataValue"
             },
             "type": "object"
           }
@@ -430,11 +427,8 @@
             "type": "string"
           },
           "metadata": {
-            "additionalProperties": false,
-            "patternProperties": {
-              "^[^\\x00]*$": {
-                "$ref": "#/components/schemas/MetadataValue"
-              }
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetadataValue"
             },
             "type": "object"
           },
@@ -648,7 +642,7 @@
             "type": "boolean"
           },
           "name": {
-            "description": "lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix",
+            "description": "lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix, and not . or ..",
             "type": "string"
           }
         },
@@ -662,10 +656,10 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix",
+            "description": "lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix, and not . or ..",
             "maxLength": 128,
             "minLength": 1,
-            "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
+            "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
             "type": "string"
           }
         },
@@ -721,11 +715,8 @@
             "type": "string"
           },
           "metadata": {
-            "additionalProperties": false,
-            "patternProperties": {
-              "^[^\\x00]*$": {
-                "$ref": "#/components/schemas/MetadataValue"
-              }
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetadataValue"
             },
             "type": "object"
           },
@@ -791,7 +782,7 @@
             "items": {
               "maxLength": 128,
               "minLength": 1,
-              "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
+              "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
               "type": "string"
             },
             "nullable": true,
@@ -1329,7 +1320,7 @@
             "items": {
               "maxLength": 128,
               "minLength": 1,
-              "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
+              "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
               "type": "string"
             },
             "nullable": true,
@@ -2816,7 +2807,7 @@
             "schema": {
               "maxLength": 128,
               "minLength": 1,
-              "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
+              "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
               "type": "string"
             }
           }
