@@ -36,9 +36,10 @@ export function parse(pathname: string): Route {
   if (screen === undefined) {
     return { kind: "missing" };
   }
-  // Only the users have a second level: /admin/users/invitations and /admin/users/<id>.
+  // Users, roles and clients have a second level: a user id or `invitations`, a role id, a client id.
   const deeper = rest.slice(1).map(decode);
-  if (deeper.length > (screen.path === "users" ? 1 : 0) || deeper.includes("")) {
+  const hasDetail = screen.path === "users" || screen.path === "roles" || screen.path === "clients";
+  if (deeper.length > (hasDetail ? 1 : 0) || deeper.includes("")) {
     return { kind: "missing" };
   }
   return { kind: "screen", ...screen, rest: deeper };
@@ -89,6 +90,32 @@ export function usersPath(tenant: string, sub = ""): string {
   return `${screenPath("users")}${sub === "" ? "" : "/" + sub}${tenantQuery(tenant)}`;
 }
 
+/** The address of the roles screen. `view` is `permissions` for the list of permissions. */
+export function rolesPath(tenant: string, view: "roles" | "permissions" = "roles"): string {
+  return screenPath("roles") + query(tenant, view === "permissions" ? { view } : {});
+}
+
+/** The address of a role. */
+export function rolePath(id: string, tenant: string): string {
+  return `${screenPath("roles")}/${encodeURIComponent(id)}${tenantQuery(tenant)}`;
+}
+
+export function clientsPath(tenant: string): string {
+  return screenPath("clients") + tenantQuery(tenant);
+}
+
+export function clientPath(id: string, tenant: string): string {
+  return `${screenPath("clients")}/${encodeURIComponent(id)}${tenantQuery(tenant)}`;
+}
+
+function query(tenant: string, extra: Record<string, string>): string {
+  const pairs = Object.entries(extra).map(([k, v]) => `${k}=${encodeURIComponent(v)}`);
+  if (tenant !== "" && tenant !== "system") {
+    pairs.push(`tenant=${encodeURIComponent(tenant)}`);
+  }
+  return pairs.length === 0 ? "" : `?${pairs.join("&")}`;
+}
+
 function tenantQuery(tenant: string): string {
-  return tenant === "" || tenant === "system" ? "" : `?tenant=${encodeURIComponent(tenant)}`;
+  return query(tenant, {});
 }

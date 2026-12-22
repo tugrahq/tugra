@@ -271,7 +271,7 @@ The emails of the flows are not sent during a request. They wait in a queue in t
 
 ## Admin panel
 
-The admin panel is served at `/admin/` by the same binary and port. It has the sign-in and the Users screens (users, their roles, sessions and second factor, and invitations); the other screens follow. A system administrator signs in at `/admin/`, and a tenant's user at `/admin/t/<tenant>` if they hold at least one `tugra:` permission. The release image contains it. A binary that was built without Node shows a page that says so, and logs `this binary holds no built admin panel`.
+The admin panel is served at `/admin/` by the same binary and port. It has the sign-in, the Users screens (users, their roles, sessions and second factor, and invitations), and the Roles (with permissions) and Clients screens (settings, secrets and roles); the other screens follow. A system administrator signs in at `/admin/`, and a tenant's user at `/admin/t/<tenant>` if they hold at least one `tugra:` permission. The release image contains it. A binary that was built without Node shows a page that says so, and logs `this binary holds no built admin panel`.
 
 The session is a cookie named `__Host-tugra_panel` (`Secure`, `HttpOnly`, `SameSite=Strict`). It needs `TUGRA_PUBLIC_URL` to be the address that people open, and HTTPS: a browser keeps a `Secure` cookie only on HTTPS, or on `localhost`. If the public URL has a path prefix, the cookie is named `__Secure-tugra_panel` and is limited to that path. A session ends after 30 minutes without use and 8 hours after the sign-in; these times are fixed. Keep the proxy from removing the `Origin`, `Sec-Fetch-Site` and `Cookie` headers.
 

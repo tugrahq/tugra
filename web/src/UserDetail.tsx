@@ -22,7 +22,8 @@ import {
   type UserSession,
 } from "./manage";
 import { usersPath } from "./route";
-import { stateTone, stateWord, type Context } from "./Users";
+import { type Context } from "./context";
+import { stateTone, stateWord } from "./Users";
 import { Breadcrumb, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Status, useAction, useLoad, usePaged } from "./ui";
 
 export function UserDetail(props: { ctx: Context; id: string }) {

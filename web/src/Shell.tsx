@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { signOut, type Session } from "./api";
+import { ClientDetail } from "./ClientDetail";
+import { ClientsScreen } from "./Clients";
+import { contextOf } from "./context";
 import { me, tenantOf } from "./manage";
+import { RoleDetail } from "./RoleDetail";
+import { RolesScreen } from "./Roles";
 import { screenPath, screens } from "./route";
 import { UserDetail } from "./UserDetail";
-import { contextOf, UsersScreen } from "./Users";
+import { UsersScreen } from "./Users";
 import { Gate, Header, useLoad } from "./ui";
 
 /** The panel after sign-in: the left menu and the title. The screens come with later issues. */
@@ -47,19 +52,27 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
       <main className="content">
         <Gate state={caller.state} reload={caller.reload}>
           {(who) => {
-            if (current.path !== "users") {
-              return (
-                <>
-                  <Header title={current.title} />
-                  <p className="muted">This screen is not built yet.</p>
-                </>
-              );
-            }
             const ctx = contextOf(who, tenantOf(who, window.location.search));
             const rest = props.rest ?? [];
-            if (rest.length === 0) return <UsersScreen ctx={ctx} view="users" />;
-            if (rest[0] === "invitations") return <UsersScreen ctx={ctx} view="invitations" />;
-            return <UserDetail ctx={ctx} id={rest[0] ?? ""} />;
+            const first = rest[0];
+            switch (current.path) {
+              case "users":
+                if (first === undefined) return <UsersScreen ctx={ctx} view="users" />;
+                if (first === "invitations") return <UsersScreen ctx={ctx} view="invitations" />;
+                return <UserDetail ctx={ctx} id={first} />;
+              case "roles":
+                if (first !== undefined) return <RoleDetail ctx={ctx} id={first} />;
+                return <RolesScreen ctx={ctx} view={new URLSearchParams(window.location.search).get("view") === "permissions" ? "permissions" : "roles"} />;
+              case "clients":
+                return first === undefined ? <ClientsScreen ctx={ctx} /> : <ClientDetail ctx={ctx} id={first} />;
+              default:
+                return (
+                  <>
+                    <Header title={current.title} />
+                    <p className="muted">This screen is not built yet.</p>
+                  </>
+                );
+            }
           }}
         </Gate>
       </main>

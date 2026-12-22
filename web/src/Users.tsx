@@ -1,19 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { createUser, holds, invite, listInvitations, listUsers, resendInvitation, revokeInvitation, roleIds, tenantIds, formatTime, titleOf, type Caller, type Invitation, type User } from "./manage";
+import { TenantPicker, type Context } from "./context";
+import { createUser, holds, invite, listInvitations, listUsers, resendInvitation, revokeInvitation, roleIds, formatTime, titleOf, type Invitation, type User } from "./manage";
 import { userPath, usersPath } from "./route";
 import { ConfirmButton, Field, Header, ListFooter, Notice, Status, useAction, useLoad, usePaged } from "./ui";
-
-/** What every users screen knows: who is signed in, and which tenant the screen shows. */
-export interface Context {
-  caller: Caller;
-  tenant: string;
-  /** The tenant for an address: only a system administrator names one. */
-  tenantParam: string;
-}
-
-export function contextOf(caller: Caller, tenant: string): Context {
-  return { caller, tenant, tenantParam: caller.system ? tenant : "" };
-}
 
 export function stateTone(state: User["state"]): "ok" | "warn" | "off" {
   return state === "active" ? "ok" : state === "invited" ? "warn" : "off";
@@ -35,29 +24,6 @@ function Tabs(props: { ctx: Context; current: "users" | "invitations" }) {
         Invitations
       </a>
     </nav>
-  );
-}
-
-/** A system administrator picks the tenant. The pick is in the address, so a reload keeps it. */
-function TenantPicker(props: { ctx: Context; sub: string }) {
-  const { state } = useLoad(tenantIds, []);
-  const options = state.kind === "ready" ? ["system", ...state.data] : [props.ctx.tenant];
-  return (
-    <div className="field inline">
-      <label htmlFor="tenant">Tenant</label>
-      <select
-        id="tenant"
-        value={props.ctx.tenant}
-        onChange={(e) => window.location.assign(usersPath(e.target.value, props.sub))}
-      >
-        {options.map((t) => (
-          <option key={t} value={t}>
-            {t === "system" ? "System realm" : t}
-          </option>
-        ))}
-      </select>
-      {state.kind === "error" && <span className="error">{state.message}</span>}
-    </div>
   );
 }
 
@@ -97,7 +63,7 @@ export function UsersScreen(props: { ctx: Context; view: "users" | "invitations"
       {panel === "create" && <CreateForm ctx={ctx} onCancel={() => setPanel("none")} />}
       {ctx.caller.system && (
         <div className="toolbar">
-          <TenantPicker ctx={ctx} sub={view === "invitations" ? "invitations" : ""} />
+          <TenantPicker ctx={ctx} pathFor={(t) => usersPath(t, view === "invitations" ? "invitations" : "")} />
         </div>
       )}
       {ctx.tenant !== "system" && (
