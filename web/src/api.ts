@@ -21,6 +21,8 @@ export class ApiError extends Error {
     /** The `error` of the answer, or `network` if there was none. */
     readonly code: string,
     readonly retryAfter?: number,
+    /** The `error_description` of the answer, written by the server. Show it as text only. */
+    readonly description?: string,
   ) {
     super(code);
   }
@@ -36,6 +38,26 @@ export function whenSignedOut(callback: () => void): void {
 
 interface Answer {
   [key: string]: unknown;
+}
+
+/** What a call may carry besides the method and the path. */
+export interface Options {
+  query?: Record<string, string | number | undefined>;
+  body?: unknown;
+}
+
+/** Calls the API with the cookie of the session. It answers the JSON object, `{}` for 204. */
+export function send(method: string, path: string, options: Options = {}): Promise<Record<string, unknown>> {
+  return call(method, path + queryString(options.query), options.body);
+}
+
+/** `?a=1&b=x`, without the entries that have no value. */
+export function queryString(query: Options["query"]): string {
+  const pairs = Object.entries(query ?? {}).filter(([, v]) => v !== undefined && v !== "");
+  if (pairs.length === 0) {
+    return "";
+  }
+  return "?" + pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&");
 }
 
 async function call(method: string, path: string, body?: unknown): Promise<Answer> {
@@ -61,12 +83,14 @@ async function call(method: string, path: string, body?: unknown): Promise<Answe
   const answer = await readAnswer(response);
   if (!response.ok) {
     const code = typeof answer.error === "string" ? answer.error : "server_error";
-    if (response.status === 401 && code === "invalid_session") {
+    // Without a valid cookie the panel endpoints say invalid_session and the management API says invalid_token.
+    if (response.status === 401 && (code === "invalid_session" || code === "invalid_token")) {
       csrfToken = "";
       onSignedOut();
     }
     const wait = Number(response.headers.get("Retry-After"));
-    throw new ApiError(response.status, code, Number.isFinite(wait) && wait > 0 ? wait : undefined);
+    const description = typeof answer.error_description === "string" ? answer.error_description : undefined;
+    throw new ApiError(response.status, code, Number.isFinite(wait) && wait > 0 ? wait : undefined, description);
   }
   return answer;
 }
@@ -187,7 +211,7 @@ export function describe(error: unknown): string {
   }
 }
 
-function wait(seconds: number): string {
+export function wait(seconds: number): string {
   if (seconds < 90) {
     return `${Math.max(1, Math.round(seconds))} seconds`;
   }

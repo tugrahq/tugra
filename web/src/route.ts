@@ -15,7 +15,7 @@ export const screens = [
 export type Route =
   | { kind: "start" }
   | { kind: "signin"; realm: string }
-  | { kind: "screen"; path: string; title: string }
+  | { kind: "screen"; path: string; title: string; /** The parts after the screen: a user id, or `invitations`. */ rest: string[] }
   | { kind: "missing" };
 
 /** The system realm signs in at /admin/ and a tenant at /admin/t/<tenant>. */
@@ -32,8 +32,16 @@ export function parse(pathname: string): Route {
     const realm = decode(rest[1]);
     return realm === "" || realm === "system" ? { kind: "missing" } : { kind: "signin", realm };
   }
-  const screen = screens.find((s) => rest.length === 1 && s.path === rest[0]);
-  return screen === undefined ? { kind: "missing" } : { kind: "screen", ...screen };
+  const screen = screens.find((s) => s.path === rest[0]);
+  if (screen === undefined) {
+    return { kind: "missing" };
+  }
+  // Only the users have a second level: /admin/users/invitations and /admin/users/<id>.
+  const deeper = rest.slice(1).map(decode);
+  if (deeper.length > (screen.path === "users" ? 1 : 0) || deeper.includes("")) {
+    return { kind: "missing" };
+  }
+  return { kind: "screen", ...screen, rest: deeper };
 }
 
 function decode(part: string): string {
@@ -69,4 +77,18 @@ export function rememberRealm(realm: string): void {
   } catch {
     // The browser keeps nothing: the sign-in then starts at the system realm.
   }
+}
+
+/** The address of a user, in the tenant that the screen shows. A system administrator names the tenant. */
+export function userPath(id: string, tenant: string): string {
+  return `${screenPath("users")}/${encodeURIComponent(id)}${tenantQuery(tenant)}`;
+}
+
+/** The address of a screen below Users, in a tenant. */
+export function usersPath(tenant: string, sub = ""): string {
+  return `${screenPath("users")}${sub === "" ? "" : "/" + sub}${tenantQuery(tenant)}`;
+}
+
+function tenantQuery(tenant: string): string {
+  return tenant === "" || tenant === "system" ? "" : `?tenant=${encodeURIComponent(tenant)}`;
 }

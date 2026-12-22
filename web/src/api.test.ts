@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, confirmEnrolment, currentSession, describe as describeError, sendCode, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
+import { ApiError, confirmEnrolment, currentSession, describe as describeError, send, sendCode, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
 
 type Call = { url: string; init: RequestInit };
 
@@ -100,4 +100,17 @@ test("messages say what happened and what to do, in sentence case, without excla
   // The same words for a wrong login, a wrong password and a missing right.
   expect(describeError(new ApiError(401, "invalid_credentials"))).toContain("not right");
   expect(describeError(new Error("x"))).toContain("Reload");
+});
+
+test("an ended session on a management call takes the page back to the sign-in", async () => {
+  server({ status: 401, body: { error: "invalid_token" } }, { status: 401, body: { error: "invalid_credentials" } }, { status: 403, body: { error: "escalation", error_description: "no" } });
+  const out = vi.fn();
+  whenSignedOut(out);
+  await expect(send("GET", "/me")).rejects.toMatchObject({ code: "invalid_token" });
+  expect(out).toHaveBeenCalledTimes(1);
+  await expect(signIn("acme", "a", "b")).rejects.toMatchObject({ code: "invalid_credentials" });
+  expect(out).toHaveBeenCalledTimes(1);
+  await expect(send("PUT", "/x", { body: {} })).rejects.toMatchObject({ status: 403, description: "no" });
+  expect(out).toHaveBeenCalledTimes(1);
+  whenSignedOut(() => {});
 });
