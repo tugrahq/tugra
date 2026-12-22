@@ -136,6 +136,24 @@ func (q *Queries) DeleteUserEmails(ctx context.Context, arg DeleteUserEmailsPara
 	return err
 }
 
+const deleteUserLinkEmails = `-- name: DeleteUserLinkEmails :exec
+DELETE FROM email_queue
+WHERE tenant_id = $1 AND user_id = $2 AND kind NOT LIKE 'notice\_%'
+`
+
+type DeleteUserLinkEmailsParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+}
+
+// The messages of a user that carry a link (verification, reset, invitation).
+// Security notices (kind notice_...) stay: they tell the user about a change
+// and have no link that could go to a wrong address.
+func (q *Queries) DeleteUserLinkEmails(ctx context.Context, arg DeleteUserLinkEmailsParams) error {
+	_, err := q.db.Exec(ctx, deleteUserLinkEmails, arg.TenantID, arg.UserID)
+	return err
+}
+
 const emailsToReencrypt = `-- name: EmailsToReencrypt :many
 SELECT tenant_id, id, payload FROM email_queue
 WHERE substring(payload FROM 1 FOR octet_length($1::bytea)) <> $1::bytea
