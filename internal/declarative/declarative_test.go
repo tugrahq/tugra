@@ -309,8 +309,8 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 		"settings: {token_metadata_claims: []}\n": directory.DefaultSettings,
 		"settings: {security_notices: off}\n":     with(func(s *directory.Settings) { s.SecurityNotices = directory.NoticesOff }),
 		"settings: {security_notices: on}\n":      directory.DefaultSettings,
-		"settings: {account_page: off}\n":        with(func(s *directory.Settings) { s.AccountPage = directory.AccountPageOff }),
-		"settings: {account_page: on}\n":         directory.DefaultSettings,
+		"settings: {account_page: off}\n":         with(func(s *directory.Settings) { s.AccountPage = directory.AccountPageOff }),
+		"settings: {account_page: on}\n":          directory.DefaultSettings,
 		"settings: {page_title: Acme Inc, logo: '" + logo + "'}\n": with(func(s *directory.Settings) {
 			s.PageTitle, s.Logo = "Acme Inc", logo
 		}),

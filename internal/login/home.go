@@ -102,13 +102,12 @@ func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenan
 	v := homeView{CSRF: a.csrf.Token(tenant, bondOf(s)), Message: message, Error: problem, Factor: factor}
 	for _, u := range list {
 		row := homeSession{ID: directory.UUIDString(u.ID), Used: u.LastUsedAt.UTC().Format(time.DateTime) + " UTC"}
-		switch {
-		case u.Kind == directory.SessionSSO:
+		if u.Kind == directory.SessionSSO {
 			row.Name, row.Current = "Browser", u.ID == s.ID
 			if row.Current {
 				row.Name = "This browser"
 			}
-		default:
+		} else {
 			row.Name = "Application " + u.ClientID
 		}
 		v.Others = v.Others || !row.Current
