@@ -4143,6 +4143,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -4151,6 +4152,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }

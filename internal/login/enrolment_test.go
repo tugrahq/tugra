@@ -300,6 +300,56 @@ func TestAccountPageSendsTheCodeByEmail(t *testing.T) {
 	}
 }
 
+func TestWrongEnrolmentCodesAreLimitedInTheBrowser(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "required")
+	s := f.password(t)
+	last := 0
+	for range 25 {
+		res := f.prove(t, s, "00000000")
+		if last = res.StatusCode; last == http.StatusTooManyRequests {
+			if res.Header.Get("Retry-After") == "" {
+				t.Error("no Retry-After")
+			}
+			break
+		}
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("last: %d", last)
+	}
+}
+
+func TestAccountPageLimitsCodesAndEmails(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "required")
+	f.kit.Configure(t)
+	if err := directory.MarkEmailVerified(context.Background(), f.pool, "acme", f.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	cookie := f.browser(t)
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	form.Set("action", "send")
+	for range 3 {
+		if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusOK {
+			t.Fatalf("send: %d", res.StatusCode)
+		}
+	}
+	if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("fourth send: %d", res.StatusCode)
+	}
+	form.Set("action", "prove")
+	form.Set("enrolment_code", "00000000")
+	last := 0
+	for range 25 {
+		if last = f.accountPost(t, cookie, form).StatusCode; last == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("last: %d", last)
+	}
+}
+
 type recorder struct{ *httptest.ResponseRecorder }
 
 func httpRecorder() recorder { return recorder{httptest.NewRecorder()} }

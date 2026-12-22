@@ -144,3 +144,38 @@ func TestEnrolmentCodeByEmailForAPanelUser(t *testing.T) {
 		t.Errorf("system realm: %d %s", res.status, res.raw)
 	}
 }
+
+func TestWrongPanelEnrolmentCodesAreLimitedPerUser(t *testing.T) {
+	f := newFixture(t)
+	_, post := f.enrolling(t, "acme", "ann@acme.example")
+	last := reply{}
+	for range 25 {
+		last = post("/enroll", map[string]any{"enrolment_code": "00000000"})
+		if last.status == 429 {
+			break
+		}
+	}
+	if last.status != 429 || last.body["error"] != "too_many_attempts" {
+		t.Errorf("last: %d %s", last.status, last.raw)
+	}
+	if f.count(t, "acme", "user.mfa_enrol_proof", "failure") < 20 {
+		t.Errorf("events %+v", f.events(t, "acme"))
+	}
+}
+
+func TestPanelEnrolmentCodeEmailsAreLimited(t *testing.T) {
+	f := newFixture(t)
+	f.kit.Configure(t)
+	if err := directory.MarkEmailVerified(ctx, f.pool, "acme", f.users["ann"].ID); err != nil {
+		t.Fatal(err)
+	}
+	_, post := f.enrolling(t, "acme", "ann@acme.example")
+	for i := range 3 {
+		if res := post("/enrol-code", nil); res.status != 204 {
+			t.Fatalf("send %d: %d %s", i, res.status, res.raw)
+		}
+	}
+	if res := post("/enrol-code", nil); res.status != 429 || res.header.Get("Retry-After") == "" {
+		t.Errorf("fourth: %d %s", res.status, res.raw)
+	}
+}

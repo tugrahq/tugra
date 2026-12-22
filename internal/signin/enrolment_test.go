@@ -425,3 +425,45 @@ func TestRequiredPolicyAsksSignedInUsersForTheCodeToo(t *testing.T) {
 		t.Errorf("%d factors or enrolments exist", n)
 	}
 }
+
+// A signed-in user asks for the code by email through the direct endpoint, and
+// a user who needs no code is told so.
+func TestSignedInUserAsksForTheEnrolmentCode(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "acme", "optional")
+	access, _ := f.signedIn(t)
+	sid := sessionID(t, access)
+	send := func() response {
+		return f.post(t, "/t/acme/mfa/enrol-code", "backend", ada(map[string]any{"session_id": sid}))
+	}
+	if res := send(); res.status != http.StatusConflict || res.body["error"] != "enrolment_code_not_needed" {
+		t.Errorf("optional policy: %d %s", res.status, res.raw)
+	}
+	f.policy(t, "acme", "required")
+	if res := send(); res.status != http.StatusConflict || res.body["error"] != "enrolment_code_unavailable" {
+		t.Errorf("unverified email: %d %s", res.status, res.raw)
+	}
+	if err := directory.MarkEmailVerified(context.Background(), f.pool, "acme", f.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if res := send(); res.status != http.StatusNoContent {
+		t.Errorf("verified email: %d %s", res.status, res.raw)
+	}
+}
+
+// Wrong codes are counted per user, so guessing across challenges stops too.
+func TestWrongEnrolmentCodesAreLimitedPerUser(t *testing.T) {
+	f := newFixture(t)
+	_, post := f.enrolling(t)
+	last := response{}
+	for range 25 {
+		last = post("/enroll", map[string]any{"enrolment_code": "00000000"})
+		if last.status == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if last.status != http.StatusTooManyRequests || last.body["error"] != "too_many_attempts" || last.header.Get("Retry-After") == "" {
+		t.Errorf("last: %d %s", last.status, last.raw)
+	}
+	f.nothingSetUp(t)
+}
