@@ -89,7 +89,7 @@ spec:
   source:
     repoURL: ghcr.io/tugrahq/charts
     chart: tugra
-    targetRevision: 0.12.0
+    targetRevision: 0.12.1
 ```
 <!-- x-release-please-end -->
 

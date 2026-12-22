@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/tugrahq/tugra/compare/v0.12.0...v0.12.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* bound password hash concurrency and set the Go memory limit from the container ([#237](https://github.com/tugrahq/tugra/issues/237)) ([b6f52a1](https://github.com/tugrahq/tugra/commit/b6f52a1a9196469cf58399aef53c4fc5f74881a4)), refs [#234](https://github.com/tugrahq/tugra/issues/234)
+* point the Argo CD install example at the current chart version ([#236](https://github.com/tugrahq/tugra/issues/236)) ([003358c](https://github.com/tugrahq/tugra/commit/003358c76425699c5164894116100eeeafca91cb))
+
 ## [0.12.0](https://github.com/tugrahq/tugra/compare/v0.11.0...v0.12.0) (2026-12-22)
 
 
