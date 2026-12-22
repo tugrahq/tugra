@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -135,6 +136,6 @@ func (p *PasswordPage) invalid(w http.ResponseWriter, tenant string) {
 }
 
 func (p *PasswordPage) serverError(w http.ResponseWriter, tenant string, err error) {
-	p.Logger.Error("cannot set a password through a link", "tenant", tenant, "purpose", p.Purpose, "error", err.Error())
+	p.Logger.Error("cannot set a password through a link", "tenant", logsafe.Clean(tenant), "purpose", p.Purpose, "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 }

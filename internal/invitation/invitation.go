@@ -17,6 +17,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maillink"
 	"github.com/tugrahq/tugra/internal/onetime"
@@ -211,7 +212,7 @@ func (s *Service) Accept(ctx context.Context, tenant, token, password string) er
 	}
 	// Attempts to sign in before there was a password do not lock the user out.
 	if err := s.o.Limiter.ClearUser(ctx, ratelimit.SignIn, tenant, user.Subject(), user.Email, user.Username); err != nil {
-		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", tenant, "error", err.Error())
+		s.o.Logger.Error("cannot clear the sign-in lockout", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	s.o.Audit.Record(ctx, audit.Event{
 		Tenant: tenant, Action: "invitation.accept", Outcome: audit.Success,

@@ -19,6 +19,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/logsafe"
 )
 
 // What happens to a queued message, for the metrics.
@@ -238,7 +239,7 @@ func (q *Queue) deliver(ctx context.Context, row dbgen.ClaimEmailRow) error {
 			outcome = OutcomeFailed
 		}
 		// The error names a step or a row, never the recipient or the content.
-		q.Logger.Warn("email not sent", "tenant", row.TenantID, "kind", row.Kind, "attempt", row.Attempts, "outcome", outcome, "error", sendErr.Error())
+		q.Logger.Warn("email not sent", "tenant", logsafe.Clean(row.TenantID), "kind", row.Kind, "attempt", row.Attempts, "outcome", outcome, "error", sendErr.Error())
 	}
 	q.Observe(outcome, 1)
 	if outcome == OutcomeRetried {

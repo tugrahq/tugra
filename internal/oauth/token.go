@@ -518,6 +518,6 @@ func (s *tokenServer) ClientCredentialsExchange(ctx context.Context, r *op.Clien
 
 // fail logs err and returns an answer that tells the client nothing about it.
 func (s *tokenServer) fail(message, tenant string, err error) error {
-	s.logger.Error(message, "tenant", tenant, "error", err.Error())
+	s.logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	return &oidc.Error{ErrorType: oidc.ServerError}
 }

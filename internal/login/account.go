@@ -13,6 +13,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
@@ -251,7 +252,7 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 		// The code proved the factor in this session, so it counts as signed in
 		// with it: the next request of an application does not ask again.
 		if _, err := a.o.SSO.SetAMR(r.Context(), tenant, s.ID, session.PasswordAndTOTP); err != nil {
-			a.o.Logger.Error("cannot record the second factor in the session", "tenant", tenant, "error", err.Error())
+			a.o.Logger.Error("cannot record the second factor in the session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
 		a.view(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is on.", "")
 	case errors.As(err, &limited):
@@ -318,6 +319,6 @@ func (a *Account) record(r *http.Request, tenant, action, outcome string, user d
 }
 
 func (a *Account) serverError(w http.ResponseWriter, message, tenant string, err error) {
-	a.o.Logger.Error(message, "tenant", tenant, "error", err.Error())
+	a.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 }

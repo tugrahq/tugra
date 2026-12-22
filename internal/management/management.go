@@ -19,6 +19,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/panelsession"
 )
 
@@ -288,7 +289,7 @@ func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm,
 		w.Header().Set("WWW-Authenticate", `Bearer realm="tugra"`)
 		reply(w, http.StatusUnauthorized, "invalid_token")
 	case err != nil:
-		a.logger.Error("cannot check the management token", "realm", realm, "error", err.Error())
+		a.logger.Error("cannot check the management token", "realm", logsafe.Clean(realm), "error", err.Error())
 		reply(w, http.StatusInternalServerError, "server_error")
 	case permission != "" && !p.Has(permission):
 		reply(w, http.StatusForbidden, "insufficient_permission")
