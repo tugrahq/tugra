@@ -20,7 +20,7 @@ export function totp(secret: string, at = Date.now()): string {
   for (const c of secret.replace(/[\s=]/g, "").toUpperCase()) {
     bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
   }
-  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => Number.parseInt(b, 2)));
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
   const h = createHmac("sha1", key).update(counter).digest();
@@ -75,7 +75,7 @@ export async function focusIsVisible(page: Page): Promise<boolean> {
     const el = document.activeElement;
     if (el === null || el === document.body) return false;
     const s = getComputedStyle(el);
-    return (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2) || s.boxShadow !== "none";
+    return (s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) >= 2) || s.boxShadow !== "none";
   });
 }
 

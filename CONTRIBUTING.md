@@ -41,7 +41,7 @@ cd .. && go build ./cmd/tugra
 The browser tests (`web/e2e/`, Playwright with axe) run the admin flows and the built-in pages against the real binary and an EMPTY PostgreSQL database, in light and dark, and check every screen for serious accessibility violations. Build the panel and the binary first, then:
 
 ```bash
-npx playwright install chromium-headless-shell   # once, and after a Playwright update
+./node_modules/.bin/playwright install chromium-headless-shell   # once, and after a Playwright update
 TUGRA_E2E_DATABASE_URL=postgres://postgres@localhost:5432/e2e?sslmode=disable TUGRA_E2E_BIN=$PWD/../tugra npm run e2e
 ```
 

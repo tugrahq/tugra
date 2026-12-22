@@ -124,7 +124,7 @@ jobs:
           go build -o tugra ./cmd/tugra
       - name: Install the browser
         working-directory: web
-        run: npx playwright install --with-deps chromium-headless-shell
+        run: ./node_modules/.bin/playwright install --with-deps chromium-headless-shell
       - name: Browser tests
         working-directory: web
         run: npm run e2e
