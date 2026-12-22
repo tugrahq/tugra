@@ -54,7 +54,7 @@ concurrency:
 env:
   # The tag comes from an event or an input: it is passed to the scripts as an
   # argument and checked there, never put into a command.
-  TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.12.1' }}
+  TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.0.0-verifytest' }}
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 
@@ -167,7 +167,7 @@ jobs:
     needs: [resolve, artifacts, install, compose, upgrade]
     if: >-
       always() && !cancelled() &&
-      (github.event_name == 'release' || github.ref == 'refs/heads/main' || inputs.report == true)
+      (github.event_name == 'release' || github.event_name == 'push' || github.ref == 'refs/heads/main' || inputs.report == true)
     permissions:
       contents: write # the note on the release
       actions: read
