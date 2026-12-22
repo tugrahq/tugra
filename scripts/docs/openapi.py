@@ -22,6 +22,7 @@ import base64
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -123,6 +124,10 @@ class Client:
 
 
 def live_checks(base: str, client_id: str, secret: str) -> None:
+    # The checks write to the server, so they talk only to an instance on this machine.
+    if urllib.parse.urlparse(base).hostname not in ("127.0.0.1", "localhost", "::1"):
+        fail(f"the server must be on this machine, not {base}")
+        return
     auth = base64.b64encode(f"{client_id}:{secret}".encode()).decode()
     req = urllib.request.Request(
         f"{base}/system/oauth/token",
@@ -148,14 +153,14 @@ def live_checks(base: str, client_id: str, secret: str) -> None:
     c.call("GET", "/tenants/{tenant}/roles/{role}", r, want=200)
     c.call("PUT", "/tenants/{tenant}/roles/{role}", r, {"name": "Accountants", "permissions": ["invoice:read"]}, want=200)
 
-    s, user = c.call("POST", "/tenants/{tenant}/users", t, {"email": "ada@docs.test", "name": "Ada", "password": "correct horse battery"}, want=201)
+    s, user = c.call("POST", "/tenants/{tenant}/users", t, {"email": "ada@docs.test", "name": "Ada", "password": "correct horse battery"}, want=201)  # NOSONAR a test value for a throwaway instance
     u = {**t, "user": user["id"]}
     c.call("GET", "/tenants/{tenant}/users", t, want=200)
     c.call("GET", "/tenants/{tenant}/users/{user}", u, want=200)
     c.call("PUT", "/tenants/{tenant}/users/{user}", u, {"email": "ada@docs.test", "name": "Ada L."}, want=200)
     c.call("PUT", "/tenants/{tenant}/users/{user}/roles/{role}", {**u, "role": "accountant"}, want=204)
     c.call("DELETE", "/tenants/{tenant}/users/{user}/roles/{role}", {**u, "role": "accountant"}, want=204)
-    c.call("PUT", "/tenants/{tenant}/users/{user}/password", u, {"password": "another correct horse"}, want=204)
+    c.call("PUT", "/tenants/{tenant}/users/{user}/password", u, {"password": "another correct horse"}, want=204)  # NOSONAR a test value for a throwaway instance
     c.call("PUT", "/tenants/{tenant}/users/{user}/state", u, {"state": "suspended"}, want=204)
     c.call("PUT", "/tenants/{tenant}/users/{user}/state", u, {"state": "active"}, want=204)
     c.call("GET", "/tenants/{tenant}/users/{user}/sessions", u, want=200)

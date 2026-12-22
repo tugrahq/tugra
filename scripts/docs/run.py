@@ -60,7 +60,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 MARKER = re.compile(
-    r"<!--\s*runnable:\s*(?P<opts>.*?)\s*-->[ \t]*\n```(?P<lang>\w*)\n(?P<body>.*?)\n```[ \t]*\n",
+    r"<!--[ \t]*runnable:[ \t]*(?P<opts>[^\n]*?)[ \t]*-->[ \t]*\n```(?P<lang>\w*)\n(?P<body>.*?)\n```[ \t]*\n",  # NOSONAR
     re.S,
 )
 STEP = re.compile(r"<!--\s*runnable-step:\s*(?P<name>[\w-]+)\s*-->")

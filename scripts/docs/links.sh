@@ -15,7 +15,7 @@ if [[ ! -x $dir/lychee ]]; then
   [[ $(uname -sm) == "Linux x86_64" ]] || { echo "this script fetches lychee for Linux x86_64; install lychee $version and put it in $dir" >&2; exit 1; }
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL -o "$tmp/lychee.tar.gz" "https://github.com/lycheeverse/lychee/releases/download/lychee-v$version/lychee-x86_64-unknown-linux-gnu.tar.gz"
+  curl --proto =https --tlsv1.2 -fsSL -o "$tmp/lychee.tar.gz" "https://github.com/lycheeverse/lychee/releases/download/lychee-v$version/lychee-x86_64-unknown-linux-gnu.tar.gz"
   echo "$sha256  $tmp/lychee.tar.gz" | sha256sum -c - >/dev/null || { echo "the checksum of lychee does not match" >&2; exit 1; }
   mkdir -p "$dir"
   tar -xzf "$tmp/lychee.tar.gz" -C "$tmp"

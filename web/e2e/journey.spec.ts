@@ -85,7 +85,9 @@ test("a new person follows the quick start in the panel", async ({ page }) => {
   expect(secret.length).toBeGreaterThanOrEqual(32);
 
   // The README and the test agree on what is clicked.
-  expect([...used].sort(), "the names in bold in the README, and the ones used here").toEqual([...new Set(boldNames(readFileSync(need("TUGRA_JOURNEY_README"), "utf8")))].sort());
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  const bold = [...new Set(boldNames(readFileSync(need("TUGRA_JOURNEY_README"), "utf8")))];
+  expect([...used].sort(byName), "the names in bold in the README, and the ones used here").toEqual(bold.sort(byName));
 
   // What the README tells the reader to set before the last command.
   writeFileSync(need("TUGRA_JOURNEY_OUT"), `CLIENT_SECRET='${secret}'\nUSER_EMAIL='${email}'\nUSER_PASSWORD='${password}'\n`, { mode: 0o600 });
