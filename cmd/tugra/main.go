@@ -134,10 +134,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	defer pool.Close()
 	// The readiness check has a connection of its own: a busy pool of requests
 	// must not make /readyz unready while the database answers.
-	probe, err := db.OpenProbe(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
+	probe := db.OpenProbe(ctx, pool)
 	defer probe.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err

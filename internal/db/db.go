@@ -54,24 +54,22 @@ func Open(ctx context.Context, databaseURL string, logger *slog.Logger) (*pgxpoo
 	}
 }
 
-// OpenProbe opens a pool of one connection for the readiness check, so that
-// /readyz says "the database answers" and not "a connection of the requests
-// is free". It connects when it is first used and again after a connection is
-// lost, and it only runs Ping (an empty simple query), which a pooler in
-// transaction mode such as PgBouncer passes on without pinning a server
-// connection. It costs one more connection per replica. Errors never contain
-// the password.
-func OpenProbe(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		return nil, errors.New("TUGRA_DATABASE_URL is not a valid PostgreSQL connection string")
-	}
+// OpenProbe opens a pool of one connection for the readiness check, with the
+// settings of pool, so that /readyz says "the database answers" and not "a
+// connection of the requests is free". It connects when it is first used and
+// again after a connection is lost, and it only runs Ping (an empty simple
+// query), which a pooler in transaction mode such as PgBouncer passes on
+// without pinning a server connection. It costs one more connection per
+// replica.
+func OpenProbe(ctx context.Context, pool *pgxpool.Pool) *pgxpool.Pool {
+	cfg := pool.Config().Copy()
 	cfg.MaxConns, cfg.MinConns = 1, 0
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	probe, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("database: %w", err)
+		// The configuration comes from a pool that ParseConfig made.
+		panic(err)
 	}
-	return pool, nil
+	return probe
 }
 
 // Migrate applies the pending migrations. A PostgreSQL advisory lock makes
