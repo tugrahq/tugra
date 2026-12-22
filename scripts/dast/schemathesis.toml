@@ -16,3 +16,15 @@ tenant = "scan"
 # invalid for Tugra, which answers 400 invalid_request as documented. Open: put
 # the rules into the schema (pattern, minLength, format) and run the check.
 # Reviewed 2026-12-22, issue #224.
+
+# Accepted: "ensure_resource_availability" (ST302) is not run either. The
+# stateful phase follows a link from the answer of `POST /tenants`, which made
+# a tenant with a random id, to `GET /tenants/{tenant}/smtp`, but the parameter
+# `tenant` is fixed to "scan" above, so the request asks for the SMTP settings of
+# a tenant that was not just made. The tenant "scan" has none, and the answer for
+# that is 404 as documented (docs/management-api.md), so the check calls a
+# correct answer a failure, whenever the random sequence of a run takes that
+# link (seed 199557974038603664248223959154172773396 does; the nightly of
+# 2026-12-22 failed with it). The creation of every kind of object and the read
+# right after it are asserted by internal/api/api_test.go.
+# Reviewed 2026-12-22.

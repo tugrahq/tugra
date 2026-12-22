@@ -70,7 +70,11 @@ test("a new person follows the quick start in the panel", async ({ page }) => {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create user" }).last().click();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // The page of the new user, which the panel opens when the server has made the
+  // user. The heading of the list is there before that, and a click on the next
+  // menu entry then ends the request that makes the user, or the page of the
+  // user replaces the screen of the next step.
+  await expect(page.getByRole("heading", { name: email, level: 1 })).toBeVisible();
 
   // Step 4: Clients, the list Tenant, Create client with the grant direct_sign_in, Add secret.
   await menu.getByRole("link", { name: name("Clients") }).click();

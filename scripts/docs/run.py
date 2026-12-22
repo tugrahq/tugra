@@ -207,8 +207,10 @@ curl() { command curl -k --connect-to "localhost:443:127.0.0.1:$HTTPS_PORT" "$@"
 panel_journey() {
   # What the reader does in the browser. The test reads the README, too: every name that it
   # shows in bold must be one that the test used.
-  TUGRA_JOURNEY_PORT="$HTTPS_PORT" TUGRA_JOURNEY_WORK="$WORK" "{root}/scripts/e2e/playwright.sh" journey
-  set -a; . "$WORK/journey.env"; set +a
+  # No set -e here: the function runs in a list with ||, where the shell ignores it, so a
+  # failed journey would go on and the next block would run without its variables.
+  TUGRA_JOURNEY_PORT="$HTTPS_PORT" TUGRA_JOURNEY_WORK="$WORK" "{root}/scripts/e2e/playwright.sh" journey || return 1
+  set -a; . "$WORK/journey.env" || return 1; set +a
 }
 cleanup_extra() { (cd "$WORK/tugra-compose" && docker compose down -v --remove-orphans) >/dev/null 2>&1 || true; }
 """,

@@ -29,6 +29,6 @@ exec docker run --rm --network host \
   -v "$report:/report" \
   -w /report \
   "$image" --config-file /scripts/schemathesis.toml run /openapi.json \
-  --url "$TUGRA_URL/api/v1" --checks all --exclude-checks positive_data_acceptance \
+  --url "$TUGRA_URL/api/v1" --checks all --exclude-checks positive_data_acceptance,ensure_resource_availability \
   --max-examples "${MAX_EXAMPLES:-300}" --workers "${WORKERS:-4}" --request-retries 3 \
   --report junit,ndjson --report-dir /report "$@"

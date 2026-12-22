@@ -53,7 +53,7 @@ Then, in the admin panel:
 
 Your backend signs the user in with the secret of its client. Set `CLIENT_SECRET` to the secret that you copied, and `USER_EMAIL` and `USER_PASSWORD` to those of the user:
 
-<!-- runnable: quickstart retry=3 expect='"authenticated"' -->
+<!-- runnable: quickstart expect='"authenticated"' -->
 ```bash
 curl -sk -u "backend:$CLIENT_SECRET" -H 'Content-Type: application/json' \
   -d "{\"login\":\"$USER_EMAIL\",\"password\":\"$USER_PASSWORD\",\"ip\":\"127.0.0.1\"}" \
