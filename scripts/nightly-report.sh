@@ -35,7 +35,7 @@ failure)
   # The log of the whole run is not there before the run ends, but the log of a
   # finished job is, so each failed job is read on its own.
   tests=$(for id in $(gh run view "$RUN_ID" --json jobs --jq '.jobs[] | select(.conclusion == "failure") | .databaseId'); do
-    curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+    curl -sSL --proto =https --proto-redir =https -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
       "https://api.github.com/repos/$GH_REPO/actions/jobs/$id/logs" || true
   done | sed -E 's/\x1b\[[0-9;]*m//g; s/^\xef\xbb\xbf//; s/^[0-9T:.Z-]+ //' |
     grep -E '^(--- FAIL: |FAIL +[A-Za-z0-9_.-]+ |Not as expected: )' | sort -u | head -30 || true)
