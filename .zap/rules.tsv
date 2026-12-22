@@ -9,3 +9,4 @@
 10109	WARN	Informational: the panel is a single page application. It is. Reviewed 2026-12-22, issue #224.
 10031	WARN	The id of the sign-in request is echoed into the value of a hidden input. html/template escapes it for the attribute, and the CSP allows no script at all, so it cannot run. Informational. Reviewed 2026-12-22, issue #224.
 10111	WARN	Informational: ZAP noticed the sign-in form. Reviewed 2026-12-22, issue #224.
+100001	WARN	Unexpected content type: GET /api/v1 without the slash answers with the redirect of Go's router, as HTML. No data in it. Reviewed 2026-12-22, issue #224.

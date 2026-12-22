@@ -5,6 +5,8 @@
 #   scripts/dast/zap.sh baseline   passive scan of the public endpoints, the sign-in page and the panel
 #   scripts/dast/zap.sh api        scan of the management API, from docs/openapi.json
 #   scripts/dast/zap.sh            both
+#   scripts/dast/zap.sh prepare    only the files that the scans read (the nightly jobs use the official actions)
+#   scripts/dast/zap.sh options    the ZAP options that carry the token of the API scan
 #
 # Fails on an alert of medium risk or higher that .zap/rules.tsv does not
 # accept (scripts/dast/zap_check.py). The reports are in $DAST_DIR/zap.
@@ -61,20 +63,26 @@ baseline() {
   python3 "$root/scripts/dast/zap_check.py" "$root/.zap/rules.tsv" "$out"/baseline-*.json
 }
 
-api() {
+# The options of ZAP that add the token of a system client to every request.
+# The token lives for ten minutes, which is the limit of the scan.
+options() {
   local token
   token=$(curl -sf -u "dast:$DAST_SECRET" -d grant_type=client_credentials -d audience=tugra "$TUGRA_URL/system/oauth/token" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-  # The token lives for ten minutes, so the scan is limited to that.
-  zap zap-api-scan.py -t openapi.json -f openapi -O "$TUGRA_URL/api/v1" -c rules.tsv -J api.json -r api.html -I \
-    -z "-config replacer.full_list(0).description=auth -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=Authorization -config replacer.full_list(0).regex=false -config replacer.full_list(0).replacement=Bearer\\ $token" ||
-    [[ $? -eq 2 ]]
+  echo "-z \"-config replacer.full_list(0).description=auth -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=Authorization -config replacer.full_list(0).regex=false -config replacer.full_list(0).replacement=Bearer\\ $token\""
+}
+
+api() {
+  eval "set -- $(options)"
+  zap zap-api-scan.py -t openapi.json -f openapi -O "$TUGRA_URL/api/v1" -c rules.tsv -J api.json -r api.html -I "$@" || [[ $? -eq 2 ]]
   python3 "$root/scripts/dast/zap_check.py" "$root/.zap/rules.tsv" "$out/api.json"
 }
 
 case ${1:-all} in
 baseline) baseline ;;
 api) api ;;
+prepare) ;;
+options) options ;;
 all) baseline && api ;;
 *)
   echo "usage: $0 [baseline|api]" >&2
