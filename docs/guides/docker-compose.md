@@ -124,7 +124,7 @@ The first command creates the empty database `tugra`, the second fills it. A dum
 
 ## Upgrade
 
-Tugra is 0.x: the API, the claims and the configuration format may change between minor versions, so read the release notes first. Take a backup, change the tag in the `image:` line of `tugra` in `compose.yaml`, and run:
+Tugra is 0.x: the API, the claims and the configuration format may change between minor versions, so read the release notes first, and see [Versioning](../versioning.md#upgrading) for the versions you can upgrade from. Take a backup, change the tag in the `image:` line of `tugra` in `compose.yaml`, and run:
 
 ```bash
 docker compose pull
