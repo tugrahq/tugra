@@ -12,12 +12,16 @@ spec:
     metadata:
       labels: {app: postgres}
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: postgres
           image: mirror.gcr.io/library/postgres:18-alpine
           env:
             - {name: POSTGRES_HOST_AUTH_METHOD, value: trust}
             - {name: POSTGRES_DB, value: tugra}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 256Mi}
+            limits: {memory: 512Mi, ephemeral-storage: 1Gi}
           ports:
             - containerPort: 5432
           readinessProbe:

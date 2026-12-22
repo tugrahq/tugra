@@ -14,6 +14,7 @@ repository=${IMAGE_REPOSITORY:-tugra}
 tag=${IMAGE_TAG:-ci}
 release=tugra
 pf=
+values=$(mktemp)
 
 cleanup() {
   status=$?
@@ -22,6 +23,7 @@ cleanup() {
     kubectl -n "$ns" logs -l app.kubernetes.io/name=tugra --tail=50 --all-containers --prefix || true
     kubectl -n "$ns" describe pods -l app.kubernetes.io/name=tugra | tail -40 || true
   fi
+  rm -f "$values"
   if [[ -n "$pf" ]]; then kill "$pf" 2>/dev/null || true; fi
   helm -n "$ns" uninstall "$release" >/dev/null 2>&1 || true
   kubectl delete namespace "$ns" --wait=false >/dev/null 2>&1 || true
@@ -37,6 +39,7 @@ kubectl -n "$ns" rollout status deploy/postgres --timeout=180s
 # Random values made here, never written to a file.
 provisioner_secret=$(openssl rand -hex 32)
 backend_secret=$(openssl rand -hex 32)
+user_password=$(openssl rand -hex 16)
 kubectl -n "$ns" create secret generic tugra-database \
   --from-literal=database-url='postgres://postgres@postgres:5432/tugra?sslmode=disable'
 kubectl -n "$ns" create secret generic tugra-encryption \
@@ -44,8 +47,6 @@ kubectl -n "$ns" create secret generic tugra-encryption \
 kubectl -n "$ns" create secret generic tugra-clients \
   --from-literal=provisioner="$provisioner_secret" --from-literal=backend="$backend_secret"
 
-values=$(mktemp)
-trap 'rm -f "$values"; cleanup' EXIT
 cat >"$values" <<YAML
 image:
   repository: $repository
@@ -103,10 +104,10 @@ echo
 token=$(curl -sf -u "provisioner:$provisioner_secret" -d grant_type=client_credentials -d audience=tugra \
   localhost:18080/system/oauth/token | jq -r .access_token)
 curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  -d '{"email":"ada@acme.com","name":"Ada","password":"correct horse battery"}' \
+  -d "{\"email\":\"ada@acme.com\",\"name\":\"Ada\",\"password\":\"$user_password\"}" \
   localhost:18080/api/v1/tenants/acme/users >/dev/null
 status=$(curl -sf -u "backend:$backend_secret" -H 'Content-Type: application/json' \
-  -d '{"login":"ada@acme.com","password":"correct horse battery","ip":"127.0.0.1"}' \
+  -d "{\"login\":\"ada@acme.com\",\"password\":\"$user_password\",\"ip\":\"127.0.0.1\"}" \
   localhost:18080/t/acme/sign-in | jq -r .status)
 [[ "$status" == authenticated ]] || { echo "sign-in status: $status" >&2; exit 1; }
 echo "signed in"
@@ -119,7 +120,7 @@ kubectl -n "$ns" port-forward "svc/$release" 18080:8080 >/dev/null &
 pf=$!
 for _ in $(seq 30); do curl -sf localhost:18080/readyz >/dev/null && break; sleep 1; done
 status=$(curl -sf -u "backend:$backend_secret" -H 'Content-Type: application/json' \
-  -d '{"login":"ada@acme.com","password":"correct horse battery","ip":"127.0.0.1"}' \
+  -d "{\"login\":\"ada@acme.com\",\"password\":\"$user_password\",\"ip\":\"127.0.0.1\"}" \
   localhost:18080/t/acme/sign-in | jq -r .status)
 [[ "$status" == authenticated ]] || { echo "sign-in after the update: $status" >&2; exit 1; }
 echo "chart e2e passed"
