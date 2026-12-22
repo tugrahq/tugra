@@ -184,7 +184,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 
 ## Operating it
 
-- **Probes:** `/healthz` says the process runs, `/readyz` that the database answers.
+- **Probes:** `/healthz` says the process runs, `/readyz` that the database answers. `/readyz` uses one connection of its own (a pool of 1, with a 2 second limit), not one of the pool of the requests, so a busy replica stays ready as long as the database answers, and it is unready when the database is down or stalled. Count that connection per replica when you size `max_connections` or the client limit of PgBouncer; see [database connections](sizing.md#database-connections).
 - **Metrics:** Prometheus scrapes `/metrics`. See [Metrics](#metrics).
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
 - **Upgrades:** [Versioning, compatibility and upgrades](versioning.md#upgrading) says which versions you can upgrade from, and how to roll back.

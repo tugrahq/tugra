@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tugrahq/tugra/internal/dbtest"
 )
 
@@ -68,5 +69,41 @@ func TestMigrateReportsDatabaseErrors(t *testing.T) {
 	pool.Close()
 	if err := Migrate(context.Background(), pool); err == nil || !strings.HasPrefix(err.Error(), "migrations: ") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestProbeKeepsOneConnectionAndAnswersWhenThePoolIsBusy(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Open(ctx, dbtest.New(t)+"&pool_max_conns=3&pool_min_conns=3", discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	probe := OpenProbe(ctx, pool)
+	defer probe.Close()
+	if got := probe.Config().MaxConns; got != 1 {
+		t.Fatalf("MaxConns = %d, want 1", got)
+	}
+	if got := probe.Config().MinConns; got != 0 {
+		t.Fatalf("MinConns = %d, want 0", got)
+	}
+	// Every connection of the pool of requests is held: the probe still answers.
+	var held []*pgxpool.Conn
+	for range 3 {
+		c, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	defer func() {
+		for _, c := range held {
+			c.Release()
+		}
+	}()
+	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := probe.Ping(pingCtx); err != nil {
+		t.Fatalf("the probe waited for the pool of requests: %v", err)
 	}
 }
