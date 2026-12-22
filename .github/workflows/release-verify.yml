@@ -29,6 +29,8 @@ name: Verify release
 # without a login, as a user does, and fails with a message if it cannot.
 
 on:
+  push: # TEMPORARY: removed before the merge
+    branches: [ci/release-verify]
   release:
     types: [published]
   workflow_dispatch:
@@ -52,7 +54,7 @@ concurrency:
 env:
   # The tag comes from an event or an input: it is passed to the scripts as an
   # argument and checked there, never put into a command.
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.12.1' }}
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 
