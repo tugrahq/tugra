@@ -69,8 +69,10 @@ type Options struct {
 	Factors       *totp.Store
 	Challenges    *onetime.Store
 	Audit         *audit.Recorder
-	ClientIP      *clientip.Resolver
-	Logger        *slog.Logger
+	// Limiter counts the lookups of challenges. Without it they are not limited.
+	Limiter  *ratelimit.Limiter
+	ClientIP *clientip.Resolver
+	Logger   *slog.Logger
 }
 
 // Endpoint serves the sign-in and the session of the panel.
@@ -215,20 +217,27 @@ func (e *Endpoint) SignIn(w http.ResponseWriter, r *http.Request) {
 		e.serverError(w, "cannot read the realm", realm, err)
 		return
 	}
-	if !known {
-		fail(w, http.StatusUnauthorized, "invalid_credentials")
-		return
+	var user directory.User
+	if known {
+		user, err = e.o.Authenticator.Authenticate(r.Context(), realm, req.Login, req.Password, e.o.ClientIP.Addr(r))
+	} else {
+		// The answer and the time of a wrong password, and the attempt counts.
+		err = e.o.Authenticator.Reject(r.Context(), req.Password, e.o.ClientIP.Addr(r))
 	}
-	user, err := e.o.Authenticator.Authenticate(r.Context(), realm, req.Login, req.Password, e.o.ClientIP.Addr(r))
 	var limited *ratelimit.LimitedError
 	switch {
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		e.failure(r, realm, "rate_limited")
+		// The start of a lockout is in the log, and not each refusal after it.
+		if limited.Started {
+			e.failure(r, realm, "rate_limited")
+		}
 		fail(w, http.StatusTooManyRequests, "too_many_attempts")
 		return
 	case errors.Is(err, signin.ErrBadCredentials):
-		e.failure(r, realm, "invalid_credentials")
+		if known {
+			e.failure(r, realm, "invalid_credentials")
+		}
 		fail(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	case err != nil:
@@ -410,6 +419,26 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, req challengeReq
 		fail(w, http.StatusBadRequest, "invalid_request")
 		return "", user, false
 	}
+	// Before anything is looked up: guesses of a challenge cost one row each.
+	var attempt *ratelimit.Attempt
+	if e.o.Limiter != nil {
+		var err error
+		attempt, err = e.o.Limiter.Allow(r.Context(), ratelimit.PanelChallenge, directory.SystemTenant, ratelimit.Subjects{Source: e.o.ClientIP.Addr(r)})
+		var limited *ratelimit.LimitedError
+		switch {
+		case errors.As(err, &limited):
+			w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+			// The start of the lockout is in the log of the realm, if there is one.
+			if name, known, err := e.realm(r.Context(), req.Realm); limited.Started && err == nil && known {
+				e.failure(r, name, "rate_limited")
+			}
+			fail(w, http.StatusTooManyRequests, "too_many_attempts")
+			return "", user, false
+		case err != nil:
+			e.serverError(w, "cannot count the attempt", req.Realm, err)
+			return "", user, false
+		}
+	}
 	realm, known, err := e.realm(r.Context(), req.Realm)
 	if err != nil {
 		e.serverError(w, "cannot read the realm", realm, err)
@@ -435,6 +464,12 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, req challengeReq
 		e.failure(r, realm, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge")
 		return "", user, false
+	}
+	// A right challenge is no guess: it gives its attempt back.
+	if attempt != nil {
+		if err := attempt.Succeeded(r.Context()); err != nil {
+			e.o.Logger.Error("cannot give an attempt back", "tenant", logsafe.Clean(realm), "error", err.Error())
+		}
 	}
 	return realm, user, true
 }
@@ -574,7 +609,10 @@ func (e *Endpoint) codeRefused(w http.ResponseWriter, r *http.Request, realm, ac
 // stored, as it may be a password in the wrong field. The reason is the same
 // for an account that exists and one that does not.
 func (e *Endpoint) failure(r *http.Request, realm, reason string) {
-	e.o.Audit.Record(r.Context(), audit.Event{
+	if realm == "" {
+		realm = directory.SystemTenant
+	}
+	e.o.Audit.RecordAnonymousFailure(r.Context(), e.o.ClientIP.Addr(r), audit.Event{
 		Tenant: realm, Action: panelsession.ActionSignIn, Outcome: audit.Failure,
 		Actor:   audit.Actor{Type: audit.Anonymous, Realm: realm},
 		Target:  audit.Target{Type: "tenant", ID: realm},

@@ -111,6 +111,7 @@ func newFixture(t *testing.T) *fixture {
 	f.auth = signin.NewAuthenticator(pool, limiter, logger)
 	f.factors = totp.NewStore(pool, box, limiter, logger)
 	recorder := audit.NewRecorder(pool, logger)
+	recorder.Limiter = limiter
 	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	f.second = login.NewSecondFactor(login.SecondOptions{
 		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), SSO: f.sso, Audit: recorder,
@@ -121,7 +122,7 @@ func newFixture(t *testing.T) *fixture {
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	pages := login.NewPages(login.Options{
-		Pool: pool, Second: f.second, Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: audit.NewRecorder(pool, logger),
+		Pool: pool, Second: f.second, Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: recorder,
 		ClientIP:  clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}),
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		ResetAvailable: func(_ context.Context, tenant string) bool { return tenant == "globex" },
@@ -811,5 +812,28 @@ func TestDatabaseFailuresAreAGenericError(t *testing.T) {
 	// The request was not used up.
 	if _, err := f.store.Get(context.Background(), "acme", id); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestSignInFailuresOfTheBrowserDoNotFloodTheAuditLog(t *testing.T) {
+	f := newFixture(t)
+	base := f.form(t, "acme", f.request(t, "acme", ""), "", "")
+	for i := 0; i < 100; i++ {
+		f.post(t, "acme", try0(base, "user"+strconv.Itoa(i), "x"))
+	}
+	rows, summaries := 0, 0
+	for _, e := range f.events(t, "acme") {
+		if e.Action != "user.sign_in" || e.Outcome != audit.Failure {
+			continue
+		}
+		rows++
+		if e.Details["reason"] == "failures_not_recorded" {
+			summaries++
+		}
+	}
+	// The budget of the address, the start of its lockout and one summary, not a
+	// row for each of the 100 requests.
+	if max := ratelimit.AnonymousFailure.Source.Max + 3; rows > max || summaries != 1 {
+		t.Errorf("%d rows, %d summaries", rows, summaries)
 	}
 }

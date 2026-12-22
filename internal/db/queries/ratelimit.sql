@@ -20,7 +20,10 @@ ON CONFLICT (tenant_id, key) DO UPDATE SET
         WHEN r.locked_until <= now() OR r.window_start <= now() - make_interval(secs => @window_seconds::float8) THEN NULL
         WHEN r.attempts + 1 > @max_attempts::int THEN now() + make_interval(secs => @lockout_seconds::float8)
         ELSE NULL END
-RETURNING COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0)::int AS retry_seconds;
+RETURNING COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0)::int AS retry_seconds,
+    -- True only for the attempt that started the lock: now() is the time of the
+    -- transaction, so no later attempt sees a lock that ends a full lockout away.
+    COALESCE(locked_until = now() + make_interval(secs => @lockout_seconds::float8), false)::boolean AS lock_started;
 
 -- name: ClearAttempts :exec
 DELETE FROM rate_limits WHERE tenant_id = $1 AND key = $2;

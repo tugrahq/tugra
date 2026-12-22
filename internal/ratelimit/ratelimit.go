@@ -88,6 +88,29 @@ var (
 		Name:   "login_challenge",
 		Source: Rule{Max: 100, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// AnonymousFailure limits how many failures of callers that are not known
+	// are written to the audit log: per address, and per realm for all
+	// addresses together. A failure that is not written is still answered
+	// and counted by the limits of the sign-in; only its event is dropped, so
+	// that nobody can fill the log with failures.
+	AnonymousFailure = Purpose{
+		Name:   "anonymous_failure",
+		Source: Rule{Max: 10, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+		Tenant: Rule{Max: 60, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
+	// AnonymousSummary limits the events that say that failures were left out:
+	// a few for each realm in a window, whatever the number of addresses.
+	AnonymousSummary = Purpose{
+		Name:   "anonymous_summary",
+		Tenant: Rule{Max: 12, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
+	// PanelChallenge limits the lookups of a second-factor challenge of the admin
+	// panel, per IP address. A right challenge gives its attempt back, so that
+	// only guesses count.
+	PanelChallenge = Purpose{
+		Name:   "panel_challenge",
+		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
 	// TokenClient limits the authentication of confidential clients at the token
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a
@@ -142,6 +165,13 @@ var (
 type LimitedError struct {
 	// RetryAfter is when the next attempt can succeed.
 	RetryAfter time.Duration
+	// Started is true for the one attempt that put the counter over its limit.
+	// Every later attempt of the lockout has it false, so a caller can audit the
+	// start of a lockout once and not each refusal.
+	Started bool
+	// Counter says which counter refused: "ip", "ip48", "account", "id",
+	// "address" or "tenant".
+	Counter string
 }
 
 func (e *LimitedError) Error() string {
@@ -181,6 +211,7 @@ type Subjects struct {
 
 // counter is one counter of an attempt.
 type counter struct {
+	kind string
 	key  []byte
 	rule Rule
 	// clear says that a success clears the counter, and otherwise gives its
@@ -230,23 +261,25 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 		if c.rule.Window <= 0 || c.rule.Window > maxWindow || c.rule.Lockout <= 0 {
 			return nil, fmt.Errorf("ratelimit: the %s rule of %q is not valid", c.kind, purpose.Name)
 		}
-		a.counters = append(a.counters, counter{key: l.key(purpose.Name, c.kind, c.value), rule: c.rule, clear: c.clear})
+		a.counters = append(a.counters, counter{kind: c.kind, key: l.key(purpose.Name, c.kind, c.value), rule: c.rule, clear: c.clear})
 	}
 	var retry int32
+	var started bool
+	var refusedBy string
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		for i, c := range a.counters {
-			seconds, err := q.RegisterAttempt(ctx, dbgen.RegisterAttemptParams{
+			row, err := q.RegisterAttempt(ctx, dbgen.RegisterAttemptParams{
 				TenantID: tenant, Key: c.key, WindowSeconds: c.rule.Window.Seconds(), MaxAttempts: int32(c.rule.Max), LockoutSeconds: c.rule.Lockout.Seconds(),
 			})
 			if err != nil {
 				return err
 			}
-			if seconds == 0 {
+			if row.RetrySeconds == 0 {
 				continue
 			}
 			// Give back what the counters before this one took.
-			retry = seconds
+			retry, started, refusedBy = row.RetrySeconds, row.LockStarted, c.kind
 			for _, taken := range a.counters[:i] {
 				if !taken.clear {
 					continue
@@ -263,7 +296,7 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 		return nil, err
 	}
 	if retry > 0 {
-		return nil, &LimitedError{RetryAfter: time.Duration(retry) * time.Second}
+		return nil, &LimitedError{RetryAfter: time.Duration(retry) * time.Second, Started: started, Counter: refusedBy}
 	}
 	return a, nil
 }

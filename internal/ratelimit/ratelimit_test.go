@@ -580,3 +580,31 @@ func TestARefusedRequestDoesNotFillOtherCounters(t *testing.T) {
 		}
 	})
 }
+
+func TestOnlyTheAttemptThatStartsALockIsMarked(t *testing.T) {
+	f := newFixture(t)
+	small := ratelimit.Purpose{Name: "small", Source: ratelimit.Rule{Max: 2, Window: time.Hour, Lockout: 10 * time.Minute}}
+	ip := netip.MustParseAddr("192.0.2.1")
+	for i := 1; i <= 2; i++ {
+		if _, limited := f.allow(t, small, "acme", ratelimit.Subjects{Source: ip}); limited != nil {
+			t.Fatalf("attempt %d was refused", i)
+		}
+	}
+	_, first := f.allow(t, small, "acme", ratelimit.Subjects{Source: ip})
+	if first == nil || !first.Started {
+		t.Fatalf("the attempt that went over the limit: %+v", first)
+	}
+	for i := 0; i < 3; i++ {
+		if _, again := f.allow(t, small, "acme", ratelimit.Subjects{Source: ip}); again == nil || again.Started {
+			t.Fatalf("a refusal inside the lockout is marked as the start: %+v", again)
+		}
+	}
+	// A lock that has ended and starts again is marked again.
+	f.exec(t, "UPDATE rate_limits SET locked_until = now() - interval '1 second'")
+	for i := 1; i <= 2; i++ {
+		_, _ = f.allow(t, small, "acme", ratelimit.Subjects{Source: ip})
+	}
+	if _, second := f.allow(t, small, "acme", ratelimit.Subjects{Source: ip}); second == nil || !second.Started {
+		t.Fatalf("the second lockout: %+v", second)
+	}
+}
