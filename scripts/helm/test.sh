@@ -106,6 +106,29 @@ grep -q 'minAvailable: 2' <<<"$full" || fail "minAvailable is not used"
 grep -q 'image: "ghcr.io/tugrahq/tugra:1.2.3@sha256:' <<<"$(render "${required[@]}" --set image.tag=1.2.3 --set image.digest=sha256:$(printf 'a%.0s' {1..64}))" || fail "the digest is not used"
 ! grep -q 'kind: ServiceAccount' <<<"$(render "${required[@]}" --set serviceAccount.create=false)" || fail "ServiceAccount cannot be turned off"
 
+echo "== the Argo CD example (docs/guides/argocd-install.md)"
+app="$root/examples/argocd-install/application.yaml"
+values=$(mktemp)
+trap 'rm -f "$values"' EXIT
+python3 -I - "$app" "$chart/Chart.yaml" "$values" <<'PY' || fail "the Argo CD example is not valid"
+import json, re, sys, yaml
+app = yaml.safe_load(open(sys.argv[1]))
+chart = yaml.safe_load(open(sys.argv[2]))
+src = app["spec"]["source"]
+assert app["kind"] == "Application" and app["apiVersion"] == "argoproj.io/v1alpha1"
+assert src["chart"] == "tugra" and src["repoURL"] == "ghcr.io/tugrahq/charts", "the chart is not the published one"
+assert src["targetRevision"] == chart["version"], "targetRevision %s is not the chart version %s" % (src["targetRevision"], chart["version"])
+assert re.fullmatch(r"\d+\.\d+\.\d+", src["targetRevision"]), "targetRevision is not pinned"
+assert "valuesObject" in src["helm"] and "values" not in src["helm"] and "parameters" not in src["helm"], "values only as valuesObject"
+assert app["spec"]["destination"]["namespace"] == "tugra"
+assert "CreateNamespace=true" in app["spec"]["syncPolicy"]["syncOptions"]
+json.dump(src["helm"]["valuesObject"], open(sys.argv[3], "w"))
+PY
+# The values pass the schema and render, and the example holds no Secret and no secret value.
+helm template tugra "$chart" -f "$values" >/dev/null || fail "the values of the Argo CD example do not render"
+! grep -q 'kind: Secret' "$app" || fail "the Argo CD example holds a Secret"
+! grep -Eq 'sha256|password:|-----BEGIN|://[^/ ]*:[^/ @]+@' "$app" || fail "the Argo CD example holds a secret value"
+
 if [[ $failed != 0 ]]; then
   echo "chart tests FAILED" >&2
   exit 1

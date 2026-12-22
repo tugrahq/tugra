@@ -1,0 +1,72 @@
+# Tugra installed by Argo CD from the published Helm chart. Guide:
+# docs/guides/argocd-install.md. This file holds no secret: the chart takes the
+# names of Secrets that you made in the namespace "tugra" (see the guide).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tugra
+  namespace: argocd # the namespace of Argo CD
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io # deleting the Application deletes Tugra
+spec:
+  project: default
+  source:
+    # The OCI registry and the chart. No oci:// prefix, Argo CD adds it.
+    repoURL: ghcr.io/tugrahq/charts
+    chart: tugra
+    # The chart version is the Tugra version. Pin it, change it to upgrade.
+    targetRevision: 0.11.0 # x-release-please-version
+    helm:
+      releaseName: tugra
+      valuesObject:
+        publicUrl: https://id.example.com
+        database:
+          existingSecret: tugra-database
+        encryption:
+          existingSecret: tugra-encryption
+        # The first administrator. Created once, on the first start.
+        admin:
+          email: admin@example.com
+          existingSecret: tugra-admin
+        # The configuration file: no secret in it, ${...} is read from the
+        # environment, which comes from a Secret.
+        config:
+          inline: |
+            version: 1
+            system:
+              clients:
+                # Signs the administrator in and calls the management API.
+                # Remove it when you no longer need it.
+                - id: provisioner
+                  secret: ${PROVISIONER_SECRET}
+                  grants: [client_credentials, direct_sign_in]
+                  management_api: true
+        extraEnv:
+          - name: PROVISIONER_SECRET
+            valueFrom:
+              secretKeyRef: {name: tugra-clients, key: provisioner}
+        # More values: charts/tugra/values.yaml. Ingress, for example:
+        # ingress:
+        #   enabled: true
+        #   className: nginx
+        #   hosts: [id.example.com]
+        #   tls:
+        #     - secretName: tugra-tls
+        #       hosts: [id.example.com]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tugra
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

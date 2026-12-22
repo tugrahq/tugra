@@ -20,7 +20,7 @@ helm install tugra oci://ghcr.io/tugrahq/charts/tugra --version <version> \
   --set encryption.existingSecret=tugra-encryption
 ```
 
-To install from a clone of this repository, use `./charts/tugra` instead of the `oci://` address.
+With Argo CD, use an `Application` with this chart as its source: [Install Tugra with Argo CD](../../docs/guides/argocd-install.md). To install from a clone of this repository, use `./charts/tugra` instead of the `oci://` address.
 
 `publicUrl` is required. It becomes part of every token issuer, so choose it once.
 

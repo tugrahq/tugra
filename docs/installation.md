@@ -54,6 +54,8 @@ helm install tugra oci://ghcr.io/tugrahq/charts/tugra --version <version> \
   --set encryption.existingSecret=tugra-encryption
 ```
 
+To install with Argo CD, see [Install Tugra with Argo CD](guides/argocd-install.md).
+
 The steps below describe the settings. The chart README says how each one is given to the chart. Every release publishes the chart to `oci://ghcr.io/tugrahq/charts/tugra`; its version is the Tugra version, and the image tag of the chart is the same. From a clone you can use `./charts/tugra` instead.
 
 ## 2. Create a database
