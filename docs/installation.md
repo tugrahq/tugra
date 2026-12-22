@@ -342,3 +342,5 @@ Whether a cookie is `Secure`, and every link in redirects and emails, come from 
 | `go_*`, `process_*` | The Go runtime and the process. |
 
 Counters start at zero when a replica starts. They count what that replica did.
+
+A Grafana dashboard and Prometheus alert rules for these metrics are in [examples/observability](../examples/observability); [Dashboard and alerts](observability.md) explains the panels and the alerts. The dashboard on grafana.com has the ID: to be added when it is published.

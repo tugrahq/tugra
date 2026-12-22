@@ -44,5 +44,10 @@ ingress:
       hosts: [id.example.com]
 serviceMonitor:
   enabled: true
+prometheusRule:
+  enabled: true
+grafana:
+  dashboard:
+    enabled: true
 podDisruptionBudget:
   minAvailable: 2

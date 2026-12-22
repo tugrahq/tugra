@@ -1,0 +1,83 @@
+# Prometheus alert rules for Tugra. What each one means and what to do:
+# docs/observability.md. The Helm chart ships the same rules
+# (prometheusRule.enabled), and CI checks that the two files are equal.
+#
+# The job selector matches the scrape job of the Helm chart's ServiceMonitor
+# (its name has "tugra" in it). Change `job=~".*tugra.*"` if your job is named
+# otherwise.
+groups:
+  - name: tugra
+    rules:
+      - alert: TugraTargetDown
+        expr: up{job=~".*tugra.*"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape Tugra on {{ $labels.instance }}"
+          description: "The replica {{ $labels.instance }} has not answered the scrape of /metrics for 5 minutes. It may be down, restarting in a loop, or not ready (see the probes of the pod)."
+
+      - alert: TugraDatabaseUnreachable
+        expr: up{job=~".*tugra.*"} == 1 unless on (job, instance) tugra_encryption_values_pending
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Tugra on {{ $labels.instance }} cannot reach its database"
+          description: "The replica answers the scrape, but the metric tugra_encryption_values_pending is missing, which it is when the database does not answer. /readyz fails too, so the replica gets no traffic."
+
+      - alert: TugraServerErrors
+        expr: |
+          sum by (job) (rate(tugra_http_requests_total{job=~".*tugra.*", code=~"5.."}[5m]))
+            / sum by (job) (rate(tugra_http_requests_total{job=~".*tugra.*"}[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of the requests of Tugra fail with a 5xx status"
+          description: "Server errors are mostly database errors. Read the log of the replicas: Tugra logs the cause and answers only server_error."
+
+      - alert: TugraDatabasePoolSaturated
+        expr: |
+          sum by (job) (rate(tugra_db_acquires_waited_total{job=~".*tugra.*"}[10m]))
+            / sum by (job) (rate(tugra_db_acquires_total{job=~".*tugra.*"}[10m])) > 0.2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tugra often waits for a database connection"
+          description: "More than 20% of the connections were taken only after a wait. The pool is too small for the load, or the database is slow. See docs/sizing.md for the size of the pool."
+
+      - alert: TugraSignInFailureSpike
+        expr: |
+          sum by (job) (rate(tugra_audit_events_total{job=~".*tugra.*", action="user.sign_in", outcome!="success"}[10m])) > 0.2
+            and
+          sum by (job) (rate(tugra_audit_events_total{job=~".*tugra.*", action="user.sign_in", outcome!="success"}[10m]))
+            / sum by (job) (rate(tugra_audit_events_total{job=~".*tugra.*", action="user.sign_in"}[10m])) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many sign-ins fail"
+          description: "More than one failed sign-in in five seconds, and most sign-ins fail. This is a password guessing attack, a client with a wrong password, or a broken identity store."
+
+      - alert: TugraEmailDeliveryFailing
+        expr: |
+          sum by (job) (increase(tugra_emails_total{job=~".*tugra.*", outcome=~"retried|failed|expired"}[30m])) > 0
+            unless
+          sum by (job) (increase(tugra_emails_total{job=~".*tugra.*", outcome="sent"}[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tugra sends no email"
+          description: "In the last 30 minutes every email attempt failed and none was sent. Test the SMTP settings (POST /api/v1/tenants/{tenant}/smtp/test) and read the log."
+
+      - alert: TugraEncryptionValuesPending
+        expr: max by (job) (tugra_encryption_values_pending{job=~".*tugra.*"}) > 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stored values are not encrypted with the current key"
+          description: "The count stays above 0 for 2 hours. During a key rotation, wait. Otherwise a value is under a key that is not configured, and the log names it. Configure the old key again as TUGRA_ENCRYPTION_DECRYPT_KEYS."
