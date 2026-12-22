@@ -11,14 +11,16 @@ kubectl create secret generic tugra-database --from-literal=database-url='postgr
 kubectl create secret generic tugra-encryption --from-literal=encryption-key="$(openssl rand -base64 32)"
 ```
 
-Back up the encryption key: without it the stored secrets cannot be read. Then, from a clone of this repository:
+Back up the encryption key: without it the stored secrets cannot be read. Then install the chart of a release (the chart version is the Tugra version; `helm show chart oci://ghcr.io/tugrahq/charts/tugra --version <version>` shows it):
 
 ```bash
-helm install tugra ./charts/tugra \
+helm install tugra oci://ghcr.io/tugrahq/charts/tugra --version <version> \
   --set publicUrl=https://id.example.com \
   --set database.existingSecret=tugra-database \
   --set encryption.existingSecret=tugra-encryption
 ```
+
+To install from a clone of this repository, use `./charts/tugra` instead of the `oci://` address.
 
 `publicUrl` is required. It becomes part of every token issuer, so choose it once.
 
