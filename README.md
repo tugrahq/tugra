@@ -14,7 +14,7 @@ You are building an application and need users, sign-in, roles and permissions, 
 
 ## What we are aiming for
 
-- **Small.** One binary and a PostgreSQL database.
+- **Small.** One binary and a PostgreSQL database. The image is 23 MB, and the process uses about 20 MiB of memory when idle (see [sizing and benchmark](docs/sizing.md)).
 - **Simple to configure.** Define tenants, roles, permissions and clients in one YAML file, or manage them in the admin panel.
 - **Your UI or ours.** Call the HTTP API from your backend, or redirect to a minimal sign-in page with OpenID Connect.
 - **Multi-tenant.** Each tenant has its own users, roles and signing keys.
@@ -61,6 +61,7 @@ Details are in [docs/scope.md](docs/scope.md).
 
 - [Scope and phases](docs/scope.md)
 - [Installation guide](docs/installation.md)
+- [Sizing and benchmark](docs/sizing.md)
 - [Versioning, compatibility and upgrades](docs/versioning.md)
 - Install with [Docker Compose](docs/guides/docker-compose.md) or the [Helm chart](charts/tugra/README.md)
 - [Backup, restore and a lost encryption key](docs/guides/backup-and-restore.md)
