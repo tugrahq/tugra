@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -56,7 +55,7 @@ tenants:
 	url := dbtest.New(t)
 	env := map[string]string{
 		"TUGRA_DATABASE_URL": url, "TUGRA_PUBLIC_URL": "http://" + address, "TUGRA_LISTEN_ADDR": address,
-		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "TUGRA_CONFIG": path,
+		"TUGRA_ENCRYPTION_KEY": testKey(), "TUGRA_CONFIG": path,
 	}
 	done := make(chan error, 1)
 	go func() { done <- runWith(ctx, env) }()

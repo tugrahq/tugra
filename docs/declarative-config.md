@@ -48,6 +48,15 @@ Tugra never deletes an object because it disappeared from the file. An administr
 
 A released object that nobody has changed since is claimed again if it returns to the file. An API-owned object, or a released one that has since been changed, is claimed only with `adopt: true` on that object.
 
+### An id that is taken already
+
+Anyone who may create roles, permissions or clients in a tenant can create an object with an `id` that the file will use later. Tugra never overwrites such an object silently. The next start stops with a message like `role auditor in acme exists and the file does not own it`, and in Kubernetes the new pods restart while the old ones keep serving. Until it is resolved the file is not applied. Decide for each object:
+
+- The object is wanted as it is: look at it, then add `adopt: true` to the object in the file. The file then takes it over and overwrites what it holds now (name, permissions, settings). Remove `adopt` afterwards or leave it, it does nothing for an object the file owns.
+- The object is not wanted: delete it through the API or the panel, or give the object in the file another `id`.
+
+The audit log names who created the object. A tenant that you do not trust with these rights should not hold them: the rights to manage roles and clients are permissions you grant.
+
 ## Outcomes
 
 | Situation | Result |

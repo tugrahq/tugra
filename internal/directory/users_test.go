@@ -263,3 +263,51 @@ func TestOneTimeTokensEndWithTheirReason(t *testing.T) {
 		t.Error("the token of another user ended")
 	}
 }
+
+func TestEmailChangeKeepsSecurityNotices(t *testing.T) {
+	pool := database(t)
+	if err := CreateTenant(ctx, pool, "acme", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Email: "a@acme.com"}, Password: "long enough"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := func() {
+		t.Helper()
+		for _, kind := range []string{"notice_password_set", "password_reset", "invitation", "email_verification"} {
+			if _, err := pool.Exec(ctx, `INSERT INTO email_queue (tenant_id, id, user_id, kind, payload, expires_at)
+				VALUES ('acme', $1, $2, $3, '\x00', now() + interval '1 hour')`, kind, u.ID, kind); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	kinds := func() string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(ctx, "SELECT coalesce(string_agg(kind, ',' ORDER BY kind), '') FROM email_queue").Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	queue()
+	if _, err := UpdateUser(ctx, pool, "acme", u.ID, Profile{Email: "b@acme.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := kinds(); got != "notice_password_set" {
+		t.Errorf("after an email change the queue holds %q, want only the notice", got)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM email_queue"); err != nil {
+		t.Fatal(err)
+	}
+	queue()
+	if _, err := onetime.New(pool).Issue(ctx, onetime.Params{Tenant: "acme", Purpose: PurposeInvitation, Subject: UUIDString(u.ID), TTL: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RevokeInvitation(ctx, pool, "acme", u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := kinds(); got != "notice_password_set" {
+		t.Errorf("after a revoked invitation the queue holds %q, want only the notice", got)
+	}
+}

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -22,7 +21,7 @@ func TestMFAReset(t *testing.T) {
 	env := map[string]string{
 		"TUGRA_DATABASE_URL":   dbtest.New(t),
 		"TUGRA_PUBLIC_URL":     "http://localhost:8080",
-		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"TUGRA_ENCRYPTION_KEY": testKey(),
 		// The command neither reads this file nor creates the administrator.
 		"TUGRA_CONFIG":         "/does/not/exist",
 		"TUGRA_ADMIN_USERNAME": "initial",

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"io"
 	"log/slog"
 	"net"
@@ -43,7 +42,7 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	env := map[string]string{
 		"TUGRA_DATABASE_URL":   dbtest.New(t),
 		"TUGRA_PUBLIC_URL":     "http://localhost:8080",
-		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"TUGRA_ENCRYPTION_KEY": testKey(),
 		"TUGRA_LISTEN_ADDR":    address,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -108,7 +107,7 @@ func TestRunFails(t *testing.T) {
 			env := map[string]string{
 				"TUGRA_DATABASE_URL":   c.databaseURL,
 				"TUGRA_PUBLIC_URL":     "http://localhost:8080",
-				"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+				"TUGRA_ENCRYPTION_KEY": testKey(),
 				"TUGRA_LISTEN_ADDR":    c.listen,
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
@@ -134,7 +133,7 @@ func TestRunChecksTheConfigurationFileFirst(t *testing.T) {
 		env := map[string]string{
 			"TUGRA_DATABASE_URL":   "postgres://u@127.0.0.1:1/x", // never reached by a wrong file
 			"TUGRA_PUBLIC_URL":     "http://localhost:8080",
-			"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			"TUGRA_ENCRYPTION_KEY": testKey(),
 			"TUGRA_CONFIG":         path,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -179,7 +178,7 @@ func TestRunAppliesTheConfigurationFile(t *testing.T) {
 	url := dbtest.New(t)
 	env := map[string]string{
 		"TUGRA_DATABASE_URL": url, "TUGRA_PUBLIC_URL": "http://localhost:8080", "TUGRA_LISTEN_ADDR": address,
-		"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "TUGRA_CONFIG": path,
+		"TUGRA_ENCRYPTION_KEY": testKey(), "TUGRA_CONFIG": path,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -343,7 +342,7 @@ func TestRunServesThePanelUnlessTurnedOff(t *testing.T) {
 			env := map[string]string{
 				"TUGRA_DATABASE_URL":   dbtest.New(t),
 				"TUGRA_PUBLIC_URL":     "http://localhost:8080",
-				"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+				"TUGRA_ENCRYPTION_KEY": testKey(),
 				"TUGRA_LISTEN_ADDR":    address,
 				"TUGRA_PANEL_ENABLED":  c.setting,
 			}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"net"
@@ -19,7 +18,14 @@ import (
 	"github.com/tugrahq/tugra/internal/totp"
 )
 
-func key(fill byte) []byte { return bytes.Repeat([]byte{fill}, 32) }
+// key returns a key of 32 different bytes, another one for each fill.
+func key(fill byte) []byte {
+	k := make([]byte, 32)
+	for i := range k {
+		k[i] = byte(i)*7 + fill*31
+	}
+	return k
+}
 
 func b64(fill byte) string { return base64.StdEncoding.EncodeToString(key(fill)) }
 
@@ -261,3 +267,6 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		}
 	}
 }
+
+// testKey is a valid encryption key for the tests that start the server.
+func testKey() string { return b64(9) }

@@ -198,7 +198,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Sizing:** [Sizing and benchmark](sizing.md) has the memory, the throughput, the number of replicas and the database connections.
 - **Replicas:** run as many as you need against the same database. Migrations (a PostgreSQL advisory lock) and the configuration file are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
-- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
+- **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. It is 32 random bytes in base64 (`openssl rand -base64 32`). Tugra refuses to start with a key that is obviously not random: all bytes the same, such as all zeros, or fewer than 16 different byte values. A key from `openssl rand` is never refused. A key like that that is in use is replaced by [rotation](#rotating-the-encryption-key). Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
 
 ## Verify what you pull
@@ -315,6 +315,8 @@ A rolling update runs old and new replicas at the same time, so a key must be re
 3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured, or cannot be read; the log names it, and a replica that starts then stops at the [key check](guides/backup-and-restore.md#a-key-that-does-not-fit).
 4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
 
+If the current key is refused as too weak, Tugra does not start with it as `TUGRA_ENCRYPTION_KEY`, so step 1 is not possible. Stop all replicas, make the new key, and start with step 2: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. A key in `TUGRA_ENCRYPTION_DECRYPT_KEYS` is not checked for strength. Then go on with steps 3 and 4.
+
 Notes:
 
 - After step 2, a replica that knows only the old key cannot read the stored values. To go back, keep both keys and swap them again.
@@ -330,7 +332,7 @@ Notes:
 
 Tugra stores one SMTP server for the system and, if wanted, one for each tenant. A tenant without its own uses the one of the system. Set them in the [configuration file](declarative-config.md#smtp) or with the [management API](management-api.md#smtp). Tugra sends the test message of the API, the [security notices](tokens.md#security-notices) and the links of [email verification](tokens.md#email-verification), [password reset](tokens.md#password-reset) and [invitations](tokens.md#invitations).
 
-The emails of the flows are not sent during a request. They wait in a queue in the database, encrypted, and every replica sends from it. A message that fails is tried again after 30 seconds, 2, 10 and 30 minutes and 2 hours, then given up. It is never tried for more than 24 hours. A replica that stops while it sends leaves the message to the others, so a message can arrive twice. A replica sends at most 2 messages of one tenant at a time, so a tenant with a slow server does not hold up the others. The same queue carries the [security notices](tokens.md#security-notices) about changes to accounts, which a tenant can switch off with `security_notices: off`. Queued messages of a user are dropped when the user is suspended or deleted or gets a new email address. Failures are logged without the recipient and the content, and counted in `tugra_emails_total`.
+The emails of the flows are not sent during a request. They wait in a queue in the database, encrypted, and every replica sends from it. A message that fails is tried again after 30 seconds, 2, 10 and 30 minutes and 2 hours, then given up. It is never tried for more than 24 hours. A replica that stops while it sends leaves the message to the others, so a message can arrive twice. A replica sends at most 2 messages of one tenant at a time, so a tenant with a slow server does not hold up the others. The same queue carries the [security notices](tokens.md#security-notices) about changes to accounts, which a tenant can switch off with `security_notices: off`. Queued messages of a user are dropped when the user is suspended or deleted. When the user gets a new email address, only the messages with a link are dropped, the [security notices](tokens.md#security-notices) stay. Failures are logged without the recipient and the content, and counted in `tugra_emails_total`.
 
 - Every connection uses TLS: STARTTLS (the default) or implicit TLS (`security: tls`, usually port 465). The certificate of the server is verified. A server without STARTTLS is not used.
 - Authentication is AUTH PLAIN. Leave `username` and `password` out for a relay without it.
@@ -376,6 +378,14 @@ server {
 ```
 
 The probes `/healthz` and `/readyz` show no data, so they may stay reachable.
+
+Publish only the paths that clients use. Behind a proxy that routes by prefix, `/t` (sign-in, tokens, discovery), `/system` and, if you want them, `/api` and `/admin` are enough, and `/metrics` is not among them. The Helm chart does it that way. Test the rule against variants of the path, such as `//metrics`, `/Metrics` and `/metrics/`, because a proxy that normalizes paths differently from your rule can let one through. Inside a cluster, any pod can reach the port. The chart has an optional [`networkPolicy`](../charts/tugra/README.md#network-policy) that lets only your ingress controller (and Prometheus) connect.
+
+### Headers for the proxy
+
+Tugra sends `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` and `Cache-Control: no-store` on its pages and the panel. It does not send `Strict-Transport-Security`, because only the proxy knows that a name is served over https for good. Add it there, for the host of `TUGRA_PUBLIC_URL`, once https works: `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The cookies of Tugra are `Secure` and `__Host-` prefixed, so the damage of a missing header is small, but the header closes the first http request.
+
+`Permissions-Policy` (all features off) and `Cross-Origin-Opener-Policy: same-origin` are for the pages and the panel. Tugra itself sends them from the release that closes [#263](https://github.com/tugrahq/tugra/issues/263). Until you run that release, add the two at the proxy for `/t` and `/admin`. Do not add `Cross-Origin-Resource-Policy: same-origin` or a `Cross-Origin-Embedder-Policy` to the discovery document and the key set under `/t/<tenant>/` (the `.well-known` paths and the JWKS): other origins read them on purpose. Add no header that Tugra sends already with another value, a proxy that appends gives the browser two.
 
 ## Client IP address
 

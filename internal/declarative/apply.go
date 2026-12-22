@@ -174,7 +174,7 @@ func (a *applier) object(o object, adopt bool, write func(exists bool) error) er
 	case adopt:
 		action = "claimed"
 	default:
-		a.problem("%s %s in %s exists and the file does not own it. Add adopt: true to the object in the file to take it over", o.kind, o.id, o.tenant)
+		a.problem("%s %s in %s exists and the file does not own it. Look at the object first: to let the file take it over and overwrite what it holds now, add adopt: true to this object in the file; otherwise use another id in the file", o.kind, o.id, o.tenant)
 		return nil
 	}
 	if err := write(exists); err != nil {

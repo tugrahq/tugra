@@ -76,7 +76,7 @@ func newReplicas(t *testing.T) *replicas {
 		must(l.Close())
 		env := map[string]string{
 			"TUGRA_DATABASE_URL": database, "TUGRA_PUBLIC_URL": replicaIssuer, "TUGRA_LISTEN_ADDR": address,
-			"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			"TUGRA_ENCRYPTION_KEY": testKey(),
 			// So that each round can come from another address and has its own
 			// rate limit.
 			"TUGRA_TRUSTED_PROXIES": "127.0.0.1/32",

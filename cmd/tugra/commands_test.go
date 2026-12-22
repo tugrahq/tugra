@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -87,7 +86,7 @@ func TestConfigCheck(t *testing.T) {
 		env := map[string]string{
 			"TUGRA_DATABASE_URL":   "postgres://u@127.0.0.1:1/x",
 			"TUGRA_PUBLIC_URL":     "http://localhost:8080",
-			"TUGRA_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			"TUGRA_ENCRYPTION_KEY": testKey(),
 			"TUGRA_CONFIG":         path,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

@@ -236,7 +236,7 @@ func RevokeInvitation(ctx context.Context, pool *pgxpool.Pool, tenantID string, 
 		})); err != nil {
 			return err
 		}
-		return q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID})
+		return q.DeleteUserLinkEmails(ctx, dbgen.DeleteUserLinkEmailsParams{TenantID: tenantID, UserID: userID})
 	})
 }
 
@@ -322,8 +322,10 @@ func UpdateUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgt
 			return err
 		}
 		if before.Email != row.Email {
-			// Messages that wait for the old address are not sent either.
-			if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: id}); err != nil {
+			// Mails with a link that wait for the old address are not sent
+			// either. Security notices stay: they say what happened, and
+			// dropping one would hide a change from its owner.
+			if err := q.DeleteUserLinkEmails(ctx, dbgen.DeleteUserLinkEmailsParams{TenantID: tenantID, UserID: id}); err != nil {
 				return err
 			}
 			return onetime.Invalidate(ctx, q, tenantID, UUIDString(id))

@@ -33,6 +33,13 @@ DELETE FROM email_queue WHERE tenant_id = @tenant_id AND id = @id;
 -- name: DeleteUserEmails :exec
 DELETE FROM email_queue WHERE tenant_id = @tenant_id AND user_id = @user_id;
 
+-- name: DeleteUserLinkEmails :exec
+-- The messages of a user that carry a link (verification, reset, invitation).
+-- Security notices (kind notice_...) stay: they tell the user about a change
+-- and have no link that could go to a wrong address.
+DELETE FROM email_queue
+WHERE tenant_id = @tenant_id AND user_id = @user_id AND kind NOT LIKE 'notice\_%';
+
 -- name: PurgeExpiredEmails :execrows
 -- Runs over all tenants.
 DELETE FROM email_queue WHERE expires_at <= now();

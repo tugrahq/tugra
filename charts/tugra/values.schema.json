@@ -95,6 +95,34 @@
       "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
       "then": {"properties": {"hosts": {"minItems": 1}}}
     },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "ingressFrom": {"type": "array"},
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dns": {"type": "object", "additionalProperties": false, "properties": {"to": {"type": "array"}}},
+            "postgresql": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"to": {"type": "array"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}}
+            },
+            "smtp": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "to": {"type": "array"},
+                "ports": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}}
+              }
+            }
+          }
+        }
+      }
+    },
     "serviceMonitor": {
       "type": "object",
       "additionalProperties": false,

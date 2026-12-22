@@ -51,3 +51,18 @@ grafana:
     enabled: true
 podDisruptionBudget:
   minAvailable: 2
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+  egress:
+    postgresql:
+      to:
+        - podSelector:
+            matchLabels: {cnpg.io/poolerName: tugra-rw}
+    smtp:
+      to:
+        - ipBlock: {cidr: 10.20.0.0/16}

@@ -280,7 +280,7 @@ func (l *lab) instance(databaseURL string, extra ...string) *instance {
 		"TUGRA_DATABASE_URL=" + databaseURL,
 		"TUGRA_PUBLIC_URL=" + issuer,
 		"TUGRA_LISTEN_ADDR=" + fmt.Sprintf("127.0.0.1:%d", port),
-		"TUGRA_ENCRYPTION_KEY=" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"TUGRA_ENCRYPTION_KEY=" + testKey(),
 		"TUGRA_TRUSTED_PROXIES=127.0.0.1/32",
 		"TUGRA_CONFIG=" + file,
 		"BACKEND_SECRET=" + l.secret["BACKEND_SECRET"],
@@ -560,4 +560,13 @@ func (l *lab) exec(query string, args ...any) {
 	if _, err := l.pool.Exec(context.Background(), query, args...); err != nil {
 		l.t.Fatal(err)
 	}
+}
+
+// testKey is an encryption key of 32 different bytes, in base64.
+func testKey() string {
+	k := make([]byte, 32)
+	for i := range k {
+		k[i] = byte(i*7 + 5)
+	}
+	return base64.StdEncoding.EncodeToString(k)
 }
