@@ -15,7 +15,7 @@ A change that breaks one of these needs a new major version. A change that adds 
 | OAuth 2.0 and OpenID Connect behavior | [tokens.md](tokens.md) | Endpoints, grants, parameters, the claims of the tokens and what they mean, the discovery document, and the checks that Tugra makes. The OpenID conformance results do not get worse. |
 | The configuration file | [declarative-config.md](declarative-config.md) | A key or a value that is accepted stops being accepted, or means something else. `version: 1` stays the version of the format in `1.x`. |
 | Environment variables | [architecture.md](architecture.md#bootstrap-settings) | A variable `TUGRA_*` stops being read or changes its meaning. |
-| The command line | [installation.md](installation.md#reset-the-second-factor-of-a-system-administrator) | A command, an argument, an exit code or the documented output changes. |
+| The command line (`tugra mfa reset`, `tugra config check`, `tugra version`, `--version`) | [installation.md](installation.md#reset-the-second-factor-of-a-system-administrator), [declarative-config.md](declarative-config.md#check-the-file-before-you-deploy-it) | A command, an argument, an exit code or the documented output changes. |
 | Metrics | [installation.md](installation.md#metrics) | A metric or a label is removed or renamed, or its unit changes. |
 | Audit events | [audit.md](audit.md) | An action name is removed or renamed, or an event stops being recorded. |
 | The Helm chart | [charts/tugra/README.md](../charts/tugra/README.md), `values.schema.json` | A value is removed, renamed or changes its meaning. The chart version is the Tugra version. |
