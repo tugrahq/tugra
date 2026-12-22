@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/tugrahq/tugra/compare/v0.7.4...v0.8.0) (2026-12-22)
+
+
+### Features
+
+* caller, user search and configuration flag in the management API ([#157](https://github.com/tugrahq/tugra/issues/157)) ([3e1d0dd](https://github.com/tugrahq/tugra/commit/3e1d0dd56d064b653b77f290478813c65a59063f))
+* caller, user search and configuration flag in the management API ([#177](https://github.com/tugrahq/tugra/issues/177)) ([3e1d0dd](https://github.com/tugrahq/tugra/commit/3e1d0dd56d064b653b77f290478813c65a59063f))
+* MFA policy per tenant and system realm ([#176](https://github.com/tugrahq/tugra/issues/176)) ([908964a](https://github.com/tugrahq/tugra/commit/908964a3a100ab264f8d2ff0e79f9f11e92de8c9))
+* read the audit log through the management API ([#158](https://github.com/tugrahq/tugra/issues/158)) ([6206c66](https://github.com/tugrahq/tugra/commit/6206c664b1a5b7ba775d8abf49ba2fe0490973af))
+* read the audit log through the management API ([#178](https://github.com/tugrahq/tugra/issues/178)) ([6206c66](https://github.com/tugrahq/tugra/commit/6206c664b1a5b7ba775d8abf49ba2fe0490973af))
+* reset MFA through the API and the command line ([#173](https://github.com/tugrahq/tugra/issues/173)) ([07011c9](https://github.com/tugrahq/tugra/commit/07011c9464a6a8827c011c852f38da162bc5bbeb))
+* second factor in the browser flow ([#175](https://github.com/tugrahq/tugra/issues/175)) ([174502f](https://github.com/tugrahq/tugra/commit/174502f0fd6049bd02fbd8cc5f36b9d2d521cbce))
+* second factor in the direct API ([#174](https://github.com/tugrahq/tugra/issues/174)) ([ef88f9c](https://github.com/tugrahq/tugra/commit/ef88f9c932b477ec97327c07bbc5e2b88ddc4d18))
+* TOTP factors, storage and checking ([#171](https://github.com/tugrahq/tugra/issues/171)) ([15bdae9](https://github.com/tugrahq/tugra/commit/15bdae9e717717d4cdd73161930e85798ffb52b1))
+
 ## [0.7.4](https://github.com/tugrahq/tugra/compare/v0.7.3...v0.7.4) (2026-12-21)
 
 
