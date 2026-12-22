@@ -3,7 +3,9 @@ name: Release
 # Opens and updates the release pull request from the Conventional Commits on
 # main. Merging that pull request creates the tag and the GitHub release. The
 # image and the Helm chart are pushed by the jobs below, only when a release
-# was created.
+# was created. Both are signed with the keyless identity of this workflow, and
+# each job verifies what it signed, so a release without a valid signature
+# fails. See "Verify what you pull" in docs/installation.md.
 
 on:
   push:
@@ -56,10 +58,16 @@ jobs:
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # attaches the SBOMs and the provenance to the release
       packages: write
+      id-token: write # keyless signing (Sigstore) and the build provenance
+      attestations: write # the build provenance
     env:
       IMAGE: ghcr.io/tugrahq/tugra
+      # What a verifier must see in the certificate. It is the workflow file
+      # and the ref that started the run, which for a release is main.
+      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/release-please.yml@refs/heads/main
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
       VERSION: ${{ needs.release-please.outputs.version }}
       TAG: ${{ needs.release-please.outputs.tag_name }}
       MAJOR_MINOR: ${{ needs.release-please.outputs.major }}.${{ needs.release-please.outputs.minor }}
@@ -107,6 +115,72 @@ jobs:
           sbom: true
       - name: Show the image
         run: echo "Pushed ${IMAGE}:${VERSION} (${{ steps.build.outputs.digest }})"
+      # The image index has the SBOM and the provenance that BuildKit made, one
+      # per platform (sbom: true, provenance: mode=max above). The signature of
+      # the index covers them. The steps below sign the index by its digest, not
+      # by a tag, and add a signed provenance and SBOM files for the release.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Sign the image
+        # Without an identity token cosign waits for a person: end that.
+        timeout-minutes: 5
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          # A release whose signature cannot be verified must not pass.
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-identity "$SIGNER" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" > /dev/null
+      - id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Verify the provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release-please.yml" > /dev/null
+      - name: Install syft
+        # Pinned by version and checksum. A new version needs both changed.
+        env:
+          SYFT_VERSION: 1.58.0
+          SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/syft.tar.gz"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$archive" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" syft
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Make, sign and attach the SBOMs and the provenance
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-files"
+          mkdir -p "$out"
+          for platform in linux/amd64 linux/arm64; do
+            file="$out/tugra-${VERSION}-${platform//\//-}.spdx.json"
+            syft scan "registry:${IMAGE}@${DIGEST}" --platform "$platform" -o "spdx-json=${file}"
+            # The image is not rebuilt for the SBOM: it describes this digest.
+            cosign sign-blob --yes --bundle "${file}.sigstore.json" "$file"
+            cosign verify-blob --bundle "${file}.sigstore.json" \
+              --certificate-identity "$SIGNER" --certificate-oidc-issuer "$OIDC_ISSUER" "$file"
+          done
+          cp "$BUNDLE" "$out/tugra-${VERSION}.provenance.intoto.jsonl"
+          gh release upload "$TAG" "$out"/* --repo "$GITHUB_REPOSITORY"
 
   chart:
     needs: release-please
@@ -115,10 +189,14 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # keyless signing (Sigstore)
     env:
       # Helm adds the chart name: oci://ghcr.io/tugrahq/charts/tugra
       CHART_REPO: oci://ghcr.io/tugrahq/charts
+      CHART: ghcr.io/tugrahq/charts/tugra
       VERSION: ${{ needs.release-please.outputs.version }}
+      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/release-please.yml@refs/heads/main
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,4 +218,20 @@ jobs:
         run: |
           set -euo pipefail
           helm package charts/tugra --destination "$RUNNER_TEMP/chart"
-          helm push "$RUNNER_TEMP/chart/tugra-${VERSION}.tgz" "$CHART_REPO"
+          helm push "$RUNNER_TEMP/chart/tugra-${VERSION}.tgz" "$CHART_REPO" | tee "$RUNNER_TEMP/push.txt"
+          digest=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' "$RUNNER_TEMP/push.txt")
+          [[ -n "$digest" ]] || { echo "::error::helm push did not report a digest, so the chart cannot be signed"; exit 1; }
+          echo "CHART_DIGEST=${digest}" >> "$GITHUB_ENV"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Sign the chart
+        # Without an identity token cosign waits for a person: end that.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${CHART}@${CHART_DIGEST}"
+          # A release whose signature cannot be verified must not pass.
+          cosign verify "${CHART}@${CHART_DIGEST}" \
+            --certificate-identity "$SIGNER" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" > /dev/null

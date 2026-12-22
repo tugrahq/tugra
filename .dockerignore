@@ -1,6 +1,7 @@
 *
 !LICENSE
 !NOTICE
+!THIRD_PARTY_LICENSES.md
 !go.mod
 !go.sum
 !cmd

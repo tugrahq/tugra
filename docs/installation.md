@@ -6,7 +6,7 @@ This guide goes from an empty database to a first access token, and then to a ba
 
 Tugra is 0.x: between minor versions the API, the token claims and the configuration format may change. The release notes say what changed, so read them before you upgrade. [Versioning, compatibility and upgrades](versioning.md) says what `1.0` will promise, how to upgrade and how to roll back.
 
-Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production.
+Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production, and [verify the signature](#verify-what-you-pull).
 
 ```bash
 docker pull ghcr.io/tugrahq/tugra:0.1.0
@@ -191,6 +191,64 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
+
+## Verify what you pull
+
+The release workflow of this repository signs the container image and the Helm chart with [Sigstore](https://docs.sigstore.dev/) keyless signing, and publishes a software bill of materials (SBOM) and a build provenance for the image. A valid signature shows that the artifact was pushed by that workflow, from this repository, and not by somebody who got hold of a registry password. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.1 or newer. For the provenance you also need the [GitHub CLI](https://cli.github.com/).
+
+The identity in the signature is the workflow file and the branch that ran it, and the issuer is the token service of GitHub Actions. These are the values to check, and the only ones to trust:
+
+```bash
+export VERSION=0.1.0   # the release that you pull, without a leading v
+export IDENTITY=https://github.com/tugrahq/tugra/.github/workflows/release-please.yml@refs/heads/main
+export ISSUER=https://token.actions.githubusercontent.com
+```
+
+**Image.** The signature is on the digest of the image. `cosign verify` prints the digest that it verified, so use that digest and not the tag, which can move:
+
+```bash
+cosign verify "ghcr.io/tugrahq/tugra:${VERSION}" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+  | jq -r '.[0].critical.image."docker-manifest-digest"'
+# sha256:...   (it also prints that the claims and the certificate were verified)
+docker pull "ghcr.io/tugrahq/tugra@sha256:..."
+```
+
+**Chart.** The same command verifies the chart. The chart installs the image of its own version; to run exactly the image that you verified, give its digest as `image.digest`, and the chart uses `image.tag@image.digest`:
+
+```bash
+cosign verify "ghcr.io/tugrahq/charts/tugra:${VERSION}" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" > /dev/null
+helm install tugra "oci://ghcr.io/tugrahq/charts/tugra" --version "$VERSION" \
+  --set image.digest=sha256:... \
+  --set publicUrl=https://id.example.com \
+  --set database.existingSecret=tugra-database \
+  --set encryption.existingSecret=tugra-encryption
+```
+
+A signature check that fails exits with a non-zero status and prints why: no signature found, or a certificate whose identity or issuer is not the one above. Do not run an image whose check fails.
+
+**SBOM.** Every release has one SPDX file per platform, `tugra-${VERSION}-linux-amd64.spdx.json` and `tugra-${VERSION}-linux-arm64.spdx.json`, attached to the [release](https://github.com/tugrahq/tugra/releases), each with a signature bundle (`.sigstore.json`). The image also holds the SBOM and the provenance that BuildKit made, and the signature of the image covers them:
+
+```bash
+cosign verify-blob "tugra-${VERSION}-linux-amd64.spdx.json" \
+  --bundle "tugra-${VERSION}-linux-amd64.spdx.json.sigstore.json" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
+# Verified OK
+
+docker buildx imagetools inspect "ghcr.io/tugrahq/tugra@sha256:..." --format '{{ json .SBOM }}'
+```
+
+**Provenance.** The build provenance is an attestation of GitHub (SLSA, signed through Sigstore) that says which commit and workflow built the image. Verify it with the GitHub CLI; `tugra-${VERSION}.provenance.intoto.jsonl` on the release is the same attestation for use without a network (`gh attestation verify ... --bundle <file>`):
+
+```bash
+gh attestation verify "oci://ghcr.io/tugrahq/tugra:${VERSION}" --repo tugrahq/tugra \
+  --signer-workflow tugrahq/tugra/.github/workflows/release-please.yml
+```
+
+Releases that were published before signing was added have no signature, no SBOM file and no provenance.
+
+The licenses of everything inside the image are in [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md), also in the image as `/licenses/THIRD_PARTY_LICENSES.md`. CI checks that each Go package of the binary and each npm package of the panel has one of these licenses: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, 0BSD, Unlicense, and MPL-2.0 for build tools of the panel only.
 
 ## Audit retention
 
