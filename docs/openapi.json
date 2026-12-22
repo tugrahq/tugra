@@ -83,6 +83,36 @@
       }
     },
     "schemas": {
+      "MetadataValue": {
+        "anyOf": [
+          {
+            "nullable": true,
+            "pattern": "^[^\\x00]*$",
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "items": {
+              "$ref": "#/components/schemas/MetadataValue"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[^\\x00]*$": {
+                "$ref": "#/components/schemas/MetadataValue"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
       "auditEventBody": {
         "additionalProperties": false,
         "properties": {
@@ -279,51 +309,89 @@
         "additionalProperties": false,
         "properties": {
           "audience": {
+            "maxLength": 255,
+            "nullable": true,
+            "pattern": "^[\\x21-\\x7e]*$",
             "type": "string"
           },
           "disabled": {
+            "nullable": true,
             "type": "boolean"
           },
           "grants": {
             "items": {
+              "enum": [
+                "authorization_code",
+                "client_credentials",
+                "direct_sign_in",
+                "refresh_token"
+              ],
               "type": "string"
             },
             "type": "array"
           },
           "id": {
+            "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
             "type": "string"
           },
           "login_client": {
+            "nullable": true,
+            "pattern": "^([a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?)?$",
             "type": "string"
           },
           "login_url": {
+            "maxLength": 2048,
+            "nullable": true,
+            "pattern": "^(https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?)?$",
             "type": "string"
           },
           "management_api": {
+            "nullable": true,
             "type": "boolean"
           },
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "post_logout_redirect_uris": {
             "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "^https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?$",
               "type": "string"
             },
+            "maxItems": 20,
+            "nullable": true,
             "type": "array"
           },
           "public": {
+            "nullable": true,
             "type": "boolean"
           },
           "redirect_uris": {
             "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "^https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?$",
               "type": "string"
             },
+            "maxItems": 20,
+            "nullable": true,
             "type": "array"
           },
           "scopes": {
             "items": {
+              "enum": [
+                "email",
+                "offline_access",
+                "openid",
+                "profile"
+              ],
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           }
         },
@@ -335,22 +403,59 @@
       },
       "createUserBody": {
         "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "email"
+            ]
+          },
+          {
+            "required": [
+              "username"
+            ]
+          }
+        ],
         "properties": {
           "email": {
+            "anyOf": [
+              {
+                "format": "email"
+              },
+              {
+                "maxLength": 0
+              }
+            ],
+            "maxLength": 254,
+            "nullable": true,
             "type": "string"
           },
           "metadata": {
-            "additionalProperties": true,
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[^\\x00]*$": {
+                "$ref": "#/components/schemas/MetadataValue"
+              }
+            },
             "type": "object"
           },
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "password": {
             "description": "without it the user is invited",
+            "maxLength": 1024,
+            "minLength": 8,
+            "nullable": true,
             "type": "string"
           },
           "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^[\\x21-\\x3f\\x41-\\x7e]+$",
             "type": "string"
           }
         },
@@ -412,21 +517,31 @@
         "additionalProperties": false,
         "properties": {
           "email": {
+            "format": "email",
+            "maxLength": 254,
             "type": "string"
           },
           "expires_in_seconds": {
             "description": "how long the link works; 5 minutes to 30 days; the setting of the tenant if left out",
+            "maximum": 2592000,
+            "minimum": 300,
+            "nullable": true,
             "type": "integer"
           },
           "name": {
             "description": "only for a user that the invitation creates",
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "roles": {
             "description": "ids of the roles that the user gets; the caller must be able to assign each of them",
             "items": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           }
         },
@@ -497,6 +612,8 @@
         "additionalProperties": false,
         "properties": {
           "password": {
+            "maxLength": 1024,
+            "minLength": 8,
             "type": "string"
           }
         },
@@ -528,6 +645,9 @@
         "properties": {
           "name": {
             "description": "lower case letters, digits and _.:- up to 128 characters, without the tugra: prefix",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
             "type": "string"
           }
         },
@@ -556,18 +676,52 @@
       },
       "profileBody": {
         "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "email"
+            ]
+          },
+          {
+            "required": [
+              "username"
+            ]
+          }
+        ],
         "properties": {
           "email": {
+            "anyOf": [
+              {
+                "format": "email"
+              },
+              {
+                "maxLength": 0
+              }
+            ],
+            "maxLength": 254,
+            "nullable": true,
             "type": "string"
           },
           "metadata": {
-            "additionalProperties": true,
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[^\\x00]*$": {
+                "$ref": "#/components/schemas/MetadataValue"
+              }
+            },
             "type": "object"
           },
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^[\\x21-\\x3f\\x41-\\x7e]+$",
             "type": "string"
           }
         },
@@ -606,21 +760,28 @@
         "properties": {
           "id": {
             "description": "1 to 64 lower case letters, digits and inner _.-",
+            "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
             "type": "string"
           },
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "permissions": {
             "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           }
         },
         "required": [
-          "id",
-          "permissions"
+          "id"
         ],
         "type": "object"
       },
@@ -734,12 +895,17 @@
             "description": "whether the built-in account page \u003cissuer\u003e/account is served, where users change their password, end their sessions and manage their second factor: on or off; on for a new tenant, and a request that leaves it out keeps the current value",
             "enum": [
               "on",
-              "off"
+              "off",
+              null
             ],
+            "nullable": true,
             "type": "string"
           },
           "invitation_ttl_seconds": {
             "description": "how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out",
+            "maximum": 2592000,
+            "minimum": 300,
+            "nullable": true,
             "type": "integer"
           },
           "locked": {
@@ -748,6 +914,8 @@
           },
           "logo": {
             "description": "logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out",
+            "nullable": true,
+            "pattern": "^(data:image/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2})?$",
             "type": "string"
           },
           "mfa": {
@@ -755,44 +923,66 @@
             "enum": [
               "off",
               "optional",
-              "required"
+              "required",
+              null
             ],
+            "nullable": true,
             "type": "string"
           },
           "page_title": {
             "description": "title shown on the built-in pages; at most 100 characters; none if left out",
+            "maxLength": 100,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "refresh_idle_seconds": {
             "description": "how long a refresh token stays valid without use; at least 60",
+            "maximum": 31536000,
+            "minimum": 60,
             "type": "integer"
           },
           "refresh_max_seconds": {
             "description": "how long a session can be refreshed after sign-in; at most 365 days",
+            "maximum": 31536000,
+            "minimum": 60,
             "type": "integer"
           },
           "security_notices": {
             "description": "whether users get an email when their password, second factor or email address changes, or when someone else ends all their sessions: on or off; on for a new tenant, and a request that leaves it out keeps the current value. The message has no link",
             "enum": [
               "on",
-              "off"
+              "off",
+              null
             ],
+            "nullable": true,
             "type": "string"
           },
           "sso_idle_seconds": {
             "description": "how long a single sign-on session in a browser stays valid without use; at least 60; 8 hours if left out",
+            "maximum": 31536000,
+            "minimum": 60,
+            "nullable": true,
             "type": "integer"
           },
           "sso_max_seconds": {
             "description": "how long a single sign-on session lasts after sign-in; at most 365 days and not below the idle time; 24 hours if left out",
+            "maximum": 31536000,
+            "minimum": 60,
+            "nullable": true,
             "type": "integer"
           },
           "token_metadata_claims": {
             "description": "keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list",
             "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             },
-            "type": "array"
+            "maxItems": 50,
+            "type": "array",
+            "uniqueItems": true
           }
         },
         "required": [
@@ -861,39 +1051,62 @@
           "allowed_sender_domains": {
             "description": "only for the tenant system",
             "items": {
+              "maxLength": 253,
+              "pattern": "^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$",
               "type": "string"
             },
+            "maxItems": 100,
+            "nullable": true,
             "type": "array"
           },
           "from": {
+            "maxLength": 254,
+            "pattern": "^[A-Za-z0-9.!#$%\u0026'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
             "type": "string"
           },
           "from_name": {
             "description": "at most 100 characters",
+            "maxLength": 100,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "host": {
             "description": "host name or IP address; a private, loopback or link-local address only for a system administrator",
+            "maxLength": 253,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$",
             "type": "string"
           },
           "password": {
             "description": "write only; left out, the stored password stays if host, port, security and username do",
+            "maxLength": 1024,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "port": {
             "description": "587 if left out, 465 for tls",
+            "maximum": 65535,
+            "minimum": 0,
+            "nullable": true,
             "type": "integer"
           },
           "security": {
             "description": "starttls if left out, tls if the port is 465",
             "enum": [
               "starttls",
-              "tls"
+              "tls",
+              null
             ],
+            "nullable": true,
             "type": "string"
           },
           "username": {
             "description": "empty for a server without authentication",
+            "maxLength": 256,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           }
         },
@@ -908,6 +1121,8 @@
         "properties": {
           "to": {
             "description": "the one address the test message goes to",
+            "maxLength": 254,
+            "pattern": "^[A-Za-z0-9.!#$%\u0026'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
             "type": "string"
           }
         },
@@ -959,9 +1174,12 @@
         "properties": {
           "id": {
             "description": "1 to 63 lower case letters, digits or inner hyphens; never system",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
           "name": {
+            "maxLength": 200,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           }
         },
@@ -994,81 +1212,112 @@
         "additionalProperties": false,
         "properties": {
           "audience": {
+            "maxLength": 255,
+            "nullable": true,
+            "pattern": "^[\\x21-\\x7e]*$",
             "type": "string"
           },
           "disabled": {
+            "nullable": true,
             "type": "boolean"
           },
           "grants": {
             "items": {
+              "enum": [
+                "authorization_code",
+                "client_credentials",
+                "direct_sign_in",
+                "refresh_token"
+              ],
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           },
           "login_client": {
+            "nullable": true,
+            "pattern": "^([a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?)?$",
             "type": "string"
           },
           "login_url": {
+            "maxLength": 2048,
+            "nullable": true,
+            "pattern": "^(https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?)?$",
             "type": "string"
           },
           "management_api": {
+            "nullable": true,
             "type": "boolean"
           },
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "post_logout_redirect_uris": {
             "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "^https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?$",
               "type": "string"
             },
+            "maxItems": 20,
+            "nullable": true,
             "type": "array"
           },
           "public": {
+            "nullable": true,
             "type": "boolean"
           },
           "redirect_uris": {
             "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "^https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?$",
               "type": "string"
             },
+            "maxItems": 20,
+            "nullable": true,
             "type": "array"
           },
           "scopes": {
             "items": {
+              "enum": [
+                "email",
+                "offline_access",
+                "openid",
+                "profile"
+              ],
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           }
         },
-        "required": [
-          "grants",
-          "public",
-          "management_api",
-          "disabled",
-          "redirect_uris",
-          "post_logout_redirect_uris",
-          "scopes",
-          "login_url",
-          "login_client"
-        ],
         "type": "object"
       },
       "updateRoleBody": {
         "additionalProperties": false,
         "properties": {
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "permissions": {
             "description": "replaces the permissions of the role",
             "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           }
         },
-        "required": [
-          "permissions"
-        ],
         "type": "object"
       },
       "userBody": {
@@ -1219,6 +1468,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           }
@@ -1322,6 +1572,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1376,6 +1627,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1394,6 +1646,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^([1-9][0-9]{0,17})?$",
               "type": "string"
             }
           },
@@ -1421,6 +1674,8 @@
             "name": "action",
             "schema": {
               "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           },
@@ -1443,6 +1698,8 @@
             "name": "actor_id",
             "schema": {
               "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           },
@@ -1452,6 +1709,8 @@
             "name": "target_type",
             "schema": {
               "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           },
@@ -1461,6 +1720,8 @@
             "name": "target_id",
             "schema": {
               "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           }
@@ -1515,6 +1776,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1533,6 +1795,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           }
@@ -1585,6 +1848,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1652,6 +1916,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1660,6 +1925,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1708,6 +1974,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1716,6 +1983,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1768,6 +2036,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1776,6 +2045,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1843,6 +2113,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1851,6 +2122,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1859,6 +2131,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1907,6 +2180,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1915,6 +2189,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1923,6 +2198,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -1973,6 +2249,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -1981,6 +2258,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2038,6 +2316,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2046,6 +2325,7 @@
             "name": "client",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2054,7 +2334,11 @@
             "name": "slot",
             "required": true,
             "schema": {
-              "type": "string"
+              "enum": [
+                1,
+                2
+              ],
+              "type": "integer"
             }
           }
         ],
@@ -2104,6 +2388,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2122,6 +2407,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$",
               "type": "string"
             }
           }
@@ -2174,6 +2460,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2237,6 +2524,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2245,6 +2533,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -2295,6 +2584,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2303,6 +2593,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -2356,6 +2647,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2374,6 +2666,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           }
@@ -2426,6 +2719,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2493,6 +2787,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2501,6 +2796,9 @@
             "name": "permission",
             "required": true,
             "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^([a-su-z0-9_.:-][a-z0-9_.:-]*|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
               "type": "string"
             }
           }
@@ -2551,6 +2849,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2569,6 +2868,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           }
@@ -2621,6 +2921,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2688,6 +2989,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2696,6 +2998,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2744,6 +3047,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2752,6 +3056,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2804,6 +3109,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2812,6 +3118,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2879,6 +3186,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2931,6 +3239,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2998,6 +3307,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3048,6 +3358,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3096,6 +3407,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3148,6 +3460,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3215,6 +3528,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3281,6 +3595,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3299,6 +3614,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$",
               "type": "string"
             }
           },
@@ -3308,6 +3624,7 @@
             "name": "q",
             "schema": {
               "maxLength": 100,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
               "type": "string"
             }
           }
@@ -3360,6 +3677,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3427,6 +3745,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3435,6 +3754,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3483,6 +3803,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3491,6 +3812,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3543,6 +3865,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3551,6 +3874,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3618,6 +3942,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3626,6 +3951,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3679,6 +4005,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3687,6 +4014,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3737,6 +4065,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3745,6 +4074,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3795,6 +4125,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3803,6 +4134,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -3863,6 +4195,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3871,6 +4204,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -3879,6 +4213,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3927,6 +4262,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3935,6 +4271,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -3943,6 +4280,7 @@
             "name": "role",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -3993,6 +4331,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -4001,6 +4340,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -4049,6 +4389,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -4057,6 +4398,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -4075,6 +4417,7 @@
             "in": "query",
             "name": "after",
             "schema": {
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$",
               "type": "string"
             }
           }
@@ -4129,6 +4472,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -4137,6 +4481,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -4145,6 +4490,7 @@
             "name": "session",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -4195,6 +4541,7 @@
             "name": "tenant",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -4203,6 +4550,7 @@
             "name": "user",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }

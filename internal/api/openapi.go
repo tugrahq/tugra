@@ -1,13 +1,17 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/tugrahq/tugra/internal/directory"
 )
 
 // OpenAPI returns the OpenAPI 3 document of the management API. It is built from
@@ -61,15 +65,24 @@ func operation(rt route, schemas map[string]any) map[string]any {
 	}
 	var params []any
 	for _, m := range pathParam.FindAllStringSubmatch(rt.path, -1) {
-		params = append(params, map[string]any{"name": m[1], "in": "path", "required": true, "schema": map[string]any{"type": "string"}})
+		schema := map[string]any{"type": "string"}
+		if rule, ok := pathRules[m[1]]; ok {
+			apply(schema, rule)
+		}
+		if m[1] == "slot" {
+			schema = map[string]any{"type": "integer", "enum": []int{1, 2}}
+		}
+		params = append(params, map[string]any{"name": m[1], "in": "path", "required": true, "schema": schema})
 	}
 	if rt.paged {
+		after := map[string]any{"type": "string"}
+		apply(after, cmp.Or(rt.cursor, "text"))
 		params = append(params,
 			map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
-			map[string]any{"name": "after", "in": "query", "description": "The `next` of the previous page.", "schema": map[string]any{"type": "string"}})
+			map[string]any{"name": "after", "in": "query", "description": "The `next` of the previous page.", "schema": after})
 	}
 	if rt.searches {
-		params = append(params, map[string]any{"name": "q", "in": "query", "description": "Only the users whose email, username or name holds this text, in any case. It is plain text: `%` and `_` match themselves. At most 100 characters. Combines with `limit` and `after`.", "schema": map[string]any{"type": "string", "maxLength": maxSearch}})
+		params = append(params, map[string]any{"name": "q", "in": "query", "description": "Only the users whose email, username or name holds this text, in any case. It is plain text: `%` and `_` match themselves. At most 100 characters. Combines with `limit` and `after`.", "schema": map[string]any{"type": "string", "maxLength": maxSearch, "pattern": directory.NoControlPattern}})
 	}
 	for _, f := range rt.filters {
 		params = append(params, map[string]any{"name": f.name, "in": "query", "description": f.doc, "schema": f.schema})
@@ -154,9 +167,23 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 		properties := map[string]any{}
 		var required []string
 		fields := slices.Collect(t.Fields())
-		// An embedded struct stands for its fields, as in the JSON.
+		// An embedded struct stands for its fields, as in the JSON. The body of
+		// an answer embeds the type of the request (roleBody has the permissions
+		// of roleInput), and what the server returns is not held to the rules
+		// of what it accepts: a role holds permissions with the prefix tugra:,
+		// which a request may not create.
+		answers := map[string]bool{}
+		isRequest := false
+		for f := range t.Fields() {
+			if f.Tag.Get("rule") != "" || f.Tag.Get("item") != "" {
+				isRequest = true
+			}
+		}
 		for i := 0; i < len(fields); i++ {
 			if fields[i].Anonymous {
+				for f := range fields[i].Type.Fields() {
+					answers[f.Name] = true
+				}
 				fields = slices.Concat(fields[:i], slices.Collect(fields[i].Type.Fields()), fields[i+1:])
 				i--
 			}
@@ -174,15 +201,48 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 			if doc := f.Tag.Get("doc"); doc != "" {
 				prop["description"] = doc
 			}
+			if rule := f.Tag.Get("rule"); rule != "" && !answers[f.Name] {
+				if rule == "metadata" {
+					prop = map[string]any{"type": "object", "patternProperties": map[string]any{noNULPattern: map[string]any{"$ref": "#/components/schemas/MetadataValue"}}, "additionalProperties": false}
+					schemas["MetadataValue"] = metadataValue()
+				} else {
+					apply(prop, rule)
+				}
+				if doc := f.Tag.Get("doc"); doc != "" {
+					prop["description"] = doc
+				}
+			}
 			if enum := f.Tag.Get("enum"); enum != "" {
 				prop["enum"] = strings.Split(enum, ",")
 			}
+			// A field that may be left out may also be null: the server reads
+			// both as the empty value. This is for the fields of a request
+			// (the ones with a rule), never of an answer.
+			if isRequest && !answers[f.Name] &&
+				(strings.Contains(opts, "omitempty") || f.Tag.Get("optional") != "") && f.Tag.Get("rule") != "metadata" {
+				prop["nullable"] = true
+				if list, ok := prop["enum"].([]string); ok {
+					values := make([]any, 0, len(list)+1)
+					for _, v := range list {
+						values = append(values, v)
+					}
+					prop["enum"] = append(values, nil)
+				}
+			}
+			if item := f.Tag.Get("item"); item != "" && !answers[f.Name] {
+				apply(prop["items"].(map[string]any), item)
+			}
 			properties[name] = prop
-			if !strings.Contains(opts, "omitempty") {
+			// A field the server reads as the empty value when it is left out
+			// (tag optional) is not required in a request.
+			if !strings.Contains(opts, "omitempty") && (f.Tag.Get("optional") == "" || answers[f.Name]) {
 				required = append(required, name)
 			}
 		}
 		schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+		if extra, ok := typeRules[t.Name()]; ok {
+			maps.Copy(schema, extra)
+		}
 		if len(required) > 0 {
 			schema["required"] = required
 		}

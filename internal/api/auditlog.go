@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/directory"
 )
 
 // maxFilterText is the longest value of an id or name filter, in characters.
@@ -17,11 +18,11 @@ const maxFilterText = 255
 var auditFilters = []queryParam{
 	{"from", "Only events at or after this time, RFC 3339.", map[string]any{"type": "string", "format": "date-time"}},
 	{"to", "Only events before this time, RFC 3339. Not before `from`.", map[string]any{"type": "string", "format": "date-time"}},
-	{"action", "Only events with exactly this action, such as `user.sign_in`.", map[string]any{"type": "string", "maxLength": maxFilterText}},
+	{"action", "Only events with exactly this action, such as `user.sign_in`.", map[string]any{"type": "string", "minLength": 1, "maxLength": maxFilterText, "pattern": directory.NoControlPattern}},
 	{"outcome", "Only events with this outcome.", map[string]any{"type": "string", "enum": []string{audit.Success, audit.Failure, audit.Denied}}},
-	{"actor_id", "Only events whose actor has exactly this id.", map[string]any{"type": "string", "maxLength": maxFilterText}},
-	{"target_type", "Only events whose target has exactly this type, such as `user`.", map[string]any{"type": "string", "maxLength": maxFilterText}},
-	{"target_id", "Only events whose target has exactly this id.", map[string]any{"type": "string", "maxLength": maxFilterText}},
+	{"actor_id", "Only events whose actor has exactly this id.", map[string]any{"type": "string", "minLength": 1, "maxLength": maxFilterText, "pattern": directory.NoControlPattern}},
+	{"target_type", "Only events whose target has exactly this type, such as `user`.", map[string]any{"type": "string", "minLength": 1, "maxLength": maxFilterText, "pattern": directory.NoControlPattern}},
+	{"target_id", "Only events whose target has exactly this id.", map[string]any{"type": "string", "minLength": 1, "maxLength": maxFilterText, "pattern": directory.NoControlPattern}},
 }
 
 // listAuditEvents reads the log of the tenant of the path, which the token was

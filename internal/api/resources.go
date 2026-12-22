@@ -59,7 +59,7 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Remove the SMTP settings of a tenant, so that those of the system apply", status: 204, audit: "smtp.update", handle: deleteSMTP},
 		{method: "POST", path: tenant + "/smtp/test", permission: settingsWrite, tag: "SMTP", summary: "Send a test message with the settings that apply to a tenant", request: smtpTestBody{}, status: 204, sends: true, audit: "smtp.test", handle: testSMTP},
 
-		{method: "GET", path: users, permission: usersRead, tag: "Users", summary: "List users, or search them with q", response: userList{}, status: ok, paged: true, searches: true, handle: listUsers},
+		{method: "GET", path: users, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List users, or search them with q", response: userList{}, status: ok, paged: true, searches: true, handle: listUsers},
 		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, audit: "user.create", handle: createUser},
 		{method: "GET", path: user, permission: usersRead, tag: "Users", summary: "Read a user with their roles", response: userBody{}, status: ok, handle: getUser},
 		{method: "PUT", path: user, permission: usersWrite, tag: "Users", summary: "Replace the profile of a user", request: profileBody{}, response: userBody{}, status: ok, guarded: true, audit: "user.update", handle: putUser},
@@ -71,11 +71,11 @@ func (a *API) routes() []route {
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
 		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user, which ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
-		{method: "GET", path: sessions, permission: usersRead, tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
+		{method: "GET", path: sessions, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
 
-		{method: "GET", path: invitations, permission: usersRead, tag: "Invitations", summary: "List the invitations whose link still works", response: invitationList{}, status: ok, paged: true, handle: listInvitations},
+		{method: "GET", path: invitations, permission: usersRead, cursor: "uuid_or_empty", tag: "Invitations", summary: "List the invitations whose link still works", response: invitationList{}, status: ok, paged: true, handle: listInvitations},
 		{method: "POST", path: invitations, permission: usersWrite, tag: "Invitations", summary: "Invite a person by email; the answer is the same if the address belongs to a user already", request: invitationInput{}, status: 204, guarded: true, limited: true, audit: "invitation.create", handle: createInvitation},
 		{method: "POST", path: invitee + "/resend", permission: usersWrite, tag: "Invitations", summary: "Send an invited user a new link, which ends the older ones", status: 204, guarded: true, limited: true, audit: "invitation.resend", handle: resendInvitation},
 		{method: "DELETE", path: invitee, permission: usersWrite, tag: "Invitations", summary: "Revoke an invitation; the user stays invited", status: 204, guarded: true, audit: "invitation.revoke", handle: revokeInvitation},
@@ -92,7 +92,7 @@ func (a *API) routes() []route {
 
 		{method: "GET", path: clients, permission: clientsRead, tag: "Clients", summary: "List clients", response: clientList{}, status: ok, paged: true, handle: listClients},
 
-		{method: "GET", path: auditEvents, permission: auditRead, tag: "Audit", summary: "List the audit events of a tenant or of the system realm, newest first, with filters", response: auditEventList{}, status: ok, paged: true, filters: auditFilters, handle: listAuditEvents},
+		{method: "GET", path: auditEvents, permission: auditRead, cursor: "event_id", tag: "Audit", summary: "List the audit events of a tenant or of the system realm, newest first, with filters", response: auditEventList{}, status: ok, paged: true, filters: auditFilters, handle: listAuditEvents},
 		{method: "POST", path: clients, permission: clientsWrite, tag: "Clients", summary: "Create a client", request: createClientBody{}, response: clientBody{}, status: created, guarded: true, audit: "client.create", handle: createClient},
 		{method: "GET", path: client, permission: clientsRead, tag: "Clients", summary: "Read a client with its roles", response: clientBody{}, status: ok, handle: getClient},
 		{method: "PUT", path: client, permission: clientsWrite, tag: "Clients", summary: "Replace the settings of a client", request: updateClientBody{}, response: clientBody{}, status: ok, guarded: true, audit: "client.update", handle: putClient},
