@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.0](https://github.com/tugrahq/tugra/compare/v0.10.0...v0.11.0) (2026-12-22)
+
+
+### Features
+
+* **panel:** admin panel in the binary and its build ([#185](https://github.com/tugrahq/tugra/issues/185)) ([dcb9611](https://github.com/tugrahq/tugra/commit/dcb9611c1cbad71fe617eaeccb65f3ed94cf1516))
+* **panel:** screens for roles, permissions and clients ([#205](https://github.com/tugrahq/tugra/issues/205)) ([08dbbc0](https://github.com/tugrahq/tugra/commit/08dbbc0d3e2b91a63a3df7d1d9f30e1fba29e818))
+* **panel:** screens for users, sessions and invitations ([#203](https://github.com/tugrahq/tugra/issues/203)) ([a7fb6c6](https://github.com/tugrahq/tugra/commit/a7fb6c6996321a9ada89786369f5eeb33c0c9bab))
+* **panel:** sign-in and session for the admin panel ([#202](https://github.com/tugrahq/tugra/issues/202)) ([724ce2a](https://github.com/tugrahq/tugra/commit/724ce2a25b00e178a0a287e530bb59c97ca25c5c)), refs [#163](https://github.com/tugrahq/tugra/issues/163)
+* **panel:** the admin panel in the binary and its build ([dcb9611](https://github.com/tugrahq/tugra/commit/dcb9611c1cbad71fe617eaeccb65f3ed94cf1516))
+
+
+### Bug Fixes
+
+* clean the tenant value in the remaining log calls ([#204](https://github.com/tugrahq/tugra/issues/204)) ([5f25968](https://github.com/tugrahq/tugra/commit/5f259680241bd05b090cca5de45cca167b12bae0))
+* make the counter-clearing log test deterministic ([#208](https://github.com/tugrahq/tugra/issues/208)) ([df859d5](https://github.com/tugrahq/tugra/commit/df859d52f1f396a85652a17255ada5440175c0bb))
+
 ## [0.10.0](https://github.com/tugrahq/tugra/compare/v0.9.0...v0.10.0) (2026-12-22)
 
 
