@@ -36,6 +36,7 @@ import (
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
+	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
 
 const publicURL = "https://id.example.com"
@@ -134,7 +135,7 @@ func newFixture(t *testing.T) fixture {
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
-	f.factors = totp.NewStore(pool, box, limiter, logger)
+	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now)
 	recorder := audit.NewRecorder(pool, logger)
 	f.inbox = noticetest.Attach(t, pool, recorder)
 	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger)
