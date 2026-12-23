@@ -3,11 +3,13 @@ package db
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tugrahq/tugra/internal/dbtest"
 )
@@ -123,11 +125,22 @@ func TestMigrateTakesNoSessionOrTransactionLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	// Another test package holds an advisory lock in its own database of the
+	// same server for the whole run: it must not count here.
+	other, err := pgx.Connect(ctx, os.Getenv("TUGRA_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close(ctx) }()
+	if _, err := other.Exec(ctx, "SELECT pg_advisory_lock(424242)"); err != nil {
+		t.Fatal(err)
+	}
 	if err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	var advisory, held int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'").Scan(&advisory); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&advisory); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM goose_lock WHERE locked").Scan(&held); err != nil {
