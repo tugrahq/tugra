@@ -20,7 +20,7 @@ import {
   type TenantSettings,
   type Unit,
 } from "./settings";
-import { ConfirmButton, Field, Gate, Notice, Section, useAction, useLoad } from "./ui";
+import { ConfirmButton, Field, Gate, Notice, Pill, Section, useAction, useLoad } from "./ui";
 
 export function TenantSettingsView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
@@ -263,13 +263,14 @@ function LifetimesSection(props: Common) {
       title="Lifetimes"
       editable={props.editable}
       value={
-        <>
+        <dl className="kv">
           {fields.map((f) => (
             <div key={f}>
-              {lifetimeLabels[f].label}: {formatDuration(settings[f])}
+              <dt>{lifetimeLabels[f].label}</dt>
+              <dd>{formatDuration(settings[f])}</dd>
             </div>
           ))}
-        </>
+        </dl>
       }
     >
       {(close) => <LifetimesForm {...props} close={close} />}
@@ -378,7 +379,7 @@ export function PolicyQuestion(props: { from: MfaPolicy; to: MfaPolicy; system: 
 function MfaSection(props: Common) {
   const { settings } = props;
   return (
-    <Editable title="MFA policy" editable={props.editable} value={`${settings.mfa}. ${policyHelp[settings.mfa]}`}>
+    <Editable title="MFA policy" editable={props.editable} value={<PillValue on={settings.mfa !== "off"} word={settings.mfa} help={policyHelp[settings.mfa]} />}>
       {(close) => <MfaForm {...props} close={close} />}
     </Editable>
   );
@@ -430,6 +431,16 @@ function MfaForm(props: Common & { close: () => void }) {
   );
 }
 
+/** A value that is a word, as a pill, and what it means. The full stop stays for a screen reader. */
+function PillValue(props: { on: boolean; word: string; help: string }) {
+  return (
+    <div>
+      <Pill on={props.on}>{props.word}</Pill>
+      <span className="visually-hidden">.</span> {props.help}
+    </div>
+  );
+}
+
 // ---- Security notices and account page ------------------------------------------
 
 interface SwitchKind {
@@ -471,9 +482,7 @@ export function SwitchSection(props: Common & SwitchKind) {
       editable={props.editable}
       value={
         <>
-          <div>
-            {value}. {props.help[value]}
-          </div>
+          <PillValue on={value === "on"} word={value} help={props.help[value]} />
           {note !== undefined && <div className="muted">{note}</div>}
           {settings.locked && <div className="muted">{lockedReason(`${props.title.toLowerCase()} setting`)}</div>}
         </>

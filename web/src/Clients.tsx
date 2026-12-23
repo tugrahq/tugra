@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { createClient, emptyClientForm, listClients, type Client } from "./access";
 import { ClientFormView } from "./ClientForm";
-import { TenantPicker, type Context } from "./context";
+import type { Context } from "./context";
 import { holds } from "./manage";
-import { clientPath, clientsPath } from "./route";
+import { clientPath } from "./route";
 import { Header, ListFooter, Status, useAction, usePaged } from "./ui";
 
 export function ClientsScreen(props: { ctx: Context }) {
@@ -20,11 +20,6 @@ export function ClientsScreen(props: { ctx: Context }) {
           </button>
         )}
       </Header>
-      {ctx.caller.system && (
-        <div className="toolbar">
-          <TenantPicker ctx={ctx} pathFor={clientsPath} />
-        </div>
-      )}
       {!canRead ? (
         <p className="muted">You do not have the right to read clients. Ask an administrator for it.</p>
       ) : (

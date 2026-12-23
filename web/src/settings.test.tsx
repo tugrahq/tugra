@@ -305,11 +305,12 @@ test("the two switches show their value and an Edit button only when they can be
   const settings = readSettings(stored);
   const noop = { ctx, settings, onSaved: () => {}, onLocked: () => {} };
   const notices = renderToString(<SwitchSection {...noop} editable {...noticesSwitch} />).replaceAll("<!-- -->", "");
-  expect(notices).toContain("Security notices");
-  expect(notices).toContain("off. Users get no email");
+  const words = (html: string) => html.replace(/<[^>]+>/g, "");
+  expect(words(notices)).toContain("Security notices");
+  expect(words(notices)).toContain("off. Users get no email");
   expect(notices).toContain("Edit security notices");
   const page = renderToString(<SwitchSection {...noop} editable {...accountSwitch} />).replaceAll("<!-- -->", "");
-  expect(page).toContain("on. Users can change their password");
+  expect(words(page)).toContain("on. Users can change their password");
   expect(renderToString(<SwitchSection {...noop} editable={false} {...accountSwitch} />)).not.toContain("<button");
 });
 

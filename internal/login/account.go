@@ -77,7 +77,7 @@ var accountPage = page.MustParse(`{{define "content"}}<h1>Second factor</h1>
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="send">
 <p>We can send a code to your email address.</p>
-<button type="submit">Send a code by email</button>
+<button type="submit" class="secondary">Send a code by email</button>
 </form>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

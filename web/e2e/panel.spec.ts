@@ -58,7 +58,7 @@ test("the administrator signs in, and the menu has five entries in a sensible ta
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText(["Users", "Roles", "Clients", "Audit log", "Settings"]);
   await expect(page.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
   await inspect(page, info, "users-system");
-  expect(await tabStops(page, 6)).toEqual(["Users", "Roles", "Clients", "Audit log", "Settings", "Sign out"]);
+  expect(await tabStops(page, 7)).toEqual(["Tenant", "Users", "Roles", "Clients", "Audit log", "Settings", "Sign out"]);
 });
 
 test("a tenant is created and its settings are changed, with markup in the page title", async ({ page }, info) => {
@@ -269,7 +269,7 @@ test("the audit log shows what happened, with filters, paging, details as text a
   await expect(list.locator("pre").filter({ hasText: JSON.stringify(markup).slice(1, -1) })).toHaveCount(2);
   await expect(page.locator("main img, main script")).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
-  expect(await tabStops(page, 1)).toEqual(["Users"]);
+  expect(await tabStops(page, 1)).toEqual(["Tenant"]);
 
   // The system realm has its own log, with the failed sign-in of the first test.
   await page.goto("/admin/audit-log?outcome=failure&action=panel.sign_in");
@@ -462,4 +462,51 @@ test("signing out ends the session", async ({ page }, info) => {
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   await inspect(page, info, "signed-out");
+});
+
+/** Nothing sticks out to the right: the page does not scroll sideways. */
+async function fitsTheWidth(page: Page): Promise<boolean> {
+  return page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+}
+
+test("the panel is usable at 375 px and the built-in pages at 320 px", async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto("/admin/");
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  expect(await fitsTheWidth(page), "sign-in").toBe(true);
+  await inspect(page, info, "sign-in-375");
+
+  await panelSignIn(page, "system", admin.login, admin.password);
+  // The menu is folded behind a button, and the button opens it.
+  const menu = page.getByRole("navigation", { name: "Main" });
+  const toggle = page.getByRole("button", { name: "Menu" });
+  await expect(toggle).toBeVisible();
+  await expect(menu).toBeHidden();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(menu.getByRole("link", { name: "Audit log" })).toBeVisible();
+  await expect(page.getByLabel("Tenant", { exact: true })).toBeVisible();
+  await inspect(page, info, "menu-375");
+  await page.screenshot({ path: info.outputPath("menu-375.png"), fullPage: true });
+  await menu.getByRole("link", { name: "Settings" }).click();
+
+  // Every screen of the tenant fits.
+  for (const [path, heading] of [["users", "Users"], ["users/invitations", "Users"], ["roles", "Roles"], ["clients", "Clients"], ["audit-log", "Audit log"], ["settings", "Settings"], ["settings?view=smtp", "Settings"]] as const) {
+    await page.goto(at(path));
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    await expect(page.getByText("Loading…")).toHaveCount(0);
+    expect(await fitsTheWidth(page), path).toBe(true);
+    await page.screenshot({ path: info.outputPath(`${path.replace(/[/?=]/g, "-")}-375.png`), fullPage: true });
+  }
+  await inspect(page, info, "settings-375");
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const path of [`/t/${tenant}/forgot-password`, `/t/${tenant}/logout`, `/t/${tenant}/accept-invitation`]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toBeVisible();
+    expect(await fitsTheWidth(page), path).toBe(true);
+    await page.screenshot({ path: info.outputPath(`builtin${path.replace(/[^a-z]/g, "-")}-320.png`), fullPage: true });
+  }
+  await inspect(page, info, "builtin-320");
 });

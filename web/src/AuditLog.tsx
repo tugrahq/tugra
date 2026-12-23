@@ -19,7 +19,7 @@ import {
   type Filters,
   type Party,
 } from "./audit";
-import { TenantPicker, type Context } from "./context";
+import type { Context } from "./context";
 import { holds } from "./manage";
 import { Header, ListFooter, Notice, Status, usePaged } from "./ui";
 
@@ -41,11 +41,6 @@ export function AuditScreen(props: { ctx: Context }) {
   return (
     <>
       <Header title="Audit log" />
-      {ctx.caller.system && (
-        <div className="toolbar">
-          <TenantPicker ctx={ctx} pathFor={(t) => auditPath(t, state.filters)} />
-        </div>
-      )}
       {!holds(ctx.caller, "tugra:audit:read") ? (
         <p className="muted">You do not have the right to read the audit log. Ask an administrator for it.</p>
       ) : (

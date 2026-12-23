@@ -28,6 +28,32 @@ export function Status(props: { tone: "ok" | "warn" | "off"; children: ReactNode
   );
 }
 
+/** The letters of a name for an avatar: the first of two words, or the first two of one. */
+export function initials(name: string): string {
+  const words = name.replace(/@.*$/, "").split(/\s+/).filter((w) => w !== "");
+  const letters = words.length > 1 ? [...(words[0] ?? "")].slice(0, 1).concat([...(words[1] ?? "")].slice(0, 1)) : [...(words[0] ?? "")].slice(0, 2);
+  return letters.join("").toUpperCase();
+}
+
+/** A round badge with the initials of a name. It is decoration: the name stands next to it. */
+export function Avatar(props: { name: string }) {
+  return (
+    <span className="avatar" aria-hidden="true">
+      {initials(props.name)}
+    </span>
+  );
+}
+
+/** A small word in a box: a value that is on or off. The word carries the meaning. */
+export function Pill(props: { on?: boolean; children: ReactNode }) {
+  return <span className={props.on === true ? "pill on" : "pill"}>{props.children}</span>;
+}
+
+/** A fact in a mono box: an id, a role, a key. */
+export function Chip(props: { children: ReactNode }) {
+  return <span className="chip">{props.children}</span>;
+}
+
 export function Breadcrumb(props: { trail: { label: string; href?: string }[] }) {
   return (
     <nav aria-label="Breadcrumb" className="crumbs">

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createPermission, deletePermission, listPermissions, listRoles, type Permission, type Role } from "./access";
-import { TenantPicker, type Context } from "./context";
+import type { Context } from "./context";
 import { holds } from "./manage";
 import { RoleCreateForm } from "./RoleForm";
 import { rolePath, rolesPath } from "./route";
@@ -37,11 +37,6 @@ export function RolesScreen(props: { ctx: Context; view: "roles" | "permissions"
           </button>
         )}
       </Header>
-      {ctx.caller.system && (
-        <div className="toolbar">
-          <TenantPicker ctx={ctx} pathFor={(t) => rolesPath(t, view)} />
-        </div>
-      )}
       <div className="tabbar">
         <Tabs ctx={ctx} current={view} />
       </div>

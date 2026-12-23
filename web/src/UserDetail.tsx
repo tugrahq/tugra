@@ -24,9 +24,9 @@ import {
   type UserSession,
 } from "./manage";
 import { usersPath } from "./route";
-import { type Context } from "./context";
+import type { Context } from "./context";
 import { stateTone, stateWord } from "./Users";
-import { Breadcrumb, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Status, useAction, useLoad, usePaged } from "./ui";
+import { Breadcrumb, Chip, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Status, useAction, useLoad, usePaged } from "./ui";
 
 export function UserDetail(props: { ctx: Context; id: string }) {
   const { ctx, id } = props;
@@ -325,7 +325,7 @@ function RolesSection(props: SectionProps & { onChanged: () => void }) {
         <ul className="rows" aria-label="Roles">
           {user.roles.map((r) => (
             <li key={r}>
-              <span>{r}</span>
+              <Chip>{r}</Chip>
               {editable && (
                 <button type="button" disabled={action.busy} aria-label={`Remove role ${r}`} onClick={() => void action.run(() => takeRole(ctx.tenant, user.id, r)).then((ok) => ok && props.onChanged())}>
                   Remove
