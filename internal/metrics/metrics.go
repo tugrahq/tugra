@@ -7,6 +7,7 @@ package metrics
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -24,6 +25,7 @@ type Metrics struct {
 	events   *prometheus.CounterVec
 	emails   *prometheus.CounterVec
 	idp      *prometheus.HistogramVec
+	social   *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -47,8 +49,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 			Name: "tugra_idp_request_duration_seconds", Help: "Time of requests to Google and Apple, by provider and endpoint.",
 			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10}},
 			[]string{"provider", "endpoint"}),
+		social: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_social_sign_ins_total", Help: "Sign-ins with Google and Apple by provider and result."},
+			[]string{"provider", "result"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -86,6 +91,25 @@ func (m *Metrics) IDPRequest(provider, endpoint string, d time.Duration) {
 		endpoint = "other"
 	}
 	m.idp.WithLabelValues(provider, endpoint).Observe(d.Seconds())
+}
+
+// SocialSignIn counts the end of a sign-in with a provider. result is success
+// or one of the reasons of docs/installation.md; anything else is counted as
+// "other", so the labels stay a fixed set.
+func (m *Metrics) SocialSignIn(provider, result string) {
+	if provider != "google" && provider != "apple" {
+		provider = "other"
+	}
+	if !slices.Contains(socialResults, result) {
+		result = "other"
+	}
+	m.social.WithLabelValues(provider, result).Inc()
+}
+
+var socialResults = []string{
+	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",
+	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable",
+	"rate_limited", "mfa_failed",
 }
 
 // Middleware counts and times the requests that next answers.

@@ -33,7 +33,7 @@ func TestRecordKeepsOrdinaryDetailsAndDropsSecrets(t *testing.T) {
 	event := audit.Event{
 		Tenant: "acme", Action: "user.update", Outcome: audit.Success,
 		Actor: audit.Actor{Type: audit.User, ID: "u1", Realm: "acme"}, Target: audit.Target{Type: "user", ID: "u2"},
-		Details: map[string]any{"role": "admin", "password": "p1", "Client_Secret": "p2", "refresh_token": "p3", "password_hash": "p4", "api_key": "p5"},
+		Details: map[string]any{"role": "admin", "password": "p1", "Client_Secret": "p2", "refresh_token": "p3", "password_hash": "p4", "api_key": "p5", "password_cleared": true},
 	}
 	recorder.Record(ctx, event)
 	cancelled, cancel := context.WithCancel(ctx)
@@ -44,7 +44,8 @@ func TestRecordKeepsOrdinaryDetailsAndDropsSecrets(t *testing.T) {
 	if err != nil || len(events) != 2 {
 		t.Fatalf("%v %v", events, err)
 	}
-	if len(events[0].Details) != 1 || events[0].Details["role"] != "admin" || events[0].ID <= events[1].ID {
+	// password_cleared says that a password was removed and is a plain fact.
+	if len(events[0].Details) != 2 || events[0].Details["role"] != "admin" || events[0].Details["password_cleared"] != true || events[0].ID <= events[1].ID {
 		t.Errorf("%+v", events)
 	}
 	if older, err := audit.List(ctx, pool, "acme", events[0].ID, 10); err != nil || len(older) != 1 {

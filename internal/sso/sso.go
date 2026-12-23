@@ -48,6 +48,9 @@ type Session struct {
 	Age time.Duration
 	// AMR is how the user signed in, as the amr claim names the methods.
 	AMR []string
+	// IDP is the provider that signed the user in (google or apple), empty for
+	// a sign-in with a password.
+	IDP string
 }
 
 // UsedSecondFactor reports whether the user proved a second factor in the
@@ -60,6 +63,8 @@ const (
 	Password = "pwd"
 	// MFA says that more than one factor was used.
 	MFA = "mfa"
+	// Federated is the method of a sign-in with an external provider.
+	Federated = "fed"
 )
 
 // Service manages the single sign-on sessions of every tenant.
@@ -95,6 +100,8 @@ type SignIn struct {
 	Context []byte
 	// AMR is how the user signed in. Without it, with a password.
 	AMR []string
+	// IDP is the external provider that signed the user in, empty if none.
+	IDP string
 }
 
 // EstablishFor is Establish for a sign-in that was made elsewhere.
@@ -111,6 +118,7 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 	row, err := dbgen.New(s.pool).EstablishSSOSession(ctx, dbgen.EstablishSSOSessionParams{
 		TenantID: tenant, UserID: userID, TokenHash: hash(token), LoginContext: in.Context, Amr: slices.Clone(amr),
 		AuthTime: pgtype.Timestamptz{Time: in.AuthTime, Valid: !in.AuthTime.IsZero()},
+		Idp:      pgtype.Text{String: in.IDP, Valid: in.IDP != ""},
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, directory.ErrNotFound
@@ -119,7 +127,7 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 		return Session{}, err
 	}
 	s.cookies.Set(w, tenant, token, settings.SSOMax)
-	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time, AMR: slices.Clone(amr)}, nil
+	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time, AMR: slices.Clone(amr), IDP: in.IDP}, nil
 }
 
 // FromRequest returns the session that the cookie of the request names. It
@@ -137,7 +145,7 @@ func (s *Service) FromRequest(ctx context.Context, r *http.Request, tenant strin
 	if err != nil {
 		return Session{}, err
 	}
-	return Session{ID: row.ID, UserID: row.UserID, AuthTime: row.AuthTime.Time, Age: row.Now.Time.Sub(row.AuthTime.Time), AMR: row.Amr}, nil
+	return Session{ID: row.ID, UserID: row.UserID, AuthTime: row.AuthTime.Time, Age: row.Now.Time.Sub(row.AuthTime.Time), AMR: row.Amr, IDP: row.Idp.String}, nil
 }
 
 // SetAMR changes how the user signed in, for a user who proved a second factor

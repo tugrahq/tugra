@@ -133,10 +133,10 @@ func (q *Queries) EndUserSSOSessionsExcept(ctx context.Context, arg EndUserSSOSe
 
 const establishSSOSession = `-- name: EstablishSSOSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $6 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $7 AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context, amr)
-SELECT $1, active.id, $2, LEAST($3::timestamptz, now()), $4::jsonb, $5::text[] FROM active
+INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context, amr, idp)
+SELECT $1, active.id, $2, LEAST($3::timestamptz, now()), $4::jsonb, $5::text[], $6::text FROM active
 RETURNING id, auth_time
 `
 
@@ -146,6 +146,7 @@ type EstablishSSOSessionParams struct {
 	AuthTime     pgtype.Timestamptz
 	LoginContext []byte
 	Amr          []string
+	Idp          pgtype.Text
 	UserID       pgtype.UUID
 }
 
@@ -164,6 +165,7 @@ func (q *Queries) EstablishSSOSession(ctx context.Context, arg EstablishSSOSessi
 		arg.AuthTime,
 		arg.LoginContext,
 		arg.Amr,
+		arg.Idp,
 		arg.UserID,
 	)
 	var i EstablishSSOSessionRow
@@ -172,7 +174,7 @@ func (q *Queries) EstablishSSOSession(ctx context.Context, arg EstablishSSOSessi
 }
 
 const findSSOSession = `-- name: FindSSOSession :one
-SELECT s.id, s.user_id, s.auth_time, s.amr, now()::timestamptz AS now
+SELECT s.id, s.user_id, s.auth_time, s.amr, s.idp, now()::timestamptz AS now
 FROM sso_sessions s
 JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
 JOIN tenants t ON t.id = s.tenant_id
@@ -192,6 +194,7 @@ type FindSSOSessionRow struct {
 	UserID   pgtype.UUID
 	AuthTime pgtype.Timestamptz
 	Amr      []string
+	Idp      pgtype.Text
 	Now      pgtype.Timestamptz
 }
 
@@ -205,6 +208,7 @@ func (q *Queries) FindSSOSession(ctx context.Context, arg FindSSOSessionParams) 
 		&i.UserID,
 		&i.AuthTime,
 		&i.Amr,
+		&i.Idp,
 		&i.Now,
 	)
 	return i, err
@@ -261,12 +265,12 @@ const startSSOClientSession = `-- name: StartSSOClientSession :one
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $4 AND u.state = 'active' FOR SHARE
 ), sso AS (
-    SELECT s.id, s.auth_time, s.amr FROM sso_sessions s
+    SELECT s.id, s.auth_time, s.amr, s.idp FROM sso_sessions s
     WHERE s.tenant_id = $1 AND s.id = $5 AND s.user_id = $4 AND s.ended_at IS NULL FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes, amr)
-SELECT $1, active.id, $2, sso.id, sso.auth_time, $3, sso.amr FROM active, sso
-RETURNING id, amr
+INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes, amr, idp)
+SELECT $1, active.id, $2, sso.id, sso.auth_time, $3, sso.amr, sso.idp FROM active, sso
+RETURNING id, amr, idp
 `
 
 type StartSSOClientSessionParams struct {
@@ -280,6 +284,7 @@ type StartSSOClientSessionParams struct {
 type StartSSOClientSessionRow struct {
 	ID  pgtype.UUID
 	Amr []string
+	Idp pgtype.Text
 }
 
 // Like StartSession, for a sign-in that belongs to a single sign-on session.
@@ -294,7 +299,7 @@ func (q *Queries) StartSSOClientSession(ctx context.Context, arg StartSSOClientS
 		arg.SsoSessionID,
 	)
 	var i StartSSOClientSessionRow
-	err := row.Scan(&i.ID, &i.Amr)
+	err := row.Scan(&i.ID, &i.Amr, &i.Idp)
 	return i, err
 }
 

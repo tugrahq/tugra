@@ -27,6 +27,10 @@ import (
 // endpoint sends the browser to Path?request=<id>.
 const Path = "/login"
 
+// SocialPath is the start of the sign-in with a provider below the issuer:
+// SocialPath/<provider>?request=<id>&origin=page|app.
+const SocialPath = "/login/social"
+
 const maxForm = 16 << 10
 
 // Completed is what the page hands over after a sign-in.
@@ -63,6 +67,9 @@ type Options struct {
 	// ResetAvailable says whether users of the tenant can reset their password
 	// by email, so that the page links to it. It may be nil.
 	ResetAvailable func(ctx context.Context, tenant string) bool
+	// Providers returns the names of the identity providers that the tenant
+	// offers, in the order of the buttons. It may be nil: no buttons.
+	Providers func(ctx context.Context, tenant string) []string
 	// Second is the second step of a sign-in. Pages registers itself as the
 	// source of its sign-ins.
 	Second *SecondFactor
@@ -96,13 +103,34 @@ var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Login}} autofocus{{end}}{{if .Error}} aria-describedby="error"{{end}}>
 <button type="submit">Sign in</button>
-</form>{{if .Reset}}
+</form>{{if .Social}}
+<p class="muted after-form">Or</p>
+<nav aria-label="Other ways to sign in">{{range .Social}}<a class="social" href="{{.Href}}">Continue with {{.Name}}</a>
+{{end}}</nav>{{end}}{{if .Reset}}
 <p class="after"><a href="forgot-password">Forgot your password?</a></p>{{end}}{{end}}`)
 
 type form struct {
 	Request, CSRF, Login, Error string
 	// Reset links to the page that sends a reset link.
 	Reset bool
+	// Social are the buttons of the providers.
+	Social []socialLink
+}
+
+// socialLink is the button of a provider.
+type socialLink struct{ Name, Href string }
+
+// socialNames are the names of the providers for people. A provider that is not
+// here gets no button.
+var socialNames = map[string]string{"google": "Google", "apple": "Apple"}
+
+// socialError is the alert of a sign-in with a provider that did not work. It
+// names the provider and nothing else.
+func socialError(provider string) string {
+	if name, ok := socialNames[provider]; ok {
+		return "Sign-in with " + name + " did not work. Try again or use another way."
+	}
+	return ""
 }
 
 // Show serves GET: the form of a request that waits for a sign-in.
@@ -118,7 +146,7 @@ func (p *Pages) Show(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	case err != nil:
 		p.serverError(w, "cannot read the sign-in request", tenant, err)
 	default:
-		p.render(w, r, http.StatusOK, tenant, id, req.LoginHint, "")
+		p.render(w, r, http.StatusOK, tenant, id, req.LoginHint, socialError(r.URL.Query().Get("social_error")))
 	}
 }
 
@@ -277,7 +305,15 @@ func (p *Pages) failed(r *http.Request, tenant string, req Request, reason strin
 
 func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenant, id, login, message string) {
 	reset := p.o.ResetAvailable != nil && p.o.ResetAvailable(r.Context(), tenant)
-	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset})
+	var social []socialLink
+	if p.o.Providers != nil {
+		for _, name := range p.o.Providers(r.Context(), tenant) {
+			if label, ok := socialNames[name]; ok {
+				social = append(social, socialLink{Name: label, Href: "login/social/" + name + "?" + url.Values{"request": {id}, "origin": {"page"}}.Encode()})
+			}
+		}
+	}
+	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset, Social: social})
 }
 
 // available answers and returns false if the pages cannot finish a sign-in, so

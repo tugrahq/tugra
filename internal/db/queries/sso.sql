@@ -4,15 +4,15 @@
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context, amr)
+INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context, amr, idp)
 -- LEAST ignores a null, so without a time it is now, and it is never later.
-SELECT @tenant_id, active.id, @token_hash, LEAST(sqlc.narg(auth_time)::timestamptz, now()), sqlc.narg(login_context)::jsonb, @amr::text[] FROM active
+SELECT @tenant_id, active.id, @token_hash, LEAST(sqlc.narg(auth_time)::timestamptz, now()), sqlc.narg(login_context)::jsonb, @amr::text[], sqlc.narg(idp)::text FROM active
 RETURNING id, auth_time;
 
 -- name: FindSSOSession :one
 -- An ended or expired session, and one of a user who is not active, is not
 -- found. The times are the database's, so replicas agree.
-SELECT s.id, s.user_id, s.auth_time, s.amr, now()::timestamptz AS now
+SELECT s.id, s.user_id, s.auth_time, s.amr, s.idp, now()::timestamptz AS now
 FROM sso_sessions s
 JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
 JOIN tenants t ON t.id = s.tenant_id
@@ -85,12 +85,12 @@ WHERE s.ended_at < now() - make_interval(secs => @retention_seconds::float8)
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' FOR SHARE
 ), sso AS (
-    SELECT s.id, s.auth_time, s.amr FROM sso_sessions s
+    SELECT s.id, s.auth_time, s.amr, s.idp FROM sso_sessions s
     WHERE s.tenant_id = @tenant_id AND s.id = @sso_session_id AND s.user_id = @user_id AND s.ended_at IS NULL FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes, amr)
-SELECT @tenant_id, active.id, @client_id, sso.id, sso.auth_time, @scopes, sso.amr FROM active, sso
-RETURNING id, amr;
+INSERT INTO sessions (tenant_id, user_id, client_id, sso_session_id, auth_time, scopes, amr, idp)
+SELECT @tenant_id, active.id, @client_id, sso.id, sso.auth_time, @scopes, sso.amr, sso.idp FROM active, sso
+RETURNING id, amr, idp;
 
 -- name: SetSSOSessionAMR :execrows
 -- For a session whose user has proved a second factor in it. Only an open

@@ -423,3 +423,27 @@ func TestAccountPageSaysThatTheAccountIsLocked(t *testing.T) {
 		t.Errorf("locked: %d %q", res.StatusCode, res.body)
 	}
 }
+
+// A session that came from Google or Apple stays one when its user sets up a
+// second factor on the account page: the method is added, not replaced.
+func TestAccountPageKeepsTheFederatedMethod(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	cookie := f.browser(t)
+	if _, err := f.pool.Exec(context.Background(), `UPDATE sso_sessions SET amr = '{fed}'`); err != nil {
+		t.Fatal(err)
+	}
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	form.Set("password", password)
+	setup := f.accountPost(t, cookie, form)
+	confirm := accountForm(t, setup.body)
+	confirm.Set("action", "confirm")
+	confirm.Set("code", totpCode(t, keyOf(t, setup.body), 0))
+	if done := f.accountPost(t, cookie, confirm); done.StatusCode != http.StatusOK {
+		t.Fatalf("confirm: %d\n%s", done.StatusCode, done.body)
+	}
+	var amr string
+	if err := f.pool.QueryRow(context.Background(), `SELECT array_to_string(amr, ',') FROM sso_sessions`).Scan(&amr); err != nil || amr != "fed,otp,mfa" {
+		t.Errorf("amr %q %v", amr, err)
+	}
+}

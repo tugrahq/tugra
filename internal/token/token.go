@@ -54,6 +54,10 @@ type Access struct {
 	// AMR is how the user signed in (RFC 8176), such as pwd, or pwd, otp and
 	// mfa. It is left out for a machine token.
 	AMR []string
+
+	// IDP is the external provider that signed the user in (google or apple).
+	// It is left out for a password sign-in and for a machine token.
+	IDP string
 }
 
 // Issuer signs access tokens with the keys of an issuer.
@@ -92,6 +96,9 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 	}
 	if len(a.AMR) > 0 {
 		claims["amr"] = a.AMR
+	}
+	if a.IDP != "" {
+		claims["idp"] = a.IDP
 	}
 	return i.sign(ctx, tenant, "at+jwt", claims)
 }
@@ -147,6 +154,8 @@ type ID struct {
 	Profile     Profile
 	// AMR is how the user signed in (RFC 8176), left out if empty.
 	AMR []string
+	// IDP is the external provider that signed the user in, left out if empty.
+	IDP string
 }
 
 // ID returns a signed ID token for tenant, issued by issuerURL. It lives as
@@ -168,6 +177,9 @@ func (i *Issuer) ID(ctx context.Context, tenant, issuerURL string, id ID) (strin
 	}
 	if len(id.AMR) > 0 {
 		claims["amr"] = id.AMR
+	}
+	if id.IDP != "" {
+		claims["idp"] = id.IDP
 	}
 	return i.sign(ctx, tenant, "JWT", claims)
 }

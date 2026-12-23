@@ -41,6 +41,9 @@ button.secondary{width:auto;height:2rem;border-color:var(--line);background:var(
 button.secondary:hover{background:var(--hover);filter:none}
 form>button.secondary{width:100%;height:2.5rem}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.social{display:block;width:100%;height:2.5rem;margin:0 0 .5rem;border:1px solid var(--line);border-radius:.5rem;background:var(--card);color:var(--text);line-height:calc(2.5rem - 2px);text-align:center;text-decoration:none;transition:background-color .12s}
+.social:hover{background:var(--hover)}
+.after-form{margin:0 0 .5rem;text-align:center}
 .alert{margin:0 0 1rem;padding:.75rem;border-radius:.5rem;border-left:3px solid var(--error-edge);background:var(--error-bg);color:var(--error-text)}
 .muted{color:var(--muted)}
 a{color:var(--accent)}

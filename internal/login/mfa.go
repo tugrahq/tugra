@@ -68,6 +68,8 @@ const (
 	// SourceInvitation is the page that accepts an invitation. It sets up the
 	// first factor of the invited user and signs nobody in.
 	SourceInvitation = "invitation"
+	// SourceSocial is a sign-in with Google or Apple.
+	SourceSocial = "social"
 )
 
 // stepData is what the one-time token of a step holds, besides the user, which
@@ -169,6 +171,14 @@ func (s *SecondFactor) Needs(ctx context.Context, tenant string, user pgtype.UUI
 // answers with a page if it cannot do that.
 func (s *SecondFactor) Begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte) {
 	s.begin(w, r, tenant, issuerURL, user, kind, source, client, payload, false)
+}
+
+// BeginProved is Begin for a sign-in whose first step proved control of the
+// email address of the user (a provider that vouches for it), so that a user
+// without a factor sets one up without an enrolment code. kind comes from
+// Needs; for StepVerify, proved changes nothing.
+func (s *SecondFactor) BeginProved(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte) {
+	s.begin(w, r, tenant, issuerURL, user, kind, source, client, payload, true)
 }
 
 // BeginEnrolment is Begin for the set-up of the first factor of a user who just

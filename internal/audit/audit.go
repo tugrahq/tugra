@@ -166,12 +166,19 @@ func (r *Recorder) RecordAnonymousFailure(ctx context.Context, ip netip.Addr, e 
 // secretWords mark keys of details that must not be stored.
 var secretWords = []string{"password", "secret", "token", "hash", "key", "credential"}
 
+// plainKeys are keys of details that name a secret and hold a fact about it, not
+// the secret: they are kept.
+var plainKeys = []string{"password_cleared"}
+
 func encode(details map[string]any) ([]byte, error) {
 	kept := make(map[string]any, len(details))
 	for k, v := range details {
 		lower := strings.ToLower(k)
 		drop := false
 		for _, w := range secretWords {
+			if slices.Contains(plainKeys, lower) {
+				break
+			}
 			drop = drop || strings.Contains(lower, w)
 		}
 		if !drop {

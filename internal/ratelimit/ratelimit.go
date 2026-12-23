@@ -145,6 +145,25 @@ var (
 		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
 		Tenant: Rule{Max: 50000, Window: 15 * time.Minute, Lockout: time.Minute},
 	}
+	// SocialStart limits the starts of a sign-in with Google or Apple, per IP
+	// address and per tenant. A start is a row for 10 minutes, so the tenant
+	// counter is the most that wait in the table of one tenant.
+	SocialStart = Purpose{
+		Name:   "social_start",
+		Source: Rule{Max: 60, Window: 5 * time.Minute, Lockout: time.Minute},
+		Tenant: Rule{Max: 20000, Window: 10 * time.Minute, Lockout: time.Minute},
+	}
+	// SocialCallback limits the answers of a provider, per IP address. Each one
+	// costs a request to the provider.
+	SocialCallback = Purpose{
+		Name:   "social_callback",
+		Source: Rule{Max: 60, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
+	// SocialContinue limits the last step of the sign-in, per IP address.
+	SocialContinue = Purpose{
+		Name:   "social_continue",
+		Source: Rule{Max: 60, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
 	// TokenClient limits the authentication of confidential clients at the token
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a
