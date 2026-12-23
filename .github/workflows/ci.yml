@@ -138,7 +138,9 @@ jobs:
           npm ci --ignore-scripts
           npm run build
           cd ..
-          go build -o tugra ./cmd/tugra
+          # -tags fakeidp lets the social sign-in tests point Google and Apple at the fake provider
+          go build -tags fakeidp -o tugra ./cmd/tugra
+          go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp
       - name: Install the browser
         working-directory: web
         run: ./node_modules/.bin/playwright install --with-deps chromium-headless-shell

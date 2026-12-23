@@ -1,18 +1,9 @@
 import { useState } from "react";
 import { grantTypes, scopeNames, type ClientForm } from "./access";
 import type { Context } from "./context";
-import { Field, Notice } from "./ui";
+import { Check, Field, Notice } from "./ui";
 
 const systemOnly = "Only a system administrator can change this.";
-
-function Check(props: { id: string; label: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <label className="check" htmlFor={props.id}>
-      <input id={props.id} type="checkbox" checked={props.checked} disabled={props.disabled === true} onChange={(e) => props.onChange(e.target.checked)} />
-      <span>{props.label}</span>
-    </label>
-  );
-}
 
 function toggle(list: string[], name: string, on: boolean): string[] {
   return on ? [...list.filter((x) => x !== name), name] : list.filter((x) => x !== name);

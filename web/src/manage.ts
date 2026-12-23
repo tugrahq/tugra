@@ -328,6 +328,8 @@ export function describeAction(error: unknown): string {
       return "No email server is set up, so no message can be sent. Set up SMTP first, then try again.";
     case "smtp_failed":
       return smtpReason(error.description);
+    case "last_sign_in_method":
+      return "This is the only way this user can sign in. Set a password for them first, then unlink this account.";
     case "rate_limited":
       return `Too many requests. Try again ${later}.`;
     case "busy":

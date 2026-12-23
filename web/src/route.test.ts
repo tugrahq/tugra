@@ -58,6 +58,7 @@ test("the settings screen has no detail page, and its tabs are chosen in the que
   expect(settingsPath("system")).toBe("/admin/settings");
   expect(settingsPath("acme")).toBe("/admin/settings?tenant=acme");
   expect(settingsPath("system", "smtp")).toBe("/admin/settings?view=smtp");
+  expect(settingsPath("acme", "providers")).toBe("/admin/settings?view=providers&tenant=acme");
   expect(settingsPath("acme", "tenants")).toBe("/admin/settings?view=tenants&tenant=acme");
 });
 

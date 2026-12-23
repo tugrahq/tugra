@@ -44,4 +44,15 @@ spec:
         - {protocol: TCP, port: {{ . }}}
         {{- end }}
     {{- end }}
+    # HTTPS to Google and Apple, for sign-in with them. Off unless ports are listed.
+    {{- if $np.egress.https.ports }}
+    - {{- with $np.egress.https.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
+        {{- range $np.egress.https.ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
 {{- end }}

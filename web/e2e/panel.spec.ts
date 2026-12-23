@@ -6,7 +6,7 @@
 // tenant, then its users), so they run in order; each signs in by itself.
 
 import { expect, test, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { startMailSink } from "./mailsink";
 import { admin, api, asAdmin, codeFor, enrolmentSecret, inspect, issueCode, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, proveEnrolment, tabStops, totp } from "./support";
 
@@ -99,6 +99,75 @@ test("a tenant is created and its settings are changed, with markup in the page 
   await page.goto(at("settings?view=smtp"));
   await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   await inspect(page, info, "smtp");
+});
+
+test("the sign-in providers are set up, changed and removed, and the secret is never shown again", async ({ page }, info) => {
+  await asAdmin(page);
+  const origin = info.project.use.baseURL ?? "";
+  await page.goto(at("settings?view=providers"));
+  await expect(page.getByRole("navigation", { name: "Settings views" }).getByRole("link")).toHaveText(["Settings", "Email server", "Sign-in providers", "Tenants"]);
+  const google = page.getByRole("region", { name: "Google" });
+  const apple = page.getByRole("region", { name: "Apple" });
+  // Nothing is set up: the screen says so, and already shows the address to register at the provider.
+  await expect(google).toContainText("Not set up. People cannot sign in with Google.");
+  await expect(google.getByLabel("Redirect address for Google", { exact: true })).toHaveValue(`${origin}/t/${tenant}/login/social/google/callback`);
+  await expect(apple.getByLabel("Redirect address for Apple", { exact: true })).toHaveValue(`${origin}/t/${tenant}/login/social/apple/callback`);
+  await inspect(page, info, "providers-none");
+
+  // Google: the secret is typed once, and the sign-up switch says what it does.
+  await google.getByRole("button", { name: "Set up Google" }).click();
+  await expect(google.getByText("This is the first self-registration of Tugra")).toBeVisible();
+  await expect(google.getByLabel("Let people without an account sign up with Google")).not.toBeChecked();
+  await google.getByLabel("Client ID").fill("e2e-client.apps.example");
+  await google.getByLabel("Client secret").fill("e2e-secret-value");
+  await inspect(page, info, "providers-google-form");
+  await google.getByRole("button", { name: "Save" }).click();
+  await expect(google).toContainText("People can sign in with Google.");
+  await expect(google).toContainText("e2e-client.apps.example");
+  await expect(google).toContainText("Existing accounts only");
+  await expect(google.getByLabel("Redirect address for Google", { exact: true })).toHaveValue(`${origin}/t/${tenant}/login/social/google/callback`);
+  await expect(page.getByText("e2e-secret-value")).toHaveCount(0);
+  await inspect(page, info, "providers-google");
+
+  // A change keeps the stored secret while the client stays, and asks for a new one when the client changes.
+  await google.getByRole("button", { name: "Edit Google" }).click();
+  await expect(google.getByLabel("Client secret")).toHaveValue("");
+  await google.getByLabel("Let people without an account sign up with Google").check();
+  await google.getByRole("button", { name: "Save" }).click();
+  await expect(google).toContainText("Anyone gets an account");
+  await google.getByRole("button", { name: "Edit Google" }).click();
+  await google.getByLabel("Client ID").fill("another-client.apps.example");
+  await expect(google.getByRole("alert")).toContainText("Enter the secret again");
+  await google.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await google.getByRole("button", { name: "Cancel" }).click();
+  await expect(google).toContainText("e2e-client.apps.example");
+
+  // Apple: services ID, team and key id, and the private key of the .p8 file.
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  await apple.getByRole("button", { name: "Set up Apple" }).click();
+  await apple.getByLabel("Services ID").fill("com.example.e2e.signin");
+  await apple.getByLabel("Team ID").fill("TEAM123456");
+  await apple.getByLabel("Key ID").fill("KEY1234567");
+  await apple.getByLabel("Private key (.p8 file)").fill(privateKey.export({ type: "pkcs8", format: "pem" }).toString());
+  await apple.getByLabel("Offer Sign in with Apple").uncheck();
+  await inspect(page, info, "providers-apple-form");
+  await apple.getByRole("button", { name: "Save" }).click();
+  await expect(apple).toContainText("turned off");
+  await expect(apple).toContainText("TEAM123456");
+  await expect(apple).toContainText("Stored");
+  await inspect(page, info, "providers-both");
+
+  // Removing asks first.
+  await apple.getByRole("button", { name: "Remove" }).click();
+  await apple.getByRole("group", { name: "Remove" }).getByRole("button", { name: "Remove" }).click();
+  await expect(apple).toContainText("Not set up. People cannot sign in with Apple.");
+
+  // The system realm has no authorization endpoint and so no providers.
+  await page.goto("/admin/settings");
+  await expect(page.getByRole("navigation", { name: "Settings views" }).getByRole("link")).toHaveText(["Settings", "Email server", "Tenants"]);
+  await page.goto("/admin/settings?view=providers");
+  await expect(page.getByRole("region", { name: "MFA policy" })).toBeVisible();
 });
 
 test("roles and a client are created", async ({ page }, info) => {

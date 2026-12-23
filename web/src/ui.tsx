@@ -95,6 +95,16 @@ export function Section(props: { title: string; value?: ReactNode; actions?: Rea
   );
 }
 
+/** A checkbox with its label. */
+export function Check(props: { id: string; label: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="check" htmlFor={props.id}>
+      <input id={props.id} type="checkbox" checked={props.checked} disabled={props.disabled === true} onChange={(e) => props.onChange(e.target.checked)} />
+      <span>{props.label}</span>
+    </label>
+  );
+}
+
 export function Field(props: { label: string; id: string; children: ReactNode; help?: string }) {
   return (
     <div className="field">

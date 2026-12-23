@@ -165,8 +165,11 @@ export async function panelSignInWithEnrolment(page: Page, realm: string, login:
   return secret;
 }
 
-/** Calls the management API with the session of the page: its cookie, and its token against cross-site requests. */
-export async function api(page: Page, method: "PUT" | "DELETE", path: string, data?: object): Promise<void> {
+/**
+ * Calls the management API with the session of the page: its cookie, and its token against cross-site
+ * requests. It checks for a status below 300 and returns the JSON of the answer, `{}` for 204.
+ */
+export async function call(page: Page, method: "GET" | "POST" | "PUT" | "DELETE", path: string, data?: object): Promise<Record<string, any>> {
   const session = (await (await page.request.get("/api/v1/panel/session")).json()) as { csrf_token: string };
   const response = await page.request.fetch(`/api/v1${path}`, {
     method,
@@ -174,4 +177,10 @@ export async function api(page: Page, method: "PUT" | "DELETE", path: string, da
     headers: { "X-CSRF-Token": session.csrf_token, Origin: new URL(page.url()).origin },
   });
   expect(response.status(), `${method} ${path}`).toBeLessThan(300);
+  return response.status() === 204 ? {} : ((await response.json()) as Record<string, any>);
+}
+
+/** As `call`, for a change that has no answer to read. */
+export async function api(page: Page, method: "PUT" | "DELETE", path: string, data?: object): Promise<void> {
+  await call(page, method, path, data);
 }

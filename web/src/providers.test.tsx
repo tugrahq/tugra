@@ -1,0 +1,211 @@
+import { renderToString } from "react-dom/server";
+import { afterEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api";
+import { contextOf } from "./context";
+import { describeAction, type Caller } from "./manage";
+import { ProviderFormView, ProviderSections } from "./Providers";
+import {
+  expectedRedirectUri,
+  listIdentities,
+  listProviders,
+  providerBody,
+  providerFormOf,
+  providerLabel,
+  providerOf,
+  readIdentity,
+  readProvider,
+  removeProvider,
+  saveProvider,
+  secretNeeded,
+  unlinkIdentity,
+  type Provider,
+} from "./providers";
+import { IdentityRow } from "./UserDetail";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function answer(status: number, body: unknown) {
+  return new Response(status === 204 ? null : JSON.stringify(body), { status });
+}
+
+function stub(...answers: Response[]) {
+  const fetchMock = vi.fn(async (..._args: unknown[]) => answers.shift() ?? answer(500, {}));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const sent = (fetchMock: ReturnType<typeof stub>, call: number) => {
+  const init = fetchMock.mock.calls[call]?.[1] as RequestInit;
+  return { method: init.method, body: init.body === undefined ? undefined : JSON.parse(init.body as string) };
+};
+
+const admin: Caller = { realm: "acme", system: false, permissions: ["tugra:settings:read", "tugra:settings:write"] };
+const ctx = contextOf(admin, "acme");
+
+const google = readProvider({
+  provider: "google",
+  enabled: true,
+  client_id: "123.apps.example",
+  allow_sign_up: false,
+  client_secret_set: true,
+  locked: false,
+  redirect_uri: "https://id.example/t/acme/login/social/google/callback",
+}) as Provider;
+
+const apple = readProvider({
+  provider: "apple",
+  enabled: false,
+  client_id: "com.example.web",
+  team_id: "TEAM123456",
+  key_id: "KEY1234567",
+  allow_sign_up: true,
+  private_key_set: true,
+  locked: false,
+  redirect_uri: "https://id.example/t/acme/login/social/apple/callback",
+}) as Provider;
+
+test("a provider is read as plain values and an unknown one is dropped", () => {
+  expect(google).toMatchObject({ provider: "google", enabled: true, clientId: "123.apps.example", secretSet: true, allowSignUp: false, locked: false });
+  expect(apple).toMatchObject({ provider: "apple", teamId: "TEAM123456", keyId: "KEY1234567", secretSet: true, allowSignUp: true, enabled: false });
+  expect(readProvider({ provider: "microsoft", client_id: "x" })).toBeNull();
+  expect(readProvider({ provider: "google", enabled: "yes", client_id: 5, locked: "yes" })).toMatchObject({ enabled: false, clientId: "", locked: false, secretSet: false });
+  expect(providerOf("apple")).toBe("apple");
+  expect(providerOf("github")).toBeNull();
+  expect(providerLabel("google")).toBe("Google");
+  expect(providerLabel("github")).toBe("github");
+});
+
+test("a stored secret is asked for again only when the application at the provider changes", () => {
+  const form = providerFormOf(google);
+  expect(secretNeeded("google", google, form)).toBe(false);
+  expect(secretNeeded("google", google, { ...form, clientId: "other" })).toBe(true);
+  expect(secretNeeded("google", google, { ...form, clientId: "other", secret: "new" })).toBe(false);
+  expect(secretNeeded("google", null, providerFormOf(null))).toBe(true);
+  expect(secretNeeded("google", { ...google, secretSet: false }, form)).toBe(true);
+  const a = providerFormOf(apple);
+  expect(secretNeeded("apple", apple, a)).toBe(false);
+  expect(secretNeeded("apple", apple, { ...a, teamId: "OTHER12345" })).toBe(true);
+  expect(secretNeeded("apple", apple, { ...a, keyId: "OTHER12345" })).toBe(true);
+  // The team id of Apple does not matter for Google.
+  expect(secretNeeded("google", google, { ...form, teamId: "x" })).toBe(false);
+});
+
+test("a new provider starts on and with sign-up off", () => {
+  expect(providerFormOf(null)).toEqual({ enabled: true, clientId: "", secret: "", teamId: "", keyId: "", allowSignUp: false });
+});
+
+test("the body names only what the provider has, and a blank secret is left out", () => {
+  expect(providerBody("google", { ...providerFormOf(null), clientId: " id ", secret: "  " })).toEqual({ enabled: true, client_id: "id", allow_sign_up: false });
+  expect(providerBody("google", { ...providerFormOf(null), clientId: "id", secret: "s3", allowSignUp: true })).toEqual({ enabled: true, client_id: "id", allow_sign_up: true, client_secret: "s3" });
+  expect(providerBody("apple", { ...providerFormOf(null), clientId: "c", teamId: " T ", keyId: "K", secret: "-----BEGIN PRIVATE KEY-----" })).toEqual({
+    enabled: true,
+    client_id: "c",
+    allow_sign_up: false,
+    team_id: "T",
+    key_id: "K",
+    private_key: "-----BEGIN PRIVATE KEY-----",
+  });
+  expect(providerBody("apple", { ...providerFormOf(apple) })).not.toHaveProperty("private_key");
+});
+
+test("the expected redirect address is built from the origin and the tenant", () => {
+  expect(expectedRedirectUri("https://id.example", "acme", "google")).toBe("https://id.example/t/acme/login/social/google/callback");
+  expect(expectedRedirectUri("https://id.example", "a b", "apple")).toBe("https://id.example/t/a%20b/login/social/apple/callback");
+});
+
+test("the provider calls use their endpoints", async () => {
+  let fetchMock = stub(answer(200, { items: [{ provider: "google", client_id: "x", enabled: true }, { provider: "other" }] }));
+  const list = await listProviders("acme");
+  expect(list).toHaveLength(1);
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/v1/tenants/acme/identity-providers");
+  stub(answer(404, { error: "not_found" }));
+  expect(await listProviders("system")).toEqual([]);
+  stub(answer(500, { error: "server_error" }));
+  await expect(listProviders("acme")).rejects.toBeInstanceOf(ApiError);
+  fetchMock = stub(answer(200, {}));
+  await saveProvider("acme", "apple", providerFormOf(null));
+  expect(sent(fetchMock, 0).method).toBe("PUT");
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/v1/tenants/acme/identity-providers/apple");
+  fetchMock = stub(answer(204, {}));
+  await removeProvider("acme", "google");
+  expect(sent(fetchMock, 0).method).toBe("DELETE");
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/v1/tenants/acme/identity-providers/google");
+});
+
+test("linked accounts are listed and unlinked by their ids", async () => {
+  let fetchMock = stub(answer(200, { items: [{ id: "i1", provider: "google", email: "a@example.com", created_at: "2026-12-01T10:00:00Z", last_sign_in_at: "2026-12-02T10:00:00Z" }, 7] }));
+  const items = await listIdentities("acme", "u 1");
+  expect(items).toEqual([{ id: "i1", provider: "google", email: "a@example.com", createdAt: "2026-12-01T10:00:00Z", lastSignInAt: "2026-12-02T10:00:00Z" }]);
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/v1/tenants/acme/users/u%201/identities");
+  fetchMock = stub(answer(204, {}));
+  await unlinkIdentity("acme", "u1", "i1");
+  expect(sent(fetchMock, 0).method).toBe("DELETE");
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/v1/tenants/acme/users/u1/identities/i1");
+  expect(readIdentity({})).toEqual({ id: "", provider: "", email: "", createdAt: "", lastSignInAt: "" });
+});
+
+test("the last way to sign in is refused in plain words", () => {
+  const text = describeAction(new ApiError(409, "last_sign_in_method"));
+  expect(text).toContain("only way this user can sign in");
+  expect(text).toContain("password");
+});
+
+test("the screen shows both providers, the redirect address and what is stored, never a secret", () => {
+  const html = renderToString(<ProviderSections ctx={ctx} origin="https://id.example" providers={[google, apple]} canWrite reload={() => {}} />);
+  expect(html).toContain("https://id.example/t/acme/login/social/google/callback");
+  expect(html).toContain("https://id.example/t/acme/login/social/apple/callback");
+  expect(html).toContain("123.apps.example");
+  expect(html).toContain("TEAM123456");
+  expect(html).toContain("Stored");
+  expect(html).toContain("Anyone gets an account"); // Apple
+  expect(html).toContain("Existing accounts only"); // Google
+  expect(html).toContain("turned off"); // Apple is set up but off
+  expect(html).toContain(">Edit<");
+  expect(html).toContain(">Remove<");
+  expect(html).not.toContain("client_secret");
+});
+
+test("a provider that is not set up says so and offers to set it up", () => {
+  const html = renderToString(<ProviderSections ctx={ctx} origin="https://id.example" providers={[]} canWrite reload={() => {}} />);
+  expect(html).toContain("Not set up. People cannot sign in with Google.");
+  expect(html).toContain("Not set up. People cannot sign in with Apple.");
+  expect(html).toContain('aria-label="Set up Google"');
+  // Before anything is saved, the address is the one the panel is served from.
+  expect(html).toContain("https://id.example/t/acme/login/social/google/callback");
+});
+
+test("a locked provider is read only, and so is a reader", () => {
+  const locked = { ...google, locked: true };
+  const html = renderToString(<ProviderSections ctx={ctx} origin="https://id.example" providers={[locked]} canWrite reload={() => {}} />);
+  expect(html).toContain("configuration file manages");
+  expect(html).not.toContain('aria-label="Edit Google"');
+  expect(html).not.toContain(">Remove<");
+  const reader = renderToString(<ProviderSections ctx={ctx} origin="https://id.example" providers={[google]} canWrite={false} reload={() => {}} />);
+  expect(reader).not.toContain("<button type=\"button\" aria-label=\"Edit");
+  expect(reader).not.toContain("configuration file manages");
+});
+
+test("the form explains sign-up plainly and keeps the stored secret out of the page", () => {
+  const html = renderToString(<ProviderFormView ctx={ctx} name="google" stored={google} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  expect(html).toContain("first self-registration");
+  expect(html).toContain("anyone who signs in with Google gets an account");
+  expect(html).toContain("Leave this empty to keep it");
+  expect(html).toContain('type="password" autoComplete="new-password" value=""');
+  expect(html).not.toContain("Team ID");
+  const fresh = renderToString(<ProviderFormView ctx={ctx} name="apple" stored={null} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  expect(fresh).toContain("Team ID");
+  expect(fresh).toContain("Key ID");
+  expect(fresh).toContain("Private key (.p8 file)");
+  expect(fresh).toContain("<textarea");
+  expect(fresh).toContain("Never shown after you save it");
+});
+
+test("a linked account row names the provider, the address and the times, and offers to unlink", () => {
+  const identity = { id: "i1", provider: "apple", email: "relay@privaterelay.appleid.com", createdAt: "2026-12-01T10:00:00Z", lastSignInAt: "2026-12-02T10:00:00Z" };
+  const html = renderToString(<IdentityRow identity={identity} editable onUnlink={async () => true} />);
+  expect(html).toContain("Apple");
+  expect(html).toContain("relay@privaterelay.appleid.com");
+  expect(html).toContain("last sign-in");
+  expect(html).toContain(">Unlink<");
+  expect(renderToString(<IdentityRow identity={identity} editable={false} onUnlink={async () => true} />)).not.toContain("Unlink");
+});

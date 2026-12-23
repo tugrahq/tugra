@@ -133,6 +133,14 @@ networkPolicy:
       # known, for example your relay. An empty ports list allows no SMTP.
       to: []
       ports: [25, 465, 587]
+    https:
+      # Sign in with Google and Apple needs HTTPS to accounts.google.com,
+      # oauth2.googleapis.com, www.googleapis.com and appleid.apple.com
+      # (docs/social-login.md). Off by default: set ports to [443] to turn it
+      # on. Empty `to` allows the port to any destination, because the
+      # addresses of the providers change; list your egress proxy to narrow it.
+      to: []
+      ports: []
 
 serviceMonitor:
   # Needs the Prometheus Operator CRDs. Scrapes /metrics of every pod.

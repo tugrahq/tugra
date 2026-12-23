@@ -1,5 +1,6 @@
 /bin/
 /tugra
+/fakeidp
 *.test
 coverage.out
 .env

@@ -1,6 +1,7 @@
 package idptest_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -120,5 +121,56 @@ func TestAppleSecretClaimsAreChecked(t *testing.T) {
 	cb, _ := f.Authorize(p.AuthURL(idp.AuthParams{ClientID: cfg.ClientID, RedirectURI: "https://app.example/cb", State: "s", Nonce: "n"}))
 	if _, err := p.Exchange(t.Context(), cfg, cb.Values.Get("code"), "https://app.example/cb", "", "n"); err == nil {
 		t.Fatal("secret of another team accepted")
+	}
+}
+
+// A user set for a tenant signs in only through that tenant's redirect URI,
+// so that tests in parallel, each in a tenant of its own, do not meet.
+func TestUserOfATenantWinsForItsRedirectURI(t *testing.T) {
+	f := idptest.New(t)
+	acme, other := "https://app.example/t/acme/login/social/google/callback", "https://app.example/t/other/login/social/google/callback"
+	f.RegisterRedirect(acme)
+	f.RegisterRedirect(other)
+	f.SetUser("google", idptest.User{Subject: "everyone", Email: "all@example.com", EmailVerified: true})
+	f.SetUser("google/acme", idptest.User{Subject: "acme-person", Email: "acme@example.com", EmailVerified: true})
+	p, _ := f.Registry().Provider("google")
+	subject := func(redirect string) string {
+		t.Helper()
+		verifier := "v" + strings.Repeat("x", 50) // the request has no challenge, so any verifier does
+		u := p.AuthURL(idp.AuthParams{ClientID: idptest.GoogleClientID, RedirectURI: redirect, State: "s", Nonce: "n"})
+		cb, err := f.Authorize(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := p.Exchange(t.Context(), f.Config("google"), cb.Values.Get("code"), redirect, verifier, "n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claims.Subject
+	}
+	if got := subject(acme); got != "acme-person" {
+		t.Errorf("acme: %s", got)
+	}
+	if got := subject(other); got != "everyone" {
+		t.Errorf("other: %s", got)
+	}
+}
+
+func TestControlGivesTheCredentialsTheFakeAccepts(t *testing.T) {
+	f := idptest.New(t)
+	resp, err := f.Client().Get(f.URL() + "/control")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var got struct {
+		Google, Apple map[string]string
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Google["client_id"] != idptest.GoogleClientID || got.Google["client_secret"] != idptest.GoogleClientSecret ||
+		got.Apple["team_id"] != idptest.AppleTeamID || !strings.Contains(got.Apple["private_key"], "BEGIN PRIVATE KEY") {
+		t.Errorf("credentials: %v", got)
 	}
 }

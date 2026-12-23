@@ -119,7 +119,7 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
                 return <AuditScreen ctx={ctx} />;
               case "settings": {
                 const wanted = new URLSearchParams(window.location.search).get("view");
-                return <SettingsScreen ctx={ctx} view={wanted === "smtp" || wanted === "tenants" ? wanted : "settings"} />;
+                return <SettingsScreen ctx={ctx} view={wanted === "smtp" || wanted === "providers" || wanted === "tenants" ? wanted : "settings"} />;
               }
             }
           }}

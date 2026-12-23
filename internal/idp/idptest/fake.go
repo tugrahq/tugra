@@ -162,7 +162,9 @@ func (f *Fake) Registry(opts ...idp.Option) idp.Registry {
 	}
 }
 
-// SetUser sets who signs in at provider ("google" or "apple") from now on.
+// SetUser sets who signs in at provider ("google" or "apple") from now on. With
+// "google/<tenant>" it sets who signs in for that tenant only (the tenant of
+// the redirect URI), which wins over the setting for the provider.
 func (f *Fake) SetUser(provider string, u User) {
 	f.mu.Lock()
 	f.users[provider] = u

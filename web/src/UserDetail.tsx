@@ -23,6 +23,7 @@ import {
   type User,
   type UserSession,
 } from "./manage";
+import { listIdentities, providerLabel, unlinkIdentity, type Identity } from "./providers";
 import { usersPath } from "./route";
 import type { Context } from "./context";
 import { stateTone, stateWord } from "./Users";
@@ -74,6 +75,7 @@ function Detail(props: { ctx: Context; user: User; reload: () => void }) {
       <StateSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <EmailSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <PasswordSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
+      {ctx.tenant !== "system" && <IdentitiesSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />}
       <RolesSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <MfaSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <SessionsSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
@@ -306,6 +308,61 @@ function PasswordSection(props: Omit<SectionProps, "user"> & { user: User }) {
       )}
       {done && <Notice kind="ok">The password is set. The sessions of the user ended.</Notice>}
     </Section>
+  );
+}
+
+/** The accounts at Google or Apple that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
+function IdentitiesSection(props: Omit<SectionProps, "user"> & { user: User }) {
+  const { ctx, user, editable } = props;
+  const { state, reload } = useLoad(() => listIdentities(ctx.tenant, user.id), [ctx.tenant, user.id]);
+  const action = useGuarded(props.onLocked);
+  const items = state.kind === "ready" ? state.data : [];
+  return (
+    <Section
+      title="Linked accounts"
+      value={state.kind === "ready" && items.length === 0 ? "No Google or Apple account is linked. A person who signs in with one, with this verified email address, is linked at that sign-in." : undefined}
+    >
+      {items.length > 0 && (
+        <ul className="rows" aria-label="Linked accounts">
+          {items.map((i) => (
+            <IdentityRow
+              key={i.id}
+              identity={i}
+              editable={editable}
+              onUnlink={() => action.run(() => unlinkIdentity(ctx.tenant, user.id, i.id)).then((ok) => { if (ok) reload(); return ok; })}
+            />
+          ))}
+        </ul>
+      )}
+      {state.kind === "error" && <Notice kind="error">{state.message}</Notice>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}
+
+export function IdentityRow(props: { identity: Identity; editable: boolean; onUnlink: () => Promise<boolean> }) {
+  const { identity: i } = props;
+  const name = providerLabel(i.provider);
+  return (
+    <li>
+      <div>
+        <div>
+          {name}
+          {i.email !== "" && <span className="mono"> {i.email}</span>}
+        </div>
+        <div className="muted">
+          Linked {formatTime(i.createdAt)} · last sign-in {formatTime(i.lastSignInAt)}
+        </div>
+      </div>
+      {props.editable && (
+        <ConfirmButton
+          label="Unlink"
+          question={`Unlink this ${name} account? The user can no longer sign in with it. Their sessions stay open until you end them.`}
+          confirm="Unlink"
+          onConfirm={props.onUnlink}
+        />
+      )}
+    </li>
   );
 }
 
