@@ -26,7 +26,7 @@ import {
 import { usersPath } from "./route";
 import type { Context } from "./context";
 import { stateTone, stateWord } from "./Users";
-import { Breadcrumb, Chip, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Status, useAction, useLoad, usePaged } from "./ui";
+import { Breadcrumb, Chip, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Select, Status, useAction, useLoad, usePaged } from "./ui";
 
 export function UserDetail(props: { ctx: Context; id: string }) {
   const { ctx, id } = props;
@@ -355,14 +355,14 @@ function RolesSection(props: SectionProps & { onChanged: () => void }) {
               <label htmlFor="add-role" className="visually-hidden">
                 Role to add
               </label>
-              <select id="add-role" value={pick} onChange={(e) => setPick(e.target.value)}>
+              <Select id="add-role" value={pick} onChange={(e) => setPick(e.target.value)}>
                 <option value="">Choose a role</option>
                 {options.map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>
                 ))}
-              </select>
+              </Select>
             </>
           ) : (
             <>

@@ -6,7 +6,9 @@
 package panel
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"io"
 	"io/fs"
 	"mime"
@@ -34,6 +36,22 @@ var embedded embed.FS
 const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; " +
 	"manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
+// notBuiltStyle is the one style of the fallback page: the tokens of the panel
+// (web/src/theme.css) and the layout of the built-in pages. The fallback
+// response, and only it, adds the hash of this style to the policy.
+const notBuiltStyle = `
+:root{color-scheme:light dark;--bg:#f7f7f6;--card:#fff;--text:#1c1c1a;--muted:#55554f;--hair:rgba(24,24,22,.1);--code:#f0f0ee}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--card:#191919;--text:#ececea;--muted:#b0b0aa;--hair:rgba(240,240,236,.09);--code:#222}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;background:var(--bg);color:var(--text);font:.875rem/1.4286 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:26rem;background:var(--card);padding:2rem;border:1px solid var(--hair);border-radius:.75rem}
+.wordmark{margin:0 0 2rem;font-size:1.25rem;line-height:1.5rem;font-weight:500}
+h1{margin:0 0 .5rem;font-size:1.5rem;line-height:2rem;font-weight:500}
+p{margin:0;overflow-wrap:anywhere;color:var(--muted)}
+code{padding:.125rem .25rem;border-radius:.375rem;background:var(--code);color:var(--text);font:.8125rem ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (max-width:30rem){main{padding:1.5rem}}
+`
+
 const notBuilt = `<!doctype html>
 <html lang="en">
 <head>
@@ -41,15 +59,22 @@ const notBuilt = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Tugra admin panel</title>
+<style>` + notBuiltStyle + `</style>
 </head>
 <body>
 <main>
+<div class="wordmark">Tugra</div>
 <h1>The admin panel was not built</h1>
 <p>This binary was built without the panel. Use the container image, or build the panel with <code>npm ci --ignore-scripts &amp;&amp; npm run build</code> in <code>web/</code> and then build the binary again.</p>
 </main>
 </body>
 </html>
 `
+
+var notBuiltPolicy = func() string {
+	sum := sha256.Sum256([]byte(notBuiltStyle))
+	return strings.Replace(policy, "style-src 'self'", "style-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'", 1)
+}()
 
 // Built reports whether the binary holds the built panel.
 func Built() bool {
@@ -89,6 +114,7 @@ func handler(files fs.FS) http.Handler {
 		}
 		if !isBuilt {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", notBuiltPolicy)
 			_, _ = io.WriteString(w, notBuilt)
 			return
 		}

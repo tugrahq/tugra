@@ -2,9 +2,8 @@
 // screen shows. A tenant user sees their own tenant. A system administrator
 // names the tenant in the address (`?tenant=<id>`), so a reload keeps the pick.
 
-import { Icon } from "./icons";
 import { tenantIds, tenantOf, type Caller } from "./manage";
-import { useLoad } from "./ui";
+import { Select, useLoad } from "./ui";
 
 export interface Context {
   caller: Caller;
@@ -29,16 +28,13 @@ export function TenantPicker(props: { ctx: Context; pathFor: (tenant: string) =>
   return (
     <div className="tenant">
       <label htmlFor="tenant">Tenant</label>
-      <div className="select">
-        <select id="tenant" value={props.ctx.tenant} onChange={(e) => window.location.assign(props.pathFor(e.target.value))}>
+      <Select id="tenant" value={props.ctx.tenant} onChange={(e) => window.location.assign(props.pathFor(e.target.value))}>
           {options.map((t) => (
             <option key={t} value={t}>
               {t === "system" ? "System realm" : t}
             </option>
           ))}
-        </select>
-        <Icon name="updown" />
-      </div>
+      </Select>
       {state.kind === "error" && <span className="error">{state.message}</span>}
     </div>
   );

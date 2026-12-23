@@ -18,7 +18,7 @@ import {
   toLocalInput,
   wasTruncated,
 } from "./audit";
-import { EventDetail } from "./AuditLog";
+import { EventDetail, NoEvents } from "./AuditLog";
 import { contextOf } from "./context";
 import { holds, type Caller } from "./manage";
 
@@ -156,4 +156,18 @@ test("a caller without the audit permission does not hold it, and a system admin
   const none: Caller = { realm: "acme", system: false, permissions: ["tugra:users:read"] };
   expect(holds(none, "tugra:audit:read")).toBe(false);
   expect(holds({ ...none, system: true }, "tugra:audit:read")).toBe(true);
+});
+
+test("a tenant without events says so, and only a system administrator can go on to the system events", () => {
+  const sys: Caller = { realm: "system", system: true, permissions: [] };
+  const admin = renderToString(<NoEvents ctx={contextOf(sys, "acme")} />);
+  expect(admin).toContain("No events for acme.");
+  expect(admin).toContain("Show system events");
+  expect(admin).toContain('href="/admin/audit-log"');
+  const onSystem = renderToString(<NoEvents ctx={contextOf(sys, "system")} />);
+  expect(onSystem).toContain("No events for the system realm.");
+  expect(onSystem).not.toContain("<a ");
+  const own = renderToString(<NoEvents ctx={ctx} />);
+  expect(own).toContain("No events for acme.");
+  expect(own).not.toContain("<a ");
 });

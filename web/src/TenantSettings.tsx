@@ -20,7 +20,7 @@ import {
   type TenantSettings,
   type Unit,
 } from "./settings";
-import { ConfirmButton, Field, Gate, Notice, Pill, Section, useAction, useLoad } from "./ui";
+import { ConfirmButton, Field, Gate, Notice, Pill, Section, Select, useAction, useLoad } from "./ui";
 
 export function TenantSettingsView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
@@ -327,13 +327,13 @@ function LifetimesForm(props: Common & { close: () => void }) {
               value={values[f].amount}
               onChange={(e) => setValues({ ...values, [f]: { ...values[f], amount: e.target.value } })}
             />
-            <select aria-label={`${lifetimeLabels[f].label}, unit`} value={values[f].unit} onChange={(e) => setValues({ ...values, [f]: { ...values[f], unit: e.target.value as Unit } })}>
+            <Select aria-label={`${lifetimeLabels[f].label}, unit`} value={values[f].unit} onChange={(e) => setValues({ ...values, [f]: { ...values[f], unit: e.target.value as Unit } })}>
               {units.map((u) => (
                 <option key={u} value={u}>
                   {u}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </Field>
       ))}

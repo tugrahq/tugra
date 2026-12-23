@@ -2,7 +2,8 @@
 // detail page, a button that asks first, and the hooks that load a list in
 // pages and run one action. Nothing here knows about users.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Icon } from "./icons";
 import { describeAction, isLocked, type Page } from "./manage";
 
 /** A message that says what happened. An error is announced at once, a result politely. */
@@ -300,8 +301,19 @@ export function usePaged<T>(fetchPage: (after?: string) => Promise<Page<T>>, key
   };
 }
 
+/** A native select with the same look as the tenant switcher: its own appearance, and a chevron that only decorates. */
+export function Select(props: ComponentPropsWithoutRef<"select">) {
+  const { children, ...rest } = props;
+  return (
+    <div className="select">
+      <select {...rest}>{children}</select>
+      <Icon name="updown" />
+    </div>
+  );
+}
+
 /** The part of a list below the rows: an error with a way to retry, an empty note, or "Load more". */
-export function ListFooter(props: { paged: Paged<unknown>; empty: string }) {
+export function ListFooter(props: { paged: Paged<unknown>; empty: ReactNode }) {
   const { paged } = props;
   return (
     <div className="list-foot">

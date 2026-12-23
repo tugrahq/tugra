@@ -13,6 +13,9 @@ The panel is lightweight, simple and quiet.
   administrators only), five entries with a line icon each (Users, Roles,
   Clients, Audit log, Settings) and the signed-in user with "Sign out". Below
   860 px it folds into a top bar with a menu button.
+- Every select is a native `<select>` in the `Select` component (`src/ui.tsx`):
+  its own appearance with a line chevron, the height, radius and border of an
+  input, and the same focus ring. The tenant switcher is one of them.
 - The tenant switcher is a native `<select>` styled as a control. It keeps the
   view and the filters of the address, and a detail page leads to its list.
 - The content is at most 1200 px wide. Each page has a title at the top and at
@@ -20,6 +23,9 @@ The panel is lightweight, simple and quiet.
 - The sign-in is one centered card on the page background: the word `Tugra`,
   the title, the fields and one primary button. The built-in pages use the same
   card.
+- A list with no rows says so in one quiet line below it. The audit log of a
+  tenant without events says "No events for <tenant>", and a system
+  administrator gets a link "Show system events".
 - Lists are rows with hairline separators in one card, no shadows, no zebra
   stripes. A user row has initials, the name and the email in mono. Search is
   above the list. "Load more" is below it.
@@ -68,6 +74,12 @@ replaces it there). A real logo replaces those two. Every placeholder carries
 the comment `TEMPORARY BRAND`: the wordmark and the accent color
 (`src/theme.css`, `src/app.css`), and the favicon (`src/favicon.svg` and
 `index.html`). Search for the comment to find them all.
+
+The email templates (`internal/mail/templates/email.html`) and the fallback
+page of a binary without the panel (`internal/panel/panel.go`) use the same
+tokens: tables and inline styles in the mail (it works in light and dark mail
+clients, loads nothing), one style with its own hash in the fallback page. Keep
+them in step when a token changes.
 
 The built-in pages (`internal/page/page.go`) hold their own copy of the colors,
 because their content security policy names the hash of one inline style. Keep

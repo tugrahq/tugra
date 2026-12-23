@@ -84,6 +84,9 @@ test("the screens of the system realm", async ({ page }) => {
   await page.getByRole("button", { name: "Create tenant" }).last().click();
   await expect(page.getByRole("list", { name: "Tenants" })).toContainText(realm);
   await shot(page, "system-tenants-created");
+  await page.goto(at("audit-log"));
+  await expect(page.getByText(`No events for ${realm}.`)).toBeVisible();
+  await shot(page, "audit-log-no-events");
 });
 
 test("the screens of a tenant", async ({ page }) => {

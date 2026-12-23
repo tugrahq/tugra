@@ -300,20 +300,28 @@ button.link:hover:not(:disabled) {
   color: var(--color-text-faint);
 }
 
+/* A select is the native control with its own appearance and a chevron. The tenant switcher sits on the page background of the menu. */
 .select {
   position: relative;
+  min-width: 0;
 }
 
 .select select {
+  display: block;
   width: 100%;
+  height: var(--control-height);
+  padding: 0 var(--space-6) 0 var(--space-3);
   appearance: none;
-  background: var(--color-bg);
-  border-color: var(--color-hairline);
+  text-overflow: ellipsis;
   transition: border-color var(--transition);
 }
 
 .select select:hover {
-  border-color: var(--color-border);
+  border-color: var(--color-text-faint);
+}
+
+.select select:disabled {
+  opacity: 0.6;
 }
 
 .select .icon {
@@ -325,9 +333,13 @@ button.link:hover:not(:disabled) {
   pointer-events: none;
 }
 
-.tenant select {
-  height: var(--control-height);
-  padding: 0 var(--space-6) 0 var(--space-3);
+.tenant .select select {
+  background: var(--color-bg);
+  border-color: var(--color-hairline);
+}
+
+.tenant .select select:hover {
+  border-color: var(--color-border);
 }
 
 .who {
@@ -916,6 +928,10 @@ button.danger {
 
 .duration input {
   width: 6rem;
+}
+
+.duration .select {
+  width: 8rem;
 }
 
 .note {

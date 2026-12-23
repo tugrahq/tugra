@@ -2,7 +2,7 @@ import { renderToString } from "react-dom/server";
 import { expect, test } from "vitest";
 import { Icon } from "./icons";
 import { tenantSwitchPath } from "./Shell";
-import { Avatar, Breadcrumb, Chip, ConfirmButton, Gate, initials, ListFooter, Notice, Pill, Section, Status, type Paged } from "./ui";
+import { Avatar, Breadcrumb, Chip, ConfirmButton, Gate, initials, ListFooter, Notice, Pill, Section, Select, Status, type Paged } from "./ui";
 import { Wordmark } from "./Wordmark";
 
 const noop = () => {};
@@ -95,4 +95,16 @@ test("the tenant switcher keeps the view and the filters, and leaves a detail pa
   expect(tenantSwitchPath("audit-log", [], "acme", "/admin/audit-log", "?action=role.create&tenant=old")).toBe("/admin/audit-log?action=role.create&tenant=acme");
   expect(tenantSwitchPath("users", ["u-1"], "acme", "/admin/users/u-1", "?tenant=old")).toBe("/admin/users?tenant=acme");
   expect(tenantSwitchPath("clients", ["app"], "system", "/admin/clients/app", "")).toBe("/admin/clients");
+});
+
+test("a select keeps the native control and adds a decorative chevron", () => {
+  const html = renderToString(
+    <Select id="s" value="a" onChange={noop}>
+      <option value="a">A</option>
+    </Select>,
+  );
+  expect(html).toContain('<select id="s"');
+  expect(html).toContain("<option");
+  expect(html).toContain('aria-hidden="true"');
+  expect(html).toContain('class="select"');
 });

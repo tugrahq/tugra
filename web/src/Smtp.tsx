@@ -11,7 +11,7 @@ import {
   type Smtp,
   type SmtpForm,
 } from "./settings";
-import { ConfirmButton, Field, Gate, Notice, Section, Status, useAction, useLoad } from "./ui";
+import { ConfirmButton, Field, Gate, Notice, Section, Select, Status, useAction, useLoad } from "./ui";
 
 export function SmtpView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
@@ -143,10 +143,10 @@ export function SmtpFormView(props: { ctx: Context; stored: Smtp | null; onCance
         <input id="smtp-port" inputMode="numeric" autoComplete="off" value={f.port} onChange={(e) => set({ port: e.target.value })} />
       </Field>
       <Field label="Security" id="smtp-security">
-        <select id="smtp-security" value={f.security} onChange={(e) => set({ security: e.target.value === "tls" ? "tls" : "starttls" })}>
+        <Select id="smtp-security" value={f.security} onChange={(e) => set({ security: e.target.value === "tls" ? "tls" : "starttls" })}>
           <option value="starttls">STARTTLS</option>
           <option value="tls">TLS</option>
-        </select>
+        </Select>
       </Field>
       <Field label="Username (optional)" id="smtp-username" help="Empty for a server without authentication. Without a username no password is kept.">
         <input id="smtp-username" autoComplete="off" value={f.username} onChange={(e) => set({ username: e.target.value })} />
