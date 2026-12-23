@@ -23,7 +23,7 @@ import { ClientFormView } from "./ClientForm";
 import type { Context } from "./context";
 import { holds } from "./manage";
 import { clientsPath } from "./route";
-import { Breadcrumb, ConfirmButton, Gate, Header, Notice, Section, Status, useAction, useLoad } from "./ui";
+import { Breadcrumb, ConfirmButton, Gate, Header, Notice, Section, Select, Status, useAction, useLoad } from "./ui";
 
 interface Loaded {
   client: Client;
@@ -343,14 +343,14 @@ function RolesSection(props: SectionProps & { roles: Role[] | null; onChanged: (
               <label htmlFor="add-client-role" className="visually-hidden">
                 Role to add
               </label>
-              <select id="add-client-role" value={pick} onChange={(e) => setPick(e.target.value)}>
+              <Select id="add-client-role" value={pick} onChange={(e) => setPick(e.target.value)}>
                 <option value="">Choose a role</option>
                 {options.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name !== "" ? `${r.name} (${r.id})` : r.id}
                   </option>
                 ))}
-              </select>
+              </Select>
             </>
           ) : (
             <>

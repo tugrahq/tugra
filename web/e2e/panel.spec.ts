@@ -72,6 +72,20 @@ test("a tenant is created and its settings are changed, with markup in the page 
   await page.getByRole("button", { name: "Create tenant" }).last().click();
   await expect(page.getByRole("list", { name: "Tenants" })).toContainText(tenant);
 
+  // A tenant without events says so, and leads on to the system events.
+  const quiet = `quiet-${suffix}`;
+  await page.getByRole("button", { name: "Create tenant" }).click();
+  await page.getByLabel("Id", { exact: true }).fill(quiet);
+  await page.getByLabel("Name").fill(`Quiet ${suffix}`);
+  await page.getByRole("button", { name: "Create tenant" }).last().click();
+  await expect(page.getByRole("list", { name: "Tenants" })).toContainText(quiet);
+  await page.goto(`/admin/audit-log?tenant=${quiet}`);
+  await expect(page.getByText(`No events for ${quiet}.`)).toBeVisible();
+  await inspect(page, info, "audit-log-no-events");
+  await page.getByRole("link", { name: "Show system events" }).click();
+  await expect(page.getByRole("list", { name: "Audit events" }).getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByText("Show system events")).toHaveCount(0);
+
   await page.goto(at("settings"));
   await expect(page.getByRole("region", { name: "MFA policy" })).toBeVisible();
   await inspect(page, info, "settings");

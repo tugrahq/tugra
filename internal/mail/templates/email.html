@@ -2,13 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title>{{.Subject}}</title>
+<style>
+:root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (prefers-color-scheme:dark){
+.bg{background-color:#121212!important}
+.card{background-color:#191919!important;border-color:#2a2a29!important}
+.tx{color:#ececea!important}
+.mu{color:#b0b0aa!important}
+.btn{background-color:#e0706f!important;border-color:#e0706f!important}
+.btn a{color:#1a0b0b!important}
+}
+@media (max-width:30em){.card{padding:24px!important}}
+</style>
 </head>
-<body style="font-family: sans-serif; line-height: 1.5; max-width: 36em; margin: 0 auto; padding: 1em">
-{{with .Brand}}<h2>{{.}}</h2>
-{{end}}{{range .Paragraphs}}<p>{{.}}</p>
-{{end}}{{if .Link}}<p><a href="{{.Link}}">{{.Action}}</a></p>
-<p style="word-break: break-all; color: #555">{{.Link}}</p>
-{{end}}{{with .Footnote}}<p style="color: #555">{{.}}</p>
-{{end}}</body>
+<body class="bg" style="margin:0;padding:0;background-color:#f7f7f6">
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background-color:#f7f7f6">
+<tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px">
+<tr><td class="card" style="padding:32px;background-color:#ffffff;border:1px solid #e4e4e2;border-radius:12px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:14px;line-height:20px;color:#1c1c1a">
+<div class="tx" style="margin:0 0 32px;font-size:20px;line-height:24px;font-weight:500;color:#1c1c1a">{{with .Brand}}{{.}}{{else}}Tugra{{end}}</div>
+{{range .Paragraphs}}<p class="tx" style="margin:0 0 16px;color:#1c1c1a">{{.}}</p>
+{{end}}{{if .Link}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px"><tr><td class="btn" style="background-color:#9b2c2f;border:1px solid #9b2c2f;border-radius:8px"><a href="{{.Link}}" style="display:inline-block;padding:10px 20px;font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none">{{.Action}}</a></td></tr></table>
+<p class="mu" style="margin:0 0 16px;font-size:13px;line-height:20px;color:#55554f;word-break:break-all">{{.Link}}</p>
+{{end}}{{with .Footnote}}<p class="mu" style="margin:0;font-size:13px;line-height:20px;color:#55554f">{{.}}</p>
+{{end}}</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
 </html>

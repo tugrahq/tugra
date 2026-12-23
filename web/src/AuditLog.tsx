@@ -21,7 +21,7 @@ import {
 } from "./audit";
 import type { Context } from "./context";
 import { holds } from "./manage";
-import { Header, ListFooter, Notice, Status, usePaged } from "./ui";
+import { Header, ListFooter, Notice, Select, Status, usePaged } from "./ui";
 
 const tone = { success: "ok", failure: "warn", denied: "off" } as const;
 
@@ -105,7 +105,7 @@ function FilterBar(props: { filters: Filters; onApply: (f: Filters) => void }) {
         </div>
         <div className="field">
           <label htmlFor={`${id}-outcome`}>Outcome</label>
-          <select id={`${id}-outcome`} value={outcome} onChange={(e) => setOutcome(e.target.value as Filters["outcome"])}>
+          <Select id={`${id}-outcome`} value={outcome} onChange={(e) => setOutcome(e.target.value as Filters["outcome"])}>
             <option value="">Any</option>
             {outcomes.map((o) => (
               <option key={o} value={o}>
@@ -113,7 +113,7 @@ function FilterBar(props: { filters: Filters; onApply: (f: Filters) => void }) {
                 {o.slice(1)}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
       {more && (
@@ -159,7 +159,23 @@ function EventList(props: { ctx: Context; filters: Filters; onClear: () => void 
           <EventRow key={e.id} ctx={ctx} event={e} />
         ))}
       </ul>
-      <ListFooter paged={paged} empty={filtered ? "No event matches these filters. Widen the time range or clear a filter." : "There are no events yet."} />
+      <ListFooter paged={paged} empty={filtered ? "No event matches these filters. Widen the time range or clear a filter." : <NoEvents ctx={ctx} />} />
+    </>
+  );
+}
+
+/** The quiet note of a tenant without events. A system administrator can go on to the events of the system realm. */
+export function NoEvents(props: { ctx: Context }) {
+  const { ctx } = props;
+  return (
+    <>
+      {`No events for ${ctx.tenant === "system" ? "the system realm" : ctx.tenant}.`}
+      {ctx.caller.system && ctx.tenant !== "system" && (
+        <>
+          {" "}
+          <a href={auditPath("system")}>Show system events</a>
+        </>
+      )}
     </>
   );
 }

@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -133,6 +135,13 @@ func TestNotBuilt(t *testing.T) {
 		}
 		if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("%s: headers %v", target, w.Header())
+		}
+		// Only the style of the page is allowed in line, by its hash, and nothing else changes.
+		csp := w.Header().Get("Content-Security-Policy")
+		sum := sha256.Sum256([]byte(notBuiltStyle))
+		hash := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+		if !strings.Contains(csp, "style-src "+hash+";") || strings.Replace(csp, hash, "'self'", 1) != policy || !strings.Contains(w.Body.String(), "<style>"+notBuiltStyle+"</style>") {
+			t.Errorf("%s: policy %q", target, csp)
 		}
 	}
 	if w := get(t, h, http.MethodPost, "/admin/"); w.Code != http.StatusMethodNotAllowed {
