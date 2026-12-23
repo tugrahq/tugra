@@ -107,7 +107,8 @@ type Identity struct {
 // user for one. The rules, in this order:
 //
 //  1. A known identity (provider and subject) signs its user in, whatever the
-//     address at the provider is now. A user who is not active is refused.
+//     address at the provider is now. A user who is not active is refused,
+//     except a deleted one: its identity is removed and the person is new.
 //  2. A new identity needs an address that the provider verified.
 //  3. A user with that address: suspended is refused; invited becomes active;
 //     active with a verified address is linked; active with an unverified
@@ -158,10 +159,23 @@ func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c Socia
 	known, err := q.IdentityBySubject(ctx, dbgen.IdentityBySubjectParams{TenantID: tenant, Provider: c.Provider, Subject: c.Subject})
 	switch {
 	case err == nil:
-		return signInKnown(ctx, q, tenant, known, email, emailErr)
+		res, err := signInKnown(ctx, q, tenant, known, email, emailErr)
+		if errors.Is(err, errIdentityOfDeleted) {
+			// The identity is of no use to anybody: the person is new.
+			if err := q.DeleteIdentity(ctx, dbgen.DeleteIdentityParams{TenantID: tenant, ID: known.ID}); err != nil {
+				return SocialResult{}, err
+			}
+			return resolveNew(ctx, q, tenant, c, email, emailErr, allowSignUp)
+		}
+		return res, err
 	case !errors.Is(err, pgx.ErrNoRows):
 		return SocialResult{}, err
 	}
+	return resolveNew(ctx, q, tenant, c, email, emailErr, allowSignUp)
+}
+
+// resolveNew is the sign-in with an identity that nobody has: rules 2 to 4.
+func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialClaims, email string, emailErr error, allowSignUp bool) (SocialResult, error) {
 	if emailErr != nil {
 		return SocialResult{}, ErrSocialEmailMissing
 	}
@@ -190,6 +204,18 @@ func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c Socia
 	return SocialResult{User: user, IdentityID: id, Outcome: OutcomeCreated, How: HowSignUp}, err
 }
 
+// errIdentityOfDeleted says that the identity belongs to a deleted user. The
+// current release removes the identities when it deletes a user; a replica of
+// the previous one did not.
+var errIdentityOfDeleted = errors.New("directory: the identity belongs to a deleted user")
+
+// PurgeDeletedUserIdentities deletes the identities of deleted users, which a
+// replica of the previous release leaves behind. It runs over all tenants.
+func PurgeDeletedUserIdentities(ctx context.Context, pool *pgxpool.Pool) error {
+	_, err := dbgen.New(pool).PurgeDeletedUserIdentities(ctx)
+	return err
+}
+
 // signInKnown signs in the user of an identity that exists. The row of the
 // user is locked first, so that an unlink that runs now is complete before the
 // sign-in goes on.
@@ -197,6 +223,9 @@ func signInKnown(ctx context.Context, q *dbgen.Queries, tenant string, known dbg
 	row, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenant, ID: known.UserID})
 	if err != nil {
 		return SocialResult{}, err
+	}
+	if row.State == stateDeleted {
+		return SocialResult{}, errIdentityOfDeleted
 	}
 	if row.State != stateActive {
 		return SocialResult{}, ErrSocialUserNotUsable

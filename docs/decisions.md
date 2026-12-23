@@ -393,7 +393,7 @@ The callback, which is `<issuer>/login/social/google/callback` (GET) and `<issue
    7. The identity is resolved in one database transaction, see [Linking rules](#linking-rules). Its outcome is `signed_in`, `linked` or `created`, or a refusal with a reason.
    8. A new **ticket** is issued (one-time token, purpose `social_ticket`, subject the user, 2 minutes), carrying the provider, the identity, the origin, the login request id and the hash of the binding cookie from the state. The state is already used up.
    9. The answer is `303` to `<issuer>/login/social/continue?ticket=<t>` with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. The callback sets no cookie and does not sign anybody in.
-6. `GET <issuer>/login/social/continue?ticket=<t>`: this is a same-site top-level navigation, so the `Lax` binding cookie comes with it, also after Apple's cross-site POST. It
+6. `GET <issuer>/login/social/continue?ticket=<t>`: this is a top-level navigation by a redirect, so the `Lax` binding cookie comes with it, also after Apple's cross-site POST. (A `Lax` cookie also travels with a cross-site top-level GET, so the defence is not the site of the request: it is the random name of the cookie for each flow and the hash check below.) It
    1. checks that the cookie is present and its hash equals the hash in the ticket (constant time). Without it the ticket is **not** used up and the answer is the error page. **This is the defence against login CSRF**: an attacker who starts a flow in their own browser and makes the victim's browser load the callback gets a ticket that the victim's browser cannot use;
    2. consumes the ticket, checks that the user is still active, and asks the second step as the built-in page does (`login.SecondFactor.Needs`):
       - nothing needed: establishes the single sign-on session with `amr = ["fed"]` and `idp`, replaces the session that the browser had, takes the stored login request and calls the authorization endpoint's continuation, which issues the code and redirects to the application;
@@ -500,9 +500,9 @@ New purposes of the limiter, all counted before any database or provider work:
 
 | Purpose | Limit | Why |
 |---|---|---|
-| `social_start` | per address 60 in 5 minutes, per tenant 20000 in 10 minutes | each start writes a state row for 10 minutes: bounded like the login requests |
-| `social_callback` | per address 60 in 5 minutes | each callback costs a request to the provider and a signature check |
-| `social_continue` | per address 60 in 5 minutes | the step before a session |
+| `social_start` | per address 120 in 5 minutes (as the sign-in request), per tenant 20000 in 10 minutes | each start writes a state row for 10 minutes: bounded like the login requests |
+| `social_callback` | per address 120 in 5 minutes | each callback costs a request to the provider and a signature check |
+| `social_continue` | per address 120 in 5 minutes | the step before a session |
 
 A refused request answers the error page (`429` with `Retry-After`) or, when the state is known, `temporarily_unavailable` to the application. There is no limit per account: nothing is guessed (the state is 256 bits).
 
@@ -516,7 +516,7 @@ A refused request answers the error page (`429` with `Retry-After`) or, when the
 | `idp.update` | Management API: a provider was written or removed. |
 | `user.create` | with `via: social` for a user created at sign-up. |
 
-Reasons of a failed social sign-in (the same set is the label of the metric): `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `rate_limited`, `mfa_failed`. Failures before the state is known are anonymous failures and fall under the cap of [Failures of anonymous callers](audit.md#failures-of-anonymous-callers).
+Reasons of a failed social sign-in (the same set is the label of the metric): `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `mfa_failed`, and in the metric only `rate_limited` (a refused request writes no audit event, so a flood cannot fill the log). Failures before the state is known are anonymous failures and fall under the cap of [Failures of anonymous callers](audit.md#failures-of-anonymous-callers).
 
 ### Failure modes
 
@@ -575,7 +575,9 @@ What the build changed, found while writing it. The rules above hold.
 - **State and ticket.** The state holds the id of the login request and the PKCE verifier **sealed** with the encryption key (`Box.Seal`, bound to the tenant and the purpose), not a hash of the request id. The ticket carries the request id sealed as well. The binding cookie is a hash, as designed. The reason is that the callback needs the real id to find the stored request again, and a hash cannot give it back.
 - **Button text.** The built-in page says "Continue with Google" and "Continue with Apple", not "Sign in with ...", because the same page is also the first step for a person who has no account and may get one.
 - **Errors of the callback.** A request that is too often made is answered with the error page ("Cannot sign in", `429`, `Retry-After`), also before the state is known. After the state is known the person goes back to the sign-in page or to the application with `temporarily_unavailable`.
-- **Audit reason.** A failed event of a sign-in whose link cleaned an account has the extra reason `account_cleaned`. The metric reasons are the ones in the table above.
+- **Audit reason.** The audit event `session.end` of a link that cleaned an account has the reason `account_cleaned`. The reasons of a failed `user.sign_in` and the metric reasons are the ones in the table above.
+- **Signing in again at the provider.** The authorization endpoint keeps a marker in the stored request when the application asked for `prompt=login` or a `max_age`. The start passes `prompt=login` to Google then (otherwise `select_account`). Apple has no such parameter, so nothing is sent. Decision: `auth_time` of a sign-in with a provider stays the time the person came back to Tugra, never an older time, and a request that Apple cannot honour is not refused (applications that send `prompt=login` with `idp_hint=apple` would break). The limit is documented, and step-up is for the backend to check with `amr` and `mfa`.
+- **Identities of deleted users.** A replica of an older release deleted a user and left the identity. The sign-in removes such an identity in its own transaction and treats the person as new, and a maintenance task purges them.
 - **Panel address.** Before the first save the panel has no `redirect_uri` from the API, so it shows the address it expects, made from the address of the browser and the tenant. After the save it shows the one of the API. They are equal when `TUGRA_PUBLIC_URL` is the address that the browser uses. If a reverse proxy changes the host, trust the saved value.
 - **Helm chart.** A `NetworkPolicy` closes the outbound traffic, so the chart has `networkPolicy.egress.https` (ports empty by default) to allow HTTPS to the four hosts.
 - **Upgrade test.** `scripts/upgrade-test.sh` already ran the code of the tree on the database of the last release, which applies migration 00039, and then started the old release again on it. It now also reads the new endpoints for the old data: no providers, no linked identities.

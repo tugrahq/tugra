@@ -73,6 +73,7 @@ const (
 	reasonNoSignUp    = "sign_up_disabled"
 	reasonNotUsable   = "user_not_usable"
 	reasonRate        = "rate_limited"
+	reasonMFA         = "mfa_failed"
 	reasonOther       = "other"
 )
 
@@ -112,6 +113,7 @@ func New(o Options) *Endpoint {
 	e := &Endpoint{o: o}
 	if o.Second != nil {
 		o.Second.Handle(login.SourceSocial, e.passed)
+		o.Second.HandleRefusal(login.SourceSocial, e.refused)
 	}
 	return e
 }
@@ -204,13 +206,16 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		unusable(w)
 		return
 	}
-	if _, err := e.o.Logins.Get(r.Context(), tenant, id); errors.Is(err, login.ErrNotFound) {
+	pending, err := e.o.Logins.Get(r.Context(), tenant, id)
+	if errors.Is(err, login.ErrNotFound) {
 		unusable(w)
 		return
 	} else if err != nil {
 		e.serverError(w, "cannot read the sign-in request", tenant, err)
 		return
 	}
+	stored, _ := url.ParseQuery(string(pending.Data))
+	reauth := stored.Get(login.ReauthParam) == "1"
 	prov, cfg, ok := e.provider(w, r, tenant, provider)
 	if !ok {
 		return
@@ -233,7 +238,7 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	challenge := sha256.Sum256([]byte(verifier))
 	to := prov.AuthURL(idp.AuthParams{
 		ClientID: cfg.ClientID, RedirectURI: redirectURI(issuerURL, provider), State: state, Nonce: nonce,
-		CodeChallenge: base64.RawURLEncoding.EncodeToString(challenge[:]),
+		CodeChallenge: base64.RawURLEncoding.EncodeToString(challenge[:]), Reauth: reauth,
 	})
 	http.SetCookie(w, e.o.SSO.Cookies().Binding(tenant, cookieID, cookie, stateTTL))
 	page.Headers(w)

@@ -99,7 +99,7 @@ func TestRateLimits(t *testing.T) {
 	check := func(name, target string, method string, form url.Values, floor int) {
 		t.Helper()
 		var last reply
-		for i := 0; i < 70; i++ {
+		for i := 0; i < 130; i++ {
 			last = b.do(method, target, visit{form: form, crossSite: form != nil})
 			if last.StatusCode == http.StatusTooManyRequests {
 				if last.Header.Get("Retry-After") == "" || last.Header.Get("Location") != "" || last.Header.Get("Cache-Control") != "no-store" {
@@ -113,10 +113,10 @@ func TestRateLimits(t *testing.T) {
 		}
 		t.Errorf("%s: never limited, last %d", name, last.StatusCode)
 	}
-	check("start", publicURL+"/t/acme/login/social/google?origin=app&request=nope", http.MethodGet, nil, 55)
-	check("callback", publicURL+"/t/acme/login/social/google/callback?state=nope", http.MethodGet, nil, 55)
+	check("start", publicURL+"/t/acme/login/social/google?origin=app&request=nope", http.MethodGet, nil, 115)
+	check("callback", publicURL+"/t/acme/login/social/google/callback?state=nope", http.MethodGet, nil, 115)
 	check("apple callback", publicURL+"/t/acme/login/social/apple/callback", http.MethodPost, url.Values{"state": {"nope"}}, 0) // the bucket of the callbacks is shared
-	check("continue", publicURL+"/t/acme/login/social/continue?ticket=nope", http.MethodGet, nil, 55)
+	check("continue", publicURL+"/t/acme/login/social/continue?ticket=nope", http.MethodGet, nil, 115)
 	if got := f.results(); !containsAll(got, "google/rate_limited") {
 		t.Errorf("metrics %v", got[:min(len(got), 3)])
 	}

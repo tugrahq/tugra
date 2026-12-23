@@ -46,6 +46,8 @@ var descriptions = map[string]string{
 // flow is what a step knows about the sign-in that it is in.
 type flow struct {
 	tenant, issuerURL, provider, origin, request string
+	// cookie names the binding cookie of the flow, if it is known.
+	cookie string
 }
 
 // Callback serves the answer of the provider: GET for Google, a POST of a form
@@ -104,7 +106,7 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.serverError(w, "cannot read the state of a sign-in", tenant, err)
 		return
 	}
-	f := flow{tenant: tenant, issuerURL: issuerURL, provider: name, origin: data.Origin, request: inside.Request}
+	f := flow{tenant: tenant, issuerURL: issuerURL, provider: name, origin: data.Origin, request: inside.Request, cookie: data.Cookie}
 	if cause := values.Get("error"); cause != "" || len(values["error"]) > 0 {
 		if cause == "temporarily_unavailable" || cause == "server_error" {
 			e.end(w, r, f, unavailable)
@@ -264,6 +266,10 @@ func (e *Endpoint) recordResolved(r *http.Request, f flow, res directory.SocialR
 // redirect URI of the application.
 func (e *Endpoint) end(w http.ResponseWriter, r *http.Request, f flow, fail failure) {
 	e.count(f.provider, fail.Reason)
+	// The flow is over: its cookie is of no use any more.
+	if f.cookie != "" {
+		http.SetCookie(w, e.o.SSO.Cookies().Binding(f.tenant, f.cookie, "", 0))
+	}
 	req, err := e.o.Logins.Get(r.Context(), f.tenant, f.request)
 	e.audit(r, f, req.ClientID, fail.Reason)
 	if errors.Is(err, login.ErrNotFound) {

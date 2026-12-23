@@ -31,6 +31,11 @@ const Path = "/login"
 // SocialPath/<provider>?request=<id>&origin=page|app.
 const SocialPath = "/login/social"
 
+// ReauthParam names, in a stored request, that the application asked for a new
+// sign-in (prompt=login, or a max_age). The sign-in with a provider passes the
+// wish on where the provider can honour it.
+const ReauthParam = "reauth"
+
 const maxForm = 16 << 10
 
 // Completed is what the page hands over after a sign-in.

@@ -65,7 +65,7 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.serverError(w, "cannot read the ticket of a sign-in", tenant, err)
 		return
 	}
-	f := flow{tenant: tenant, issuerURL: issuerURL, provider: data.Provider, origin: data.Origin, request: inside.Request}
+	f := flow{tenant: tenant, issuerURL: issuerURL, provider: data.Provider, origin: data.Origin, request: inside.Request, cookie: data.Cookie}
 	var userID pgtype.UUID
 	if err := userID.Scan(pending.Subject); err != nil {
 		e.serverError(w, "cannot read the ticket of a sign-in", tenant, err)
@@ -133,6 +133,24 @@ func (e *Endpoint) passed(w http.ResponseWriter, r *http.Request, p login.Passed
 		return
 	}
 	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request}, user, session.FederatedAndTOTP)
+}
+
+// refused counts and audits a second factor that did not work: a wrong code, or
+// too many tries. The person is known by now, so the event names the user.
+func (e *Endpoint) refused(r *http.Request, p login.Passed) {
+	var pass passage
+	if err := e.open(p.Tenant, "social_payload", p.Payload, &pass); err != nil {
+		e.o.Logger.Error("cannot read the second step", "tenant", logsafe.Clean(p.Tenant), "error", err.Error())
+		return
+	}
+	e.count(pass.Provider, reasonMFA)
+	subject := directory.UUIDString(p.User)
+	e.o.Audit.Record(r.Context(), audit.Event{
+		Tenant: p.Tenant, Action: "user.sign_in", Outcome: audit.Failure,
+		Actor:   audit.Actor{Type: audit.User, ID: subject, Realm: p.Tenant},
+		Target:  audit.Target{Type: "user", ID: subject},
+		Details: map[string]any{"client": p.Client, "via": "social", "idp": pass.Provider, "reason": reasonMFA},
+	})
 }
 
 // finish starts the single sign-on session of a user who has proved all that is

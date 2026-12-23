@@ -23,6 +23,7 @@ type provider struct {
 	name, mode, scopes string
 	pkce               bool
 	extra              url.Values // fixed extra parameters of the authorization request
+	reauth             url.Values // replaces extra when the person must sign in again; nil if the provider cannot
 	ep                 Endpoints
 	fetch              *fetcher
 	ver                *verifier
@@ -59,6 +60,11 @@ func (p *provider) AuthURL(a AuthParams) string {
 	}
 	for k, v := range p.extra {
 		q[k] = v
+	}
+	if a.Reauth {
+		for k, v := range p.reauth {
+			q[k] = v
+		}
 	}
 	// Spaces as %20, which every provider reads.
 	return p.ep.Authorization + "?" + strings.ReplaceAll(q.Encode(), "+", "%20")
@@ -130,6 +136,9 @@ func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirec
 // constants of Default in production). client nil means NewClient().
 func NewGoogle(ep Endpoints, client *http.Client, opts ...Option) Provider {
 	p := newProvider("google", "query", googleScopes, googlePKCE, url.Values{"prompt": {"select_account"}}, ep, client, collect(opts))
+	// prompt=login makes Google ask for the password again. It replaces the
+	// account chooser, which it would only repeat.
+	p.reauth = url.Values{"prompt": {"login"}}
 	p.clientAuth = func(cfg ClientConfig, form url.Values) error {
 		if len(cfg.ClientSecret) == 0 {
 			return ErrBadClient

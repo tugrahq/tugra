@@ -77,7 +77,7 @@ function ProviderSection(props: { ctx: Context; origin: string; name: ProviderNa
         </>
       }
     >
-      {props.canWrite && locked && <Notice kind="error">{lockedReason(`${title} sign-in`)}</Notice>}
+      {props.canWrite && locked && <p className="muted">{lockedReason(`${title} sign-in`)}</p>}
       {remove.error !== "" && <Notice kind="error">{remove.error}</Notice>}
       <RedirectAddress name={name} address={redirect} />
       {editing && (
@@ -197,33 +197,33 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
       }}
     >
       <Field label={name === "apple" ? "Services ID" : "Client ID"} id={id("client-id")} help={name === "apple" ? "The identifier of the Services ID at Apple, such as com.example.signin." : undefined}>
-        <input id={id("client-id")} required autoComplete="off" spellCheck={false} value={f.clientId} onChange={(e) => set({ clientId: e.target.value })} />
+        <input id={id("client-id")} required aria-describedby={name === "apple" ? `${id("client-id")}-help` : undefined} autoComplete="off" spellCheck={false} value={f.clientId} onChange={(e) => set({ clientId: e.target.value })} />
       </Field>
       {name === "apple" && (
         <>
           <Field label="Team ID" id={id("team-id")} help="Ten letters and digits, shown in the Apple Developer account.">
-            <input id={id("team-id")} required autoComplete="off" spellCheck={false} value={f.teamId} onChange={(e) => set({ teamId: e.target.value })} />
+            <input id={id("team-id")} required aria-describedby={`${id("team-id")}-help`} autoComplete="off" spellCheck={false} value={f.teamId} onChange={(e) => set({ teamId: e.target.value })} />
           </Field>
           <Field label="Key ID" id={id("key-id")} help="The id of the key that has Sign in with Apple.">
-            <input id={id("key-id")} required autoComplete="off" spellCheck={false} value={f.keyId} onChange={(e) => set({ keyId: e.target.value })} />
+            <input id={id("key-id")} required aria-describedby={`${id("key-id")}-help`} autoComplete="off" spellCheck={false} value={f.keyId} onChange={(e) => set({ keyId: e.target.value })} />
           </Field>
         </>
       )}
       <Field label={secretLabel} id={id("secret")} help={secretHelp}>
         {name === "apple" ? (
-          <textarea id={id("secret")} rows={4} required={needed} autoComplete="off" spellCheck={false} value={f.secret} onChange={(e) => set({ secret: e.target.value })} />
+          <textarea id={id("secret")} rows={4} required={needed} aria-describedby={`${id("secret")}-help`} autoComplete="off" spellCheck={false} value={f.secret} onChange={(e) => set({ secret: e.target.value })} />
         ) : (
-          <input id={id("secret")} type="password" required={needed} autoComplete="new-password" value={f.secret} onChange={(e) => set({ secret: e.target.value })} />
+          <input id={id("secret")} aria-describedby={`${id("secret")}-help`} type="password" required={needed} autoComplete="new-password" value={f.secret} onChange={(e) => set({ secret: e.target.value })} />
         )}
       </Field>
       {changed && <p className="error" role="alert">{`Enter the ${name === "apple" ? "key" : "secret"} again. The stored one is not used for a changed ${name === "apple" ? "services ID, team ID or key ID" : "client ID"}.`}</p>}
       <div className="field">
-        <Check id={id("enabled")} label={`Offer Sign in with ${title}`} checked={f.enabled} onChange={(on) => set({ enabled: on })} />
-        <span className="muted">{`The sign-in page shows the button, and an application may send people here with idp_hint=${name}.`}</span>
+        <Check id={id("enabled")} label={`Offer Sign in with ${title}`} checked={f.enabled} describedBy={`${id("enabled")}-help`} onChange={(on) => set({ enabled: on })} />
+        <span className="muted" id={`${id("enabled")}-help`}>{`The sign-in page shows the button, and an application may send people here with idp_hint=${name}.`}</span>
       </div>
       <div className="field">
-        <Check id={id("allow-sign-up")} label={`Let people without an account sign up with ${title}`} checked={f.allowSignUp} onChange={(on) => set({ allowSignUp: on })} />
-        <span className="muted">
+        <Check id={id("allow-sign-up")} label={`Let people without an account sign up with ${title}`} checked={f.allowSignUp} describedBy={`${id("allow-sign-up")}-help`} onChange={(on) => set({ allowSignUp: on })} />
+        <span className="muted" id={`${id("allow-sign-up")}-help`}>
           {`Off: only people who already have an account here, with the same verified email address, can sign in. On: anyone who signs in with ${title} gets an account, with no roles. This is the first self-registration of Tugra, so turn it on only if you want that.`}
         </span>
       </div>

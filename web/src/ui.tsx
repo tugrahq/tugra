@@ -96,10 +96,10 @@ export function Section(props: { title: string; value?: ReactNode; actions?: Rea
 }
 
 /** A checkbox with its label. */
-export function Check(props: { id: string; label: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+export function Check(props: { id: string; label: string; checked: boolean; disabled?: boolean; describedBy?: string; onChange: (on: boolean) => void }) {
   return (
     <label className="check" htmlFor={props.id}>
-      <input id={props.id} type="checkbox" checked={props.checked} disabled={props.disabled === true} onChange={(e) => props.onChange(e.target.checked)} />
+      <input id={props.id} type="checkbox" checked={props.checked} disabled={props.disabled === true} aria-describedby={props.describedBy} onChange={(e) => props.onChange(e.target.checked)} />
       <span>{props.label}</span>
     </label>
   );
@@ -110,7 +110,11 @@ export function Field(props: { label: string; id: string; children: ReactNode; h
     <div className="field">
       <label htmlFor={props.id}>{props.label}</label>
       {props.children}
-      {props.help !== undefined && <span className="muted">{props.help}</span>}
+      {props.help !== undefined && (
+        <span className="muted" id={`${props.id}-help`}>
+          {props.help}
+        </span>
+      )}
     </div>
   );
 }

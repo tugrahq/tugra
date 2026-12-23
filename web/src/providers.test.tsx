@@ -209,3 +209,19 @@ test("a linked account row names the provider, the address and the times, and of
   expect(html).toContain(">Unlink<");
   expect(renderToString(<IdentityRow identity={identity} editable={false} onUnlink={async () => true} />)).not.toContain("Unlink");
 });
+
+test("the help texts under the fields and checkboxes are linked to them", () => {
+  for (const [name, stored] of [["google", google], ["apple", apple]] as const) {
+    const html = renderToString(<ProviderFormView ctx={ctx} name={name} stored={stored} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+    const described = [...html.matchAll(/aria-describedby="([^"]+)"/g)].map((m) => m[1] as string);
+    expect(described).toEqual(expect.arrayContaining([`${name}-secret-help`, `${name}-enabled-help`, `${name}-allow-sign-up-help`]));
+    for (const id of described) expect(html).toContain(`id="${id}"`);
+  }
+});
+
+test("a setting that the configuration owns is a plain notice and not an error", () => {
+  const owned = { ...google, locked: true };
+  const html = renderToString(<ProviderSections ctx={ctx} providers={[owned]} origin="https://id.example" canWrite reload={() => {}} />);
+  expect(html).toContain("configuration file manages");
+  expect(html).not.toMatch(/<p class="error"[^>]*>[^<]*configuration file manages/);
+});

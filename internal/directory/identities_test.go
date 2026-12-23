@@ -732,3 +732,90 @@ func TestDeletingAUserRemovesTheIdentities(t *testing.T) {
 }
 
 var _ = dbgen.New
+
+// A replica of the previous release deletes a user without deleting the
+// identities: the row is deleted, the address, the username and the password
+// are gone, the identity stays. The person has to be able to come back.
+func (f *socialFixture) leftByThePreviousRelease(email string) User {
+	f.t.Helper()
+	ada := f.user(email, stateActive, true)
+	if _, err := ResolveSocial(ctx, f.pool, "acme", claims(email), false); err != nil {
+		f.t.Fatal(err)
+	}
+	f.exec("UPDATE users SET state = 'deleted', email = NULL, username = NULL, password_hash = NULL, name = '', metadata = '{}' WHERE id = $1", ada.ID)
+	if f.count("SELECT count(*) FROM user_identities WHERE user_id = $1", ada.ID) != 1 {
+		f.t.Fatal("the identity should be left")
+	}
+	return ada
+}
+
+func TestResolveSocialIdentityOfADeletedUser(t *testing.T) {
+	t.Run("sign-up allowed: a new user, the old identity is gone", func(t *testing.T) {
+		f := newSocial(t)
+		ada := f.leftByThePreviousRelease("ada@example.com")
+		r, err := ResolveSocial(ctx, f.pool, "acme", claims("ada@example.com"), true)
+		if err != nil || r.Outcome != OutcomeCreated || r.User.ID == ada.ID {
+			t.Fatalf("%+v, %v", r, err)
+		}
+		if f.count("SELECT count(*) FROM user_identities WHERE user_id = $1", ada.ID) != 0 || f.count("SELECT count(*) FROM user_identities") != 1 {
+			t.Error("the identity of the deleted user stayed")
+		}
+		// And the next sign-in is the plain sign-in of the new user.
+		again, err := ResolveSocial(ctx, f.pool, "acme", claims("ada@example.com"), false)
+		if err != nil || again.Outcome != OutcomeSignedIn || again.User.ID != r.User.ID {
+			t.Errorf("second sign-in: %+v, %v", again, err)
+		}
+	})
+	t.Run("sign-up off: refused as for anybody new, and not locked out", func(t *testing.T) {
+		f := newSocial(t)
+		f.leftByThePreviousRelease("ada@example.com")
+		if _, err := ResolveSocial(ctx, f.pool, "acme", claims("ada@example.com"), false); !errors.Is(err, ErrSocialSignUpDisabled) {
+			t.Fatalf("got %v, want sign-up disabled, not user not usable", err)
+		}
+		// An administrator creates the user later: the same person links to it.
+		f.user("ada@example.com", stateActive, true)
+		r, err := ResolveSocial(ctx, f.pool, "acme", claims("ada@example.com"), false)
+		if err != nil || r.Outcome != OutcomeLinked || f.count("SELECT count(*) FROM user_identities") != 1 {
+			t.Errorf("after the user was made again: %+v, %v", r, err)
+		}
+	})
+	t.Run("a suspended user is still refused and keeps the identity", func(t *testing.T) {
+		f := newSocial(t)
+		ada := f.user("ada@example.com", stateActive, true)
+		if _, err := ResolveSocial(ctx, f.pool, "acme", claims("ada@example.com"), false); err != nil {
+			t.Fatal(err)
+		}
+		f.exec("UPDATE users SET state = 'suspended' WHERE id = $1", ada.ID)
+		if _, err := ResolveSocial(ctx, f.pool, "acme", claims("ada@example.com"), true); !errors.Is(err, ErrSocialUserNotUsable) {
+			t.Fatalf("got %v", err)
+		}
+		if f.count("SELECT count(*) FROM user_identities") != 1 {
+			t.Error("the identity of a suspended user was removed")
+		}
+	})
+}
+
+func TestPurgeDeletedUserIdentities(t *testing.T) {
+	f := newSocial(t)
+	gone := f.leftByThePreviousRelease("gone@example.com")
+	kept := f.user("kept@example.com", stateActive, true)
+	suspended := f.user("sus@example.com", stateActive, true)
+	for _, e := range []string{"kept@example.com", "sus@example.com"} {
+		if _, err := ResolveSocial(ctx, f.pool, "acme", claims(e), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.exec("UPDATE users SET state = 'suspended' WHERE id = $1", suspended.ID)
+	if err := PurgeDeletedUserIdentities(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("SELECT count(*) FROM user_identities WHERE user_id = $1", gone.ID) != 0 {
+		t.Error("the identity of the deleted user stayed")
+	}
+	if f.count("SELECT count(*) FROM user_identities WHERE user_id = ANY($1)", []pgtype.UUID{kept.ID, suspended.ID}) != 2 {
+		t.Error("an identity of a user who is not deleted was removed")
+	}
+	if err := PurgeDeletedUserIdentities(ctx, f.pool); err != nil {
+		t.Errorf("a second run: %v", err)
+	}
+}

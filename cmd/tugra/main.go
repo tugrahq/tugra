@@ -284,6 +284,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
 			maintenance.Task{Name: "enrolment codes", Run: enrolStore.Purge},
+			maintenance.Task{Name: "identities of deleted users", Run: func(ctx context.Context) error { return directory.PurgeDeletedUserIdentities(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "audit events", Run: (&audit.Purger{Pool: pool, Logger: logger, Keep: cfg.AuditRetention}).Purge},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},

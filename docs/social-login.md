@@ -35,7 +35,7 @@ https://id.example.com/t/acme/authorize?client_id=app&redirect_uri=https%3A%2F%2
 ```
 
 - `idp_hint` is `google` or `apple`. Draw the button yourself and follow the brand rules of Google and Apple for it.
-- With a usable single sign-on session of the browser, the hint changes nothing: the code is issued at once. With `prompt=login` the person signs in again, at the provider.
+- With a usable single sign-on session of the browser, the hint changes nothing: the code is issued at once. With `prompt=login`, or a `max_age` (the session counts as too old when it is older, and `max_age=0` always), the session is not used and the person goes to the provider, see [Signing in again](#signing-in-again-promptlogin-and-max_age).
 - With `prompt=none` the hint is ignored and the answer is `login_required`, as without it.
 - A value that is not `google` or `apple`, a repeated parameter, or a provider that the tenant has not turned on (or not set up fully) is answered with `invalid_request` at your redirect URI.
 - The hint wins over the `login_url` of the client: an application that has its own login page still reaches the provider.
@@ -44,18 +44,31 @@ https://id.example.com/t/acme/authorize?client_id=app&redirect_uri=https%3A%2F%2
 
 The tokens of the sign-in say how the person signed in, see [below](#second-factor-amr-and-idp).
 
+### Signing in again: `prompt=login` and `max_age`
+
+- **Google.** When the request has `prompt=login`, or any `max_age`, Tugra sends `prompt=login` to Google, so Google asks for the account password again. Otherwise it sends `prompt=select_account`, which only shows the account chooser. `max_age` itself is not forwarded: a request that has it always gets a new sign-in at Google, which is stricter than any age.
+- **Apple cannot be forced.** Apple has no parameter that makes a person sign in again, so Tugra sends nothing. If the person has a session at Apple, Apple may answer without asking for anything. The sign-in still goes through the provider, but it does not prove that the person typed a password or used Face ID just now.
+- **What `auth_time` says.** For a sign-in with a provider, `auth_time` is the time the person came back to Tugra from the provider. It is never an earlier time and never the time of an older session. For Apple (and for Google when it did not ask again) this is the time Tugra accepted the answer of the provider, not a proof of a fresh login at the provider.
+- **Step-up.** A backend that needs to be sure that a person just proved who they are must not rely on `auth_time` or on `max_age` alone for a sign-in with a provider. It checks `amr` for `mfa` (a code of the second factor of the tenant, see [below](#second-factor-amr-and-idp)) and refuses a token without it.
+
 ## Who is signed in: linking
 
 Tugra decides who the person is when the provider's answer arrives. The rules are fixed:
 
-1. **A person who signed in before** is found by the subject of the provider (`sub`), never by the email address. If the address changed at the provider, nothing changes here. A user who is suspended or deleted cannot sign in.
+1. **A person who signed in before** is found by the subject of the provider (`sub`), never by the email address. If the address changed at the provider, nothing changes here. A user who is suspended cannot sign in. The identity of a deleted user is removed, see below.
 2. **A new person needs a verified address.** If the provider gives no email address, or says it is not verified, the sign-in is refused and nothing is created or linked.
 3. **A user with that address exists.** The account of the person at the provider is linked to it, with no password step. The user keeps their roles, password and everything else.
    - If the user has an invitation that is still open, the verified address counts as accepting it. The user becomes active and keeps the roles that were given.
    - A suspended user is refused.
 4. **Nobody has the address.** If the provider has [`allow_sign_up`](#sign-up) on, Tugra creates the user: active, address verified, no password, no roles. If it is off, the sign-in is refused.
 
+The address of the provider is compared with the addresses of the users after the same normalization as every address in Tugra: Unicode NFKC and lower case. `Ada@Example.com` at the provider is the user `ada@example.com`.
+
+A user who was deleted is not a user for the sign-in. If an identity of a deleted user is found (a replica of an older release leaves it behind), Tugra removes it and the person is treated as new, so rule 4 applies.
+
 **An account whose address was never verified.** Somebody could have registered the address first with a password that only they know, and then wait for the owner to sign in with Google. So when Tugra links a provider to a user whose address is not verified, it clears the account in the same step: the password is removed, all sessions and refresh tokens end, the second factors and enrolment codes are removed, the unused one-time links are deleted, and the address is marked verified. The person can set a new password with the password reset. A user with a verified address is not touched, because whoever verified it held it. The audit event `identity.link` says what was cleared.
+
+Two limits remain. A password sign-in that checked the old password a moment before the link was made can still finish and start a session in that short window; the sessions that exist when the link commits are ended, but one that starts just after is not. And access tokens that were issued before the link live until they expire (10 minutes). A backend that needs certainty checks `amr` and `idp` in the token, and keeps access tokens short.
 
 **"Hide My Email" of Apple.** A person can give Apple's relay address (`...@privaterelay.appleid.com`) instead of their own. It matches nobody, so Tugra makes a separate account for it, if `allow_sign_up` is on. This is by design and nothing is merged. Tell people to share their real address if they want one account.
 
@@ -67,6 +80,8 @@ Tugra decides who the person is when the provider's answer arrives. The rules ar
 
 - **Off:** only a person who already has an account (or an open invitation) with the same verified address can sign in.
 - **On:** anybody with a verified Google or Apple account gets an account in the tenant at their first sign-in, with no roles.
+
+There is no cap on the number of users that sign-up creates in a tenant. What bounds it is the [rate limits](#security-notes) of the endpoints and the need for a real, verified Google or Apple account for each user. Watch the audit events `user.create` with `via: social` if you leave sign-up on, and turn it off if they are not what you expect.
 
 Tugra has no other self-registration. Turn this on only if your application is meant to be open to anybody with such an account, and decide in the application what a user without roles may do.
 
@@ -177,12 +192,12 @@ Tugra makes the client secret that Apple wants as a short-lived token from the `
 
 - A sign-in links or creates an account only with an address that the provider says is verified. Google verifies the addresses of its accounts. Apple does too, and sends the verified flag as a string or a boolean, which Tugra reads both ways.
 - Trust the provider for the identity: a person who controls the Google account of an address can sign in as the user with that address. If that is not acceptable for a tenant, leave the provider off for it.
-- The browser that starts a sign-in is the only one that can finish it. Apple answers with a cross-site POST, which a cookie does not travel with, so Tugra ends the flow with a second step in the browser that has the cookie. A callback loaded in another browser signs nobody in.
+- The browser that starts a sign-in is the only one that can finish it. Apple answers with a cross-site POST, which a cookie does not travel with, so Tugra ends the flow with a second step: a redirect to the last step, which needs the cookie of the start. A `Lax` cookie also travels with a cross-site top-level GET, so the step is not safe because it is "same-site". It is safe because the cookie has a random name for each flow and holds a random value, and the last step compares its hash with the hash in the ticket. A callback loaded in another browser signs nobody in. The cookie is deleted when the flow ends, also when it fails.
 - The state, the nonce and the PKCE verifier are used once. The ID token is checked for signature (RS256 with a key of the provider), issuer, audience, expiry and nonce.
 - The name that Apple sends at the first sign-in is not signed. Tugra uses it only as the display name of a user it creates, never to find or link a user.
 - The secrets are encrypted at rest, never shown again and never in the logs or the audit log. Audit events of a sign-in have no address or subject of the person.
 - The endpoints of Google and Apple are part of the code. No setting, API field or file key can point Tugra at another host, so a tenant administrator cannot make Tugra call an address of their choice.
-- Rate limits protect the start, the callback and the last step per address. A limited request gets a page with `429` (or `temporarily_unavailable` at your application).
+- Rate limits protect the start, the callback and the last step: each allows 120 requests in 5 minutes per address, as the password page does (the start also has a limit for the whole tenant). A limited request gets a page with `429` (or `temporarily_unavailable` at your application).
 - Audit: `user.sign_in` with `via: social`, `identity.link`, `identity.unlink`, `idp.update`, see [audit.md](audit.md). Metrics: `tugra_social_sign_ins_total` and `tugra_idp_request_duration_seconds` ([installation.md](installation.md#metrics)).
 
 ## Troubleshooting
@@ -204,7 +219,7 @@ An error before the state is known (the page of Tugra) shows "Cannot sign in" an
 | A first sign-in is refused though the person has a Google account | The account has no verified address, or `allow_sign_up` is off and no user has that address. |
 | Sign-in works but no mail reaches an Apple user | The sender domain is not registered for Apple's relay, see [Apple Developer](#apple-developer), step 6. |
 
-The audit log of the tenant has `user.sign_in` with `via: social`, `idp`, and for a failure a `reason`. The reasons are `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `rate_limited` and `mfa_failed`, and `account_cleaned` when a link cleared an account whose address was not verified. The metric `tugra_social_sign_ins_total{provider,result}` counts the sign-ins by the same reasons.
+The audit log of the tenant has `user.sign_in` with `via: social`, `idp`, and for a failure a `reason`. The reasons are `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable` and `mfa_failed` (a wrong second-factor code, or too many tries). A request that the rate limit refuses leaves no audit event, so that a flood cannot fill the log; it is counted in the metric. When a link cleared an account whose address was not verified, the audit event `session.end` has the reason `account_cleaned`. The metric `tugra_social_sign_ins_total{provider,result}` counts the sign-ins by the same reasons and also has `rate_limited`.
 
 ## Smoke test before you announce it
 

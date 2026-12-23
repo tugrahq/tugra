@@ -28,6 +28,17 @@ DELETE FROM user_identities WHERE tenant_id = @tenant_id AND user_id = @user_id 
 -- A deleted user keeps no link to a person's account at a provider.
 DELETE FROM user_identities WHERE tenant_id = @tenant_id AND user_id = @user_id;
 
+-- name: DeleteIdentity :exec
+-- The identity of a user that turned out to be deleted: a replica of the
+-- previous release deletes a user without it.
+DELETE FROM user_identities WHERE tenant_id = @tenant_id AND id = @id;
+
+-- name: PurgeDeletedUserIdentities :execrows
+-- Runs over all tenants. A replica of the previous release deletes a user
+-- without the identities.
+DELETE FROM user_identities i USING users u
+WHERE u.tenant_id = i.tenant_id AND u.id = i.user_id AND u.state = 'deleted';
+
 -- name: UserByEmailForUpdate :one
 SELECT * FROM users WHERE tenant_id = @tenant_id AND email = @email FOR UPDATE;
 
