@@ -15,7 +15,7 @@ Try Tugra on your machine with Docker Compose: Tugra, PostgreSQL and a reverse p
 <!-- x-release-please-start-version -->
 <!-- runnable: quickstart -->
 ```bash
-git clone --depth 1 --branch v0.14.0 https://github.com/tugrahq/tugra.git
+git clone --depth 1 --branch v1.0.0 https://github.com/tugrahq/tugra.git
 cp -r tugra/examples/compose tugra-compose
 cd tugra-compose
 ```

@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0](https://github.com/tugrahq/tugra/compare/v0.14.0...v1.0.0) (2026-12-23)
+
+
+### Features
+
+* finish the design review of the mails, selects and empty states ([#291](https://github.com/tugrahq/tugra/issues/291)) ([7cfc434](https://github.com/tugrahq/tugra/commit/7cfc43404ce271888f06c1908036c5f95d7b4e85))
+
+
+### Bug Fixes
+
+* count only the advisory locks of the test database in the migrate lock test ([#298](https://github.com/tugrahq/tugra/issues/298)) ([0f7d7b0](https://github.com/tugrahq/tugra/commit/0f7d7b0e579e0514108062f5529b662e750141e5)), refs [#297](https://github.com/tugrahq/tugra/issues/297)
+* report an unsupported key at its line in the file ([#296](https://github.com/tugrahq/tugra/issues/296)) ([9e275e4](https://github.com/tugrahq/tugra/commit/9e275e42d576d9da769417d3449f7b881133393b)), refs [#295](https://github.com/tugrahq/tugra/issues/295)
+
 ## [0.14.0](https://github.com/tugrahq/tugra/compare/v0.13.2...v0.14.0) (2026-12-23)
 
 
