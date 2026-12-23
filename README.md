@@ -4,7 +4,7 @@ A lightweight, self-hosted identity and access management service.
 
 A *tuğra* was the official signature of an Ottoman sultan: the mark that showed a document was genuine and carried authority.
 
-> **Status: version 1.0.** Tugra is stable. What [docs/versioning.md](docs/versioning.md) lists as covered (the management API, the sign-in API, OAuth 2.0 and OpenID Connect behavior and token claims, the configuration file, environment variables, the command line, metrics, audit events, the Helm chart values and the image) does not break in `1.x`. A change that breaks needs `2.0`. Migrations only add inside a major version, so you can roll back one release. The latest minor version and the one before it get security fixes.
+> **Status: version 1.0.** Tugra is stable. What [docs/versioning.md](docs/versioning.md) lists as covered (the management API, the sign-in API, OAuth 2.0 and OpenID Connect behavior and token claims, the configuration file, environment variables, the command line, metrics, audit events, the Helm chart values and the image) does not break in `1.x`. A change that breaks needs `2.0`. Migrations only add inside a major version, so you can roll back one release. The latest release gets security fixes.
 >
 > Before `1.0` Tugra had an internal security review in two rounds, see [SECURITY.md](SECURITY.md#security-review). **An outside review has not been done** and is welcome. To try it, follow the quick start below, or the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`. It holds the admin panel at `/admin/`. Feedback is welcome.
 

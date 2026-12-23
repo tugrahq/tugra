@@ -105,7 +105,7 @@ Tugra supports the PostgreSQL major versions that CI tests. That is **PostgreSQL
 
 ## Support
 
-The latest minor version of the latest major version and the minor version before it receive security fixes, each with its latest patch release. When `1.2.0` is out, `1.2.x` and `1.1.x` get fixes and `1.0.x` does not. A fix is a new patch release, announced in the release notes and in a security advisory. A minor version is supported until two newer minor versions are out, so you have a whole release cycle to move on. Going from one minor version to the next is the tested path, see [Upgrading](#upgrading). A fix for the previous minor version is made on the branch `release/X.Y` and released as the next patch of that minor. Releases of the `0.x` series get no fixes after `1.0.0`: upgrade to `1.0.0`. See [SECURITY.md](../SECURITY.md).
+The latest release, that is the latest minor line of the latest major version, receives security fixes. A fix is a new patch release, announced in the release notes and in a security advisory. **Until release branches exist ([#292](https://github.com/tugrahq/tugra/issues/292)), you get a fix by upgrading to the latest 1.x.** Going from one minor version to the next is the tested path, see [Upgrading](#upgrading). Once `release/X.Y` branches exist, with their own release-please run and signing identity, the previous minor version is added: a fix for it is made on the branch `release/X.Y` and released as the next patch of that minor, and a minor version is then supported until two newer minor versions are out. Releases of the `0.x` series get no fixes after `1.0.0`: upgrade to `1.0.0`. See [SECURITY.md](../SECURITY.md).
 
 ## Which version runs
 
