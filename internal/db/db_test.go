@@ -190,3 +190,42 @@ func TestMigrationLockWaitsForTheHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMigrationLockGivesUp(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Open(ctx, dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer func() { _ = sqlDB.Close() }()
+	c1, _ := sqlDB.Conn(ctx)
+	c2, _ := sqlDB.Conn(ctx)
+	defer func() { _ = c1.Close() }()
+
+	holder := &txLocker{}
+	if err := holder.SessionLock(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.SessionUnlock(ctx, c1) }()
+
+	oldPoll, oldWait := lockPollInterval, lockWait
+	defer func() { lockPollInterval, lockWait = oldPoll, oldWait }()
+	lockPollInterval, lockWait = 10*time.Millisecond, 50*time.Millisecond
+	if err := (&txLocker{}).SessionLock(ctx, c2); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("want a timeout, got %v", err)
+	}
+
+	lockWait = time.Minute
+	cancelled, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if err := (&txLocker{}).SessionLock(cancelled, c2); err == nil {
+		t.Fatal("want the error of the context")
+	}
+
+	_ = c2.Close()
+	if err := (&txLocker{}).SessionLock(ctx, c2); err == nil {
+		t.Fatal("want an error on a closed connection")
+	}
+}

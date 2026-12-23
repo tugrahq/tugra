@@ -19,7 +19,7 @@ const migrationLockID = lock.DefaultLockID
 
 // lockPollInterval is how long a replica waits between two tries to take the
 // lock, and lockWait how long it tries before it gives up.
-const (
+var (
 	lockPollInterval = 500 * time.Millisecond
 	lockWait         = 5 * time.Minute
 )
