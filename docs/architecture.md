@@ -32,7 +32,7 @@ The built-in pages (the admin panel is not one of them) are server-rendered HTML
 
 ## Admin panel
 
-Planned for `v1.0`. So far the app, its build, its sign-in and the screens for users, sessions, invitations, roles, permissions, clients, tenants and settings, and the audit log exist. The reasons are in [decisions.md](decisions.md#admin-panel).
+Part of `v1.0`: the app, its build, its sign-in and the screens for users, sessions, invitations, roles, permissions, clients, tenants, settings and SMTP, and the audit log. The reasons are in [decisions.md](decisions.md#admin-panel).
 
 - A React single-page app in TypeScript, built with Vite and embedded with `go:embed`. Nothing is read from disk or other hosts at run time. The source is in `web/`, the Go package that embeds and serves it is `internal/panel`.
 - It is served at `/admin/`, which does not overlap `/t/`, `/system`, `/api/v1/` or `/metrics`. A file that the build made is sent as it is; a path without a file extension is a screen of the app and gets the start page; every other path is 404. Only `GET` and `HEAD` are answered. `TUGRA_PANEL_ENABLED=false` removes the path.

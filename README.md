@@ -4,9 +4,9 @@ A lightweight, self-hosted identity and access management service.
 
 A *tuğra* was the official signature of an Ottoman sultan: the mark that showed a document was genuine and carried authority.
 
-> **Status: early release, version 0.x.** It works: tenants, users, roles, sign-in through the HTTP API, OpenID Connect single sign-on with built-in pages, email verification, password reset and invitations, tokens, the management API and the YAML configuration. You can try it out and build against it. It is not stable yet. Between 0.x versions the API, the token claims and the configuration format may change, and every such change is announced in the release notes. We stay on 0.x until a security review is done. Feedback is welcome.
+> **Status: version 1.0.** Tugra is stable. What [docs/versioning.md](docs/versioning.md) lists as covered (the management API, the sign-in API, OAuth 2.0 and OpenID Connect behavior and token claims, the configuration file, environment variables, the command line, metrics, audit events, the Helm chart values and the image) does not break in `1.x`. A change that breaks needs `2.0`. Migrations only add inside a major version, so you can roll back one release. The latest minor version and the one before it get security fixes.
 >
-> To try it, follow the quick start below, or the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`. It holds the admin panel at `/admin/`.
+> Before `1.0` Tugra had an internal security review in two rounds, see [SECURITY.md](SECURITY.md#security-review). **An outside review has not been done** and is welcome. To try it, follow the quick start below, or the [installation guide](docs/installation.md). The image is `ghcr.io/tugrahq/tugra`. It holds the admin panel at `/admin/`. Feedback is welcome.
 
 ## Quick start
 
@@ -105,10 +105,10 @@ tenants:
 
 | Phase | Contents |
 |---|---|
-| 1. Core (released as 0.x) | users, roles, tokens, HTTP API, YAML configuration, Docker |
-| 2. OpenID Connect (done, in 0.x) | sign-in pages, single sign-on, email flows |
-| 3. `v1.0` | admin panel, MFA, audit log viewer, Helm chart |
-| Later | SAML, external identity providers, passkeys, SCIM, SDKs |
+| 1. Core (done) | users, roles, tokens, HTTP API, YAML configuration, Docker |
+| 2. OpenID Connect (done) | sign-in pages, single sign-on, email flows |
+| 3. Admin panel and hardening (done, `v1.0`) | admin panel, MFA, audit log viewer, Helm chart, security review |
+| Later | external identity providers (Google and Apple social login first), SAML, passkeys, SCIM, SDKs |
 
 Details are in [docs/scope.md](docs/scope.md).
 
@@ -133,7 +133,7 @@ Details are in [docs/scope.md](docs/scope.md).
 
 ## Contributing
 
-Questions, criticism and ideas are useful at this stage. Please open an issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Questions, criticism and ideas are welcome. Please open an issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 

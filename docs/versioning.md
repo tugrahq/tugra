@@ -2,7 +2,7 @@
 
 Tugra follows [Semantic Versioning](https://semver.org). Version `1.0.0` is a promise: what this page lists as covered does not break in `1.x`. A break needs `2.0.0`.
 
-Until `1.0.0`, every minor version of `0.x` may break anything. The release notes say what, and a commit that breaks is marked `!` or has a `BREAKING CHANGE:` footer. Everything below is how it works from `1.0.0` on, except where it says otherwise, and the checks that enforce it already run.
+Releases before `1.0.0` (the `0.x` series) could break anything in a minor version, and the release notes said what. That is over: everything below applies from `1.0.0` on, and the checks that enforce it run on every change. A commit that breaks a covered surface is marked `!` or has a `BREAKING CHANGE:` footer, and it can only be merged for the next major version. The reasons for the choices are in [What v1.0 promises](decisions.md#what-v10-promises).
 
 ## What is covered
 
@@ -26,7 +26,7 @@ What is added in a minor version, without a break:
 - A new path, a new optional field or parameter, a new claim, a new audit action or `details` key, a new metric, a new optional key of the file, a new value of the chart. A client has to ignore what it does not know: unknown fields in a JSON answer, unknown claims in a token, unknown `details` of an event.
 - A new `status` or error code for a case that did not exist before.
 
-A security fix may change behavior in a patch or minor version when there is no other way. The release notes and the advisory say so. These changes of 0.x can be noticed by an operator or a client:
+A security fix may change behavior in a patch or minor version when there is no other way. The release notes and the advisory say so. These changes of the last `0.x` releases can be noticed by an operator or a client, and they stay as they are in `1.0.0`:
 
 - **Audit events of anonymous failures are capped** per address and per realm, see [Failures of anonymous callers](audit.md#failures-of-anonymous-callers). A flood no longer writes a row for each request, and a `rate_limited` failure is written once when a lockout starts. Alerts that count `panel.sign_in` or `user.sign_in` failures in the audit log see fewer events during an attack; `tugra_audit_events_total` still counts them all.
 - **`429` `too_many_attempts` also means that Tugra was busy.** A password check that finds no free hash slot for 1.5 seconds (5 seconds for a known account) is answered with `429` and `Retry-After: 2`, and does not count against the account. Clients have to retry as they do for any `429`.
@@ -37,6 +37,8 @@ A security fix may change behavior in a patch or minor version when there is no 
 ## What is not covered
 
 - The Go packages. Everything is under `internal/`, and Tugra is not a library.
+- The endpoints under `/api/v1/panel/` and the screens of the admin panel. They belong to the panel of the same version: the panel and the binary are built and shipped together, and nothing else is supported to call them. Use the [management API](management-api.md) with a token for scripts. The management API itself is covered, also when the panel calls it with its session cookie.
+- Anything that a page, a document or a response header marks as experimental. Nothing is marked so at `1.0.0`.
 - The markup, the style and the wording of the built-in pages and of the admin panel, and the texts of emails. Brand them with [branding](tokens.md#branding) and the settings of the tenant, not with a script that reads the HTML.
 - Log lines and their fields. The first log line with the version and the level of a line may change. Do not parse logs to make decisions.
 - The human text of an error. The code in `{"error": "..."}` is covered.
@@ -81,6 +83,18 @@ Each run starts that release with a configuration file (a tenant, a role and cli
 
 A migration that breaks the upgrade, or the old release on the new schema, fails the job and the pull request cannot merge. Run it locally with `TUGRA_UPGRADE_DATABASE_URL=postgres://... scripts/upgrade-test.sh`. Without a release to upgrade from the script succeeds, so that the first release is possible.
 
+## Upgrading from 0.14 to 1.0.0
+
+`1.0.0` is the line of `0.14` declared stable. It removes and renames nothing on purpose, and the upgrade test runs from `0.14.x` to `1.0.0`. What to do:
+
+1. Be on the last `0.14.x` release. From an older `0.x` release, upgrade one minor version after the other first, and read the notes of each. Upgrading from an older release to `1.0.0` is not tested.
+2. Take a [backup](guides/backup-and-restore.md), and keep `TUGRA_ENCRYPTION_KEY`.
+3. Pin the image to `1.0.0` (or `1.0`), or the chart with `--version 1.0.0`. The migrations of the new release run at startup and only add.
+4. The notes of `1.0.0` list every change since `0.14.0`. Read them for a change that you can notice. At the time of writing none is a break.
+5. Roll back, if you must, by starting the image of `0.14.x` on the same database. This is the one release back that the tests cover.
+
+Things that a `0.x` installation has to do once, if it has not: put PgBouncer 1.21 or newer behind Tugra if you use a pooler in transaction mode (see [Behind PgBouncer](installation.md#behind-pgbouncer)), and set [`TUGRA_AUDIT_RETENTION_DAYS`](installation.md#audit-retention) for an instance on the internet. Move scripts that call `/api/v1/panel/` to the management API, because that is [not covered](#what-is-not-covered).
+
 ## PostgreSQL versions
 
 Tugra supports the PostgreSQL major versions that CI tests. That is **PostgreSQL 18**, today the only one. Minor versions of PostgreSQL need no attention.
@@ -91,9 +105,7 @@ Tugra supports the PostgreSQL major versions that CI tests. That is **PostgreSQL
 
 ## Support
 
-Only the latest minor version of the latest major version receives security fixes, and only its latest patch release. A fix is a new patch release, announced in the release notes and in a security advisory. A release is supported until the next minor version is out: upgrade as soon as you can, going from the latest release to the new one is the tested path. See [SECURITY.md](../SECURITY.md).
-
-Until `1.0.0`, only the latest `0.x` release is supported.
+The latest minor version of the latest major version and the minor version before it receive security fixes, each with its latest patch release. When `1.2.0` is out, `1.2.x` and `1.1.x` get fixes and `1.0.x` does not. A fix is a new patch release, announced in the release notes and in a security advisory. A minor version is supported until two newer minor versions are out, so you have a whole release cycle to move on. Going from one minor version to the next is the tested path, see [Upgrading](#upgrading). A fix for the previous minor version is made on the branch `release/X.Y` and released as the next patch of that minor. Releases of the `0.x` series get no fixes after `1.0.0`: upgrade to `1.0.0`. See [SECURITY.md](../SECURITY.md).
 
 ## Which version runs
 
