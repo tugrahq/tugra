@@ -57,6 +57,7 @@ type Fake struct {
 	nextKey   int
 	maxAge    int
 	manual    bool
+	redirects []string // registered redirect URIs
 	counts    map[string]int
 	srv       *httptest.Server
 }
@@ -88,6 +89,27 @@ func New(tb testing.TB) *Fake {
 	f.base = f.srv.URL
 	tb.Cleanup(f.srv.Close)
 	return f
+}
+
+// RegisterRedirect registers a redirect URI, as the owner does at a real
+// provider. The authorization endpoint refuses any other.
+func (f *Fake) RegisterRedirect(uri string) {
+	f.mu.Lock()
+	f.redirects = append(f.redirects, uri)
+	f.mu.Unlock()
+}
+
+// registered returns the registered redirect URI that equals uri (the stored
+// copy), or "".
+func (f *Fake) registered(uri string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.redirects {
+		if r == uri {
+			return r
+		}
+	}
+	return ""
 }
 
 // SetBase sets the address that the fake is served at (no trailing slash).

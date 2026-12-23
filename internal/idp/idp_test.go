@@ -34,6 +34,7 @@ type flow struct {
 
 func newFlow(t *testing.T, f *idptest.Fake, name string) *flow {
 	t.Helper()
+	f.RegisterRedirect(redirect)
 	p, ok := f.Registry().Provider(name)
 	if !ok {
 		t.Fatalf("no provider %q", name)

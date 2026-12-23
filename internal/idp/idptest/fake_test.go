@@ -13,6 +13,7 @@ import (
 
 func TestManualApprovalAndControl(t *testing.T) {
 	f := idptest.New(t)
+	f.RegisterRedirect("https://app.example/cb")
 	post := func(path, body string) *http.Response {
 		resp, err := f.Client().Post(f.URL()+path, "application/json", strings.NewReader(body))
 		if err != nil {
@@ -69,14 +70,16 @@ func TestManualApprovalAndControl(t *testing.T) {
 
 func TestAuthorizationRequestIsChecked(t *testing.T) {
 	f := idptest.New(t)
+	f.RegisterRedirect("https://app.example/cb")
 	base := f.Endpoints("google").Authorization
 	for name, q := range map[string]string{
-		"unknown client":  "client_id=nope&response_type=code&redirect_uri=x&state=s&nonce=n",
-		"no state":        "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=x&nonce=n",
-		"no nonce":        "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=x&state=s",
-		"token response":  "client_id=" + idptest.GoogleClientID + "&response_type=token&redirect_uri=x&state=s&nonce=n",
-		"plain challenge": "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=x&state=s&nonce=n&code_challenge=abc&code_challenge_method=plain",
-		"form post":       "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=x&state=s&nonce=n&response_mode=form_post",
+		"unknown client":        "client_id=nope&response_type=code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=s&nonce=n",
+		"no state":              "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&nonce=n",
+		"no nonce":              "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=s",
+		"token response":        "client_id=" + idptest.GoogleClientID + "&response_type=token&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=s&nonce=n",
+		"plain challenge":       "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=s&nonce=n&code_challenge=abc&code_challenge_method=plain",
+		"unregistered redirect": "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=https%3A%2F%2Fevil.example%2F&state=s&nonce=n",
+		"form post":             "client_id=" + idptest.GoogleClientID + "&response_type=code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=s&nonce=n&response_mode=form_post",
 	} {
 		if _, err := f.Authorize(base + "?" + q); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -110,6 +113,7 @@ func TestTokenEndpointRejectsBadRequests(t *testing.T) {
 func TestAppleSecretClaimsAreChecked(t *testing.T) {
 	// A client secret of the wrong team is refused by the fake as invalid_client.
 	f := idptest.New(t)
+	f.RegisterRedirect("https://app.example/cb")
 	cfg := f.Config("apple")
 	cfg.TeamID = "OTHERTEAM1"
 	p, _ := f.Registry().Provider("apple")

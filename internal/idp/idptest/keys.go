@@ -3,6 +3,7 @@ package idptest
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"math/big"
 	"sync"
 )
 
@@ -26,18 +27,13 @@ func rsaKey(i int) *rsa.PrivateKey {
 	return pool[i]
 }
 
-var (
-	weakOnce sync.Once
-	weakKey  *rsa.PrivateKey
-)
-
-func weakRSAKey() *rsa.PrivateKey {
-	weakOnce.Do(func() {
-		k, err := rsa.GenerateKey(rand.Reader, 1024)
-		if err != nil {
-			panic(err)
-		}
-		weakKey = k
-	})
-	return weakKey
+// weakPublicKey is an RSA public key of 1024 bits, for the defect that serves
+// only keys that are too small. It is not generated: a random odd number of
+// that size is enough to be parsed and refused by size.
+func weakPublicKey() *rsa.PublicKey {
+	n := make([]byte, 128)
+	_, _ = rand.Read(n)
+	n[0] |= 0x80
+	n[len(n)-1] |= 1
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: 65537}
 }

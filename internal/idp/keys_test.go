@@ -85,6 +85,7 @@ func TestStaleKeysAreUsedWhileTheEndpointIsDown(t *testing.T) {
 
 func TestConcurrentSignInsShareOneJWKSFetch(t *testing.T) {
 	f := idptest.New(t)
+	f.RegisterRedirect(redirect)
 	reg := f.Registry()
 	var wg sync.WaitGroup
 	errs := make(chan error, 24)
@@ -118,6 +119,7 @@ func TestConcurrentSignInsShareOneJWKSFetch(t *testing.T) {
 func TestSlowJWKSIsCutByTheContext(t *testing.T) {
 	f := idptest.New(t)
 	f.Set(idptest.SlowJWKS)
+	f.RegisterRedirect(redirect)
 	p, _ := f.Registry().Provider("google")
 	cfg := f.Config("google")
 	cb, _ := f.Authorize(p.AuthURL(idp.AuthParams{ClientID: cfg.ClientID, RedirectURI: redirect, State: "s", Nonce: "n"}))
@@ -153,6 +155,7 @@ func TestObserverSeesTheRequests(t *testing.T) {
 
 func TestAppleFirstSignInHasTheUserField(t *testing.T) {
 	f := idptest.New(t)
+	f.RegisterRedirect(redirect)
 	f.SetUser("apple", idptest.User{Subject: "s1", Email: "a@example.com", EmailVerified: true, Name: "Ada Lovelace"})
 	p, _ := f.Registry().Provider("apple")
 	cfg := f.Config("apple")

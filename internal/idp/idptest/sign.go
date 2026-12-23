@@ -158,7 +158,7 @@ func (f *Fake) keys(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	var keys []any
 	if f.has(JWKSWeakKeys) {
-		keys = append(keys, jose.JSONWebKey{Key: &weakRSAKey().PublicKey, KeyID: "weak", Use: "sig", Algorithm: "RS256"},
+		keys = append(keys, jose.JSONWebKey{Key: weakPublicKey(), KeyID: "weak", Use: "sig", Algorithm: "RS256"},
 			jose.JSONWebKey{Key: &f.appleKey.PublicKey, KeyID: "ec", Use: "sig"})
 	} else {
 		for _, i := range published {

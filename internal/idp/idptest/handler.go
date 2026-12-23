@@ -67,8 +67,11 @@ func (f *Fake) auth(w http.ResponseWriter, r *http.Request, provider string) {
 	case q.Get("response_type") != "code":
 		fail("response_type must be code")
 		return
-	case q.Get("redirect_uri") == "" || q.Get("state") == "" || q.Get("nonce") == "":
-		fail("redirect_uri, state and nonce are required")
+	case f.registered(q.Get("redirect_uri")) == "":
+		fail("redirect_uri is not registered (Fake.RegisterRedirect)")
+		return
+	case q.Get("state") == "" || q.Get("nonce") == "":
+		fail("state and nonce are required")
 		return
 	case provider == "apple" && q.Get("response_mode") != "form_post":
 		fail("Apple needs response_mode=form_post for these scopes")
@@ -120,7 +123,7 @@ func (f *Fake) auth(w http.ResponseWriter, r *http.Request, provider string) {
 // respond sends the person back to redirect_uri: a 303 with a query for
 // Google, and the page with an auto-submitted POST form for Apple.
 func (f *Fake) respond(w http.ResponseWriter, provider string, q url.Values, extra url.Values, errCode string) {
-	redirect, err := url.Parse(q.Get("redirect_uri"))
+	redirect, err := url.Parse(f.registered(q.Get("redirect_uri")))
 	if err != nil {
 		http.Error(w, "bad redirect_uri", http.StatusBadRequest)
 		return
@@ -272,11 +275,12 @@ func (f *Fake) clientAuthOK(provider string, form url.Values) bool {
 // and defects. Body: {"clear":true,"defects":["expired"],"users":{"google":{...}},"rotate":true,"manual":true}.
 func (f *Fake) control(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Clear   bool            `json:"clear"`
-		Defects []Defect        `json:"defects"`
-		Users   map[string]User `json:"users"`
-		Rotate  bool            `json:"rotate"`
-		Manual  *bool           `json:"manual"`
+		Clear     bool            `json:"clear"`
+		Defects   []Defect        `json:"defects"`
+		Users     map[string]User `json:"users"`
+		Rotate    bool            `json:"rotate"`
+		Redirects []string        `json:"redirects"`
+		Manual    *bool           `json:"manual"`
 	}
 	if r.Method != http.MethodPost || json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in) != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -291,6 +295,9 @@ func (f *Fake) control(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Rotate {
 		f.Rotate(false)
+	}
+	for _, r := range in.Redirects {
+		f.RegisterRedirect(r)
 	}
 	if in.Manual != nil {
 		f.SetManualApproval(*in.Manual)
