@@ -15,7 +15,7 @@ spec:
     repoURL: ghcr.io/tugrahq/charts
     chart: tugra
     # The chart version is the Tugra version. Pin it, change it to upgrade.
-    targetRevision: 1.0.0 # x-release-please-version
+    targetRevision: 1.1.0 # x-release-please-version
     helm:
       releaseName: tugra
       valuesObject:

@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.1.0](https://github.com/tugrahq/tugra/compare/v1.0.0...v1.1.0) (2026-12-23)
+
+
+### Features
+
+* add the management API and file keys for social sign-in providers ([#312](https://github.com/tugrahq/tugra/issues/312)) ([f86b2ca](https://github.com/tugrahq/tugra/commit/f86b2cab01202b860eac9d81a999b53b8fe4f265))
+* add the provider layer for Google and Apple sign-in ([#311](https://github.com/tugrahq/tugra/issues/311)) ([399c013](https://github.com/tugrahq/tugra/commit/399c0136c8aecb368e9dcacad15c479ad22b556c))
+* add the schema, provider store and linking rules for social sign-in ([#310](https://github.com/tugrahq/tugra/issues/310)) ([f929054](https://github.com/tugrahq/tugra/commit/f9290545f779b737c82bd5cc3a0071f970ef1a84))
+* panel screens, guide and end-to-end tests for Google and Apple sign-in ([#314](https://github.com/tugrahq/tugra/issues/314)) ([62c0174](https://github.com/tugrahq/tugra/commit/62c017470123e3ccfebb3174cd8897c473045325))
+* sign in with Google and Apple ([#313](https://github.com/tugrahq/tugra/issues/313)) ([9d321db](https://github.com/tugrahq/tugra/commit/9d321db4b32d8ad2903f379106c945194871fa92))
+
+
+### Bug Fixes
+
+* do not let a redirect to the sign-in page fail the release test ([#300](https://github.com/tugrahq/tugra/issues/300)) ([f5a8a8f](https://github.com/tugrahq/tugra/commit/f5a8a8ffe3f95a23a443b439a537c0612b134e70))
+* harden Google and Apple sign-in after review ([#316](https://github.com/tugrahq/tugra/issues/316)) ([b74d988](https://github.com/tugrahq/tugra/commit/b74d98808c6a25b010023f687158d9001f1a847d))
+* make the changed-ticket test really change the ticket ([#315](https://github.com/tugrahq/tugra/issues/315)) ([16ec930](https://github.com/tugrahq/tugra/commit/16ec93095ff8a26fd34ec57345cd3d6b344fa162))
+
 ## [1.0.0](https://github.com/tugrahq/tugra/compare/v0.14.0...v1.0.0) (2026-12-23)
 
 
