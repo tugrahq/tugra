@@ -67,6 +67,16 @@ Create an empty database and a user that owns it. Tugra creates its tables at st
 createdb tugra
 ```
 
+### Behind PgBouncer
+
+Tugra works behind PgBouncer in transaction pool mode (the pooler of CloudNativePG), with `auth_query` and TLS. After release 0.13.1 the migration lock is a transaction level advisory lock, so replicas that start together take turns and no lock stays on a pooled connection. Release 0.13.1 and earlier took a session level lock, which a pooler in transaction mode can lose or leak, so replicas could run the same migration at once (`duplicate key value violates unique constraint "pg_type_typname_nsp_index"`) or a later start could hang; behind such a pooler, upgrade before you add replicas. What you need:
+
+- A pool of at least 2 server connections for the database and user (`default_pool_size`, the default is 20). The replica that migrates holds one connection for the lock while the migrations use another. Replicas that wait for the lock hold none.
+- PgBouncer 1.21 or newer, with `max_prepared_statements` above 0 (the default is 200 since 1.21). Tugra uses prepared statements. Older PgBouncer, or `max_prepared_statements = 0`, fails with `prepared statement ... already exists`. The modes of pgx that avoid prepared statements (`default_query_exec_mode=exec` or `simple_protocol`) do not work with Tugra either, so they are no way out.
+- Tugra sets no session state: no `SET`, no `LISTEN`, no session level lock. Its other advisory locks are transaction level. `/readyz` uses its own connection and only pings.
+
+CI tests this every night (`scripts/pgbouncer/test.sh`): three replicas started at the same moment on an empty database and on one with pending migrations (applied by release 0.12.3 first), then sign-in, token, code exchange, refresh and UserInfo under load, behind PgBouncer 1.25.1 and 1.24.1 in transaction mode with a pool of 2 and TLS, in front of PostgreSQL 18. It fails on a failed start, a migration applied twice, a leaked advisory lock or an error in the logs.
+
 ## 3. Choose the settings
 
 Settings that are needed before the database can be read come from environment variables. See [Bootstrap settings](architecture.md#bootstrap-settings) for all of them.

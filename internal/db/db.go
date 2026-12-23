@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-	"github.com/pressly/goose/v3/lock"
 )
 
 const (
@@ -72,17 +71,15 @@ func OpenProbe(ctx context.Context, pool *pgxpool.Pool) *pgxpool.Pool {
 	return probe
 }
 
-// Migrate applies the pending migrations. A PostgreSQL advisory lock makes
-// replicas that start together take turns.
+// Migrate applies the pending migrations. A PostgreSQL advisory lock, held by a
+// transaction (see txLocker), makes replicas that start together take turns. It
+// is safe behind a pooler in transaction mode and needs two server connections.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
 	}
-	locker, err := lock.NewPostgresSessionLocker()
-	if err != nil {
-		return err
-	}
+	locker := &txLocker{}
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
 

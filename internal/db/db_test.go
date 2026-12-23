@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/tugrahq/tugra/internal/dbtest"
 )
 
@@ -105,5 +106,87 @@ func TestProbeKeepsOneConnectionAndAnswersWhenThePoolIsBusy(t *testing.T) {
 	defer cancel()
 	if err := probe.Ping(pingCtx); err != nil {
 		t.Fatalf("the probe waited for the pool of requests: %v", err)
+	}
+}
+
+func TestMigrationLockIsHeldByATransactionAndReleased(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Open(ctx, dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer func() { _ = sqlDB.Close() }()
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	l := &txLocker{}
+	if err := l.SessionLock(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	// Another connection cannot take the lock, in either flavour, while it is held.
+	var got bool
+	if err := pool.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", migrationLockID).Scan(&got); err != nil || got {
+		t.Fatalf("lock taken twice: got %v, err %v", got, err)
+	}
+	if err := l.SessionUnlock(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	// Free again, for both flavours: the unlock left nothing behind.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var free bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", migrationLockID).Scan(&free); err != nil || !free {
+		t.Fatalf("lock not free after the unlock: %v, err %v", free, err)
+	}
+	if err := l.SessionUnlock(ctx, conn); err != nil {
+		t.Fatalf("a second unlock must do nothing: %v", err)
+	}
+}
+
+func TestMigrationLockWaitsForTheHolder(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Open(ctx, dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer func() { _ = sqlDB.Close() }()
+	c1, _ := sqlDB.Conn(ctx)
+	c2, _ := sqlDB.Conn(ctx)
+	defer func() { _ = c1.Close(); _ = c2.Close() }()
+
+	first, second := &txLocker{}, &txLocker{}
+	if err := first.SessionLock(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- second.SessionLock(ctx, c2) }()
+	select {
+	case err := <-done:
+		t.Fatalf("second replica got the lock while the first holds it: %v", err)
+	case <-time.After(1200 * time.Millisecond):
+	}
+	if err := first.SessionUnlock(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second replica did not get the lock after the release")
+	}
+	if err := second.SessionUnlock(ctx, c2); err != nil {
+		t.Fatal(err)
 	}
 }
