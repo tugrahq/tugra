@@ -1,9 +1,7 @@
 package idptest
 
 import (
-	"crypto"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -113,22 +111,34 @@ func (f *Fake) sign(hdr, claims map[string]any, key *rsa.PrivateKey) string {
 		mac.Write([]byte(in))
 		return in + "." + b64(mac.Sum(nil))
 	}
-	h := crypto.SHA256
+	alg := jose.RS256
 	if f.has(AlgRS384) {
-		h, hdr["alg"] = crypto.SHA384, "RS384"
+		alg = jose.RS384
 	}
-	in := b64(mustJSON(hdr)) + "." + b64(mustJSON(claims))
-	digest := h.New()
-	digest.Write([]byte(in))
-	signature, err := rsa.SignPKCS1v15(rand.Reader, key, h, digest.Sum(nil))
+	var signingKey any = key
+	if kid, ok := hdr["kid"].(string); ok {
+		signingKey = jose.JSONWebKey{Key: key, KeyID: kid}
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: signingKey}, (&jose.SignerOptions{}).WithType("JWT"))
+	if err != nil {
+		panic(err)
+	}
+	obj, err := signer.Sign(mustJSON(claims))
+	if err != nil {
+		panic(err)
+	}
+	token, err := obj.CompactSerialize()
 	if err != nil {
 		panic(err)
 	}
 	if f.has(BadSignature) {
-		signature[len(signature)-1] ^= 0xff
-		signature[0] ^= 0xff
+		i := strings.LastIndex(token, ".")
+		sig, _ := base64.RawURLEncoding.DecodeString(token[i+1:])
+		sig[0] ^= 0xff
+		sig[len(sig)-1] ^= 0xff
+		token = token[:i+1] + b64(sig)
 	}
-	return in + "." + b64(signature)
+	return token
 }
 
 func mustJSON(v any) []byte {
