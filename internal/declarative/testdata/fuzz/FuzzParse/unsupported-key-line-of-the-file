@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{version: 1, tenants: [{id: acme, name: Acme, settings: {password_min_length: 8}}]}")

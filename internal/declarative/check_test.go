@@ -39,6 +39,29 @@ func TestErrorsNameTheLine(t *testing.T) {
 	}
 }
 
+// An unsupported key is reported at its line in the file, also where the
+// file is written in a way that the decoder lays out differently when it
+// reads the document again: flow style, comments, blank lines, anchors.
+func TestAnUnsupportedKeyIsReportedAtItsLineInTheFile(t *testing.T) {
+	for name, tc := range map[string]struct{ file, want string }{
+		"flow mapping":  {"version: 1\ntenants:\n  - {id: acme, name: Acme, settings: {password_min_length: 8}}\n", `line 3: tenants[0] (acme).settings: "password_min_length"`},
+		"flow settings": {"version: 1\ntenants:\n  - id: acme\n    settings: {password_min_length: 8}\n", `line 4: tenants[0] (acme).settings: "password_min_length"`},
+		"comments":      {"# a\n# b\n# c\nversion: 1\n# d\ntenants:\n  - id: acme\n    # e\n    # f\n    settings:\n      # g\n      access_token_ttl: 5m\n", `line 12: tenants[0] (acme).settings: "access_token_ttl"`},
+		"blank lines":   {"version: 1\n\n\n\ntenants:\n\n  - id: acme\n\n\n    settings:\n      password_min_length: 8\n", `line 11: tenants[0] (acme).settings: "password_min_length"`},
+		"one line":      {"{version: 1, tenants: [{id: acme, name: Acme, settings: {password_min_length: 8}}]}", `line 1: tenants[0] (acme).settings: "password_min_length"`},
+		"system":        {"version: 1\nsystem: {settings: {password_min_length: 8}}\n", `line 2: system.settings: "password_min_length"`},
+		"crlf":          {"version: 1\r\ntenants:\r\n  - id: acme\r\n    settings:\r\n      password_min_length: 8\r\n", `line 5: tenants[0] (acme).settings: "password_min_length"`},
+		"cr and ls":     {"version: 1\rtenants:\u2028  - id: acme\u0085    settings: {password_min_length: 8}", `line 4: tenants[0] (acme).settings: "password_min_length"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := declarative.Parse([]byte(tc.file), declarative.Env{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q in: %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestAMissingKeyIsReportedAtItsObject(t *testing.T) {
 	_, err := declarative.Parse([]byte("version: 1\nsystem:\n  clients:\n    - id: a\n      grants: [client_credentials]\n"), declarative.Env{})
 	if err == nil || !strings.Contains(err.Error(), "line 4: system.clients[0] (a): a client needs a secret") {
