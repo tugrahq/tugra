@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("version: 1\n\n\n\ntenants:\n\n  - id: acme\n\n\n    settings:\n      password_min_length: 8\n")

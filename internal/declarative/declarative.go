@@ -394,7 +394,13 @@ func (v *validator) check(path string, err error) {
 // unsupported reports a key that the format names and this release lacks.
 func (v *validator) unsupported(path, key string, n yaml.Node) {
 	if n.Kind != 0 {
-		v.errs = append(v.errs, fmt.Errorf("line %d: %s: %q is not supported by this version", n.Line, path, key))
+		// The line is the key's line in the file. The node itself comes from
+		// the re-encoded document, whose lines are not those of the file.
+		msg := fmt.Sprintf("%s: %q is not supported by this version", path, key)
+		if line := v.line(path + "." + key); line > 0 {
+			msg = fmt.Sprintf("line %d: %s", line, msg)
+		}
+		v.errs = append(v.errs, errors.New(msg))
 	}
 }
 
