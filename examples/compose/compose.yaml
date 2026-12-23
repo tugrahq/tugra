@@ -16,7 +16,7 @@ services:
     <<: *hardening
     # Pin a release. Never latest. TUGRA_IMAGE is for a test with an image built
     # from a checkout.
-    image: ${TUGRA_IMAGE:-ghcr.io/tugrahq/tugra:1.0.0} # x-release-please-version
+    image: ${TUGRA_IMAGE:-ghcr.io/tugrahq/tugra:1.1.0} # x-release-please-version
     user: "65532:65532"
     # No port is published. The proxy reaches Tugra on the network "frontend".
     expose: ["8080"]
