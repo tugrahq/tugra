@@ -52,6 +52,36 @@ jobs:
           persist-credentials: false
       - run: scripts/conformance/run.sh
 
+  # ---- PgBouncer in transaction mode -----------------------------------------
+  pgbouncer:
+    # Three replicas started together behind PgBouncer in transaction pool mode
+    # in front of PostgreSQL 18 (scripts/pgbouncer/test.sh): empty database and
+    # pending migrations of the previous release, then load. One entry of the
+    # matrix per PgBouncer version.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pgbouncer: ["1.25.1", "1.24.1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          go build -o tugra ./cmd/tugra
+          docker create --name previous ghcr.io/tugrahq/tugra:0.12.3
+          docker cp previous:/tugra tugra-previous
+          docker rm previous
+      - run: scripts/pgbouncer/test.sh
+        env:
+          TUGRA_BIN: ${{ github.workspace }}/tugra
+          TUGRA_OLD_BIN: ${{ github.workspace }}/tugra-previous
+          PGBOUNCER_IMAGE: ghcr.io/cloudnative-pg/pgbouncer:${{ matrix.pgbouncer }}
+
   # ---- Group: fuzzing, load and soak (#223 to #227 add their jobs here) -----
 
   # ---- #223: compatibility with real OpenID clients --------------------------
@@ -578,7 +608,7 @@ jobs:
     # run of main by hand) a failure opens or updates the issue, and a green run
     # closes it. A run by hand on another branch reports only with `report`.
     runs-on: ubuntu-latest
-    needs: [conformance, clients, argocd-guide, resilience, load-trend, soak, panel-e2e-browsers, visual, docs-examples, docs-links, fresh-install, schemathesis, trivy-image, trivy-fs, gitleaks, zap-baseline, zap-api]
+    needs: [conformance, pgbouncer, clients, argocd-guide, resilience, load-trend, soak, panel-e2e-browsers, visual, docs-examples, docs-links, fresh-install, schemathesis, trivy-image, trivy-fs, gitleaks, zap-baseline, zap-api]
     if: >-
       always() && !cancelled() &&
       (github.ref == 'refs/heads/main' || inputs.report == true)

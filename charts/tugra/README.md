@@ -74,6 +74,7 @@ Helm would read `${...}` as plain text, so no escaping is needed. Do not give a 
 ## Replicas, probes and updates
 
 - `replicaCount` is 2 by default. Replicas share the database. The first start of every replica waits for a database lock, so migrations and the file are applied by one replica at a time, and a rolling update is safe: migrations only add.
+- Behind PgBouncer in transaction mode (the CloudNativePG pooler) the migration lock is a table lock with a lease, and it works after release 0.13.1. PgBouncer must be 1.21 or newer with `max_prepared_statements` above 0 (the default). See [Behind PgBouncer](../../docs/installation.md#behind-pgbouncer).
 - `/healthz` is the liveness probe and `/readyz` (the database answers) the readiness probe. Tugra opens the database, migrates and applies the file before it listens, so a startup probe on `/healthz` allows up to `startupFailureThreshold * 5` seconds (five minutes by default) before liveness starts.
 - The rolling update has `maxUnavailable: 0` and `maxSurge: 1`: the old pod stays until the new one is ready. A stopping pod lets running requests finish for 15 seconds.
 - `podDisruptionBudget` allows one pod to be unavailable. A single replica with the budget on blocks a node drain: set `podDisruptionBudget.enabled=false` then.

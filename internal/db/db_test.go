@@ -16,7 +16,8 @@ var discard = slog.New(slog.DiscardHandler)
 
 func TestMigrateFromSeveralReplicasAtOnce(t *testing.T) {
 	ctx := context.Background()
-	pool, err := Open(ctx, dbtest.New(t), discard)
+	url := dbtest.New(t)
+	pool, err := Open(ctx, url, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +26,17 @@ func TestMigrateFromSeveralReplicasAtOnce(t *testing.T) {
 	}
 	defer pool.Close()
 
+	// Every replica has a pool of its own, as in production.
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if err := Migrate(ctx, pool); err != nil {
+			own, err := Open(ctx, url, discard)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer own.Close()
+			if err := Migrate(ctx, own); err != nil {
 				t.Error(err)
 			}
 		})
@@ -105,5 +113,51 @@ func TestProbeKeepsOneConnectionAndAnswersWhenThePoolIsBusy(t *testing.T) {
 	defer cancel()
 	if err := probe.Ping(pingCtx); err != nil {
 		t.Fatalf("the probe waited for the pool of requests: %v", err)
+	}
+}
+
+func TestMigrateTakesNoSessionOrTransactionLock(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Open(ctx, dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var advisory, held int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'").Scan(&advisory); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM goose_lock WHERE locked").Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	if advisory != 0 || held != 0 {
+		t.Fatalf("after Migrate: %d advisory locks, %d table locks held", advisory, held)
+	}
+	// A second run finds nothing to do and takes the lock again.
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateTakesOverTheLockOfACrashedReplica(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Open(ctx, dbtest.New(t), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	// A replica that died while it held the lock: its lease has run out.
+	_, err = pool.Exec(ctx, "UPDATE goose_lock SET locked = true, locked_by = 'dead', lease_expires_at = now() - interval '1 minute'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("a lock with an expired lease must not block: %v", err)
 	}
 }
