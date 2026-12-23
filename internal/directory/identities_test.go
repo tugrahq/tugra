@@ -287,14 +287,18 @@ func TestResolveSocialKnownIdentityWinsOverTheAddress(t *testing.T) {
 	}
 	// The address at the provider changed to the address of someone else, and is
 	// not even verified any more: the subject decides.
-	for name, c := range map[string]SocialClaims{
-		"another address": {Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: true},
-		"unverified":      {Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: false},
-		"no address":      {Provider: "google", Subject: "ada-sub"},
+	// In this order: the last one leaves the address of the identity empty.
+	for _, step := range []struct {
+		name string
+		c    SocialClaims
+	}{
+		{"another address", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: true}},
+		{"unverified", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: false}},
+		{"no address", SocialClaims{Provider: "google", Subject: "ada-sub"}},
 	} {
-		r, err := ResolveSocial(ctx, f.pool, "acme", c, false)
+		r, err := ResolveSocial(ctx, f.pool, "acme", step.c, false)
 		if err != nil || r.Outcome != OutcomeSignedIn || r.User.ID != ada.ID || r.IdentityID != first.IdentityID || r.How != "" {
-			t.Errorf("%s: %+v, %v", name, r, err)
+			t.Errorf("%s: %+v, %v", step.name, r, err)
 		}
 	}
 	if f.count("SELECT count(*) FROM user_identities WHERE user_id = $1", grace.ID) != 0 {
