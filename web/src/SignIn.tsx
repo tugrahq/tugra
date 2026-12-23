@@ -10,6 +10,7 @@ import {
   type Session,
   type Step,
 } from "./api";
+import { Wordmark } from "./Wordmark";
 
 /** What the form shows now. */
 export type View =
@@ -73,72 +74,72 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
   };
   return (
     <main className="signin">
-      <div className="wordmark">Tugra</div>
-      <form onSubmit={submit} aria-labelledby="signin-title">
-        <h1 id="signin-title" className="muted">
-          {realm === "system" ? "Sign in" : `Sign in to ${realm}`}
-        </h1>
-        {view.kind === "password" && (
-          <>
-            <Field id="login" label="Email or username" autoComplete="username" autoFocus />
-            <Field id="password" label="Password" type="password" autoComplete="current-password" />
-          </>
-        )}
-        {view.kind === "code" && (
-          <>
-            <p className="muted">Enter the 6-digit code from your authenticator app.</p>
-            <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
-          </>
-        )}
-        {view.kind === "proof" && (
-          <>
-            <p className="muted">This site requires a second step. To set up the first one, you need a code besides your password.</p>
-            <Field id="enrolment-code" label="Enrolment code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
-            <p className="muted">If you cannot get email, ask an administrator for a code.</p>
-          </>
-        )}
-        {view.kind === "enrol" && (
-          <>
-            <p className="muted">Your account needs a second step. Scan this code with an authenticator app, then enter the 6-digit code it shows.</p>
-            {view.enrolment === null ? (
-              <p className="muted">Preparing the code…</p>
-            ) : (
-              <>
-                <svg className="qr" role="img" aria-label="QR image for your authenticator app" viewBox={`-2 -2 ${view.enrolment.qr.size + 4} ${view.enrolment.qr.size + 4}`} shapeRendering="crispEdges">
-                  <path d={view.enrolment.qr.path} />
-                </svg>
-                <p className="muted">
-                  Or type this key: <span className="secret">{groups(view.enrolment.secret)}</span>
-                </p>
-              </>
-            )}
-            <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
-          </>
-        )}
-        {notice !== "" && (
-          <p className="muted" role="status">
-            {notice}
-          </p>
-        )}
-        {error !== "" && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <button type="submit" className="primary" disabled={busy || (view.kind === "enrol" && view.enrolment === null)}>
-          {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : view.kind === "proof" ? "Continue" : "Turn on and sign in"}
-        </button>
-        {view.kind === "proof" && onSend !== undefined && (
-          <button type="button" className="link" disabled={busy} onClick={onSend}>
-            Send me a code by email
+      <div className="signin-card">
+        <Wordmark />
+        <form onSubmit={submit} aria-labelledby="signin-title">
+          <h1 id="signin-title">{realm === "system" ? "Sign in" : `Sign in to ${realm}`}</h1>
+          {view.kind === "password" && (
+            <>
+              <Field id="login" label="Email or username" autoComplete="username" autoFocus />
+              <Field id="password" label="Password" type="password" autoComplete="current-password" />
+            </>
+          )}
+          {view.kind === "code" && (
+            <>
+              <p className="muted">Enter the 6-digit code from your authenticator app.</p>
+              <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+            </>
+          )}
+          {view.kind === "proof" && (
+            <>
+              <p className="muted">This site requires a second step. To set up the first one, you need a code besides your password.</p>
+              <Field id="enrolment-code" label="Enrolment code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+              <p className="muted">If you cannot get email, ask an administrator for a code.</p>
+            </>
+          )}
+          {view.kind === "enrol" && (
+            <>
+              <p className="muted">Your account needs a second step. Scan this code with an authenticator app, then enter the 6-digit code it shows.</p>
+              {view.enrolment === null ? (
+                <p className="muted">Preparing the code…</p>
+              ) : (
+                <>
+                  <svg className="qr" role="img" aria-label="QR image for your authenticator app" viewBox={`-2 -2 ${view.enrolment.qr.size + 4} ${view.enrolment.qr.size + 4}`} shapeRendering="crispEdges">
+                    <path d={view.enrolment.qr.path} />
+                  </svg>
+                  <p className="muted">
+                    Or type this key: <span className="secret">{groups(view.enrolment.secret)}</span>
+                  </p>
+                </>
+              )}
+              <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+            </>
+          )}
+          {notice !== "" && (
+            <p className="muted" role="status">
+              {notice}
+            </p>
+          )}
+          {error !== "" && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="primary" disabled={busy || (view.kind === "enrol" && view.enrolment === null)}>
+            {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : view.kind === "proof" ? "Continue" : "Turn on and sign in"}
           </button>
-        )}
-        {view.kind !== "password" && (
-          <button type="button" className="link" onClick={onBack}>
-            Start again
-          </button>
-        )}
-      </form>
+          {view.kind === "proof" && onSend !== undefined && (
+            <button type="button" className="link" disabled={busy} onClick={onSend}>
+              Send me a code by email
+            </button>
+          )}
+          {view.kind !== "password" && (
+            <button type="button" className="link" onClick={onBack}>
+              Start again
+            </button>
+          )}
+        </form>
+      </div>
     </main>
   );
 }

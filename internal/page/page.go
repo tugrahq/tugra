@@ -18,33 +18,52 @@ import (
 
 // style is the only style of the pages. The policy names its hash, so inline
 // style is allowed for it and for nothing else. Sizes are relative, so the pages
-// read well at 320 px and when the text is enlarged; the colors keep a contrast
-// of at least 4.5 to 1 in the light and the dark scheme.
+// read well at 320 px and when the text is enlarged. The colors are the tokens
+// of the panel (web/src/theme.css): a graphite ramp and one accent, the seal
+// red. Text keeps a contrast of at least 4.5 to 1 and the edge of a field 3 to 1,
+// in the light and the dark scheme. Only colors change on hover, in 120 ms.
 const style = `
-:root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--text:#1a1d21;--muted:#4a5159;--line:#8a9199;--accent:#0b5cad;--accent-text:#fff;--error-bg:#fdecea;--error-text:#8a1c14}
-@media (prefers-color-scheme:dark){:root{--bg:#14171a;--card:#1d2125;--text:#eceef0;--muted:#b4bac1;--line:#79818a;--accent:#7db7f5;--accent-text:#0b1a2a;--error-bg:#3b1d1a;--error-text:#ffb4aa}}
+:root{color-scheme:light dark;--bg:#f7f7f6;--card:#fff;--hover:#f0f0ee;--text:#1c1c1a;--muted:#55554f;--hair:rgba(24,24,22,.1);--line:#8a8a86;--accent:#9b2c2f;--accent-text:#fff;--error-bg:#fdf0e6;--error-text:#8a3705;--error-edge:#b54708}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--card:#191919;--hover:#222;--text:#ececea;--muted:#b0b0aa;--hair:rgba(240,240,236,.09);--line:#7b7b76;--accent:#e0706f;--accent-text:#1a0b0b;--error-bg:#3a2417;--error-text:#f6b184;--error-edge:#f08a4b}}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;background:var(--bg);color:var(--text);font:1rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{width:100%;max-width:24rem;background:var(--card);padding:1.5rem;border-radius:.5rem;box-shadow:0 1px 3px rgba(0,0,0,.25)}
-h1{margin:0 0 1rem;font-size:1.5rem;line-height:1.25}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;background:var(--bg);color:var(--text);font:.875rem/1.4286 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:26rem;background:var(--card);padding:2rem;border:1px solid var(--hair);border-radius:.75rem}
+h1{margin:0 0 .5rem;font-size:1.5rem;line-height:2rem;font-weight:500}
+h2{margin:1.5rem 0 .75rem;padding-top:1.5rem;border-top:1px solid var(--hair);font-size:.875rem;line-height:1.25rem;font-weight:500}
+h1+h2{margin-top:1.5rem;padding-top:0;border-top:0}
+form{margin:0 0 1rem}
 p{margin:0 0 1rem;overflow-wrap:anywhere}
-label{display:block;margin-bottom:.25rem;font-weight:600}
-input[type=text],input[type=password],input[type=email]{display:block;width:100%;margin-bottom:1rem;padding:.625rem .75rem;border:1px solid var(--line);border-radius:.375rem;background:var(--card);color:var(--text);font:inherit}
-button{width:100%;padding:.75rem;border:0;border-radius:.375rem;background:var(--accent);color:var(--accent-text);font:inherit;font-weight:600;cursor:pointer}
-input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.alert{margin:0 0 1rem;padding:.75rem;border-radius:.375rem;background:var(--error-bg);color:var(--error-text)}
+label{display:block;margin-bottom:.25rem;font-size:.8125rem;color:var(--muted)}
+input[type=text],input[type=password],input[type=email]{display:block;width:100%;height:2.5rem;margin-bottom:1rem;padding:0 .75rem;border:1px solid var(--line);border-radius:.5rem;background:var(--card);color:var(--text);font:inherit}
+button{display:block;width:100%;height:2.5rem;padding:0 1rem;border:1px solid var(--accent);border-radius:.5rem;background:var(--accent);color:var(--accent-text);font:inherit;font-weight:500;cursor:pointer;transition:filter .12s,background-color .12s,border-color .12s}
+button:hover{filter:brightness(1.06)}
+button.secondary{width:auto;height:2rem;border-color:var(--line);background:var(--card);color:var(--text);font-weight:400}
+button.secondary:hover{background:var(--hover);filter:none}
+form>button.secondary{width:100%;height:2.5rem}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.alert{margin:0 0 1rem;padding:.75rem;border-radius:.5rem;border-left:3px solid var(--error-edge);background:var(--error-bg);color:var(--error-text)}
 .muted{color:var(--muted)}
 a{color:var(--accent)}
+ul{margin:0 0 1rem;padding:0;list-style:none}
+li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;padding:.75rem 0;border-bottom:1px solid var(--hair)}
+li:last-child{border-bottom:0}
 .after{margin:1rem 0 0;text-align:center}
 .qr{text-align:center}
-.qr img{width:100%;max-width:14rem;height:auto;border:1px solid var(--line)}
-.secret{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.0625rem;letter-spacing:.05em}
-.brand{margin:0 0 1rem;text-align:center;font-weight:600}
+.qr img{width:100%;max-width:14rem;height:auto;border:1px solid var(--line);border-radius:.5rem}
+.secret{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9375rem;letter-spacing:.05em}
+.wordmark{margin:0 0 2rem;font-size:1.25rem;line-height:1.5rem;font-weight:500}
+.brand{margin:0 0 2rem;font-weight:500}
 .brand img{max-width:100%;max-height:4rem}
 .brand p{margin:.5rem 0 0}
+@media (max-width:30rem){main{padding:1.5rem}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 `
 
-const layout = `<!doctype html>
+// wordmark is the one place where the name of the product is drawn: the text
+// Tugra, with no mark. A logo of the product replaces this one definition (#190).
+const wordmark = `{{define "wordmark"}}<div class="wordmark">Tugra</div>{{end}}`
+
+const layout = wordmark + `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -56,6 +75,7 @@ const layout = `<!doctype html>
 <body>
 <main>
 {{if or .Name .Logo}}<header class="brand">{{with .Logo}}<img src="{{.}}" alt="{{if not $.Name}}Logo{{end}}">{{end}}{{with .Name}}<p>{{.}}</p>{{end}}</header>
+{{else}}{{template "wordmark"}}
 {{end}}{{template "content" .Data}}
 </main>
 </body>

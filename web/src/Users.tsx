@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { TenantPicker, type Context } from "./context";
+import type { Context } from "./context";
 import { createUser, holds, invite, listInvitations, listUsers, resendInvitation, revokeInvitation, roleIds, formatTime, titleOf, type Invitation, type User } from "./manage";
 import { userPath, usersPath } from "./route";
-import { ConfirmButton, Field, Header, ListFooter, Notice, Status, useAction, useLoad, usePaged } from "./ui";
+import { Icon } from "./icons";
+import { Avatar, ConfirmButton, Field, Header, ListFooter, Notice, Status, useAction, useLoad, usePaged } from "./ui";
 
 export function stateTone(state: User["state"]): "ok" | "warn" | "off" {
   return state === "active" ? "ok" : state === "invited" ? "warn" : "off";
@@ -61,11 +62,6 @@ export function UsersScreen(props: { ctx: Context; view: "users" | "invitations"
         />
       )}
       {panel === "create" && <CreateForm ctx={ctx} onCancel={() => setPanel("none")} />}
-      {ctx.caller.system && (
-        <div className="toolbar">
-          <TenantPicker ctx={ctx} pathFor={(t) => usersPath(t, view === "invitations" ? "invitations" : "")} />
-        </div>
-      )}
       {ctx.tenant !== "system" && (
         <div className="tabbar">
           <Tabs ctx={ctx} current={view} />
@@ -96,15 +92,21 @@ function UserList(props: { ctx: Context; version: number }) {
         <label htmlFor="q" className="visually-hidden">
           Search users
         </label>
-        <input id="q" type="search" value={typed} placeholder="Search by name, email or username" maxLength={100} onChange={(e) => setTyped(e.target.value)} />
+        <div className="search-box">
+          <Icon name="search" />
+          <input id="q" type="search" value={typed} placeholder="Search by name, email or username" maxLength={100} onChange={(e) => setTyped(e.target.value)} />
+        </div>
         <button type="submit">Search</button>
       </form>
       <ul className="rows" aria-label="Users">
         {paged.items.map((u) => (
           <li key={u.id}>
-            <div>
-              <a href={userPath(u.id, ctx.tenantParam)}>{titleOf(u)}</a>
-              <div className="muted">{[u.email, u.username].filter((x) => x !== "" && x !== titleOf(u)).join(" · ")}</div>
+            <div className="who">
+              <Avatar name={titleOf(u)} />
+              <div>
+                <a href={userPath(u.id, ctx.tenantParam)}>{titleOf(u)}</a>
+                <div className="mono muted">{[u.email, u.username].filter((x) => x !== "" && x !== titleOf(u)).join(" · ")}</div>
+              </div>
             </div>
             <Status tone={stateTone(u.state)}>{stateWord(u.state)}</Status>
           </li>

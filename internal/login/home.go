@@ -48,9 +48,9 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 <label for="session_password">Current password</label>
 <input id="session_password" name="password" type="password" autocomplete="current-password" required>
 <ul>
-{{range .Sessions}}<li>{{.Name}}, last used {{.Used}}{{if .Current}}. This browser.{{else}} <button type="submit" name="end" value="{{.ID}}">Sign out</button>{{end}}</li>
+{{range .Sessions}}<li>{{.Name}}, last used {{.Used}}{{if .Current}}. This browser.{{else}} <button type="submit" class="secondary" name="end" value="{{.ID}}">Sign out</button>{{end}}</li>
 {{end}}</ul>
-{{if .Others}}<button type="submit" name="action" value="others">Sign out everywhere else</button>
+{{if .Others}}<button type="submit" class="secondary" name="action" value="others">Sign out everywhere else</button>
 {{end}}</form>{{end}}`)
 
 type homeSession struct {

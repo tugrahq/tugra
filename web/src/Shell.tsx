@@ -3,15 +3,36 @@ import { signOut, type Session } from "./api";
 import { AuditScreen } from "./AuditLog";
 import { ClientDetail } from "./ClientDetail";
 import { ClientsScreen } from "./Clients";
-import { contextOf, keptTenant } from "./context";
+import { contextOf, keptTenant, TenantPicker } from "./context";
+import { Icon, type IconName } from "./icons";
 import { holds, me, tenantOf } from "./manage";
 import { RoleDetail } from "./RoleDetail";
 import { RolesScreen } from "./Roles";
 import { SettingsScreen } from "./Settings";
-import { menuPath, screens } from "./route";
+import { menuPath, screenPath, screens } from "./route";
 import { UserDetail } from "./UserDetail";
 import { UsersScreen } from "./Users";
-import { Gate, useLoad } from "./ui";
+import { Avatar, Gate, useLoad } from "./ui";
+import { Wordmark } from "./Wordmark";
+
+const icons: Record<string, IconName> = { users: "users", roles: "shield", clients: "app", "audit-log": "log", settings: "settings" };
+
+/**
+ * The address of the same screen in another tenant. The view and the filters in
+ * the address stay. A user, a role or a client of one tenant is not one of
+ * another, so a detail page leads to its list.
+ */
+export function tenantSwitchPath(active: string, rest: string[], tenant: string, pathname: string, search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete("tenant");
+  if (tenant !== "system") {
+    params.set("tenant", tenant);
+  }
+  const first = rest[0];
+  const path = first === undefined || first === "invitations" ? pathname : screenPath(active);
+  const query = params.toString();
+  return query === "" ? path : `${path}?${query}`;
+}
 
 /** The panel after sign-in: the left menu and the title. The screens come with later issues. */
 export function Shell(props: { session: Session; active: string; rest?: string[]; onSignedOut: () => void }) {
@@ -34,33 +55,55 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
     }
   };
 
+  const who = caller.state.kind === "ready" ? caller.state.data : null;
+  const ctx = who === null ? null : contextOf(who, tenantOf(who, window.location.search));
+  const rest = props.rest ?? [];
+  const [open, setOpen] = useState(false);
+  const name = session.name !== "" ? session.name : session.login;
+
   return (
     <div className="shell">
-      <nav className="menu" aria-label="Main">
-        <div className="wordmark">Tugra</div>
-        {screens.filter(shown).map((s) => (
-          <a key={s.path} href={menuPath(s.path, kept)} aria-current={s.path === current.path ? "page" : undefined}>
-            {s.title}
-          </a>
-        ))}
-        <div className="who">
-          <span className="muted">{session.name !== "" ? session.name : session.login}</span>
-          <span className="muted">{session.realm === "system" ? "System" : session.realm}</span>
-          <button type="button" onClick={() => void leave()}>
-            Sign out
-          </button>
-          {failed && (
-            <span className="error" role="alert">
-              Could not sign out. Check your connection and try again.
-            </span>
-          )}
+      <div className="topbar">
+        <Wordmark />
+        <button type="button" className="ghost icon-button" aria-expanded={open} aria-controls="side" aria-label="Menu" onClick={() => setOpen(!open)}>
+          <Icon name={open ? "close" : "menu"} />
+        </button>
+      </div>
+      <aside id="side" className={open ? "side open" : "side"}>
+        <div className="side-inner">
+          <Wordmark />
+          {ctx !== null && ctx.caller.system && <TenantPicker ctx={ctx} pathFor={(t) => tenantSwitchPath(active, rest, t, window.location.pathname, window.location.search)} />}
+          <nav className="menu" aria-label="Main">
+            {screens.filter(shown).map((s) => (
+              <a key={s.path} href={menuPath(s.path, kept)} aria-current={s.path === current.path ? "page" : undefined}>
+                <Icon name={icons[s.path] ?? "settings"} />
+                {s.title}
+              </a>
+            ))}
+          </nav>
+          <div className="who">
+            <Avatar name={name} />
+            <div className="who-text">
+              <span className="who-name" title={name}>
+                {name}
+              </span>
+              <span className="muted">{session.realm === "system" ? "System" : session.realm}</span>
+            </div>
+            <button type="button" className="ghost" onClick={() => void leave()}>
+              Sign out
+            </button>
+            {failed && (
+              <span className="error" role="alert">
+                Could not sign out. Check your connection and try again.
+              </span>
+            )}
+          </div>
         </div>
-      </nav>
+      </aside>
       <main className="content">
         <Gate state={caller.state} reload={caller.reload}>
           {(who) => {
             const ctx = contextOf(who, tenantOf(who, window.location.search));
-            const rest = props.rest ?? [];
             const first = rest[0];
             switch (current.path) {
               case "users":

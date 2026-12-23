@@ -185,6 +185,24 @@ test("the built-in pages", async ({ page }) => {
     await expect(page.locator("body")).not.toBeEmpty();
     await shot(page, name);
   }
+
+  // A request that cannot be trusted ends on the error page.
+  await page.goto(`/t/${realm}/authorize?client_id=no-such-client&redirect_uri=${encodeURIComponent("https://app.example.test/callback")}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await shot(page, "builtin-error");
+
+  // The account page of a user who signed in. The application does not exist: the sign-in answers with
+  // the redirect to it, which is all that is needed, and the browser is sent to the account page instead.
+  await page.goto(authorize);
+  await page.getByLabel(/email or username/i).fill("bob@visual.test");
+  await page.getByLabel(/password/i).fill(password.bob);
+  const signedIn = page.waitForResponse((r) => r.url().endsWith(`/t/${realm}/login`) && r.status() === 303);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await signedIn;
+  await page.goto(`/t/${realm}/account`).catch(() => undefined);
+  await page.waitForURL(`**/t/${realm}/account`);
+  await expect(page.getByRole("heading", { name: "Your account", level: 1 })).toBeVisible();
+  await shot(page, "builtin-account");
 });
 
 test("the second factor pages", async ({ page, browser }, info) => {

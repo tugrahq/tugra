@@ -1,6 +1,9 @@
 import { renderToString } from "react-dom/server";
 import { expect, test } from "vitest";
-import { Breadcrumb, ConfirmButton, Gate, ListFooter, Notice, Section, Status, type Paged } from "./ui";
+import { Icon } from "./icons";
+import { tenantSwitchPath } from "./Shell";
+import { Avatar, Breadcrumb, Chip, ConfirmButton, Gate, initials, ListFooter, Notice, Pill, Section, Status, type Paged } from "./ui";
+import { Wordmark } from "./Wordmark";
 
 const noop = () => {};
 
@@ -57,4 +60,39 @@ test("a gate shows loading, the error with a retry, or the content", () => {
   expect(show({ kind: "loading" })).toContain("Loading");
   expect(show({ kind: "error", message: "Bad." })).toContain("Try again");
   expect(show({ kind: "ready", data: "<i>" })).toContain("<b>&lt;i&gt;</b>");
+});
+
+test("the wordmark is the plain text Tugra, with no mark or image", () => {
+  const html = renderToString(<Wordmark />);
+  expect(html).toContain("Tugra");
+  expect(html).not.toMatch(/<svg|<img/);
+});
+
+test("an icon is decoration for a screen reader", () => {
+  expect(renderToString(<Icon name="users" />)).toContain('aria-hidden="true"');
+});
+
+test("the initials of a name, an address or a login", () => {
+  expect(initials("Ann Support")).toBe("AS");
+  expect(initials("deniz")).toBe("DE");
+  expect(initials("adm-3f9c1e@auth.example.test")).toBe("AD");
+  expect(initials("ann.support@example.test")).toBe("AN");
+  expect(initials("")).toBe("");
+  expect(renderToString(<Avatar name="Bob Plain" />)).toContain('aria-hidden="true"');
+});
+
+test("a pill and a chip carry the word", () => {
+  expect(renderToString(<Pill on>on</Pill>)).toContain('class="pill on"');
+  expect(renderToString(<Pill>off</Pill>)).toContain('class="pill"');
+  expect(renderToString(<Chip>support</Chip>)).toContain("support");
+});
+
+test("the tenant switcher keeps the view and the filters, and leaves a detail page for its list", () => {
+  expect(tenantSwitchPath("users", [], "acme", "/admin/users", "")).toBe("/admin/users?tenant=acme");
+  expect(tenantSwitchPath("users", [], "system", "/admin/users", "?tenant=acme")).toBe("/admin/users");
+  expect(tenantSwitchPath("users", ["invitations"], "acme", "/admin/users/invitations", "?tenant=x")).toBe("/admin/users/invitations?tenant=acme");
+  expect(tenantSwitchPath("roles", [], "acme", "/admin/roles", "?view=permissions")).toBe("/admin/roles?view=permissions&tenant=acme");
+  expect(tenantSwitchPath("audit-log", [], "acme", "/admin/audit-log", "?action=role.create&tenant=old")).toBe("/admin/audit-log?action=role.create&tenant=acme");
+  expect(tenantSwitchPath("users", ["u-1"], "acme", "/admin/users/u-1", "?tenant=old")).toBe("/admin/users?tenant=acme");
+  expect(tenantSwitchPath("clients", ["app"], "system", "/admin/clients/app", "")).toBe("/admin/clients");
 });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { TenantPicker, type Context } from "./context";
+import type { Context } from "./context";
 import { holds } from "./manage";
 import { SmtpView } from "./Smtp";
 import { settingsPath, type SettingsView } from "./route";
@@ -44,11 +44,6 @@ export function SettingsScreen(props: { ctx: Context; view: SettingsView }) {
           </button>
         )}
       </Header>
-      {ctx.caller.system && view !== "tenants" && (
-        <div className="toolbar">
-          <TenantPicker ctx={ctx} pathFor={(t) => settingsPath(t, view)} />
-        </div>
-      )}
       <div className="tabbar">
         <Tabs ctx={ctx} current={view} />
       </div>
