@@ -195,8 +195,14 @@ func TestTicketIsUsedOnceAndCannotBeChanged(t *testing.T) {
 	w := halfway(b, "google")
 	ticket := w.callback.Header.Get("Location")
 	u, _ := url.Parse(ticket)
+	// The last character must really change: a ticket that already ends in "A" would stay valid.
+	good := u.Query().Get("ticket")
+	last := "A"
+	if strings.HasSuffix(good, "A") {
+		last = "B"
+	}
 	for name, changed := range map[string]string{
-		"a changed ticket": strings.Replace(ticket, u.Query().Get("ticket"), u.Query().Get("ticket")[:42]+"A", 1),
+		"a changed ticket": strings.Replace(ticket, good, good[:len(good)-1]+last, 1),
 		"no ticket":        publicURL + "/t/acme/login/social/continue",
 		"a short ticket":   publicURL + "/t/acme/login/social/continue?ticket=abc",
 		"a state":          publicURL + "/t/acme/login/social/continue?ticket=" + w.cb.Values.Get("state"),
