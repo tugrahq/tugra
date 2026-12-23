@@ -23,6 +23,7 @@ type Metrics struct {
 	duration *prometheus.HistogramVec
 	events   *prometheus.CounterVec
 	emails   *prometheus.CounterVec
+	idp      *prometheus.HistogramVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -42,8 +43,12 @@ func New(pool *pgxpool.Pool) *Metrics {
 		emails: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_emails_total", Help: "Queued emails by what happened to them."},
 			[]string{"outcome"}),
+		idp: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "tugra_idp_request_duration_seconds", Help: "Time of requests to Google and Apple, by provider and endpoint.",
+			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10}},
+			[]string{"provider", "endpoint"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -68,6 +73,19 @@ func (m *Metrics) Event(action, outcome string) { m.events.WithLabelValues(actio
 // Email counts n queued emails with an outcome.
 func (m *Metrics) Email(outcome string, n int) {
 	m.emails.WithLabelValues(outcome).Add(float64(n))
+}
+
+// IDPRequest times a request to an identity provider. provider is google or
+// apple and endpoint is token or jwks; anything else is counted as "other", so
+// the labels stay a fixed set.
+func (m *Metrics) IDPRequest(provider, endpoint string, d time.Duration) {
+	if provider != "google" && provider != "apple" {
+		provider = "other"
+	}
+	if endpoint != "token" && endpoint != "jwks" {
+		endpoint = "other"
+	}
+	m.idp.WithLabelValues(provider, endpoint).Observe(d.Seconds())
 }
 
 // Middleware counts and times the requests that next answers.

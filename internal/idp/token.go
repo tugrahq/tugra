@@ -1,0 +1,239 @@
+package idp
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/tugrahq/tugra/internal/identity"
+)
+
+// Limits of ID token validation.
+const (
+	clockSkew     = 60 * time.Second
+	maxIDToken    = 16 << 10 // bytes; real tokens are about 1.5 KB
+	maxSubject    = 255
+	maxNameRunes  = 200
+	maxNumericDay = 253402300799 // 9999-12-31, the end of what a date can be
+)
+
+func invalid(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidToken, fmt.Sprintf(format, a...))
+}
+
+// rawClaims are the claims of a token as read, before the rules are applied.
+// A zero time means the claim is absent.
+type rawClaims struct {
+	iss, sub, azp, nonce, email, name string
+	aud                               []string
+	exp, iat, nbf                     time.Time
+	emailVerified, privateEmail       bool
+}
+
+// decodeClaims reads the payload of a token. It is strict: the payload must be
+// one JSON object without repeated keys, and every claim that Tugra reads must
+// have its type (strings are strings, times are numbers). email_verified and
+// is_private_email are the exception: they are true for the boolean true and
+// for the string "true", and false for everything else.
+func decodeClaims(payload []byte) (rawClaims, error) {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return rawClaims{}, invalid("claims are not an object")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		kt, err := dec.Token()
+		key, ok := kt.(string)
+		if err != nil || !ok {
+			return rawClaims{}, invalid("claims are not valid")
+		}
+		if _, dup := fields[key]; dup {
+			return rawClaims{}, invalid("a claim is repeated")
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return rawClaims{}, invalid("claims are not valid")
+		}
+		fields[key] = v
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return rawClaims{}, invalid("claims are not valid")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return rawClaims{}, invalid("data after the claims")
+	}
+
+	var c rawClaims
+	for name, dst := range map[string]*string{"iss": &c.iss, "sub": &c.sub, "azp": &c.azp, "nonce": &c.nonce, "email": &c.email, "name": &c.name} {
+		if raw, ok := fields[name]; ok && !isNull(raw) {
+			if err := json.Unmarshal(raw, dst); err != nil {
+				return rawClaims{}, invalid("claim %s is not a string", name)
+			}
+		}
+	}
+	if raw, ok := fields["aud"]; ok && !isNull(raw) {
+		if err := json.Unmarshal(raw, &c.aud); err != nil {
+			var one string
+			if err := json.Unmarshal(raw, &one); err != nil {
+				return rawClaims{}, invalid("claim aud is not a string or a list of strings")
+			}
+			c.aud = []string{one}
+		}
+	}
+	for name, dst := range map[string]*time.Time{"exp": &c.exp, "iat": &c.iat, "nbf": &c.nbf} {
+		if raw, ok := fields[name]; ok && !isNull(raw) {
+			t, err := numericDate(raw)
+			if err != nil {
+				return rawClaims{}, invalid("claim %s is not a date", name)
+			}
+			*dst = t
+		}
+	}
+	c.emailVerified = truthy(fields["email_verified"])
+	c.privateEmail = truthy(fields["is_private_email"])
+	return c, nil
+}
+
+func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
+
+// truthy is true for the JSON boolean true and the JSON string "true".
+func truthy(raw json.RawMessage) bool {
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b
+	}
+	var s string
+	return json.Unmarshal(raw, &s) == nil && s == "true"
+}
+
+func numericDate(raw json.RawMessage) (time.Time, error) {
+	var f float64
+	if err := json.Unmarshal(raw, &f); err != nil || math.IsNaN(f) || f < 0 || f > maxNumericDay {
+		return time.Time{}, errors.New("not a date")
+	}
+	sec, frac := math.Modf(f)
+	t := time.Unix(int64(sec), int64(frac*1e9)).UTC()
+	if t.IsZero() { // zero is "absent"; the 1970 epoch is not a valid expiry anyway
+		t = t.Add(time.Nanosecond)
+	}
+	return t, nil
+}
+
+// tokenRules are what a token must say.
+type tokenRules struct {
+	issuers  []string
+	audience string
+	nonce    string
+}
+
+// check applies the rules of the design: iss, aud (and azp), exp, iat, nbf with
+// 60 seconds of skew, nonce, sub.
+func (r tokenRules) check(c rawClaims, now time.Time) error {
+	if !slices.Contains(r.issuers, c.iss) || c.iss == "" {
+		return invalid("issuer")
+	}
+	if r.audience == "" || !slices.Contains(c.aud, r.audience) {
+		return invalid("audience")
+	}
+	if (len(c.aud) > 1 && c.azp != r.audience) || (c.azp != "" && c.azp != r.audience) {
+		return invalid("authorized party")
+	}
+	if c.exp.IsZero() || now.After(c.exp.Add(clockSkew)) {
+		return invalid("expired or no expiry")
+	}
+	if c.iat.IsZero() || c.iat.After(now.Add(clockSkew)) {
+		return invalid("issued in the future or no issue time")
+	}
+	if !c.nbf.IsZero() && c.nbf.After(now.Add(clockSkew)) {
+		return invalid("not valid yet")
+	}
+	if r.nonce == "" || c.nonce == "" || subtle.ConstantTimeCompare([]byte(c.nonce), []byte(r.nonce)) != 1 {
+		return invalid("nonce")
+	}
+	if !validSubject(c.sub) {
+		return invalid("subject")
+	}
+	return nil
+}
+
+func validSubject(s string) bool {
+	if s == "" || len(s) > maxSubject || !utf8.ValidString(s) {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// claims turns checked raw claims into the claims of the layer.
+func (c rawClaims) claims() Claims {
+	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail}
+	if strings.TrimSpace(c.email) != "" {
+		out.Email = identity.Normalize(c.email)
+	}
+	return out
+}
+
+// cleanName makes a display name safe to store and show: no control or invisible
+// characters, trimmed, at most 200 characters.
+func cleanName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || (!unicode.IsPrint(r) && r != ' ') {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > maxNameRunes {
+		s = string(r[:maxNameRunes])
+	}
+	return strings.TrimSpace(s)
+}
+
+// verifier validates the ID tokens of one provider.
+type verifier struct {
+	keys    *jwksCache
+	issuers []string
+	now     func() time.Time
+}
+
+// verify checks the signature (RS256 only, key by kid) and the rules, and
+// returns the claims.
+func (v *verifier) verify(ctx context.Context, raw, audience, nonce string) (Claims, error) {
+	if raw == "" || len(raw) > maxIDToken {
+		return Claims{}, invalid("no token or token too large")
+	}
+	sig, err := jose.ParseSignedCompact(raw, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil || len(sig.Signatures) != 1 {
+		return Claims{}, invalid("token is not an RS256 JWS")
+	}
+	kid := sig.Signatures[0].Header.KeyID
+	if kid == "" {
+		return Claims{}, invalid("no key id")
+	}
+	key, err := v.keys.key(ctx, kid)
+	if err != nil {
+		return Claims{}, err
+	}
+	payload, err := sig.Verify(key)
+	if err != nil {
+		return Claims{}, invalid("signature")
+	}
+	rc, err := decodeClaims(payload)
+	if err != nil {
+		return Claims{}, err
+	}
+	if err := (tokenRules{issuers: v.issuers, audience: audience, nonce: nonce}).check(rc, v.now()); err != nil {
+		return Claims{}, err
+	}
+	return rc.claims(), nil
+}
