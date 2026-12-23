@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/tugrahq/tugra/compare/v0.13.2...v0.14.0) (2026-12-23)
+
+
+### Features
+
+* redesign the panel and the built-in pages ([#287](https://github.com/tugrahq/tugra/issues/287)) ([0656846](https://github.com/tugrahq/tugra/commit/06568463fecd623aff1f3a698409a1d9367e5d7a)), refs [#200](https://github.com/tugrahq/tugra/issues/200)
+
 ## [0.13.2](https://github.com/tugrahq/tugra/compare/v0.13.1...v0.13.2) (2026-12-23)
 
 
