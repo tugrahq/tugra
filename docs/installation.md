@@ -4,12 +4,12 @@ This guide goes from an empty database to a first access token, and then to a ba
 
 ## 1. Get the binary or the image
 
-Tugra is 0.x: between minor versions the API, the token claims and the configuration format may change. The release notes say what changed, so read them before you upgrade. [Versioning, compatibility and upgrades](versioning.md) says what `1.0` will promise, how to upgrade and how to roll back.
+Tugra follows semantic versioning from 1.0: the API, the token claims, the configuration file, the environment variables, the command line and the chart values do not break inside a major version. Read the release notes before you upgrade anyway. [Versioning, compatibility and upgrades](versioning.md) says what is covered, how to upgrade (also [from 0.14 to 1.0](versioning.md#upgrading-from-014-to-100)) and how to roll back.
 
-Pull the image from the GitHub container registry. It exists once the first release is published; the tags are the version (`0.1.0`), the minor version (`0.1`) and `latest`. Pin a version in production, and [verify the signature](#verify-what-you-pull).
+Pull the image from the GitHub container registry. The tags are the version (`1.0.0`), the minor version (`1.0`) and `latest`. Pin a version in production, and [verify the signature](#verify-what-you-pull). The commands below use `1.0.0`: use the release that you want.
 
 ```bash
-docker pull ghcr.io/tugrahq/tugra:0.1.0
+docker pull ghcr.io/tugrahq/tugra:1.0.0
 ```
 
 Or build from source:
@@ -25,7 +25,7 @@ This binary has no admin panel: `/admin/` says that it was not built. To include
 go build -o tugra ./cmd/tugra
 ```
 
-A container image is built with `docker build -t tugra .`. Pass `--build-arg VERSION=0.1.0` to set the version it reports. `tugra --version` prints the version and `tugra version` the version, the commit and the version of Go; a build without a version is `dev`. `tugra config check <file>` checks a [configuration file](declarative-config.md#check-the-file-before-you-deploy-it) without a database.
+A container image is built with `docker build -t tugra .`. Pass `--build-arg VERSION=1.0.0` to set the version it reports. `tugra --version` prints the version and `tugra version` the version, the commit and the version of Go; a build without a version is `dev`. `tugra config check <file>` checks a [configuration file](declarative-config.md#check-the-file-before-you-deploy-it) without a database.
 
 The steps below use the binary. With the image, pass the same environment variables to `docker run`, mount the configuration file, and publish port 8080:
 
@@ -34,7 +34,7 @@ docker run --rm -p 8080:8080 \
   -e TUGRA_DATABASE_URL -e TUGRA_PUBLIC_URL -e TUGRA_ENCRYPTION_KEY \
   -e PROVISIONER_SECRET -e BACKEND_SECRET -e TUGRA_CONFIG=/tugra.yaml \
   -v "$PWD/tugra.yaml:/tugra.yaml:ro" \
-  ghcr.io/tugrahq/tugra:0.1.0
+  ghcr.io/tugrahq/tugra:1.0.0
 ```
 
 From inside a container, the database is not `localhost`; use its address in `TUGRA_DATABASE_URL`.
@@ -205,7 +205,7 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 - **TLS and exposure:** Tugra speaks HTTP. Put a reverse proxy in front of it and terminate TLS there. See [Exposure](#exposure).
 - **Upgrades:** [Versioning, compatibility and upgrades](versioning.md#upgrading) says which versions you can upgrade from, and how to roll back.
 - **Sizing:** [Sizing and benchmark](sizing.md) has the memory, the throughput, the number of replicas and the database connections.
-- **Replicas:** run as many as you need against the same database. Migrations (a PostgreSQL advisory lock) and the configuration file are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
+- **Replicas:** run as many as you need against the same database. Migrations (a lock in the table `goose_lock`, see [Behind PgBouncer](#behind-pgbouncer)) and the configuration file (a transaction level advisory lock) are applied by one replica at a time, and a replica does not listen before it has finished, so give the startup probe time. The Helm chart does this.
 - **Backups:** back up the database and keep `TUGRA_ENCRYPTION_KEY` apart from it. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) has the restore steps, what a lost key costs, and the test that CI runs.
 - **Encryption key:** `TUGRA_ENCRYPTION_KEY` encrypts the stored secrets. It is 32 random bytes in base64 (`openssl rand -base64 32`). Tugra refuses to start with a key that is obviously not random: all bytes the same, such as all zeros, or fewer than 16 different byte values. A key from `openssl rand` is never refused. A key like that that is in use is replaced by [rotation](#rotating-the-encryption-key). Store it in a secret manager and in your backups. Every replica needs the same keys. At startup Tugra checks that every stored signing key, TOTP secret, SMTP password and queued email was encrypted with a configured key. If one was not, it stops before it listens and says how many of each, see [A key that does not fit](guides/backup-and-restore.md#a-key-that-does-not-fit). Configure the old key again to recover. To change the key, follow [Rotating the encryption key](#rotating-the-encryption-key).
 - **Logs:** structured JSON on standard output.
@@ -217,7 +217,7 @@ The release workflow of this repository signs the container image and the Helm c
 The identity in the signature is the workflow file and the branch that ran it, and the issuer is the token service of GitHub Actions. These are the values to check, and the only ones to trust:
 
 ```bash
-export VERSION=0.1.0   # the release that you pull, without a leading v
+export VERSION=1.0.0   # the release that you pull, without a leading v
 export IDENTITY=https://github.com/tugrahq/tugra/.github/workflows/release-please.yml@refs/heads/main
 export ISSUER=https://token.actions.githubusercontent.com
 ```

@@ -139,7 +139,7 @@ To go back, set the earlier version again in Git. This works one release back, s
 
 - **`selfHeal`** puts every change that is not in Git back, such as `kubectl scale`. Set the number of replicas with `replicaCount` in `valuesObject`. This guide scaled the Deployment to one pod by hand, and Argo CD set it back to two within seconds.
 - **`prune`** deletes what the chart no longer renders, for example the Ingress after `ingress.enabled: false`. It never deletes the Secrets that you made, because Argo CD does not own them, unless they are in an Application that prunes them. The Secrets of step 1 B to D belong to their own Application: take care when you delete it.
-- **Several replicas** start at once and take turns: the migrations and the configuration file are applied under a PostgreSQL advisory lock, and a replica does not listen before it has finished. A sync with two or more replicas is therefore safe, and the startup probe gives the first start up to five minutes (`startupFailureThreshold`). With `podDisruptionBudget.enabled` and a single replica, a node drain waits: use two replicas, or turn the budget off.
+- **Several replicas** start at once and take turns: the migrations and the configuration file are applied under locks in the database (the table `goose_lock` for the migrations, an advisory lock for the file), and a replica does not listen before it has finished. A sync with two or more replicas is therefore safe, and the startup probe gives the first start up to five minutes (`startupFailureThreshold`). With `podDisruptionBudget.enabled` and a single replica, a node drain waits: use two replicas, or turn the budget off.
 
 ## Check this guide
 

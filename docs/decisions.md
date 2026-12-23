@@ -1,6 +1,6 @@
 # Decisions
 
-Status: the decisions below are in force for the 0.x releases. Last updated 2026-12-21.
+Status: the decisions below are in force. Last updated 2026-12-23.
 
 | Decision | Choice | Reason |
 |---|---|---|
@@ -27,7 +27,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 | License | Apache-2.0 for the whole repository | no doubt about what a user may do, and no company policy that bans the license |
 | Contributions | DCO sign-off, no CLA; the `dco` CI job checks every commit of a pull request | trust over relicensing rights |
 | Releases | release-please from Conventional Commits; a maintainer merges the release pull request; the image goes to `ghcr.io/tugrahq/tugra` for amd64 and arm64 | the commit history is the change log, and a release is one reviewed merge |
-| Versions | 0.x until a security review is done (OpenID Connect is in); only the latest release gets security fixes; 0.x may change the API, token claims and configuration, announced in the release notes. From 1.0 [docs/versioning.md](versioning.md) applies: semantic versioning of what it lists, deprecation for two minor releases and six months, migrations that only add, support for the latest minor version | the API is not stable yet, and saying so is honest |
+| Versions | Semantic versioning from 1.0: what [docs/versioning.md](versioning.md) lists as covered does not break in 1.x, a name is deprecated for two minor releases and six months, migrations only add inside a major version, and the latest minor version and the one before it get security fixes. See [What v1.0 promises](#what-v10-promises) | users build on the API, the claims and the file, so the promise is written down and tested |
 | Dependency updates | Renovate (Mend hosted), all updates merge automatically when checks pass, after three days | stay current without manual work; the delay guards against bad releases |
 | PostgreSQL version | the major in the CI service images and in the docs (18) is raised by hand, together; Renovate bumps only minor and patch | a major needs a migration test and a docs change |
 
@@ -62,7 +62,7 @@ Status: the decisions below are in force for the 0.x releases. Last updated 2026
 
 ## Admin panel
 
-Decided in [#151](https://github.com/tugrahq/tugra/issues/151). The app, its build and its sign-in exist; the screens are not built yet.
+Decided in [#151](https://github.com/tugrahq/tugra/issues/151). The panel is built: sign-in, session and the screens for users, sessions, invitations, roles, permissions, clients, tenants, settings, SMTP and the audit log.
 
 - The panel is a React single-page app in TypeScript, embedded with `go:embed` and served by the binary.
 - The binary signs the administrator in and keeps the session in an `HttpOnly` cookie. The management API also accepts that session, so the browser never holds a token. A request that uses the cookie to change something needs CSRF protection.
@@ -119,6 +119,81 @@ Phase 2 added these. Details are in [tokens.md](tokens.md).
 - Sign-out is RP-initiated logout only. Back-channel logout comes later.
 - A password reset link also goes to an unverified address, see [Password reset](tokens.md#password-reset).
 
+## What v1.0 promises
+
+Decided for the release `v1.0.0`. [docs/versioning.md](versioning.md) is the full text, and this is the reasoning.
+
+- **Stable from 1.0, a break needs 2.0:** the management API (paths, methods, fields, error codes, `docs/openapi.json`), the direct sign-in API, OAuth 2.0 and OpenID Connect behavior (endpoints, grants, token claims, discovery), the configuration file (`version: 1`), the `TUGRA_*` environment variables, the commands `tugra mfa`, `tugra config check` and `tugra version`, the metrics, the audit event names, the Helm chart values and the image (tags, binary path, port, user). Each of these is written down, and a check in CI or a test holds it: the OpenAPI document is generated from the code and compared, the dashboard test compares the metric names with the table, the upgrade test runs the old release on the new schema, and the chart has a values schema.
+- **Not stable:** the panel endpoints under `/api/v1/panel/` and the screens of the panel, the markup and wording of the built-in pages and emails, log lines, the human text of an error, the database schema, the Go packages, the files of `examples/`, and what the documentation does not describe. Reasons: the panel and the binary are built together and shipped as one, so the only client of `/api/v1/panel/` is the panel of the same version, and an outside script that calls it has the management API with a token for the same work. Freezing the panel's own API would freeze its screens. The schema is Tugra's own, and the only supported way to touch it is the backup guide.
+- **Metrics are covered**, although they are an operator surface: the dashboard and the alert rules of the project depend on the names, and CI checks every name in them against the table. A new metric is not a break.
+- **Deprecation:** a deprecated name works for at least two minor releases and six months, is announced in the changelog and by a log warning or the headers `Deprecation` and `Sunset`, and goes only in a major release. Nothing is deprecated at 1.0.
+- **Migrations only add** inside a major version, so the release before can run on the new schema and a rollback of one release works. The upgrade test proves it on every change.
+- **Security fixes** go to the latest minor version and the minor version before it, each with its latest patch release. A fix is a patch release with an advisory. Older releases get none.
+- **What 1.0 does not promise:** that nothing will be added, that the panel looks the same, that an old minor version is supported for ever, or that an external party reviewed it. A security fix may change behavior in a minor or patch release when there is no other way, and the release notes and the advisory say so.
+
+Before 1.0, every `0.x` minor release could break these things, and the release notes said so. From `0.14.x` to `1.0.0` nothing is removed or renamed on purpose: 1.0.0 is the line of 0.14 declared stable, see [Upgrading from 0.14 to 1.0](versioning.md#upgrading-from-014-to-100).
+
+## Security review before v1.0
+
+This is the review that the condition "a security review before v1.0" asked for ([#80](https://github.com/tugrahq/tugra/issues/80)). It was an internal review. **An outside review has not been done**, and one is still welcome.
+
+**Condition met.** The decision that Tugra stays on 0.x until a security review is done is met: the review ran in two rounds, every finding of round two is fixed or accepted below with a reason, and round two found no critical and no high finding.
+
+### Method
+
+- **Who:** separate Claude reviewer sessions (the model that also helps to write Tugra), each with fresh context and no memory of the work, each with its own brief and area. This is an internal review: the reviewers and the authors are not independent people, and the same kind of model may share blind spots with the one that wrote the code. That is why an outside review is still wanted.
+- **How:** each reviewer read the code and the documents and then attacked a running instance: the real binary and a real PostgreSQL, with real HTTP requests, a browser for the pages and the panel, and measurements of load. Each finding got an issue or a pull request with a test that fails before the fix, and the fix was measured again where it was a resource limit.
+- **Round one, 2026-12-21, release 0.7.4:** three reviews of OAuth and sessions, of management authorization and tenancy, and of pages, mail and encryption. The findings were fixed in #146, #148, #149 and #150 and released in 0.7.4.
+- **Round two, 2026-12-22, the 0.12.3 to 0.13.0 line:** three reviews of the panel, of MFA and sign-in, and of the surface that Phase 3 added (the workflows and the signing identity, the Dockerfile, the Helm chart, Docker Compose, the backup flow, the management API and tenant isolation). The findings are in issues #265, #266 and #267 and in the pull requests below. The fixes shipped in 0.13.0.
+- **Inputs besides the reviewers:** CodeQL on every change, fuzz tests of the parsers, the dynamic scans of the nightly run (ZAP, Schemathesis, Trivy, gitleaks, see `.zap/rules.tsv` and CONTRIBUTING), and the security requirements and tests of [OpenID Connect library](#security-requirements).
+
+### Scope
+
+Token issuing and verification, the authorization code flow, sign-in, sessions and lockout, MFA (TOTP and the first enrolment), the management API and its escalation rules, tenant isolation, secrets at rest, logs and audit, email flows, the built-in pages, the panel, and the supply chain (workflows, signing, image, chart, Docker Compose, the backup flow).
+
+### Result
+
+No critical and no high finding in round two. The findings of round two were of medium and low severity. The table lists them by class. The findings of round one are in the pull requests named above. Details of how to use a weakness are not published here: the table has the class, the effect in one line and the fix.
+
+| Class | Effect | Fixed or accepted | Where |
+|---|---|---|---|
+| The first second factor under the policy `required` needed only the password | Whoever held the password of a user without a factor could set up the factor and lock the real user out (medium) | Fixed: a one-time enrolment code is the second proof | #266, PR #277 |
+| Anonymous failures wrote an audit row each | Unbounded growth of the audit table by an attacker (medium) | Fixed: a cap per address and realm with one summary event | #267, PR #270 |
+| Sign-in work of anonymous callers starved the password hash slots | An administrator waited, or was refused, while many sources guessed (medium) | Fixed: bounded wait, reserved slots, a budget before the hash | #267, PR #273 |
+| The authorization endpoint stored a sign-in request for each call | Unbounded growth of a table by anonymous callers (medium) | Fixed: limits per address and per tenant | #267, PR #276 |
+| Wrong client secrets of the direct API were not limited | Guessing of client secrets was cheaper than at the token endpoint (low) | Fixed: the limit of the token endpoint, secrets of at least 32 characters | #267, PR #276 |
+| Five wrong passwords from anywhere locked an account | A third party could keep a known user out of their account (medium) | Fixed: the limit counts per address first, the lock for all addresses comes at 10 times as many | #267, PR #278 |
+| An unknown realm answered differently from a known one | Realms could be found out by timing and answer (low) | Fixed: a decoy hash and the same answer | #267, PR #270 |
+| No `Permissions-Policy` and no cross-origin policies | Defence in depth missing (low) | Fixed, except the opener policy of the sign-in pages, see below | #263, PR #272 |
+| An email change dropped pending security notices | The old address might not learn of a change (low) | Fixed: only mails with a link are dropped; the notices of a user are capped in rate | #265, PR #269 |
+| Type errors of the configuration file quoted the start of a value | A fragment of a secret could reach a log (low) | Fixed: no value is quoted, one loader for startup and `config check` | #265, PR #269 |
+| Weak encryption keys were accepted | An all-zero key would start (low) | Fixed: a key that is obviously not random is refused at start | #265, PR #269 |
+| The DCO check matched bot names loosely, and checkouts kept credentials | Weak points of the CI (low) | Fixed: exact accounts, `persist-credentials: false` | #265, PR #269 |
+| No network policy in the chart | No isolation of the pods by default (low) | Fixed: an optional `networkPolicy`, off by default | #265, PR #269 |
+| The value rules of the API were not in the OpenAPI document | Clients could not see what the API enforces (low) | Fixed: the schema carries patterns, lengths and enums | #261, PR #279 |
+| Base images were not pinned | A moved tag could change the image (low) | Fixed: digests, with Renovate | #264 |
+
+### Accepted, and what stays by design
+
+Each of these was decided in writing, with the reason. None is hidden.
+
+| What | Why it stays |
+|---|---|
+| The audit retention is unlimited by default | An upgrade must not delete data. Tugra logs a hint at startup and the docs say to set `TUGRA_AUDIT_RETENTION_DAYS` for an instance on the internet ([Retention](audit.md#retention)). The growth by anonymous callers is capped (about 21,000 events a day for one realm). |
+| An attacker with many addresses gets 50 guesses in 15 minutes for each account | The price of not letting a few addresses lock a person out ([Account lockout by address](#account-lockout-by-address)). It is 4,800 guesses a day, which is nothing against a password of the required length, and a real user who signs in from a new address during an attack can see a `429` for up to 15 minutes. |
+| An administrator of a tenant sees why an SMTP test failed | An administrator without access to the server log must be able to fix the host, the TLS setup or the login. The test works as a very slow probe of ports, rate limited, and the property is documented in [the management API](management-api.md). |
+| Tugra does not send `Strict-Transport-Security` | Only the proxy knows that a name is served over https for good. The installation guide says what to set ([Exposure](installation.md#exposure)). |
+| The built-in sign-in pages send no `Cross-Origin-Opener-Policy`, and the pages have no `form-action` | A policy other than `unsafe-none` cuts `window.opener` of an application that opens the sign-in in a popup, and `form-action` breaks the redirect after a form. Both are reviewed warnings in `.zap/rules.tsv`. |
+| The MFA challenge token is a bearer token, and the TOTP lock shows only on the code request | Documented in [tokens.md](tokens.md#second-factor); the challenge is bound, single use and short. |
+| OpenSSF Scorecard alerts "Code-Review", "Maintained" and "CII-Best-Practices" | They measure the number of people who review changes, the age and activity of the repository and a badge, not the code, and a change of code cannot fix them. They stay open on purpose and are not dismissed. |
+| The informational findings of the ZAP and Schemathesis runs | Each rule in `.zap/rules.tsv` has a reason and a date. Stateful coverage of the write paths of the API is still to be improved ([#262](https://github.com/tugrahq/tugra/issues/262)). |
+
+### What was not reviewed, and what changed since
+
+- An outside reviewer or firm did not look at Tugra. The owner may arrange one, and the reports are welcome: see [SECURITY.md](../SECURITY.md).
+- Releases 0.13.1, 0.13.2 and 0.14.0 came after round two: the repairs of the nightly run, the migration lock behind PgBouncer in transaction mode (the table `goose_lock`) and the redesign of the panel and the built-in pages. No separate reviewer looked at them. CI (tests with a real PostgreSQL, CodeQL, fuzzing, the nightly scans and the browser tests) covers them like any change.
+- A review is a point in time. A change after it is covered by the checks of CI and by the next review, and the condition for the next major version is a new one.
+
 ## OpenID Connect library
 
 Tugra builds on [`zitadel/oidc`](https://github.com/zitadel/oidc) v3, used as a dependency and not forked. It signs with `go-jose`, leaves storage to the application, and lets the application replace the token endpoint handlers.
@@ -166,7 +241,7 @@ The tests that hold them:
 | `Cache-Control: no-store` | `TestTokenResponsesAreNotStored` |
 | Tenant isolation | `TestNothingCrossesTenants` |
 
-In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz tests cover the parsers of untrusted input (the configuration file and its references, the JSON bodies of the sign-in and management APIs, password input, token verification in the example backend, and the parameters of the authorization, sign-in and sign-out endpoints), and run for 20 seconds each on every pull request. Still to come: a security review before `v1.0`.
+In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz tests cover the parsers of untrusted input (the configuration file and its references, the JSON bodies of the sign-in and management APIs, password input, token verification in the example backend, and the parameters of the authorization, sign-in and sign-out endpoints), and run for 20 seconds each on every pull request. The security review before `v1.0` is in [Security review before v1.0](#security-review-before-v10).
 
 ### Conformance results
 
