@@ -100,6 +100,22 @@ func (q *Queries) CreateSocialUser(ctx context.Context, arg CreateSocialUserPara
 	return i, err
 }
 
+const deleteIdentity = `-- name: DeleteIdentity :exec
+DELETE FROM user_identities WHERE tenant_id = $1 AND id = $2
+`
+
+type DeleteIdentityParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// The identity of a user that turned out to be deleted: a replica of the
+// previous release deletes a user without it.
+func (q *Queries) DeleteIdentity(ctx context.Context, arg DeleteIdentityParams) error {
+	_, err := q.db.Exec(ctx, deleteIdentity, arg.TenantID, arg.ID)
+	return err
+}
+
 const deleteUserIdentities = `-- name: DeleteUserIdentities :exec
 DELETE FROM user_identities WHERE tenant_id = $1 AND user_id = $2
 `
@@ -241,6 +257,21 @@ func (q *Queries) ListUserIdentities(ctx context.Context, arg ListUserIdentities
 		return nil, err
 	}
 	return items, nil
+}
+
+const purgeDeletedUserIdentities = `-- name: PurgeDeletedUserIdentities :execrows
+DELETE FROM user_identities i USING users u
+WHERE u.tenant_id = i.tenant_id AND u.id = i.user_id AND u.state = 'deleted'
+`
+
+// Runs over all tenants. A replica of the previous release deletes a user
+// without the identities.
+func (q *Queries) PurgeDeletedUserIdentities(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeDeletedUserIdentities)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchIdentity = `-- name: TouchIdentity :execrows

@@ -108,6 +108,11 @@ type Passed struct {
 // request.
 type Finisher func(w http.ResponseWriter, r *http.Request, p Passed)
 
+// Refusal tells a source that the second factor of one of its sign-ins did not
+// work: the code was wrong, or the user tried too often. The source may count
+// and audit it in its own words. It writes nothing to the response.
+type Refusal func(r *http.Request, p Passed)
+
 // SecondOptions are what the second step needs.
 type SecondOptions struct {
 	Pool    *pgxpool.Pool
@@ -133,16 +138,21 @@ type SecondFactor struct {
 	o         SecondOptions
 	csrf      page.CSRF
 	finishers map[string]Finisher
+	refusals  map[string]Refusal
 }
 
 // NewSecondFactor returns the second step. Sources register themselves with
 // Handle before the server starts.
 func NewSecondFactor(o SecondOptions) *SecondFactor {
-	return &SecondFactor{o: o, csrf: page.NewCSRF(o.CSRFKeys...), finishers: map[string]Finisher{SourceInvitation: invitationDone}}
+	return &SecondFactor{o: o, csrf: page.NewCSRF(o.CSRFKeys...), finishers: map[string]Finisher{SourceInvitation: invitationDone}, refusals: map[string]Refusal{}}
 }
 
 // Handle says how the sign-ins of source go on after the second step.
 func (s *SecondFactor) Handle(source string, f Finisher) { s.finishers[source] = f }
+
+// HandleRefusal says what the source does when the second factor of one of its
+// sign-ins does not work.
+func (s *SecondFactor) HandleRefusal(source string, f Refusal) { s.refusals[source] = f }
 
 // Needs says what the user has to do after the password: type a code if there
 // is a confirmed factor, whatever the policy says, and set one up if the tenant
@@ -469,14 +479,23 @@ func (s *SecondFactor) refused(w http.ResponseWriter, r *http.Request, tenant, s
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		s.record(r, tenant, action, audit.Failure, data, user, "rate_limited")
+		s.refusedBy(r, tenant, data, user)
 		s.again(w, r, http.StatusTooManyRequests, tenant, step, data, user, "Too many attempts. Wait a while and try again.")
 	case errors.Is(err, totp.ErrInvalidCode):
 		s.record(r, tenant, action, audit.Failure, data, user, "invalid_code")
+		s.refusedBy(r, tenant, data, user)
 		s.again(w, r, http.StatusUnauthorized, tenant, step, data, user, "The code is not right. Check the code in your app and try again.")
 	case errors.Is(err, totp.ErrNoFactor):
 		expired(w) // somebody removed the factor meanwhile
 	default:
 		s.serverError(w, "cannot check a code", tenant, err)
+	}
+}
+
+// refusedBy tells the source of the step that its sign-in was refused.
+func (s *SecondFactor) refusedBy(r *http.Request, tenant string, data stepData, user pgtype.UUID) {
+	if f, ok := s.refusals[data.Source]; ok {
+		f(r, Passed{Tenant: tenant, User: user, Client: data.Client, Payload: data.Payload})
 	}
 }
 

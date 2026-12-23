@@ -754,3 +754,15 @@ func TestClearUserForgetsTheAccountAtTheSource(t *testing.T) {
 		t.Errorf("account still locked at the source: %v", limited)
 	}
 }
+
+// The steps of a sign-in with Google or Apple let in as many requests per
+// address as the sign-in request of the password page does: people behind one
+// address (an office, a mobile network) sign in the same way.
+func TestSocialLimitsAreNotLowerThanTheLoginLimit(t *testing.T) {
+	login := ratelimit.LoginRequest.Source
+	for _, p := range []ratelimit.Purpose{ratelimit.SocialStart, ratelimit.SocialCallback, ratelimit.SocialContinue} {
+		if p.Source.Max < login.Max || p.Source.Window != login.Window {
+			t.Errorf("%s: %d in %s, the login request has %d in %s", p.Name, p.Source.Max, p.Source.Window, login.Max, login.Window)
+		}
+	}
+}

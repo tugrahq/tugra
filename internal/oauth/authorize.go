@@ -297,6 +297,9 @@ func (e *AuthorizeEndpoint) store(w http.ResponseWriter, r *http.Request, tenant
 	if hinted != "" {
 		data = append(data, "&"+url.Values{hintedUser: {hinted}}.Encode()...)
 	}
+	if req.Login || req.HasMaxAge {
+		data = append(data, "&"+url.Values{login.ReauthParam: {"1"}}.Encode()...)
+	}
 	id, err := e.o.Logins.Create(r.Context(), tenant, login.Request{ClientID: req.ClientID, LoginHint: req.LoginHint, Data: data})
 	if err != nil {
 		e.fail(w, r, tenant, req, "cannot store the sign-in request", err)

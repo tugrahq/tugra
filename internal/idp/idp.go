@@ -58,6 +58,9 @@ type AuthParams struct {
 	ClientID, RedirectURI, State, Nonce string
 	// CodeChallenge is the S256 challenge of the PKCE verifier.
 	CodeChallenge string
+	// Reauth asks the provider to make the person sign in again. Google takes
+	// it as prompt=login. Apple has no such parameter and ignores it.
+	Reauth bool
 }
 
 // ClientConfig is what one tenant has configured for a provider, decrypted.
