@@ -170,7 +170,7 @@ check_state() {
 # connection (a leaked session lock would hang the next migration).
 check_no_lock() {
   local n
-  n=$(sql "select count(*) from pg_locks where locktype='advisory'" | tail -1)
+  n=$(sql "select count(*) from pg_locks where locktype='advisory' and database=(select oid from pg_database where datname='tugra')" | tail -1)
   note "$1: advisory locks after stop=$n"
   ((n == 0)) || bad "$1: $n advisory lock(s) leaked on a pooled server connection"
 }
@@ -197,7 +197,7 @@ for round in $(seq "$ROUNDS"); do
     keep=$fail
     start_all "$TUGRA_OLD_BIN" "old$round" || true
     stop_replicas
-    left=$(sql "select count(*) from pg_locks where locktype='advisory'" | tail -1)
+    left=$(sql "select count(*) from pg_locks where locktype='advisory' and database=(select oid from pg_database where datname='tugra')" | tail -1)
     note "old$round (informational): advisory locks left by the older release=$left"
     fail=$keep
     # Migrations of the older release are not judged: only the ones that the
