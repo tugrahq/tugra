@@ -54,6 +54,10 @@ type Options struct {
 	// LoginPage and LoginSubmit are the built-in sign-in page of tenants. Both
 	// are needed, or neither is served.
 	LoginPage, LoginSubmit IssuerHandler
+	// SocialStart, SocialCallback and SocialContinue are the sign-in with Google
+	// and Apple. All three are needed, or none is served. The callback takes GET
+	// and POST: the handler checks which one the provider uses.
+	SocialStart, SocialCallback, SocialContinue IssuerHandler
 	// LoginMFAPage and LoginMFASubmit are the second step of that sign-in, and
 	// AccountMFAPage and AccountMFASubmit the page where a user who is signed in
 	// manages the second factor. Each pair is needed, or neither is served.

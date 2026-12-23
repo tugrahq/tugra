@@ -283,6 +283,13 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		tenantOnly(http.MethodGet, login.Path, pages(o.LoginPage))
 		tenantOnly(http.MethodPost, login.Path, pages(o.LoginSubmit))
 	}
+	if o.SocialStart != nil && o.SocialCallback != nil && o.SocialContinue != nil {
+		// The literal path of the last step wins over the provider of the first.
+		tenantOnly(http.MethodGet, login.SocialPath+"/continue", pages(o.SocialContinue))
+		tenantOnly(http.MethodGet, login.SocialPath+"/{provider}", pages(o.SocialStart))
+		tenantOnly(http.MethodGet, login.SocialPath+"/{provider}/callback", pages(o.SocialCallback))
+		tenantOnly(http.MethodPost, login.SocialPath+"/{provider}/callback", pages(o.SocialCallback))
+	}
 	if o.LoginMFAPage != nil && o.LoginMFASubmit != nil {
 		tenantOnly(http.MethodGet, login.MFAPath, pages(o.LoginMFAPage))
 		tenantOnly(http.MethodPost, login.MFAPath, pages(o.LoginMFASubmit))

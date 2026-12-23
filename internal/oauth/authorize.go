@@ -54,7 +54,10 @@ type AuthorizeOptions struct {
 	// Second asks for the second factor. The endpoint registers itself as the
 	// source of the sign-ins of custom login pages.
 	Second *login.SecondFactor
-	Logger *slog.Logger
+	// Providers returns the names of the providers that the tenant offers, for
+	// idp_hint. Without it no hint is accepted.
+	Providers func(ctx context.Context, tenant string) ([]string, error)
+	Logger    *slog.Logger
 }
 
 // AuthorizeEndpoint answers authorization requests of every tenant. The system
@@ -155,6 +158,10 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 		e.refuse(w, r, tenant, req, &authError{Code: "login_required", Description: "the user has to sign in again with a second factor"})
 	case req.None:
 		e.refuse(w, r, tenant, req, &authError{Code: "login_required", Description: "the user has to sign in"})
+	case req.IDPHint != "":
+		// The hint beats the login_url of the client: the application asked for
+		// the provider, and the user did not have to leave it.
+		e.startSocial(w, r, tenant, issuerURL, req, hinted)
 	case client.LoginURL != "":
 		e.startCustomLogin(w, r, tenant, client, req, hinted)
 	default:
@@ -227,6 +234,53 @@ func (e *AuthorizeEndpoint) issue(w http.ResponseWriter, r *http.Request, tenant
 
 // signIn keeps the request and sends the browser to the sign-in page.
 func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, req authRequest, hinted string) {
+	id, ok := e.store(w, r, tenant, req, hinted)
+	if !ok {
+		return
+	}
+	page.Headers(w)
+	w.Header().Set("Location", issuerURL+login.Path+"?"+url.Values{"request": {id}}.Encode())
+	w.WriteHeader(redirectStatus(r))
+}
+
+// startSocial keeps the request and sends the browser to the provider named by
+// idp_hint, through the start of the sign-in with it.
+func (e *AuthorizeEndpoint) startSocial(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, req authRequest, hinted string) {
+	var offered []string
+	if e.o.Providers != nil {
+		var err error
+		if offered, err = e.o.Providers(r.Context(), tenant); err != nil {
+			e.fail(w, r, tenant, req, "cannot read the identity providers", err)
+			return
+		}
+	}
+	if !slices.Contains(offered, req.IDPHint) {
+		e.refuse(w, r, tenant, req, invalid(unavailableHint))
+		return
+	}
+	id, ok := e.store(w, r, tenant, req, hinted)
+	if !ok {
+		return
+	}
+	page.Headers(w)
+	w.Header().Set("Location", issuerURL+login.SocialPath+"/"+req.IDPHint+"?"+url.Values{"request": {id}, "origin": {"app"}}.Encode())
+	w.WriteHeader(redirectStatus(r))
+}
+
+// Deny answers a request that waited for a sign-in with an error to the
+// application, for a sign-in that did not work and that the user did not start
+// on the sign-in page. The request is checked against the client as it is now.
+func (e *AuthorizeEndpoint) Deny(w http.ResponseWriter, r *http.Request, tenant string, stored login.Request, code, description string) {
+	req, ok := e.resume(w, r, tenant, stored.ClientID, stored.Data)
+	if !ok {
+		return
+	}
+	e.refuse(w, r, tenant, req, &authError{Code: code, Description: description})
+}
+
+// store limits and keeps the request, and returns its id. It answers and returns
+// false if it cannot.
+func (e *AuthorizeEndpoint) store(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, hinted string) (string, bool) {
 	// Each request is a row for 15 minutes, and anybody can make one: they are
 	// limited per address and per tenant before the row is written. The
 	// application gets an error that it can show, as for a custom login page.
@@ -234,10 +288,10 @@ func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenan
 		var limited *ratelimit.LimitedError
 		if !errors.As(err, &limited) {
 			e.fail(w, r, tenant, req, "cannot count the sign-in request", err)
-			return
+			return "", false
 		}
 		e.refuse(w, r, tenant, req, &authError{Code: "temporarily_unavailable", Description: "too many sign-in requests, try again later"})
-		return
+		return "", false
 	}
 	data := req.stored()
 	if hinted != "" {
@@ -246,11 +300,9 @@ func (e *AuthorizeEndpoint) signIn(w http.ResponseWriter, r *http.Request, tenan
 	id, err := e.o.Logins.Create(r.Context(), tenant, login.Request{ClientID: req.ClientID, LoginHint: req.LoginHint, Data: data})
 	if err != nil {
 		e.fail(w, r, tenant, req, "cannot store the sign-in request", err)
-		return
+		return "", false
 	}
-	page.Headers(w)
-	w.Header().Set("Location", issuerURL+login.Path+"?"+url.Values{"request": {id}}.Encode())
-	w.WriteHeader(redirectStatus(r))
+	return id, true
 }
 
 // client finds the client of the request, or answers with a page.

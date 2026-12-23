@@ -33,7 +33,7 @@ const (
 // Names of the parameters that the endpoint reads. A repeated one is refused.
 var known = []string{
 	"client_id", "redirect_uri", "response_type", "response_mode", "scope", "state", "nonce",
-	"code_challenge", "code_challenge_method", "prompt", "max_age", "login_hint", "id_token_hint",
+	"code_challenge", "code_challenge_method", "prompt", "max_age", "login_hint", "id_token_hint", "idp_hint",
 }
 
 // refused are the parameters the endpoint does not support, with the error that
@@ -75,6 +75,9 @@ type authRequest struct {
 	CodeChallenge string
 	LoginHint     string
 	IDTokenHint   string
+	// IDPHint names the provider to sign in with (google or apple), empty if the
+	// request has none. Whether the tenant offers it is checked later.
+	IDPHint string
 
 	// Prompt values. None and Login are supported, Consent is taken as given, and
 	// SelectAccount would need a screen that does not exist.
@@ -163,8 +166,21 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 		}
 		req.IDTokenHint = hint
 	}
+	if hint := values.Get("idp_hint"); hint != "" {
+		if !slices.Contains(socialProviders, hint) {
+			return req, invalid(unavailableHint)
+		}
+		req.IDPHint = hint
+	}
 	return req, nil
 }
+
+// socialProviders are the names that idp_hint may have.
+var socialProviders = []string{"google", "apple"}
+
+// unavailableHint is the description of the error for an idp_hint that names a
+// provider that is unknown, or not offered by the tenant.
+const unavailableHint = "idp_hint names a provider that is not available"
 
 // parseScopes checks the scope against what the client may request.
 func parseScopes(scope string, client directory.Client) ([]string, *authError) {

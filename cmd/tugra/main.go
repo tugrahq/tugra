@@ -28,10 +28,12 @@ import (
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/enrolcode"
+	"github.com/tugrahq/tugra/internal/idp"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maintenance"
 	"github.com/tugrahq/tugra/internal/management"
@@ -49,6 +51,7 @@ import (
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
+	"github.com/tugrahq/tugra/internal/social"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
@@ -206,6 +209,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
 		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter,
 		ClientIP: resolver, Keys: signingKeys.Public, Challenges: oneTime, Second: secondFactor, Logger: logger,
+		Providers: idps.Enabled,
 	})
 	resets, err := passwordreset.New(passwordreset.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder, ClientIP: resolver,
@@ -221,6 +225,20 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Pool: pool, Store: logins, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available,
+		Providers: func(ctx context.Context, tenant string) []string {
+			names, err := idps.Enabled(ctx, tenant)
+			if err != nil {
+				// A page without the buttons is better than none.
+				logger.Error("cannot read the identity providers", "tenant", logsafe.Clean(tenant), "error", err.Error())
+			}
+			return names
+		},
+	})
+	socialSignIn := social.New(social.Options{
+		Pool: pool, Providers: idp.Default(idp.NewClient(), idp.WithObserver(meter.IDPRequest)), Store: idps,
+		Logins: logins, Tokens: oneTime, SSO: ssoSessions, Second: secondFactor, Box: box, Audit: recorder,
+		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
+		Observe: meter.SocialSignIn, Logger: logger,
 	})
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Enrol: enrolment,
@@ -351,7 +369,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
-		LoginMFAPage:   secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
+		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue,
+		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
 

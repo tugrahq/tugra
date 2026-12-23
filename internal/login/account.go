@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -302,7 +303,11 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 		a.usedUp(r, tenant, user.ID)
 		// The code proved the factor in this session, so it counts as signed in
 		// with it: the next request of an application does not ask again.
-		if _, err := a.o.SSO.SetAMR(r.Context(), tenant, s.ID, session.PasswordAndTOTP); err != nil {
+		amr := session.PasswordAndTOTP
+		if slices.Contains(s.AMR, sso.Federated) {
+			amr = session.FederatedAndTOTP
+		}
+		if _, err := a.o.SSO.SetAMR(r.Context(), tenant, s.ID, amr); err != nil {
 			a.o.Logger.Error("cannot record the second factor in the session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
 		a.view(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is on.", "")

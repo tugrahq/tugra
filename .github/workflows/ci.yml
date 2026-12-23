@@ -55,6 +55,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -race ./...
+      - name: The release program has no fake provider
+        # The way to point Google and Apple at another host exists only with
+        # -tags fakeidp. A release is built without the tag.
+        run: |
+          go build -o /tmp/tugra-release ./cmd/tugra
+          if grep -q 'TUGRA_FAKEIDP_URL' /tmp/tugra-release; then
+            echo 'the release program contains the fake provider switch' >&2
+            exit 1
+          fi
 
   panel:
     # The admin panel in web/: types, tests, the build, and the audit of the
@@ -166,6 +175,7 @@ jobs:
           ./internal/declarative FuzzExpandString
           ./internal/idp FuzzDecodeClaims
           ./internal/idp FuzzParseAppleUser
+          ./internal/social FuzzCallbackParams
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID
           ./internal/login FuzzReadForm
