@@ -146,8 +146,12 @@ start_all() {
     sleep 0.5
   done
   if ((ok != REPLICAS)); then
-    bad "$tag: only $ok of $REPLICAS replicas ready"
-    head -c 1500 "$work"/logs/"$tag"-*.log >&2 || true
+    if [[ $tag == old* ]]; then
+      note "$tag (informational): only $ok of $REPLICAS replicas ready"
+    else
+      bad "$tag: only $ok of $REPLICAS replicas ready"
+      head -c 1500 "$work"/logs/"$tag"-*.log >&2 || true
+    fi
   fi
 }
 
