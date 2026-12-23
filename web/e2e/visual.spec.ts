@@ -14,7 +14,8 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { asAdmin, codeFor, newPassword, panelSignIn, proveEnrolment } from "./support";
+import { approve, authorization, credentials, person, register } from "./fake";
+import { asAdmin, call, codeFor, newPassword, panelSignIn, proveEnrolment } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
@@ -43,6 +44,10 @@ async function freeze(page: Page): Promise<void> {
     // The id of an audit event counts all events of the database, the two colour schemes together.
     for (const dt of document.querySelectorAll("dt")) {
       if (dt.textContent === "Event id" && dt.nextElementSibling !== null) dt.nextElementSibling.textContent = "1";
+    }
+    // The address to register at a provider holds the origin of this run: the same text in every run.
+    for (const input of document.querySelectorAll<HTMLInputElement>("input[readonly].mono")) {
+      input.value = input.value.replace(/^https?:\/\/localhost:\d+/, "https://id.example.test");
     }
     // Values of fields (a date filter, a key) and the key of a second factor.
     for (const el of document.querySelectorAll<HTMLElement>(".secret")) el.textContent = "ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567";
@@ -206,6 +211,63 @@ test("the built-in pages", async ({ page }) => {
   await page.waitForURL(`**/t/${realm}/account`);
   await expect(page.getByRole("heading", { name: "Your account", level: 1 })).toBeVisible();
   await shot(page, "builtin-account");
+});
+
+test("the sign-in providers and the linked accounts", async ({ page }) => {
+  const keys = await credentials();
+  await asAdmin(page);
+  await page.goto(at("settings?view=providers"));
+  await expect(page.getByRole("region", { name: "Google" })).toBeVisible();
+  await shot(page, "tenant-providers-none");
+
+  const google = page.getByRole("region", { name: "Google" });
+  await google.getByRole("button", { name: "Set up Google" }).click();
+  await google.getByLabel("Client ID").fill(keys.google.client_id);
+  await google.getByLabel("Client secret").fill(keys.google.client_secret);
+  await google.getByLabel("Let people without an account sign up with Google").check();
+  await shot(page, "tenant-providers-google-form");
+  await google.getByRole("button", { name: "Save" }).click();
+  await expect(google).toContainText("People can sign in with Google.");
+
+  const apple = page.getByRole("region", { name: "Apple" });
+  await apple.getByRole("button", { name: "Set up Apple" }).click();
+  await apple.getByLabel("Services ID").fill(keys.apple.client_id);
+  await apple.getByLabel("Team ID").fill(keys.apple.team_id);
+  await apple.getByLabel("Key ID").fill(keys.apple.key_id);
+  await apple.getByLabel("Private key (.p8 file)").fill(keys.apple.private_key);
+  await apple.getByLabel("Offer Sign in with Apple").uncheck();
+  // The key is made for the run: a plain box in its place.
+  await page.evaluate(() => {
+    for (const area of document.querySelectorAll("textarea")) area.value = "-----BEGIN PRIVATE KEY-----";
+  });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "tenant-providers-apple-form");
+  await apple.getByRole("button", { name: "Save" }).click();
+  await expect(apple).toContainText("turned off");
+  await shot(page, "tenant-providers");
+
+  // A person with a verified address signs in with Google: the account is linked, and the page lists it.
+  await register(realm);
+  await person(realm, "google", { Subject: "visual-google-subject", Email: "cleo@visual.test", Name: "Cleo Linked", EmailVerified: true });
+  const cleo = (await call(page, "POST", `/tenants/${realm}/users`, { email: "cleo@visual.test", name: "Cleo Linked", password: newPassword() })).id as string;
+  await call(page, "PUT", `/tenants/${realm}/users/${cleo}/email-verified`);
+
+  const app = await page.context().newPage();
+  const request = authorization(realm, { scope: "openid" }, "https://app.example.test/callback");
+  await app.goto(request.path);
+  // The sign-in page of the tenant offers what is on, and only that.
+  await expect(app.getByRole("link", { name: "Continue with Google" })).toBeVisible();
+  await expect(app.getByRole("link", { name: "Continue with Apple" })).toHaveCount(0);
+  await shot(app, "builtin-sign-in-providers");
+  await app.getByRole("link", { name: "Continue with Google" }).click();
+  await approve(app);
+  // The browser is sent on to the application, which does not exist here: the link is what counts.
+  await expect.poll(async () => ((await call(page, "GET", `/tenants/${realm}/users/${cleo}/identities`)).items as unknown[]).length).toBe(1);
+  await app.close();
+
+  await page.goto(at(`users/${cleo}`));
+  await expect(page.getByRole("region", { name: "Linked accounts" }).getByRole("listitem")).toHaveCount(1);
+  await shot(page, "tenant-user-linked");
 });
 
 test("the second factor pages", async ({ page, browser }, info) => {

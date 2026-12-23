@@ -34,8 +34,25 @@ func (f *Fake) Handler() http.Handler {
 		mux.HandleFunc("/"+p+"/keys", func(w http.ResponseWriter, r *http.Request) { f.keys(w, r) })
 	}
 	mux.HandleFunc("/control", f.control)
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/moved", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	return mux
+}
+
+// userFor is the person who signs in; the caller holds the lock. A user set
+// for "provider/tenant" wins over the one set for the provider, where the tenant
+// is the one of the redirect URI (/t/<tenant>/login/social/...). So tests that
+// run in parallel, each in a tenant of its own, do not meet.
+func (f *Fake) userFor(provider, redirect string) User {
+	if u, err := url.Parse(redirect); err == nil {
+		if rest, ok := strings.CutPrefix(u.Path, "/t/"); ok {
+			tenant, _, _ := strings.Cut(rest, "/")
+			if per, ok := f.users[provider+"/"+tenant]; ok {
+				return per
+			}
+		}
+	}
+	return f.users[provider]
 }
 
 func (f *Fake) clientID(provider string) string {
@@ -92,7 +109,7 @@ func (f *Fake) auth(w http.ResponseWriter, r *http.Request, provider string) {
 		return
 	}
 	f.mu.Lock()
-	u := f.users[provider]
+	u := f.userFor(provider, q.Get("redirect_uri"))
 	c := &code{provider: provider, clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), nonce: q.Get("nonce"), user: u}
 	if q.Get("code_challenge") != "" {
 		if q.Get("code_challenge_method") != "S256" {
@@ -272,8 +289,17 @@ func (f *Fake) clientAuthOK(provider string, form url.Values) bool {
 }
 
 // control lets a program outside this process (the end-to-end run) set users
-// and defects. Body: {"clear":true,"defects":["expired"],"users":{"google":{...}},"rotate":true,"manual":true}.
+// and defects, and (GET) read the credentials that the fake accepts. Body: {"clear":true,"defects":["expired"],"users":{"google":{...}},"rotate":true,"manual":true}.
 func (f *Fake) control(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		// The credentials that the fake accepts, for a test that sets up a
+		// tenant. They are test values; the Apple key is made at start.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"google": map[string]string{"client_id": GoogleClientID, "client_secret": GoogleClientSecret},
+			"apple":  map[string]string{"client_id": AppleClientID, "team_id": AppleTeamID, "key_id": AppleKeyID, "private_key": string(f.ApplePrivateKeyPEM())},
+		})
+		return
+	}
 	var in struct {
 		Clear     bool            `json:"clear"`
 		Defects   []Defect        `json:"defects"`

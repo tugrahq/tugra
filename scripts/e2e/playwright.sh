@@ -9,8 +9,10 @@
 #   scripts/e2e/playwright.sh journey                     the browser step of the README quick start
 #                                                         (called by scripts/docs/run.py quickstart)
 #
-# It needs Docker, a built panel and binary (`npm run build` in web, then
-# `go build -o tugra ./cmd/tugra`; `npm ci --ignore-scripts` before that), and
+# It needs Docker, a built panel and binaries (`npm run build` in web, then
+# `go build -tags fakeidp -o tugra ./cmd/tugra` and
+# `go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp`; `npm ci --ignore-scripts`
+# before that; the tag lets the social sign-in tests point Google and Apple at the fake), and
 # TUGRA_E2E_DATABASE_URL: an EMPTY PostgreSQL database that the container
 # reaches on the host network, such as postgres://postgres@127.0.0.1:5432/e2e.
 # Make a new one for each run: the tests create the first administrator.
@@ -54,7 +56,8 @@ case $mode in
   *) echo "unknown mode $mode" >&2; exit 1 ;;
 esac
 
-[[ $mode == journey || -x "$root/tugra" ]] || { echo "build the binary first: go build -o tugra ./cmd/tugra" >&2; exit 1; }
+[[ $mode == journey || -x "$root/tugra" ]] || { echo "build the binary first: go build -tags fakeidp -o tugra ./cmd/tugra" >&2; exit 1; }
+[[ $mode == journey || -x "$root/fakeidp" ]] || { echo "build the fake provider first: go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp" >&2; exit 1; }
 [[ -d "$root/web/node_modules/@playwright/test" ]] || { echo "run npm ci --ignore-scripts in web first" >&2; exit 1; }
 
 # The host network: the database and the server of the test are on loopback.
@@ -65,7 +68,7 @@ set +e
 docker run --rm --init --ipc=host --network host \
   -u "$(id -u):$(id -g)" \
   -v "$root:/work" "${mounts[@]}" -w /work/web \
-  -e TUGRA_E2E_BIN=/work/tugra \
+  -e TUGRA_E2E_BIN=/work/tugra -e TUGRA_E2E_FAKEIDP_BIN=/work/fakeidp \
   "${env[@]}" \
   "$image" npx playwright test "${args[@]}" 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}

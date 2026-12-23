@@ -126,6 +126,10 @@ grep -q 'cidr: 10.20.0.0/16' <<<"$netpol" || fail "the SMTP peer is missing"
 nosmtp=$(render -f "$chart/ci/full.yaml" --set-json 'networkPolicy.egress.smtp.ports=[]' | sed -n '/kind: NetworkPolicy/,/^---/p')
 ! grep -q 'port: 587' <<<"$nosmtp" || fail "SMTP ports are open although none are listed"
 
+! grep -q 'port: 443' <<<"$netpol" || fail "HTTPS is open although no ports are listed"
+https=$(render -f "$chart/ci/full.yaml" --set-json 'networkPolicy.egress.https.ports=[443]' | sed -n '/kind: NetworkPolicy/,/^---/p')
+grep -q 'port: 443' <<<"$https" || fail "no egress for HTTPS when its ports are listed"
+
 echo "== switches"
 ! grep -q 'kind: PodDisruptionBudget' <<<"$(render "${required[@]}" --set podDisruptionBudget.enabled=false)" || fail "PodDisruptionBudget cannot be turned off"
 grep -q 'minAvailable: 2' <<<"$full" || fail "minAvailable is not used"

@@ -196,7 +196,7 @@ An application that speaks OpenID Connect needs three things from Tugra:
 2. The issuer, `<TUGRA_PUBLIC_URL>/t/<tenant>`. Endpoints and keys are in `<issuer>/.well-known/openid-configuration`.
 3. The mapping of the claim `roles` to the roles of the application. It comes with the scope `profile`.
 
-Users sign in on the built-in page of the tenant, or on [your own page](tokens.md#custom-login-page). Use `https`, except for a test on the loopback address. For [invitations](tokens.md#invitations) and [password reset](tokens.md#password-reset) by email, set up [SMTP](#email-smtp). Step-by-step guides: [Grafana](guides/grafana.md), [Gitea](guides/gitea.md), [oauth2-proxy](guides/oauth2-proxy.md), [Argo CD](guides/argocd.md).
+Users sign in on the built-in page of the tenant, or on [your own page](tokens.md#custom-login-page). A tenant can also offer [Google and Apple](social-login.md): Tugra then needs outbound HTTPS to `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com` and `appleid.apple.com`. Use `https`, except for a test on the loopback address. For [invitations](tokens.md#invitations) and [password reset](tokens.md#password-reset) by email, set up [SMTP](#email-smtp). Step-by-step guides: [Grafana](guides/grafana.md), [Gitea](guides/gitea.md), [oauth2-proxy](guides/oauth2-proxy.md), [Argo CD](guides/argocd.md).
 
 ## Operating it
 

@@ -887,6 +887,17 @@ button.danger {
   min-width: min(20rem, 100%);
 }
 
+/* An address to copy: the whole of it is visible, up to the width of a form. */
+.address {
+  max-width: 40rem;
+}
+
+.address input {
+  flex: 1;
+  min-width: min(20rem, 100%);
+  text-overflow: ellipsis;
+}
+
 .section .actions button {
   white-space: nowrap;
 }

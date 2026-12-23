@@ -186,6 +186,13 @@ curl -fs -u "backend:$BACKEND_SECRET" -d grant_type=refresh_token --data-urlenco
 sign_in | jq -e .access_token > /dev/null || fail "sign-in does not work"
 curl -fs -H "Authorization: Bearer $(management_token)" "$base/api/v1/tenants/acme" > /dev/null || fail "the tenant from the configuration is gone"
 
+# The tables of sign-in with Google and Apple (migration 00039) exist and read as empty for data of a release that has no providers.
+manage="$(management_token)"
+curl -fs -H "Authorization: Bearer $manage" "$base/api/v1/tenants/acme/identity-providers" | jq -e '.items == []' > /dev/null ||
+  fail "the identity providers of the upgraded tenant are not an empty list"
+curl -fs -H "Authorization: Bearer $manage" "$base/api/v1/tenants/acme/users/$user_id/identities" | jq -e '.items == []' > /dev/null ||
+  fail "the linked identities of a user of the previous release are not an empty list"
+
 # The smoke test: what an application sees of the upgraded instance.
 issuer="$base/t/acme"
 discovery="$(curl -fs "$issuer/.well-known/openid-configuration")" || fail "no discovery document"

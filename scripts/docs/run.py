@@ -146,13 +146,15 @@ cleanup_extra() { dropdb --if-exists --force tugra >/dev/null 2>&1 || true; }
 """,
     ),
     "config": Session(
-        files=["README.md", "docs/declarative-config.md"],
+        files=["README.md", "docs/declarative-config.md", "docs/social-login.md"],
         notes="The YAML of the README, checked as the guide says (`tugra config check`), and the command of the guide.",
         prologue=COMMON
         + r"""
 mkdir bin && cp "$TUGRA_BIN" bin/tugra && export PATH="$PWD/bin:$PATH"
 # The check needs the variables of the file present, as the guide says; a throwaway value of a valid length.
 export BACKEND_CLIENT_SECRET=placeholder-placeholder-placeholder-1
+# The guide of social sign-in has an Apple key, and the check parses it: a throwaway EC P-256 key in PKCS#8, as Apple's .p8 file is.
+export APPLE_PRIVATE_KEY="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)"
 """,
     ),
     "compose": Session(
@@ -280,7 +282,7 @@ trap finish EXIT
         if b.lang in ("yaml", "yml"):
             fname = o.get("file", f"block{n}.yaml")
             vars_ = sorted(set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)\}", body)))
-            exports = "".join(f"export {v}=placeholder-placeholder-placeholder-{v}; " for v in vars_)
+            exports = "".join(f"export {v}=\"${{{v}:-placeholder-placeholder-placeholder-{v}}}\"; " for v in vars_)
             lines.append(f"cat > {sh_quote(fname)} <<'__DOCS_EOF__'\n{body}\n__DOCS_EOF__")
             lines.append(f"( {exports}tugra config check {sh_quote(fname)} ) > \"$OUT/{n}.txt\" 2>&1; show \"$OUT/{n}.txt\"")
             continue

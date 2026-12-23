@@ -102,7 +102,7 @@ The reason is specific on purpose, because an administrator of a tenant has no a
 
 ## Identity providers
 
-A tenant can offer "Sign in with Google" and "Sign in with Apple". The settings are the credentials of the application of the tenant at the provider. The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
+A tenant can offer "Sign in with Google" and "Sign in with Apple". The settings are the credentials of the application of the tenant at the provider. The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
 
 | Call | Permission | What it does |
 |---|---|---|

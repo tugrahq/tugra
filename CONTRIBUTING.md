@@ -38,11 +38,11 @@ cd .. && go build ./cmd/tugra
 
 `npm run dev` starts Vite on http://localhost:5173/admin/ and forwards `/api` to a Tugra on port 8080. Do not commit anything below `internal/panel/dist` except `.gitkeep`. Add a package only when the panel cannot do without it, commit `package-lock.json` with it, and name the package in the pull request. `npm audit --audit-level=high` has to stay clean.
 
-The browser tests (`web/e2e/`, Playwright with axe) run the admin flows and the built-in pages against the real binary and an EMPTY PostgreSQL database, in light and dark, and check every screen for serious accessibility violations. Build the panel and the binary first, then:
+The browser tests (`web/e2e/`, Playwright with axe) run the admin flows and the built-in pages against the real binary and an EMPTY PostgreSQL database, in light and dark, and check every screen for serious accessibility violations. Build the panel and the binary first, with the tag `fakeidp` (`go build -tags fakeidp -o tugra ./cmd/tugra`), and the fake Google and Apple that the sign-in tests use (`go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp`), then:
 
 ```bash
 ./node_modules/.bin/playwright install chromium-headless-shell   # once, and after a Playwright update
-TUGRA_E2E_DATABASE_URL=postgres://postgres@localhost:5432/e2e?sslmode=disable TUGRA_E2E_BIN=$PWD/../tugra npm run e2e
+TUGRA_E2E_DATABASE_URL=postgres://postgres@localhost:5432/e2e?sslmode=disable TUGRA_E2E_BIN=$PWD/../tugra TUGRA_E2E_FAKEIDP_BIN=$PWD/../fakeidp npm run e2e
 ```
 
 A second run needs a new empty database. Pictures of the screens are in `web/test-results/`; the CI job `panel-e2e` keeps them as an artifact. The test of the code that comes by email starts a small SMTP server of its own (`web/e2e/mailsink.ts`) and gives Tugra a throwaway certificate to trust, made with `/usr/bin/openssl`.

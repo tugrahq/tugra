@@ -108,7 +108,7 @@ tenants:
 | 1. Core (done) | users, roles, tokens, HTTP API, YAML configuration, Docker |
 | 2. OpenID Connect (done) | sign-in pages, single sign-on, email flows |
 | 3. Admin panel and hardening (done, `v1.0`) | admin panel, MFA, audit log viewer, Helm chart, security review |
-| Later | external identity providers (Google and Apple social login first), SAML, passkeys, SCIM, SDKs |
+| Later | more external identity providers (Google and Apple are [done](docs/social-login.md)), SAML, passkeys, SCIM, SDKs |
 
 Details are in [docs/scope.md](docs/scope.md).
 
@@ -125,6 +125,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - Single sign-on: [Grafana](docs/guides/grafana.md), [Gitea](docs/guides/gitea.md), [oauth2-proxy](docs/guides/oauth2-proxy.md), [Argo CD](docs/guides/argocd.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)
+- [Sign in with Google and Apple](docs/social-login.md)
 - [Management API](docs/management-api.md)
 - [Audit events](docs/audit.md)
 - [Declarative configuration](docs/declarative-config.md)

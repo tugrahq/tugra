@@ -285,7 +285,9 @@ jobs:
           npm ci --ignore-scripts
           npm run build
           cd ..
-          go build -o tugra ./cmd/tugra
+          # -tags fakeidp lets the social sign-in tests point Google and Apple at the fake provider
+          go build -tags fakeidp -o tugra ./cmd/tugra
+          go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp
       - name: Browser tests in ${{ matrix.browser }}
         run: scripts/e2e/playwright.sh browsers ${{ matrix.browser }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -331,7 +333,9 @@ jobs:
           npm ci --ignore-scripts
           npm run build
           cd ..
-          go build -o tugra ./cmd/tugra
+          # -tags fakeidp lets the social sign-in tests point Google and Apple at the fake provider
+          go build -tags fakeidp -o tugra ./cmd/tugra
+          go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp
       - name: Compare the pictures with the baselines
         run: scripts/e2e/playwright.sh visual
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -2,8 +2,11 @@
 // binary and a real PostgreSQL. They need
 //   TUGRA_E2E_DATABASE_URL  an EMPTY database (the tests create tenants and the
 //                           first administrator, so a second run needs a new one)
-//   TUGRA_E2E_BIN           the tugra binary with the panel built in, default ../tugra
-// Run `npm run build` and `go build -o tugra ./cmd/tugra` first, then `npm run e2e`.
+//   TUGRA_E2E_BIN           the tugra binary with the panel built in, default ../tugra. It is built with
+//                           -tags fakeidp, so that Google and Apple can be pointed at the fake provider
+//   TUGRA_E2E_FAKEIDP_BIN   the fake provider (internal/idp/idptest/cmd/fakeidp), default ../fakeidp
+// Run `npm run build`, `go build -tags fakeidp -o tugra ./cmd/tugra` and
+// `go build -o fakeidp ./internal/idp/idptest/cmd/fakeidp` first, then `npm run e2e`.
 // The nightly workflow also sets
 //   TUGRA_E2E_BROWSERS      chromium (default), firefox, webkit, or a list: panel.spec.ts in each
 //   TUGRA_E2E_VISUAL=1      only visual.spec.ts, in Chromium: pictures against the committed baselines
@@ -20,9 +23,14 @@ import { defineConfig } from "@playwright/test";
 
 const port = Number(process.env.TUGRA_E2E_PORT ?? 18180);
 const origin = `http://localhost:${port}`;
+// The fake Google and Apple (social.spec.ts). Its address is 127.0.0.1 and the one of Tugra is localhost,
+// so the browser takes them for two sites, as it takes Apple and Tugra: the form_post of Apple is cross-site.
+const fakePort = Number(process.env.TUGRA_E2E_FAKEIDP_PORT ?? 18190);
+const fakeOrigin = `http://127.0.0.1:${fakePort}`;
 
 // The workers load this file again and must see the same values.
 process.env.TUGRA_E2E_ORIGIN ??= origin;
+process.env.TUGRA_E2E_FAKEIDP ??= fakeOrigin;
 process.env.TUGRA_E2E_ADMIN ??= "admin@e2e.test";
 process.env.TUGRA_E2E_ADMIN_PASSWORD ??= `${randomBytes(18).toString("base64url")}-Aa1`;
 const key = randomBytes(32).toString("base64");
@@ -97,23 +105,33 @@ export default defineConfig({
     : browsers.flatMap((browserName) =>
         (["light", "dark"] as const).map((colorScheme) => ({
           name: browserName === "chromium" ? colorScheme : `${browserName}-${colorScheme}`,
-          testMatch: /panel\.spec\.ts/,
+          testMatch: /(panel|social)\.spec\.ts/,
           use: { browserName, colorScheme, viewport },
         })),
       ),
-  webServer: {
-    command: process.env.TUGRA_E2E_BIN ?? "../tugra",
-    url: `${origin}/readyz`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-    env: {
-      TUGRA_DATABASE_URL: database,
-      TUGRA_PUBLIC_URL: origin,
-      TUGRA_LISTEN_ADDR: `127.0.0.1:${port}`,
-      TUGRA_ENCRYPTION_KEY: key,
-      TUGRA_ADMIN_EMAIL: process.env.TUGRA_E2E_ADMIN,
-      TUGRA_ADMIN_PASSWORD: process.env.TUGRA_E2E_ADMIN_PASSWORD,
-      SSL_CERT_FILE: join(mailDir, "cert.pem"),
+  webServer: [
+    {
+      command: `${process.env.TUGRA_E2E_FAKEIDP_BIN ?? "../fakeidp"} -listen 127.0.0.1:${fakePort}`,
+      url: `${fakeOrigin}/readyz`,
+      reuseExistingServer: false,
+      timeout: 30_000,
     },
-  },
+    {
+      command: process.env.TUGRA_E2E_BIN ?? "../tugra",
+      url: `${origin}/readyz`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        TUGRA_DATABASE_URL: database,
+        TUGRA_PUBLIC_URL: origin,
+        TUGRA_LISTEN_ADDR: `127.0.0.1:${port}`,
+        TUGRA_ENCRYPTION_KEY: key,
+        TUGRA_ADMIN_EMAIL: process.env.TUGRA_E2E_ADMIN,
+        TUGRA_ADMIN_PASSWORD: process.env.TUGRA_E2E_ADMIN_PASSWORD,
+        SSL_CERT_FILE: join(mailDir, "cert.pem"),
+        // Read only by a binary built with -tags fakeidp; any other build ignores it.
+        TUGRA_FAKEIDP_URL: fakeOrigin,
+      },
+    },
+  ],
 });

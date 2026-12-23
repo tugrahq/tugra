@@ -147,7 +147,7 @@ The file is trusted, so the server can be in a private network, and a tenant can
 
 ## Identity providers
 
-`tenants[].identity_providers` sets up "Sign in with Google" and "Sign in with Apple" for a tenant. The system realm has none. A block is the whole definition of that provider, and the secret is part of it.
+`tenants[].identity_providers` sets up "Sign in with Google" and "Sign in with Apple" for a tenant (the [guide](social-login.md) has the steps at the providers). The system realm has none. A block is the whole definition of that provider, and the secret is part of it.
 
 ```yaml
 tenants:

@@ -269,7 +269,7 @@ The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=cons
 
 ## Sign in with Google and Apple
 
-Status: design, not built. The work is tracked in the epic "Epic: sign in with Google and Apple" and in the issues it lists. Targeted at 1.x as additions only, see [Compatibility with 1.x](#compatibility-with-1x-of-social-sign-in).
+Status: built, as additions to 1.x (see [Compatibility with 1.x](#compatibility-with-1x-of-social-sign-in)). The guide for operators is [social-login.md](social-login.md). Where the build differs from the design below, [What differs from the design](#what-differs-from-the-design) says so. The real accounts at Google and Apple have not been tried: see [What the owner does by hand](#what-the-owner-does-by-hand).
 
 Tugra becomes the OpenID Connect relying party of Google and of Apple, for each tenant. An application that uses Tugra for sign-in, also one with its **own** sign-in screen, offers "Sign in with Google" by sending the browser to the authorization endpoint with `idp_hint=google`. The application still receives a normal authorization code from Tugra and never talks to Google or Apple.
 
@@ -556,7 +556,7 @@ No real credentials exist, so every test runs against a **fake OpenID Connect pr
 - **Linking** (real PostgreSQL, table driven): every rule, with one mutation check on the line that clears the password hash and ends the sessions of an unverified account; races of two first sign-ins and of unlink against another unlink; the last-method rule.
 - **Flow** (full stack in process with the fake): state replay, state of another tenant, state after expiry, callback without cookie at continue, ticket reuse, an Apple-style cross-site POST with no cookie, each failure of the table above going to the page or to the application, MFA after a social sign-in under `off`, `optional` and `required`, `prompt=none`, `prompt=login`, `idp_hint` with a custom `login_url`, disabled and unknown providers, `amr` and `idp` in the tokens and after a refresh.
 - **Fuzz targets** for what parses untrusted input: the ID token claims decoder (boolean or string `email_verified`), the Apple `user` form field, the callback parameters. Each is added to the list in `ci.yml`.
-- **End to end** (browser, the existing Playwright run): the binary is built with `-tags fakeidp`, which adds an environment variable that points the two providers at the fake. A release build has no such variable, and CI checks that the name is not in the release binary. The test signs in with the fake Google and the fake Apple on the built-in page and with `idp_hint` through a small application, and checks the linking.
+- **End to end** (browser, the panel run of `web/e2e`): the binary is built with `-tags fakeidp`, which adds an environment variable (`TUGRA_FAKEIDP_URL`) that points the two providers at a fake server. That server is `internal/idp/idptest/cmd/fakeidp`, the same fake as the tests use, started by the Playwright configuration on a loopback port. A release build has no such variable: the `test` job of `ci.yml` checks that the name is not in the release binary, and Go tests of `cmd/tugra` and `internal/idp` check it too. `web/e2e/social.spec.ts` starts the flow with `idp_hint` and exchanges the code, links to an account that exists, cleans an account with an unverified address, signs in with Apple (cross-site form post), cancels at the provider, goes through the second factor under `required`, and unlinks in the panel. `panel.spec.ts` and `visual.spec.ts` cover the screens. The fake keeps one person for each provider and tenant, so the light and dark runs in parallel do not meet.
 - The tests prove the behavior that the documentation of Google and Apple describes. They cannot prove that the documentation is right. See the first owner step below.
 
 ### What the owner does by hand
@@ -567,6 +567,18 @@ No real credentials exist, so every test runs against a **fake OpenID Connect pr
 4. Allow outbound HTTPS from Tugra to the provider hosts.
 
 The documentation (`docs/social-login.md`, linked from the README, [tokens.md](tokens.md), [installation.md](installation.md) and the management API page) must say: how the application asks (`idp_hint`), the redirect URIs and where to find them, the two steps above, what auto-linking does and the clean-up of an unverified account, that Apple's relay address is a different account, that `allow_sign_up` is off by default, that the second factor of the tenant still applies, the `amr` and `idp` values, how to unlink, the egress hosts, and the audit events.
+
+### What differs from the design
+
+What the build changed, found while writing it. The rules above hold.
+
+- **State and ticket.** The state holds the id of the login request and the PKCE verifier **sealed** with the encryption key (`Box.Seal`, bound to the tenant and the purpose), not a hash of the request id. The ticket carries the request id sealed as well. The binding cookie is a hash, as designed. The reason is that the callback needs the real id to find the stored request again, and a hash cannot give it back.
+- **Button text.** The built-in page says "Continue with Google" and "Continue with Apple", not "Sign in with ...", because the same page is also the first step for a person who has no account and may get one.
+- **Errors of the callback.** A request that is too often made is answered with the error page ("Cannot sign in", `429`, `Retry-After`), also before the state is known. After the state is known the person goes back to the sign-in page or to the application with `temporarily_unavailable`.
+- **Audit reason.** A failed event of a sign-in whose link cleaned an account has the extra reason `account_cleaned`. The metric reasons are the ones in the table above.
+- **Panel address.** Before the first save the panel has no `redirect_uri` from the API, so it shows the address it expects, made from the address of the browser and the tenant. After the save it shows the one of the API. They are equal when `TUGRA_PUBLIC_URL` is the address that the browser uses. If a reverse proxy changes the host, trust the saved value.
+- **Helm chart.** A `NetworkPolicy` closes the outbound traffic, so the chart has `networkPolicy.egress.https` (ports empty by default) to allow HTTPS to the four hosts.
+- **Upgrade test.** `scripts/upgrade-test.sh` already ran the code of the tree on the database of the last release, which applies migration 00039, and then started the old release again on it. It now also reads the new endpoints for the old data: no providers, no linked identities.
 
 ### Implementation lanes
 
