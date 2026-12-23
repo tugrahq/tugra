@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	f := idptest.NewFake()
-	f.SetBase("http://" + l.Addr().String())
+	f.SetBase("http://" + l.Addr().String()) // NOSONAR: a fake provider on a loopback address, which the flag above enforces
 	f.SetManualApproval(!*auto)
 	srv := &http.Server{Handler: f.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
