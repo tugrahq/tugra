@@ -1,0 +1,141 @@
+package idp
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// Fixed properties of each provider. PKCE is one constant per provider so that
+// it can be turned off for Apple without a redesign (see decisions.md, risk 4).
+const (
+	googleScopes = "openid email profile"
+	appleScopes  = "name email"
+	googlePKCE   = true
+	applePKCE    = true
+)
+
+// provider is the part that Google and Apple share. What differs is data and
+// the way the client authenticates.
+type provider struct {
+	name, mode, scopes string
+	pkce               bool
+	extra              url.Values // fixed extra parameters of the authorization request
+	ep                 Endpoints
+	fetch              *fetcher
+	ver                *verifier
+	// clientAuth adds the client credentials to the token request.
+	clientAuth func(cfg ClientConfig, form url.Values) error
+}
+
+func newProvider(name, mode, scopes string, pkce bool, extra url.Values, ep Endpoints, c *http.Client, o options) *provider {
+	p := &provider{name: name, mode: mode, scopes: scopes, pkce: pkce, extra: extra, ep: ep}
+	p.fetch = newFetcher(c, name, ep.hosts(), o.observer)
+	cache := newJWKSCache(p.fetchKeys, o.now)
+	p.ver = &verifier{keys: cache, issuers: ep.Issuers, now: o.now}
+	return p
+}
+
+func (p *provider) Name() string         { return p.name }
+func (p *provider) ResponseMode() string { return p.mode }
+
+func (p *provider) AuthURL(a AuthParams) string {
+	q := url.Values{
+		"response_type": {"code"},
+		"client_id":     {a.ClientID},
+		"redirect_uri":  {a.RedirectURI},
+		"scope":         {p.scopes},
+		"state":         {a.State},
+		"nonce":         {a.Nonce},
+	}
+	if p.pkce && a.CodeChallenge != "" {
+		q.Set("code_challenge", a.CodeChallenge)
+		q.Set("code_challenge_method", "S256")
+	}
+	if p.mode == "form_post" {
+		q.Set("response_mode", "form_post")
+	}
+	for k, v := range p.extra {
+		q[k] = v
+	}
+	// Spaces as %20, which every provider reads.
+	return p.ep.Authorization + "?" + strings.ReplaceAll(q.Encode(), "+", "%20")
+}
+
+func (p *provider) fetchKeys(ctx context.Context) (keySet, error) {
+	r, err := p.fetch.get(ctx, "jwks", p.ep.JWKS, maxJWKSBody)
+	if err != nil {
+		return keySet{}, err
+	}
+	ks, err := parseJWKS(r.body)
+	if err != nil {
+		return keySet{}, err
+	}
+	ks.ttl = ttlFromHeader(r.header)
+	return ks, nil
+}
+
+func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirectURI, verifier, nonce string) (Claims, error) {
+	if cfg.ClientID == "" {
+		return Claims{}, ErrBadClient
+	}
+	form := url.Values{
+		"grant_type":   {"authorization_code"},
+		"code":         {code},
+		"redirect_uri": {redirectURI},
+		"client_id":    {cfg.ClientID},
+	}
+	if p.pkce && verifier != "" {
+		form.Set("code_verifier", verifier)
+	}
+	if err := p.clientAuth(cfg, form); err != nil {
+		return Claims{}, err
+	}
+	req, err := http.NewRequest(http.MethodPost, p.ep.Token, strings.NewReader(form.Encode()))
+	if err != nil {
+		return Claims{}, unavailable("bad request")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := p.fetch.do(ctx, "token", req, maxTokenBody)
+	if err != nil {
+		return Claims{}, err
+	}
+	switch resp.status {
+	case http.StatusOK:
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(resp.body, &e) // the text of the provider is not kept
+		if e.Error == "invalid_client" || e.Error == "unauthorized_client" {
+			return Claims{}, ErrBadClient
+		}
+		return Claims{}, ErrBadGrant
+	default:
+		return Claims{}, unavailable("token endpoint status %d", resp.status)
+	}
+	var tr struct {
+		IDToken string `json:"id_token"`
+	}
+	if err := json.Unmarshal(resp.body, &tr); err != nil {
+		return Claims{}, unavailable("token answer is not valid")
+	}
+	// The access token of the provider is not read and is dropped with the body.
+	return p.ver.verify(ctx, tr.IDToken, cfg.ClientID, nonce)
+}
+
+// NewGoogle returns the Google provider with the given endpoints (use the
+// constants of Default in production). client nil means NewClient().
+func NewGoogle(ep Endpoints, client *http.Client, opts ...Option) Provider {
+	p := newProvider("google", "query", googleScopes, googlePKCE, url.Values{"prompt": {"select_account"}}, ep, client, collect(opts))
+	p.clientAuth = func(cfg ClientConfig, form url.Values) error {
+		if len(cfg.ClientSecret) == 0 {
+			return ErrBadClient
+		}
+		form.Set("client_secret", string(cfg.ClientSecret))
+		return nil
+	}
+	return p
+}

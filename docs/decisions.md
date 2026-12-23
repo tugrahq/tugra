@@ -598,18 +598,35 @@ func (s *Store) Effective(ctx, tenant, provider string) (Config, error)   // dec
 func (s *Store) Enabled(ctx, tenant string) ([]string, error)             // for the page buttons
 func (s *Store) Get / Put / Delete / Define                                // for the API and the file, with the SMTP rules
 
-// B: internal/idp
+// B: internal/idp (built, see the notes below the block)
 type Provider interface {
     Name() string
     ResponseMode() string                            // "query" or "form_post"
     AuthURL(p AuthParams) string                     // fixed endpoint, never from config
-    Exchange(ctx context.Context, cfg ClientConfig, code, redirectURI, verifier string) (Claims, error)
+    // nonce is the value sent in the authorization request; the token must carry it.
+    Exchange(ctx context.Context, cfg ClientConfig, code, redirectURI, verifier, nonce string) (Claims, error)
 }
-type Claims struct { Subject, Email, Name string; EmailVerified, PrivateEmail bool }
-// errors: ErrUnavailable (provider or network), ErrInvalidToken (anything wrong with the token)
+type AuthParams struct{ ClientID, RedirectURI, State, Nonce, CodeChallenge string }
+type ClientConfig struct { ClientID string; ClientSecret []byte; TeamID, KeyID string; PrivateKey []byte }
+type Claims struct { Subject, Email, Name string; EmailVerified, PrivateEmail bool }  // Email normalized
+// errors: ErrUnavailable (provider or network), ErrInvalidToken (anything wrong with the token),
+//         ErrBadClient (invalid_client: configuration), ErrBadGrant (code refused), ErrInvalidKey (.p8)
 type Registry interface{ Provider(name string) (Provider, bool) }
-func Default(client *http.Client) Registry
+func Default(client *http.Client, opts ...Option) Registry   // WithObserver(func(provider, endpoint string, d time.Duration))
+func NewClient() *http.Client                                // the limits of the design
+func ParseAppleUser(raw string) string                       // display name from the unsigned "user" form field
+func ValidatePrivateKey(pem []byte) error                    // for saving an Apple key
 ```
+
+Notes on what lane B built, where it differs from the shapes above:
+
+- `Exchange` has the extra argument `nonce`: the ID token must carry the nonce of the request, and the layer is where the token is validated, so the flow passes the stored nonce in.
+- Four errors, not two. `ErrBadClient` (the token endpoint says `invalid_client` or `unauthorized_client`, or the Apple secret cannot be made: a configuration error of the tenant, answered with `server_error`) and `ErrBadGrant` (the code was refused: expired, used, wrong PKCE verifier: `access_denied`) are told apart from `ErrUnavailable`. `ErrInvalidKey` is returned for a `.p8` key that is not PKCS#8 EC P-256. No error text holds anything the provider said.
+- A token with no `email` is not an error of the layer: `Claims.Email` is empty and the flow refuses it (`ErrSocialEmailMissing`).
+- The Apple name is not in `Claims`: the flow takes it from the unsigned `user` form field with `ParseAppleUser`, and only for a user it creates.
+- `Endpoints` (issuers, authorization, token and JWKS URL) is a struct that `NewGoogle` and `NewApple` take; `Default` passes the constants. A build with `-tags fakeidp` reads the variable `TUGRA_FAKEIDP_URL` (the base address of a fake from `idptest`) in `Default`; no other build contains the file or the name, and a test builds the package with and without the tag and looks for the name in the binaries. Over plain `http` only in that build.
+- `Observer` reports the duration of each provider request; the flow passes `metrics.IDPRequest`.
+- The JWKS cache is per provider instance, so `Default` must be called once and the registry shared.
 
 The definition of done of each lane is in its issue. Every lane follows the rules of the brief: tests first with a real database, a mutation check on the security line, fuzz targets for new parsers, `docs/openapi.json` regenerated, `docs/audit.md` and the metrics table updated, no new dependency unless justified (the JOSE library in use, `go-jose`, is enough for RS256 and ES256).
 

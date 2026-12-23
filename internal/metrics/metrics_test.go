@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
@@ -135,5 +136,26 @@ func TestUnknownMethodsShareOneSeries(t *testing.T) {
 	}
 	if strings.Contains(out, "MADEUP") {
 		t.Error("a requested method became a label")
+	}
+}
+
+func TestIDPRequestsAreTimedWithFixedLabels(t *testing.T) {
+	m := metrics.New(nil)
+	m.IDPRequest("google", "token", 120*time.Millisecond)
+	m.IDPRequest("apple", "jwks", time.Second)
+	m.IDPRequest("evil\nprovider", "../x", time.Second) // never becomes a label
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_idp_request_duration_seconds_count{endpoint="token",provider="google"} 1`,
+		`tugra_idp_request_duration_seconds_count{endpoint="jwks",provider="apple"} 1`,
+		`tugra_idp_request_duration_seconds_count{endpoint="other",provider="other"} 1`,
+		`tugra_idp_request_duration_seconds_bucket{endpoint="token",provider="google",le="0.25"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+	if strings.Contains(out, "evil") {
+		t.Error("a caller value became a label")
 	}
 }

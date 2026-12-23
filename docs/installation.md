@@ -446,6 +446,7 @@ Whether a cookie is `Secure`, and every link in redirects and emails, come from 
 | `tugra_http_request_duration_seconds{route}` | Histogram of the time to answer. |
 | `tugra_audit_events_total{action,outcome}` | [Audit events](audit.md): sign-ins, sign-outs, authorization codes, token requests, changes, with `success`, `failure` or `denied`. A rise of `user.sign_in` failures or of `session.reuse_detect` is worth an alert. |
 | `tugra_emails_total{outcome}` | [Queued emails](#email-smtp): `sent`, `retried` (an attempt failed), `failed` (given up) and `expired`. A rise of `retried` or `failed` means the SMTP server refuses or cannot be reached. |
+| `tugra_idp_request_duration_seconds{provider,endpoint}` | Histogram of the requests that Tugra sends to Google and Apple when somebody signs in with them: `provider` is `google` or `apple`, `endpoint` is `token` (the code exchange) or `jwks` (the public keys, rarely). Slow or rising values mean the provider or the network to it is slow. |
 | `tugra_db_connections{state}` | Database connections: `in_use`, `idle`, `max`. |
 | `tugra_db_acquires_total`, `tugra_db_acquires_waited_total` | Connections taken, and taken only after a wait. Many waits mean the pool is too small. |
 | `tugra_encryption_values_pending` | Stored values that are not encrypted with `TUGRA_ENCRYPTION_KEY`. Above `0` only during a [key rotation](#rotating-the-encryption-key), or when a key is missing. Absent when the database does not answer. |

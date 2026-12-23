@@ -164,6 +164,8 @@ jobs:
           done <<'TARGETS'
           ./internal/declarative FuzzParse
           ./internal/declarative FuzzExpandString
+          ./internal/idp FuzzDecodeClaims
+          ./internal/idp FuzzParseAppleUser
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID
           ./internal/login FuzzReadForm
