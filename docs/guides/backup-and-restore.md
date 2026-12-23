@@ -26,6 +26,7 @@ Every value that Tugra has to read back is encrypted with AES-256-GCM and record
 | Private signing keys | `signing_keys.private_key` | No token can be signed. Tokens that were issued cannot be checked once the keys are replaced. |
 | TOTP secrets | `totp_factors.secret` | No second factor can be checked. Users enrol again. |
 | SMTP passwords | `smtp_settings.password` | Mail cannot be sent until the password is set again. |
+| Client secrets and private keys of sign-in providers (Google, Apple) | `identity_providers.client_secret`, `identity_providers.apple_key` | Sign-in with that provider does not work until the secret is saved again. |
 | Queued emails | `email_queue.payload` | The messages that wait are gone. |
 | Successors of used refresh tokens | `refresh_tokens.successor_sealed` | Nothing of lasting value: they live a few seconds. They are not in the start check. |
 
@@ -95,7 +96,7 @@ If the restore is the answer to a break-in and not to a failure, treat the keys 
 
 ## A key that does not fit
 
-Tugra checks the key after the migrations, before it creates the administrator, applies the configuration file or listens. Each stored value says which key encrypted it, and the check counts the values of signing keys, TOTP secrets, SMTP passwords and queued emails that none of the configured keys can read. If there are any, Tugra stops with exit code 1 and does not listen:
+Tugra checks the key after the migrations, before it creates the administrator, applies the configuration file or listens. Each stored value says which key encrypted it, and the check counts the values of signing keys, TOTP secrets, SMTP passwords, sign-in provider secrets and queued emails that none of the configured keys can read. If there are any, Tugra stops with exit code 1 and does not listen:
 
 ```
 the database holds secrets that no configured encryption key can read (signing keys: 3, SMTP passwords: 1, queued emails: 1, TOTP secrets: 1): set the key that encrypted them as TUGRA_ENCRYPTION_KEY or in TUGRA_ENCRYPTION_DECRYPT_KEYS, see docs/guides/backup-and-restore.md
@@ -128,6 +129,7 @@ What is lost:
 - **Signing keys.** Tugra makes a new key for every tenant on demand. Applications fetch the new keys, but access tokens signed with the old keys are not accepted any more (they live minutes). Refresh tokens are stored as hashes and keep working: the next refresh gives a token signed by the new key. Everybody who holds an access token gets a new one at the next refresh or sign-in.
 - **Second factors.** Every user loses theirs. A user signs in with the password until they set up a new one. Under the policy `required` a user without a factor sets one up at the next sign-in, so whoever has a stolen password could set it, see [Turn on MFA](../installation.md#turn-on-mfa). End the sessions, and tell the users to enrol at once.
 - **SMTP passwords.** Settings from the configuration file are written again at the next start. Set the others again through the API or the panel.
+- **Sign-in providers.** Settings from the configuration file are written again at the next start. Save the secrets of the others again through the API or the panel.
 - **Queued emails.** Gone. Users ask for a new link.
 
 Steps, with the old instance stopped, against the restored database:
@@ -142,6 +144,7 @@ Steps, with the old instance stopped, against the restored database:
    DELETE FROM totp_factors;
    DELETE FROM email_queue;
    UPDATE smtp_settings SET password = '' WHERE password <> ''::bytea;
+   UPDATE identity_providers SET client_secret = ''::bytea, apple_key = ''::bytea, enabled = false;
    COMMIT;
    ```
 

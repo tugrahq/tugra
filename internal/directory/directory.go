@@ -123,6 +123,10 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 			if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenantID, UserID: userID}); err != nil {
 				return err
 			}
+			// A deleted user keeps no link to a person's account at a provider.
+			if err := q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenantID, UserID: userID}); err != nil {
+				return err
+			}
 			if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
 				return err
 			}

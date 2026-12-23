@@ -99,6 +99,21 @@ type EmailQueue struct {
 	ExpiresAt     pgtype.Timestamptz
 }
 
+type IdentityProvider struct {
+	TenantID     string
+	Provider     string
+	Enabled      bool
+	ClientID     string
+	ClientSecret []byte
+	AppleTeamID  string
+	AppleKeyID   string
+	AppleKey     []byte
+	AllowSignUp  bool
+	ConfigLocked bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type LoginRequest struct {
 	TenantID  string
 	IDHash    []byte
@@ -192,6 +207,7 @@ type Session struct {
 	AuthTime     pgtype.Timestamptz
 	Scopes       []string
 	Amr          []string
+	Idp          pgtype.Text
 }
 
 type SigningKey struct {
@@ -228,6 +244,7 @@ type SsoSession struct {
 	EndedAt      pgtype.Timestamptz
 	LoginContext []byte
 	Amr          []string
+	Idp          pgtype.Text
 }
 
 type Tenant struct {
@@ -269,6 +286,17 @@ type User struct {
 	Name          string
 	Metadata      []byte
 	EmailVerified bool
+}
+
+type UserIdentity struct {
+	TenantID     string
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+	Provider     string
+	Subject      string
+	Email        pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	LastSignInAt pgtype.Timestamptz
 }
 
 type UserRole struct {

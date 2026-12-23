@@ -28,6 +28,7 @@ import (
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/enrolcode"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/login"
@@ -163,7 +164,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	enrolStore := enrolcode.NewStore(pool, box.Derive("enrolment-code"))
 	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
 	// Every stored secret is in this list, so that a key rotation moves it.
-	secrets := []secretStore{signingKeys, smtp, emails, factors}
+	idps := idpstore.NewStore(pool, box)
+	secrets := []secretStore{signingKeys, smtp, emails, factors, idps}
 	// Before anything is written: a key that does not fit the database must not
 	// show up later, at the first sign-in that needs a stored secret.
 	if err := checkEncryptionKeys(ctx, secrets...); err != nil {

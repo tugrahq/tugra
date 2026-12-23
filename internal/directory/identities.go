@@ -1,0 +1,351 @@
+package directory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/onetime"
+)
+
+// The outcomes of ResolveSocial.
+const (
+	// OutcomeSignedIn: the identity was known and its user signs in.
+	OutcomeSignedIn = "signed_in"
+	// OutcomeLinked: a new identity was linked to an existing user.
+	OutcomeLinked = "linked"
+	// OutcomeCreated: a new user was created with the new identity.
+	OutcomeCreated = "created"
+)
+
+// How a new identity came to belong to its user (SocialResult.How).
+const (
+	// HowEmail: the verified address matched an active user.
+	HowEmail = "email"
+	// HowSignUp: the sign-in created the user.
+	HowSignUp = "sign_up"
+	// HowInvitation: the verified address matched an invited user, who is active now.
+	HowInvitation = "invitation"
+)
+
+const (
+	maxSubject = 255
+	// providerGoogle and providerApple are the providers that can be linked.
+	providerGoogle = "google"
+	providerApple  = "apple"
+	// resolveAttempts bounds the repeats of a resolution that lost a race.
+	resolveAttempts = 3
+)
+
+var (
+	// ErrSocialEmailMissing reports a sign-in whose provider gave no usable address.
+	ErrSocialEmailMissing = errors.New("the provider gave no email address")
+	// ErrSocialEmailNotVerified reports a sign-in whose address the provider did not verify.
+	ErrSocialEmailNotVerified = errors.New("the provider did not verify the email address")
+	// ErrSocialSignUpDisabled reports a sign-in of a person who has no account, at a provider that may not create one.
+	ErrSocialSignUpDisabled = errors.New("sign-up with the provider is not allowed")
+	// ErrSocialUserNotUsable reports a sign-in of a user who cannot sign in: suspended or deleted.
+	ErrSocialUserNotUsable = errors.New("the user cannot sign in")
+	// ErrLastSignInMethod reports an unlink that would leave the user with no way to sign in.
+	ErrLastSignInMethod = errors.New("the last way to sign in cannot be removed")
+
+	errRetry = errors.New("repeat the resolution")
+)
+
+// SocialClaims is what a provider said about a person, after Tugra validated
+// the ID token. Nothing here is trusted before that.
+type SocialClaims struct {
+	// Provider is google or apple. Subject is the "sub" of the provider.
+	Provider, Subject string
+	// Email is the address as the provider gave it, Name the display name if any.
+	Email, Name string
+	// EmailVerified says that the provider verified Email.
+	EmailVerified bool
+	// PrivateEmail says that Email is an Apple relay address. It decides nothing.
+	PrivateEmail bool
+}
+
+// SocialResult says who signs in and what happened for it, for the audit event.
+type SocialResult struct {
+	User       User
+	IdentityID pgtype.UUID
+	// Outcome is OutcomeSignedIn, OutcomeLinked or OutcomeCreated.
+	Outcome string
+	// How is HowEmail, HowSignUp or HowInvitation for a new identity, and empty for a known one.
+	How string
+	// EmailVerifiedBefore says whether the address of an existing user was
+	// verified before the link. False for a created user.
+	EmailVerifiedBefore bool
+	// PasswordCleared and SessionsEnded say that the account was cleaned up
+	// because its address was never verified.
+	PasswordCleared, SessionsEnded bool
+}
+
+// Identity is the account of a person at a provider, linked to a user.
+type Identity struct {
+	ID       pgtype.UUID
+	Provider string
+	// Email is the address the provider gave at the last sign-in. It is for
+	// information only.
+	Email                   string
+	CreatedAt, LastSignInAt time.Time
+}
+
+// ResolveSocial finds, links or creates the user of a sign-in with a provider,
+// in one transaction. It is the only place that links an identity or creates a
+// user for one. The rules, in this order:
+//
+//  1. A known identity (provider and subject) signs its user in, whatever the
+//     address at the provider is now. A user who is not active is refused.
+//  2. A new identity needs an address that the provider verified.
+//  3. A user with that address: suspended is refused; invited becomes active;
+//     active with a verified address is linked; active with an unverified
+//     address is linked and cleaned up (password, sessions, second factors,
+//     enrolment codes and unused tokens are gone, the address is verified).
+//  4. Nobody has the address: with allowSignUp a user is created, without a
+//     password, username or roles; else the sign-in is refused.
+//
+// The errors are ErrSocialEmailMissing, ErrSocialEmailNotVerified,
+// ErrSocialSignUpDisabled and ErrSocialUserNotUsable. The system realm has no
+// providers and gets ErrInvalid, like a provider or a subject that is not valid.
+func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c SocialClaims, allowSignUp bool) (SocialResult, error) {
+	if err := c.check(); err != nil || tenant == SystemTenant {
+		if err == nil {
+			err = fmt.Errorf("%w: the system realm has no sign-in providers", ErrInvalid)
+		}
+		return SocialResult{}, err
+	}
+	for range resolveAttempts {
+		var res SocialResult
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
+			res, err = resolveSocial(ctx, dbgen.New(tx), tenant, c, allowSignUp)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if errors.Is(err, errRetry) || (errors.As(err, &pgErr) && pgErr.Code == "23505") {
+			// Another sign-in made the user or the identity first: its rows are
+			// there now. Or the identity was unlinked between two steps.
+			continue
+		}
+		return res, err
+	}
+	return SocialResult{}, errors.New("directory: the social sign-in kept racing with another one")
+}
+
+func (c SocialClaims) check() error {
+	if c.Provider != providerGoogle && c.Provider != providerApple {
+		return fmt.Errorf("%w: provider is google or apple", ErrInvalid)
+	}
+	if c.Subject == "" || len(c.Subject) > maxSubject || !utf8.ValidString(c.Subject) || strings.ContainsFunc(c.Subject, unicode.IsControl) {
+		return fmt.Errorf("%w: the subject of the provider is 1 to %d bytes without control characters", ErrInvalid, maxSubject)
+	}
+	return nil
+}
+
+func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c SocialClaims, allowSignUp bool) (SocialResult, error) {
+	email, emailErr := identity.Email(c.Email)
+	known, err := q.IdentityBySubject(ctx, dbgen.IdentityBySubjectParams{TenantID: tenant, Provider: c.Provider, Subject: c.Subject})
+	switch {
+	case err == nil:
+		return signInKnown(ctx, q, tenant, known, email, emailErr)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return SocialResult{}, err
+	}
+	if emailErr != nil {
+		return SocialResult{}, ErrSocialEmailMissing
+	}
+	if !c.EmailVerified {
+		return SocialResult{}, ErrSocialEmailNotVerified
+	}
+	row, err := q.UserByEmailForUpdate(ctx, dbgen.UserByEmailForUpdateParams{TenantID: tenant, Email: text(email)})
+	switch {
+	case err == nil:
+		return linkExisting(ctx, q, tenant, row, c, email)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return SocialResult{}, err
+	}
+	if !allowSignUp {
+		return SocialResult{}, ErrSocialSignUpDisabled
+	}
+	created, err := q.CreateSocialUser(ctx, dbgen.CreateSocialUserParams{TenantID: tenant, Email: text(email), Name: displayName(c.Name)})
+	if err != nil {
+		return SocialResult{}, err
+	}
+	id, err := q.InsertIdentity(ctx, insertParams(tenant, created.ID, c, email))
+	if err != nil {
+		return SocialResult{}, err
+	}
+	user, err := toUser(created)
+	return SocialResult{User: user, IdentityID: id, Outcome: OutcomeCreated, How: HowSignUp}, err
+}
+
+// signInKnown signs in the user of an identity that exists. The row of the
+// user is locked first, so that an unlink that runs now is complete before the
+// sign-in goes on.
+func signInKnown(ctx context.Context, q *dbgen.Queries, tenant string, known dbgen.IdentityBySubjectRow, email string, emailErr error) (SocialResult, error) {
+	row, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenant, ID: known.UserID})
+	if err != nil {
+		return SocialResult{}, err
+	}
+	if row.State != stateActive {
+		return SocialResult{}, ErrSocialUserNotUsable
+	}
+	seen := pgtype.Text{}
+	if emailErr == nil {
+		seen = text(email)
+	}
+	n, err := q.TouchIdentity(ctx, dbgen.TouchIdentityParams{TenantID: tenant, ID: known.ID, Email: seen})
+	if err != nil {
+		return SocialResult{}, err
+	}
+	if n == 0 {
+		return SocialResult{}, errRetry // unlinked between the lookup and the lock
+	}
+	user, err := toUser(row)
+	return SocialResult{User: user, IdentityID: known.ID, Outcome: OutcomeSignedIn, EmailVerifiedBefore: row.EmailVerified}, err
+}
+
+// linkExisting links a new identity to the user who holds the verified address.
+// row is locked.
+func linkExisting(ctx context.Context, q *dbgen.Queries, tenant string, row dbgen.User, c SocialClaims, email string) (SocialResult, error) {
+	res := SocialResult{Outcome: OutcomeLinked, How: HowEmail, EmailVerifiedBefore: row.EmailVerified}
+	subject := UUIDString(row.ID)
+	switch {
+	case row.State == stateSuspended || row.State == stateDeleted:
+		return SocialResult{}, ErrSocialUserNotUsable
+	case row.State == stateInvited:
+		// The provider verified the address that the invitation went to: that is
+		// what the link of the invitation proves.
+		res.How = HowInvitation
+		if _, err := q.ActivateInvitedUser(ctx, dbgen.ActivateInvitedUserParams{TenantID: tenant, ID: row.ID}); err != nil {
+			return SocialResult{}, err
+		}
+		if err := onetime.Invalidate(ctx, q, tenant, subject, PurposeInvitation); err != nil {
+			return SocialResult{}, err
+		}
+		if err := q.DeleteUserLinkEmails(ctx, dbgen.DeleteUserLinkEmailsParams{TenantID: tenant, UserID: row.ID}); err != nil {
+			return SocialResult{}, err
+		}
+	case !row.EmailVerified:
+		// Whoever made this account may know its password, hold sessions or have
+		// set up a second factor: none of it may reach the person who holds the
+		// address.
+		if err := cleanUnverified(ctx, q, tenant, row.ID); err != nil {
+			return SocialResult{}, err
+		}
+		res.PasswordCleared, res.SessionsEnded = true, true
+	}
+	id, err := q.InsertIdentity(ctx, insertParams(tenant, row.ID, c, email))
+	if err != nil {
+		return SocialResult{}, err
+	}
+	res.IdentityID = id
+	fresh, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: row.ID})
+	if err != nil {
+		return SocialResult{}, err
+	}
+	res.User, err = toUser(fresh)
+	return res, err
+}
+
+// cleanUnverified takes everything away from an account whose address was never
+// verified, and verifies the address. The user row is locked.
+func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pgtype.UUID) error {
+	if _, err := q.ClearUnverifiedAccount(ctx, dbgen.ClearUnverifiedAccountParams{TenantID: tenant, ID: id}); err != nil {
+		return err
+	}
+	if err := EndSessions(ctx, q, tenant, id); err != nil {
+		return err
+	}
+	if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: id}); err != nil {
+		return err
+	}
+	// Reset, verification and invitation links, and what is left of a sign-in.
+	if err := onetime.Invalidate(ctx, q, tenant, UUIDString(id)); err != nil {
+		return err
+	}
+	return q.DeleteUserLinkEmails(ctx, dbgen.DeleteUserLinkEmailsParams{TenantID: tenant, UserID: id})
+}
+
+func insertParams(tenant string, user pgtype.UUID, c SocialClaims, email string) dbgen.InsertIdentityParams {
+	return dbgen.InsertIdentityParams{TenantID: tenant, UserID: user, Provider: c.Provider, Subject: c.Subject, Email: text(email)}
+}
+
+// displayName makes the name that a provider gave fit the profile of a user:
+// no control characters, trimmed, at most maxName characters. It is only ever
+// shown, never used to find or link anybody.
+func displayName(name string) string {
+	name = strings.ToValidUTF8(name, "")
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name))
+	if utf8.RuneCountInString(name) > maxName {
+		name = string([]rune(name)[:maxName])
+	}
+	return strings.TrimSpace(name)
+}
+
+// ListIdentities returns the identities linked to a user, oldest first. It
+// returns ErrNotFound for a user that the tenant does not have.
+func ListIdentities(ctx context.Context, pool *pgxpool.Pool, tenant string, user pgtype.UUID) ([]Identity, error) {
+	q := dbgen.New(pool)
+	row, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: user})
+	if err != nil {
+		return nil, translate(err)
+	}
+	if row.State == stateDeleted {
+		return nil, ErrNotFound
+	}
+	rows, err := q.ListUserIdentities(ctx, dbgen.ListUserIdentitiesParams{TenantID: tenant, UserID: user})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Identity, len(rows))
+	for i, r := range rows {
+		out[i] = Identity{ID: r.ID, Provider: r.Provider, Email: r.Email.String, CreatedAt: r.CreatedAt.Time, LastSignInAt: r.LastSignInAt.Time}
+	}
+	return out, nil
+}
+
+// UnlinkIdentity removes one identity of a user. It returns ErrNotFound if the
+// user does not have it, and ErrLastSignInMethod if the user would have no way
+// left to sign in: no password and no other identity. The row of the user is
+// locked, so two unlinks at once cannot both take the second to last away. It
+// does not end sessions.
+func UnlinkIdentity(ctx context.Context, pool *pgxpool.Pool, tenant string, user, id pgtype.UUID) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		row, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenant, ID: user})
+		if err != nil {
+			return translate(err)
+		}
+		if row.State == stateDeleted {
+			return ErrNotFound
+		}
+		if _, err := q.GetUserIdentity(ctx, dbgen.GetUserIdentityParams{TenantID: tenant, UserID: user, ID: id}); err != nil {
+			return translate(err)
+		}
+		n, err := q.CountUserIdentities(ctx, dbgen.CountUserIdentitiesParams{TenantID: tenant, UserID: user})
+		if err != nil {
+			return err
+		}
+		if !row.PasswordHash.Valid && n <= 1 {
+			return ErrLastSignInMethod
+		}
+		return affected(q.DeleteUserIdentity(ctx, dbgen.DeleteUserIdentityParams{TenantID: tenant, UserID: user, ID: id}))
+	})
+}

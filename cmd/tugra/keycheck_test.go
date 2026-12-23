@@ -12,6 +12,7 @@ import (
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -63,6 +64,9 @@ func seedSecrets(t *testing.T) string {
 	if err := smtp.Put(ctx, directory.SystemTenant, mail.Settings{Host: "smtp.example.com", Username: "mailer", Password: "a password", From: "no-reply@example.com"}, true); err != nil {
 		t.Fatal(err)
 	}
+	if err := idpstore.NewStore(pool, box).Put(ctx, "acme", idpstore.Config{Provider: "google", ClientID: "id.apps.example", ClientSecret: []byte("a client secret")}); err != nil {
+		t.Fatal(err)
+	}
 	factors := totp.NewStore(pool, box, ratelimit.New(pool, box.Derive("ratelimit")), discard)
 	if _, err := factors.Enroll(ctx, "acme", user.ID, "Acme", "ada"); err != nil {
 		t.Fatal(err)
@@ -100,7 +104,7 @@ func TestRunRefusesAKeyThatDoesNotFitTheDatabase(t *testing.T) {
 	if err == nil {
 		t.Fatal("the start went on with a key that reads nothing")
 	}
-	for _, want := range []string{"signing keys: 1", "TOTP secrets: 1", "SMTP passwords: 1", "queued emails: 1", "TUGRA_ENCRYPTION_DECRYPT_KEYS", "backup-and-restore.md"} {
+	for _, want := range []string{"signing keys: 1", "TOTP secrets: 1", "SMTP passwords: 1", "queued emails: 1", "identity provider secrets: 1", "TUGRA_ENCRYPTION_DECRYPT_KEYS", "backup-and-restore.md"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the message lacks %q: %v", want, err)
 		}
@@ -163,7 +167,7 @@ func TestCheckEncryptionKeysEveryStore(t *testing.T) {
 	}{
 		"the key of the data":         {1, nil, ""},
 		"another key and the old one": {2, key(1), ""},
-		"another key":                 {2, nil, "signing keys: 1, SMTP passwords: 1, queued emails: 1, TOTP secrets: 1"},
+		"another key":                 {2, nil, "signing keys: 1, SMTP passwords: 1, queued emails: 1, TOTP secrets: 1, identity provider secrets: 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var decrypt [][]byte
@@ -179,6 +183,7 @@ func TestCheckEncryptionKeysEveryStore(t *testing.T) {
 				keys.NewStore(pool, box), smtp,
 				mail.NewQueue(mail.QueueOptions{Pool: pool, Store: smtp, Box: box, PublicURL: "http://localhost:8080", Logger: discard}),
 				totp.NewStore(pool, box, ratelimit.New(pool, box.Derive("ratelimit")), discard),
+				idpstore.NewStore(pool, box),
 			}
 			err = checkEncryptionKeys(ctx, stores...)
 			if c.want == "" && err != nil {
@@ -223,13 +228,15 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		plain     = "no secret that needs the key: a hash, a public value or data of the flow"
 	)
 	known := map[string]string{
-		"signing_keys.private_key":        encrypted,
-		"totp_factors.secret":             encrypted,
-		"smtp_settings.password":          encrypted,
-		"email_queue.payload":             encrypted,
-		"refresh_tokens.successor_sealed": short,
-		"signing_keys.public_key":         plain,
-		"rate_limits.key":                 plain, // a keyed hash that the current key makes
+		"signing_keys.private_key":         encrypted,
+		"totp_factors.secret":              encrypted,
+		"smtp_settings.password":           encrypted,
+		"identity_providers.client_secret": encrypted,
+		"identity_providers.apple_key":     encrypted,
+		"email_queue.payload":              encrypted,
+		"refresh_tokens.successor_sealed":  short,
+		"signing_keys.public_key":          plain,
+		"rate_limits.key":                  plain, // a keyed hash that the current key makes
 		// Keyed hashes that the current key makes. They live ten minutes; a key
 		// that changed in that time only makes the open codes useless.
 		"mfa_enrolment_codes.code_hash":  plain,

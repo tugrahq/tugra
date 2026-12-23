@@ -345,7 +345,7 @@ ALTER TABLE sso_sessions ADD COLUMN idp text;
 - The config ownership table (`config_objects`) gets the kind `idp` (an existing text column, so no change of schema) with the id `<provider>`.
 - No token of the provider is stored: Tugra never calls an API of Google or Apple after the sign-in.
 - Users created by a social sign-in have `state = active`, `password_hash IS NULL`, `email_verified = true`, no username, no roles. The previous release already treats an active user without a password hash as one who cannot sign in with a password (`internal/directory/sessions.go`), so a rollback is safe.
-- The maintenance task that re-encrypts stored values gets `identity_providers.client_secret` and `apple_key`, with the count and "under an unknown key" metrics that exist for the SMTP password.
+- The re-encryption of stored values (the `secretStore` list in `cmd/tugra`, which the key check at start and the pending-values metric use too) gets `identity_providers.client_secret` and `apple_key`, with the count and "under an unknown key" figures that exist for the SMTP password. A user that is deleted loses its identity rows, so that no address of the provider stays.
 - The state and the ticket of a flow are one-time tokens (`internal/onetime`, purposes `social_state` and `social_ticket`), so there is no new table and the existing purge applies.
 
 ### Fixed provider endpoints
@@ -583,20 +583,37 @@ Five lanes with few shared files. **A must merge first** (the schema and the int
 Interfaces between the lanes (the shapes, names may change in review):
 
 ```go
-// A: internal/directory
+// A: internal/directory (as merged)
 type SocialClaims struct { Provider, Subject, Email, Name string; EmailVerified, PrivateEmail bool }
-type SocialResult struct { User User; IdentityID pgtype.UUID; Outcome string /* signed_in, linked, created */
-    How string; EmailVerifiedBefore, PasswordCleared, SessionsEnded bool }
+type SocialResult struct { User User; IdentityID pgtype.UUID
+    Outcome string /* OutcomeSignedIn "signed_in", OutcomeLinked "linked", OutcomeCreated "created" */
+    How string /* HowEmail "email", HowSignUp "sign_up", HowInvitation "invitation"; empty for signed_in */
+    EmailVerifiedBefore, PasswordCleared, SessionsEnded bool }
 func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c SocialClaims, allowSignUp bool) (SocialResult, error)
-// errors: ErrSocialEmailMissing, ErrSocialEmailNotVerified, ErrSocialSignUpDisabled, ErrSocialUserNotUsable, ErrLastSignInMethod
-func ListIdentities(ctx, pool, tenant string, user pgtype.UUID) ([]Identity, error)
-func UnlinkIdentity(ctx, pool, tenant string, user, identity pgtype.UUID) error
+// errors: ErrSocialEmailMissing, ErrSocialEmailNotVerified, ErrSocialSignUpDisabled, ErrSocialUserNotUsable,
+//   ErrLastSignInMethod; ErrInvalid for an unknown provider, a bad subject and the system realm
+type Identity struct { ID pgtype.UUID; Provider, Email string; CreatedAt, LastSignInAt time.Time }
+func ListIdentities(ctx context.Context, pool *pgxpool.Pool, tenant string, user pgtype.UUID) ([]Identity, error) // ErrNotFound for an unknown user
+func UnlinkIdentity(ctx context.Context, pool *pgxpool.Pool, tenant string, user, identity pgtype.UUID) error     // ErrNotFound, ErrLastSignInMethod
 
-// A: internal/idpstore
+// A: internal/idpstore (as merged). The same Config is what a write takes; a secret left out is kept
+// only while client_id (and for Apple team_id and key_id) stay the same. The system realm gets ErrNotFound.
 type Config struct { Provider, ClientID string; Enabled, AllowSignUp bool; ClientSecret []byte; TeamID, KeyID string; PrivateKey []byte }
-func (s *Store) Effective(ctx, tenant, provider string) (Config, error)   // decrypted, for the flow
-func (s *Store) Enabled(ctx, tenant string) ([]string, error)             // for the page buttons
-func (s *Store) Get / Put / Delete / Define                                // for the API and the file, with the SMTP rules
+type Stored struct { Provider, ClientID string; Enabled, AllowSignUp bool; TeamID, KeyID string
+    ClientSecretSet, PrivateKeySet, Locked bool }
+type Ref struct{ Tenant, Provider string }
+func NewStore(pool *pgxpool.Pool, box *encrypt.Box) *Store
+func (s *Store) Effective(ctx, tenant, provider string) (Config, error)   // decrypted, for the flow; ErrNotFound
+func (s *Store) Enabled(ctx, tenant string) ([]string, error)             // enabled and complete, for the page buttons
+func (s *Store) Get(ctx, tenant, provider string) (Stored, error)         // ErrNotFound
+func (s *Store) List(ctx, tenant string) ([]Stored, error)
+func (s *Store) Put(ctx, tenant string, c Config) error                   // ErrInvalid, ErrManaged, ErrNotFound
+func (s *Store) Delete(ctx, tenant, provider string) error                // ErrNotFound, ErrManaged
+func (s *Store) Define(ctx, q *dbgen.Queries, tenant string, c Config) (action string, err error) // file: created, claimed, updated or ""
+func Locked(ctx, q *dbgen.Queries) ([]Ref, error)                          // what the file defined last time
+func Release(ctx, q *dbgen.Queries, r Ref) error                           // a block left the file: unlock, keep
+func Valid(provider string) bool
+// Reencrypt, Pending, Unreadable and Name make it a secretStore of cmd/tugra, so the key rotation and the key check cover it.
 
 // B: internal/idp
 type Provider interface {
