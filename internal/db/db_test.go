@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/tugrahq/tugra/internal/dbtest"
 )
 
@@ -17,7 +16,8 @@ var discard = slog.New(slog.DiscardHandler)
 
 func TestMigrateFromSeveralReplicasAtOnce(t *testing.T) {
 	ctx := context.Background()
-	pool, err := Open(ctx, dbtest.New(t), discard)
+	url := dbtest.New(t)
+	pool, err := Open(ctx, url, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +26,17 @@ func TestMigrateFromSeveralReplicasAtOnce(t *testing.T) {
 	}
 	defer pool.Close()
 
+	// Every replica has a pool of its own, as in production.
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if err := Migrate(ctx, pool); err != nil {
+			own, err := Open(ctx, url, discard)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer own.Close()
+			if err := Migrate(ctx, own); err != nil {
 				t.Error(err)
 			}
 		})
@@ -109,123 +116,48 @@ func TestProbeKeepsOneConnectionAndAnswersWhenThePoolIsBusy(t *testing.T) {
 	}
 }
 
-func TestMigrationLockIsHeldByATransactionAndReleased(t *testing.T) {
+func TestMigrateTakesNoSessionOrTransactionLock(t *testing.T) {
 	ctx := context.Background()
 	pool, err := Open(ctx, dbtest.New(t), discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer func() { _ = sqlDB.Close() }()
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
+	if err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = conn.Close() }()
-
-	l := &txLocker{}
-	if err := l.SessionLock(ctx, conn); err != nil {
+	var advisory, held int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'").Scan(&advisory); err != nil {
 		t.Fatal(err)
 	}
-	// Another connection cannot take the lock, in either flavour, while it is held.
-	var got bool
-	if err := pool.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", migrationLockID).Scan(&got); err != nil || got {
-		t.Fatalf("lock taken twice: got %v, err %v", got, err)
-	}
-	if err := l.SessionUnlock(ctx, conn); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM goose_lock WHERE locked").Scan(&held); err != nil {
 		t.Fatal(err)
 	}
-	// Free again, for both flavours: the unlock left nothing behind.
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if advisory != 0 || held != 0 {
+		t.Fatalf("after Migrate: %d advisory locks, %d table locks held", advisory, held)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var free bool
-	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", migrationLockID).Scan(&free); err != nil || !free {
-		t.Fatalf("lock not free after the unlock: %v, err %v", free, err)
-	}
-	if err := l.SessionUnlock(ctx, conn); err != nil {
-		t.Fatalf("a second unlock must do nothing: %v", err)
-	}
-}
-
-func TestMigrationLockWaitsForTheHolder(t *testing.T) {
-	ctx := context.Background()
-	pool, err := Open(ctx, dbtest.New(t), discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer func() { _ = sqlDB.Close() }()
-	c1, _ := sqlDB.Conn(ctx)
-	c2, _ := sqlDB.Conn(ctx)
-	defer func() { _ = c1.Close(); _ = c2.Close() }()
-
-	first, second := &txLocker{}, &txLocker{}
-	if err := first.SessionLock(ctx, c1); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- second.SessionLock(ctx, c2) }()
-	select {
-	case err := <-done:
-		t.Fatalf("second replica got the lock while the first holds it: %v", err)
-	case <-time.After(1200 * time.Millisecond):
-	}
-	if err := first.SessionUnlock(ctx, c1); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("second replica did not get the lock after the release")
-	}
-	if err := second.SessionUnlock(ctx, c2); err != nil {
+	// A second run finds nothing to do and takes the lock again.
+	if err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestMigrationLockGivesUp(t *testing.T) {
+func TestMigrateTakesOverTheLockOfACrashedReplica(t *testing.T) {
 	ctx := context.Background()
 	pool, err := Open(ctx, dbtest.New(t), discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer func() { _ = sqlDB.Close() }()
-	c1, _ := sqlDB.Conn(ctx)
-	c2, _ := sqlDB.Conn(ctx)
-	defer func() { _ = c1.Close() }()
-
-	holder := &txLocker{}
-	if err := holder.SessionLock(ctx, c1); err != nil {
+	if err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = holder.SessionUnlock(ctx, c1) }()
-
-	oldPoll, oldWait := lockPollInterval, lockWait
-	defer func() { lockPollInterval, lockWait = oldPoll, oldWait }()
-	lockPollInterval, lockWait = 10*time.Millisecond, 50*time.Millisecond
-	if err := (&txLocker{}).SessionLock(ctx, c2); err == nil || !strings.Contains(err.Error(), "too long") {
-		t.Fatalf("want a timeout, got %v", err)
+	// A replica that died while it held the lock: its lease has run out.
+	_, err = pool.Exec(ctx, "UPDATE goose_lock SET locked = true, locked_by = 'dead', lease_expires_at = now() - interval '1 minute'")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	lockWait = time.Minute
-	cancelled, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
-	defer cancel()
-	if err := (&txLocker{}).SessionLock(cancelled, c2); err == nil {
-		t.Fatal("want the error of the context")
-	}
-
-	_ = c2.Close()
-	if err := (&txLocker{}).SessionLock(ctx, c2); err == nil {
-		t.Fatal("want an error on a closed connection")
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("a lock with an expired lease must not block: %v", err)
 	}
 }

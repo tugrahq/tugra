@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
 
 const (
@@ -71,19 +72,27 @@ func OpenProbe(ctx context.Context, pool *pgxpool.Pool) *pgxpool.Pool {
 	return probe
 }
 
-// Migrate applies the pending migrations. A PostgreSQL advisory lock, held by a
-// transaction (see txLocker), makes replicas that start together take turns. It
-// is safe behind a pooler in transaction mode and needs two server connections.
+// Migrate applies the pending migrations. A lock in the table goose_lock makes
+// replicas that start together take turns. It is not a PostgreSQL advisory lock
+// of the session, which a pooler in transaction mode such as PgBouncer can lose
+// or leave on a pooled connection, and it is not held by an open transaction,
+// which would make CREATE INDEX CONCURRENTLY of a migration wait for it. The
+// holder renews a lease while it works, so the lock of a replica that crashed
+// is free after 30 seconds. Every statement is short and independent, so it
+// works with a direct connection and behind a pooler.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
 	}
-	locker := &txLocker{}
+	locker, err := lock.NewPostgresTableLocker(lock.WithTableLockTimeout(time.Second, 300))
+	if err != nil {
+		return err
+	}
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
 
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, files, goose.WithSessionLocker(locker))
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, files, goose.WithLocker(locker))
 	if err != nil {
 		return fmt.Errorf("migrations: %w", err)
 	}

@@ -155,7 +155,7 @@ check_state() {
   local tag=$1 locks dup errs
   locks=$(sql "select count(*) from pg_locks where locktype='advisory' and objsubid=1 and classid=0 and pid in (select pid from pg_stat_activity where datname='tugra')" | tail -1)
   # Applied twice would also show as a duplicate version.
-  dup=$(sql "select count(*) from (select version_id from goose_db_version where is_applied group by 1 having count(*)>1) d")
+  dup=$(sql "select count(*) from (select version_id from goose_db_version where is_applied and version_id > ${oldmax:-0} group by 1 having count(*)>1) d")
   errs=$(cat "$work"/logs/"$tag"-*.log | grep -v "no built admin panel" | grep -c -i -E '"level":"(ERROR|WARN)"|prepared statement|SQLSTATE' || true)
   note "$tag: advisory locks held=$locks duplicate migrations=$dup error/warn log lines=$errs"
   ((dup == 0)) || bad "$tag: a migration was applied twice"
@@ -184,6 +184,7 @@ load() {
 
 for round in $(seq "$ROUNDS"); do
   reset_db
+  oldmax=0
   if [[ -n "${TUGRA_OLD_BIN:-}" ]]; then
     # Informational: releases before the fix take a session lock, which a
     # pooler in transaction mode can break (see docs/installation.md). Its
@@ -195,6 +196,9 @@ for round in $(seq "$ROUNDS"); do
     left=$(sql "select count(*) from pg_locks where locktype='advisory'" | tail -1)
     note "old$round (informational): advisory locks left by the older release=$left"
     fail=$keep
+    # Migrations of the older release are not judged: only the ones that the
+    # binary under test applies.
+    oldmax=$(sql "select coalesce(max(version_id),0) from goose_db_version where is_applied" | tail -1)
     docker restart "$NAME-pgb" >/dev/null
     sleep 2
   fi
