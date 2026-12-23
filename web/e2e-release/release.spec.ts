@@ -29,7 +29,10 @@ test("the administrator signs in to the panel and signs out", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-  await page.goto("/admin/users");
+  // Without a session the panel moves the browser to the sign-in page by itself, which can
+  // interrupt a goto that waits for "load": wait only for the first response, then look.
+  await page.goto("/admin/users", { waitUntil: "commit" });
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   await expect(menu).toHaveCount(0);
 });
 
