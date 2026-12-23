@@ -6,6 +6,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 )
 
@@ -32,6 +33,9 @@ const (
 	// characters. An http URI for localhost, 127.0.0.1 or [::1] is accepted too.
 	uriPattern = `^https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?$`
 )
+
+// pemPattern is text for a PEM file: printable ASCII and line breaks.
+const pemPattern = `^[\x09\x0a\x0d\x20-\x7e]*$`
 
 // logoPattern is a data URI of a PNG or JPEG image, or nothing. That the bytes
 // are an image of the right size is checked by the server only.
@@ -117,29 +121,34 @@ var rules = map[string]map[string]any{
 	// The limit is in bytes and a character takes at least one byte, so a longer
 	// text is always refused. A shorter text with many multi-byte characters can
 	// be refused too, which a schema cannot say.
-	"password":         {"minLength": directory.MinPassword, "maxLength": directory.MaxPasswordBytes},
-	"audience":         {"maxLength": directory.MaxAudience, "pattern": audiencePattern},
-	"uri":              {"minLength": 1, "maxLength": directory.MaxURI, "pattern": uriPattern},
-	"uris":             {"maxItems": directory.MaxURIs},
-	"uri_or_empty":     {"maxLength": directory.MaxURI, "pattern": optional(uriPattern)},
-	"role_id_or_empty": {"pattern": optional(directory.RoleIDPattern)},
-	"logo":             {"pattern": logoPattern},
-	"scope":            {"enum": directory.Scopes},
-	"grant":            {"enum": directory.Grants},
-	"claim_key":        {"minLength": 1, "maxLength": directory.MaxMetadataKeyLength, "pattern": directory.NoControlPattern},
-	"claim_keys":       {"maxItems": directory.MaxMetadataKeys, "uniqueItems": true},
-	"page_title":       {"maxLength": directory.MaxPageTitle, "pattern": directory.NoControlPattern},
-	"refresh":          {"minimum": directory.MinRefreshIdleSeconds, "maximum": directory.MaxRefreshMaxSeconds},
-	"invitation_ttl":   {"minimum": directory.MinInvitationSeconds, "maximum": directory.MaxInvitationSeconds},
-	"host":             {"minLength": 1, "maxLength": mail.MaxHost, "pattern": mail.HostNamePattern},
-	"port":             {"minimum": 0, "maximum": 65535},
-	"address":          {"maxLength": mail.MaxAddress, "pattern": mail.AddressPattern},
-	"smtp_username":    {"maxLength": mail.MaxUsername, "pattern": directory.NoControlPattern},
-	"smtp_password":    {"maxLength": mail.MaxPassword, "pattern": directory.NoControlPattern},
-	"from_name":        {"maxLength": mail.MaxFromName, "pattern": directory.NoControlPattern},
-	"domain":           {"maxLength": mail.MaxHost, "pattern": mail.HostNamePattern},
-	"domains":          {"maxItems": mail.MaxDomains},
-	"uuid":             {"format": "uuid"},
+	"password":          {"minLength": directory.MinPassword, "maxLength": directory.MaxPasswordBytes},
+	"audience":          {"maxLength": directory.MaxAudience, "pattern": audiencePattern},
+	"uri":               {"minLength": 1, "maxLength": directory.MaxURI, "pattern": uriPattern},
+	"uris":              {"maxItems": directory.MaxURIs},
+	"uri_or_empty":      {"maxLength": directory.MaxURI, "pattern": optional(uriPattern)},
+	"role_id_or_empty":  {"pattern": optional(directory.RoleIDPattern)},
+	"logo":              {"pattern": logoPattern},
+	"scope":             {"enum": directory.Scopes},
+	"grant":             {"enum": directory.Grants},
+	"claim_key":         {"minLength": 1, "maxLength": directory.MaxMetadataKeyLength, "pattern": directory.NoControlPattern},
+	"claim_keys":        {"maxItems": directory.MaxMetadataKeys, "uniqueItems": true},
+	"page_title":        {"maxLength": directory.MaxPageTitle, "pattern": directory.NoControlPattern},
+	"refresh":           {"minimum": directory.MinRefreshIdleSeconds, "maximum": directory.MaxRefreshMaxSeconds},
+	"invitation_ttl":    {"minimum": directory.MinInvitationSeconds, "maximum": directory.MaxInvitationSeconds},
+	"host":              {"minLength": 1, "maxLength": mail.MaxHost, "pattern": mail.HostNamePattern},
+	"port":              {"minimum": 0, "maximum": 65535},
+	"address":           {"maxLength": mail.MaxAddress, "pattern": mail.AddressPattern},
+	"smtp_username":     {"maxLength": mail.MaxUsername, "pattern": directory.NoControlPattern},
+	"smtp_password":     {"maxLength": mail.MaxPassword, "pattern": directory.NoControlPattern},
+	"from_name":         {"maxLength": mail.MaxFromName, "pattern": directory.NoControlPattern},
+	"domain":            {"maxLength": mail.MaxHost, "pattern": mail.HostNamePattern},
+	"domains":           {"maxItems": mail.MaxDomains},
+	"idp_client_id":     {"minLength": 1, "maxLength": idpstore.MaxClientID, "pattern": idpstore.ClientIDPattern},
+	"idp_client_secret": {"maxLength": idpstore.MaxClientSecret, "pattern": directory.NoControlPattern},
+	"idp_apple_id":      {"maxLength": idpstore.MaxAppleID, "pattern": optional(idpstore.AppleIDPattern)},
+	"idp_private_key":   {"maxLength": idpstore.MaxPrivateKey, "pattern": pemPattern},
+	"provider":          {"enum": []string{idpstore.Google, idpstore.Apple}},
+	"uuid":              {"format": "uuid"},
 	// A cursor may be empty: it is the first page.
 	"uuid_or_empty": {"pattern": `^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$`},
 	// The id of an audit event is a decimal number that fits in 63 bits.
@@ -173,7 +182,7 @@ var typeRules = map[string]map[string]any{
 }
 
 // pathRules are the rules of the path parameters, by name.
-var pathRules = map[string]string{"tenant": "tenant_id", "role": "role_id", "client": "role_id", "permission": "permission", "user": "uuid", "session": "uuid"}
+var pathRules = map[string]string{"tenant": "tenant_id", "role": "role_id", "client": "role_id", "permission": "permission", "user": "uuid", "session": "uuid", "identity": "uuid", "provider": "provider"}
 
 // apply adds the rule to the schema. A rule that does not exist is a mistake in
 // a tag, which the tests find.

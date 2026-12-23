@@ -17,6 +17,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 )
 
@@ -26,6 +27,11 @@ const systemRealm = "system"
 // kindSMTP is the kind of the changes to SMTP settings. They are not in the
 // ownership table: a block in the file replaces what is there and locks it.
 const kindSMTP = "smtp"
+
+// kindIdentityProvider is the kind of the changes to identity provider settings.
+// Like SMTP settings they are not in the ownership table: a block in the file
+// replaces what is there and locks it. The id is the provider.
+const kindIdentityProvider = "idp"
 
 // Change is something that applying the file did to an object.
 type Change struct {
@@ -48,11 +54,11 @@ type Result struct {
 // anything is wrong, such as an object of the file that somebody else owns, the
 // transaction is rolled back and nothing changes. Objects that were removed from
 // the file are released, never deleted. Changes are written to the audit log
-// after the commit; recorder may be nil. smtp encrypts the SMTP passwords.
-func Apply(ctx context.Context, pool *pgxpool.Pool, file File, smtp *mail.Store, recorder *audit.Recorder, logger *slog.Logger) (Result, error) {
+// after the commit; recorder may be nil. smtp and idps encrypt the SMTP passwords and the secrets of the identity providers.
+func Apply(ctx context.Context, pool *pgxpool.Pool, file File, smtp *mail.Store, idps *idpstore.Store, recorder *audit.Recorder, logger *slog.Logger) (Result, error) {
 	var result Result
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, smtp: smtp, want: map[object]bool{}}
+		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, smtp: smtp, idps: idps, want: map[object]bool{}}
 		var err error
 		result, err = a.run()
 		return err
@@ -91,6 +97,7 @@ type applier struct {
 	q        *dbgen.Queries
 	file     File
 	smtp     *mail.Store
+	idps     *idpstore.Store
 	want     map[object]bool
 	changes  []Change
 	problems []error
@@ -131,6 +138,9 @@ func (a *applier) run() (Result, error) {
 		return Result{}, err
 	}
 	if err := a.releaseSMTP(); err != nil {
+		return Result{}, err
+	}
+	if err := a.releaseIdentityProviders(); err != nil {
 		return Result{}, err
 	}
 	if len(a.problems) > 0 {
@@ -268,6 +278,9 @@ func (a *applier) tenant(t Tenant) error {
 		return err
 	}
 	if err := a.defineSMTP(t.ID, t.SMTP); err != nil {
+		return err
+	}
+	if err := a.defineIdentityProviders(t); err != nil {
 		return err
 	}
 	for _, p := range t.Permissions {
@@ -521,6 +534,45 @@ func (a *applier) releaseSMTP() error {
 			return err
 		}
 		a.changes = append(a.changes, Change{Tenant: tenant, Kind: kindSMTP, ID: tenant, Action: "released"})
+	}
+	return nil
+}
+
+// defineIdentityProviders writes the identity_providers blocks of a tenant.
+func (a *applier) defineIdentityProviders(t Tenant) error {
+	for _, p := range t.IdentityProviders {
+		a.want[object{t.ID, kindIdentityProvider, p.Provider}] = true
+		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, TeamID: p.TeamID, KeyID: p.KeyID}
+		if p.Provider == idpstore.Google {
+			cfg.ClientSecret = []byte(p.Secret.Reveal())
+		} else {
+			cfg.PrivateKey = []byte(p.Secret.Reveal())
+		}
+		action, err := a.idps.Define(a.ctx, a.q, t.ID, cfg)
+		if err != nil {
+			return fmt.Errorf("identity provider %s of %s: %w", p.Provider, t.ID, err)
+		}
+		if action != "" {
+			a.changes = append(a.changes, Change{Tenant: t.ID, Kind: kindIdentityProvider, ID: p.Provider, Action: action})
+		}
+	}
+	return nil
+}
+
+// releaseIdentityProviders unlocks the providers whose block left the file. They stay.
+func (a *applier) releaseIdentityProviders() error {
+	locked, err := idpstore.Locked(a.ctx, a.q)
+	if err != nil {
+		return err
+	}
+	for _, ref := range locked {
+		if a.want[object{ref.Tenant, kindIdentityProvider, ref.Provider}] {
+			continue
+		}
+		if err := idpstore.Release(a.ctx, a.q, ref); err != nil {
+			return err
+		}
+		a.changes = append(a.changes, Change{Tenant: ref.Tenant, Kind: kindIdentityProvider, ID: ref.Provider, Action: "released"})
 	}
 	return nil
 }

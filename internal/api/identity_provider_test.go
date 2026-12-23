@@ -1,0 +1,374 @@
+package api_test
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/tugrahq/tugra/internal/declarative"
+	"github.com/tugrahq/tugra/internal/directory"
+)
+
+const (
+	googleSecret = "google-client-secret-that-must-not-leak"
+	googleID     = "1234-abc.apps.example"
+)
+
+// appleKey returns a new .p8 key as PEM.
+func appleKey(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func google(secret string) map[string]any {
+	body := map[string]any{"enabled": true, "client_id": googleID, "allow_sign_up": true}
+	if secret != "" {
+		body["client_secret"] = secret
+	}
+	return body
+}
+
+func apple(key string) map[string]any {
+	body := map[string]any{"enabled": true, "client_id": "com.example.services", "team_id": "TEAM123456", "key_id": "KEY1234567"}
+	if key != "" {
+		body["private_key"] = key
+	}
+	return body
+}
+
+func TestIdentityProviders(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers"
+	key := appleKey(t)
+
+	// Nothing is set: an empty list, and a provider without settings is not found.
+	if r := f.expect(t, 200, f.root, "GET", base, nil); len(items(r)) != 0 {
+		t.Errorf("list: %s", r.raw)
+	}
+	f.expectError(t, 404, "not_found", f.root, "GET", base+"/google", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", base+"/github", nil)
+	f.expectError(t, 404, "not_found", f.root, "PUT", base+"/github", google(googleSecret))
+	f.expectError(t, 404, "not_found", f.root, "DELETE", base+"/google", nil)
+
+	// Permissions: settings read and write, nothing less, and only the own tenant.
+	f.expectError(t, 403, "insufficient_permission", f.limited, "GET", base, nil)
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "GET", base+"/google", nil)
+	f.expectError(t, 403, "insufficient_permission", f.limited, "PUT", base+"/google", google(googleSecret))
+	f.expectError(t, 403, "insufficient_permission", f.limited, "DELETE", base+"/google", nil)
+	f.expectError(t, 401, "invalid_token", f.globex, "GET", base, nil)
+	f.expectError(t, 401, "invalid_token", f.globex, "PUT", base+"/google", google(googleSecret))
+	f.expectError(t, 401, "invalid_token", "", "GET", base, nil)
+
+	put := f.expect(t, 200, f.root, "PUT", base+"/google", google(googleSecret))
+	got := f.expect(t, 200, f.root, "GET", base+"/google", nil)
+	for _, r := range []reply{put, got} {
+		if r.body["provider"] != "google" || r.body["enabled"] != true || r.body["client_id"] != googleID || r.body["allow_sign_up"] != true ||
+			r.body["client_secret_set"] != true || r.body["private_key_set"] != false || r.body["locked"] != false ||
+			r.body["redirect_uri"] != publicURL+"/t/acme/login/social/google/callback" ||
+			strings.Contains(r.raw, googleSecret) || r.body["client_secret"] != nil || r.body["private_key"] != nil {
+			t.Errorf("google: %s", r.raw)
+		}
+	}
+	if r := f.expect(t, 200, f.root, "PUT", base+"/apple", apple(key)); r.body["private_key_set"] != true || r.body["team_id"] != "TEAM123456" ||
+		r.body["key_id"] != "KEY1234567" || r.body["redirect_uri"] != publicURL+"/t/acme/login/social/apple/callback" ||
+		r.body["allow_sign_up"] != false || strings.Contains(r.raw, "PRIVATE KEY") {
+		t.Errorf("apple: %s", r.raw)
+	}
+	list := items(f.expect(t, 200, f.root, "GET", base, nil))
+	if len(list) != 2 || list[0]["provider"] != "apple" || list[1]["provider"] != "google" {
+		t.Errorf("list: %v", list)
+	}
+	// The system administrator reaches every tenant.
+	f.expect(t, 200, f.system, "GET", base+"/google", nil)
+
+	// The secret that is left out stays while the application at the provider stays the same.
+	again := google("")
+	again["enabled"] = false
+	f.expect(t, 200, f.root, "PUT", base+"/google", again)
+	cfg, err := f.idps.Effective(ctx, "acme", "google")
+	if err != nil || string(cfg.ClientSecret) != googleSecret || cfg.Enabled {
+		t.Errorf("kept secret: %+v %v", cfg, err)
+	}
+	// A changed client id needs a new secret: nobody can have the secret sent to an application of their choice.
+	moved := google("")
+	moved["client_id"] = "attacker.apps.example"
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/google", moved)
+	moved["client_secret"] = "another-secret"
+	f.expect(t, 200, f.root, "PUT", base+"/google", moved)
+	// The same for the team and the key id of Apple.
+	changed := apple("")
+	changed["team_id"] = "OTHERTEAM1"
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/apple", changed)
+	f.expect(t, 200, f.root, "PUT", base+"/apple", apple(""))
+
+	// Values that are not valid.
+	for name, bad := range map[string]map[string]any{
+		"no client id":       {"enabled": true, "client_secret": "s"},
+		"empty client id":    {"enabled": true, "client_id": "", "client_secret": "s"},
+		"long client id":     {"enabled": true, "client_id": strings.Repeat("a", 256), "client_secret": "s"},
+		"control in id":      {"enabled": true, "client_id": "a\x01b", "client_secret": "s"},
+		"unknown field":      {"enabled": true, "client_id": googleID, "client_secret": "s", "url": "https://evil.example"},
+		"apple fields":       {"enabled": true, "client_id": googleID, "client_secret": "s", "team_id": "TEAM123456"},
+		"long secret":        {"enabled": true, "client_id": googleID, "client_secret": strings.Repeat("s", 1025)},
+		"no secret ever":     {"enabled": true, "client_id": "fresh.apps.example"},
+		"private key google": {"enabled": true, "client_id": googleID, "private_key": key},
+	} {
+		if r := f.do(t, f.root, "PUT", base+"/google", bad); r.status != 400 || r.body["error"] != "invalid_request" || strings.Contains(r.raw, "PRIVATE KEY") {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	notAKey := apple("")
+	notAKey["private_key"] = "-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n"
+	for name, bad := range map[string]map[string]any{
+		"not a key":  notAKey,
+		"no team":    {"enabled": true, "client_id": "a.b", "key_id": "KEY1234567", "private_key": key},
+		"bad key id": {"enabled": true, "client_id": "a.b", "team_id": "TEAM123456", "key_id": "bad id!", "private_key": key},
+		"secret":     {"enabled": true, "client_id": "a.b", "team_id": "TEAM123456", "key_id": "KEY1234567", "private_key": key, "client_secret": "s"},
+	} {
+		if r := f.do(t, f.root, "PUT", base+"/apple", bad); r.status != 400 || r.body["error"] != "invalid_request" || strings.Contains(r.raw, "bm90IGEga2V5") {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	for _, body := range []any{nil, "null", "[]", `{"enabled": true, "client_id": "a", "client_secret": null}`} {
+		if r := f.do(t, f.root, "PUT", base+"/google", body); r.status == 500 {
+			t.Errorf("%v: %d %s", body, r.status, r.raw)
+		}
+	}
+
+	// The system realm has no providers.
+	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/system/identity-providers", nil)
+	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/system/identity-providers/google", nil)
+	f.expectError(t, 404, "not_found", f.system, "PUT", "/tenants/system/identity-providers/google", google(googleSecret))
+	f.expectError(t, 404, "not_found", f.system, "DELETE", "/tenants/system/identity-providers/google", nil)
+	// Tenants do not see each other's providers.
+	if r := f.expect(t, 200, f.globex, "GET", "/tenants/globex/identity-providers", nil); len(items(r)) != 0 {
+		t.Errorf("globex: %s", r.raw)
+	}
+
+	f.expect(t, 204, f.root, "DELETE", base+"/google", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", base+"/google", nil)
+	f.expectError(t, 404, "not_found", f.root, "DELETE", base+"/google", nil)
+	f.expect(t, 204, f.root, "DELETE", base+"/apple", nil)
+
+	// The audit events say what changed and never a secret.
+	dump := f.auditDump(t)
+	for _, want := range []string{`"action":"idp.update"`, `"target_type":"idp"`, `"target_id":"google"`, `"target_id":"apple"`,
+		`"provider": "google"`, `"removed": true`, `"allow_sign_up": true`, `"client_id_set": true`} {
+		if !strings.Contains(dump, want) {
+			t.Errorf("no event with %s in\n%s", want, dump)
+		}
+	}
+	for _, secret := range []string{googleSecret, "another-secret", "PRIVATE KEY", googleID, "attacker"} {
+		if strings.Contains(dump, secret) {
+			t.Errorf("an event holds %q", secret)
+		}
+	}
+}
+
+func TestIdentityProvidersOfTheFileAreLocked(t *testing.T) {
+	f := newFixture(t)
+	file, err := declarative.Parse([]byte("version: 1\ntenants:\n  - id: filed\n    name: Filed\n    identity_providers:\n      google: {client_id: filed.apps.example, client_secret: s3cret-from-file}\n"), declarative.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := declarative.Apply(ctx, f.pool, file, f.mail, f.idps, nil, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/tenants/filed/identity-providers/google"
+	if r := f.expect(t, 200, f.system, "GET", path, nil); r.body["locked"] != true || r.body["enabled"] != true || strings.Contains(r.raw, "s3cret-from-file") {
+		t.Errorf("not locked: %s", r.raw)
+	}
+	f.expectError(t, 409, "managed_by_configuration", f.system, "PUT", path, google(googleSecret))
+	f.expectError(t, 409, "managed_by_configuration", f.system, "DELETE", path, nil)
+}
+
+// identityUsers are users of acme a user with a password and one with none, each
+// with a Google identity.
+type identityUsers struct {
+	withPassword, socialOnly, root string
+}
+
+func linkUsers(t *testing.T, f fixture) identityUsers {
+	t.Helper()
+	acme := "/tenants/acme/users"
+	var u identityUsers
+	u.withPassword = f.expect(t, 201, f.root, "POST", acme, map[string]any{"email": "ada@acme.example", "password": "a long password to set"}).body["id"].(string)
+	f.expect(t, 204, f.root, "PUT", acme+"/"+u.withPassword+"/email-verified", nil)
+	link := func(email, subject string) string {
+		t.Helper()
+		r, err := directory.ResolveSocial(ctx, f.pool, "acme", directory.SocialClaims{Provider: "google", Subject: subject, Email: email, EmailVerified: true}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return directory.UUIDString(r.User.ID)
+	}
+	if got := link("ada@acme.example", "sub-ada"); got != u.withPassword {
+		t.Fatalf("the sign-in linked to %s", got)
+	}
+	u.socialOnly = link("grace@acme.example", "sub-grace")
+	// A user who holds permissions that the limited caller lacks.
+	u.root = f.expect(t, 201, f.root, "POST", acme, map[string]any{"email": "boss@acme.example", "password": "a long password to set"}).body["id"].(string)
+	f.expect(t, 204, f.root, "PUT", acme+"/"+u.root+"/roles/root-role", nil)
+	f.expect(t, 204, f.root, "PUT", acme+"/"+u.root+"/email-verified", nil)
+	if got := link("boss@acme.example", "sub-boss"); got != u.root {
+		t.Fatalf("the sign-in linked to %s", got)
+	}
+	return u
+}
+
+func TestUserIdentities(t *testing.T) {
+	f := newFixture(t)
+	u := linkUsers(t, f)
+	acme := "/tenants/acme/users/"
+
+	// Reading needs users:read, which the read-only caller has.
+	list := items(f.expect(t, 200, f.readonly, "GET", acme+u.withPassword+"/identities", nil))
+	if len(list) != 1 || list[0]["provider"] != "google" || list[0]["email"] != "ada@acme.example" || list[0]["created_at"] == nil ||
+		list[0]["last_sign_in_at"] == nil || list[0]["id"] == nil || list[0]["subject"] != nil {
+		t.Fatalf("identities: %v", list)
+	}
+	id := list[0]["id"].(string)
+	f.expectError(t, 404, "not_found", f.root, "GET", acme+"00000000-0000-0000-0000-000000000000/identities", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", acme+"not-a-uuid/identities", nil)
+	f.expectError(t, 401, "invalid_token", f.globex, "GET", acme+u.withPassword+"/identities", nil)
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "DELETE", acme+u.withPassword+"/identities/"+id, nil)
+
+	// The last way to sign in stays: this user has no password.
+	social := items(f.expect(t, 200, f.root, "GET", acme+u.socialOnly+"/identities", nil))
+	f.expectError(t, 409, "last_sign_in_method", f.root, "DELETE", acme+u.socialOnly+"/identities/"+social[0]["id"].(string), nil)
+	if got := items(f.expect(t, 200, f.root, "GET", acme+u.socialOnly+"/identities", nil)); len(got) != 1 {
+		t.Errorf("the identity went: %v", got)
+	}
+	// An identity of another user, an unknown one, a malformed one.
+	f.expectError(t, 404, "not_found", f.root, "DELETE", acme+u.withPassword+"/identities/"+social[0]["id"].(string), nil)
+	f.expectError(t, 404, "not_found", f.root, "DELETE", acme+u.withPassword+"/identities/00000000-0000-0000-0000-000000000000", nil)
+	f.expectError(t, 404, "not_found", f.root, "DELETE", acme+u.withPassword+"/identities/zzz", nil)
+
+	// The escalation guard of the other user changes: a user who holds permissions the caller lacks.
+	boss := items(f.expect(t, 200, f.root, "GET", acme+u.root+"/identities", nil))
+	f.expectError(t, 403, "escalation", f.limited, "DELETE", acme+u.root+"/identities/"+boss[0]["id"].(string), nil)
+	if got := items(f.expect(t, 200, f.root, "GET", acme+u.root+"/identities", nil)); len(got) != 1 {
+		t.Errorf("a refused unlink went through: %v", got)
+	}
+
+	// A user with a password can lose the identity.
+	f.expect(t, 204, f.root, "DELETE", acme+u.withPassword+"/identities/"+id, nil)
+	if got := items(f.expect(t, 200, f.root, "GET", acme+u.withPassword+"/identities", nil)); len(got) != 0 {
+		t.Errorf("identities after unlink: %v", got)
+	}
+	f.expectError(t, 404, "not_found", f.root, "DELETE", acme+u.withPassword+"/identities/"+id, nil)
+
+	// A deleted user has none to show.
+	f.expect(t, 204, f.root, "DELETE", acme+u.withPassword, nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", acme+u.withPassword+"/identities", nil)
+
+	var unlinks []string
+	for _, line := range strings.Split(f.auditDump(t), "\n") {
+		if strings.Contains(line, `"action":"identity.unlink","outcome":"success"`) {
+			unlinks = append(unlinks, line)
+		}
+	}
+	if len(unlinks) != 1 || !strings.Contains(unlinks[0], `"outcome":"success"`) || !strings.Contains(unlinks[0], `"target_type":"identity"`) ||
+		!strings.Contains(unlinks[0], `"target_id":"`+id+`"`) || !strings.Contains(unlinks[0], `"idp": "google"`) {
+		t.Errorf("unlink events: %v", unlinks)
+	}
+	for _, event := range unlinks {
+		if strings.Contains(event, "ada@acme.example") || strings.Contains(event, "sub-ada") {
+			t.Errorf("an event holds personal data: %s", event)
+		}
+	}
+	// The refused unlinks left no event of the success kind, and the escalation one is denied.
+	if dump := f.auditDump(t); !strings.Contains(dump, `"action":"identity.unlink","outcome":"denied"`) {
+		t.Errorf("no denied event")
+	}
+}
+
+// Every route has the permission of its resource. This is the matrix of the callers
+// that exist in the fixture against the routes of this feature.
+func TestIdentityRoutesAuthorisationMatrix(t *testing.T) {
+	f := newFixture(t)
+	u := linkUsers(t, f)
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/identity-providers/google", google(googleSecret))
+	id := items(f.expect(t, 200, f.root, "GET", "/tenants/acme/users/"+u.withPassword+"/identities", nil))[0]["id"].(string)
+	type call struct {
+		method, path string
+		body         any
+	}
+	calls := map[string]call{
+		"list providers":   {"GET", "/tenants/acme/identity-providers", nil},
+		"get provider":     {"GET", "/tenants/acme/identity-providers/google", nil},
+		"put provider":     {"PUT", "/tenants/acme/identity-providers/google", google("")},
+		"delete provider":  {"DELETE", "/tenants/acme/identity-providers/apple", nil},
+		"list identities":  {"GET", "/tenants/acme/users/" + u.withPassword + "/identities", nil},
+		"unlink identity":  {"DELETE", "/tenants/acme/users/" + u.withPassword + "/identities/" + id, nil},
+		"list in globex":   {"GET", "/tenants/globex/identity-providers", nil},
+		"put in globex":    {"PUT", "/tenants/globex/identity-providers/google", google(googleSecret)},
+		"identities elsew": {"GET", "/tenants/globex/users/" + u.withPassword + "/identities", nil},
+	}
+	for name, c := range calls {
+		if r := f.do(t, "", c.method, c.path, c.body); r.status != 401 {
+			t.Errorf("anonymous %s: %d", name, r.status)
+		}
+	}
+	// users:read only: may list identities, nothing else.
+	for name, c := range calls {
+		want := 403
+		switch name {
+		case "list identities":
+			want = 200
+		case "list in globex", "put in globex", "identities elsew":
+			want = 401
+		}
+		if r := f.do(t, f.readonly, c.method, c.path, c.body); r.status != want {
+			t.Errorf("readonly %s: %d %s, want %d", name, r.status, r.raw, want)
+		}
+	}
+	// users and clients and roles, but no settings: identities yes, providers no.
+	for name, c := range calls {
+		want := 403
+		switch name {
+		case "list identities", "unlink identity":
+			want = map[string]int{"list identities": 200, "unlink identity": 204}[name]
+		case "list in globex", "put in globex", "identities elsew":
+			want = 401
+		}
+		if r := f.do(t, f.limited, c.method, c.path, c.body); r.status != want {
+			t.Errorf("limited %s: %d %s, want %d", name, r.status, r.raw, want)
+		}
+	}
+	// The globex administrator reaches only globex.
+	for name, c := range calls {
+		want := 401
+		if strings.Contains(name, "globex") {
+			want = map[string]int{"list in globex": 200, "put in globex": 200}[name]
+		}
+		if name == "identities elsew" {
+			want = 404
+		}
+		if r := f.do(t, f.globex, c.method, c.path, c.body); r.status != want {
+			t.Errorf("globex %s: %d %s, want %d", name, r.status, r.raw, want)
+		}
+	}
+	// Methods the routes do not have.
+	for _, m := range []string{"POST", "PATCH"} {
+		if r := f.do(t, f.root, m, "/tenants/acme/identity-providers/google", nil); r.status != 405 {
+			t.Errorf("%s: %d", m, r.status)
+		}
+		if r := f.do(t, f.root, m, "/tenants/acme/users/"+u.withPassword+"/identities", nil); r.status != 405 {
+			t.Errorf("%s identities: %d", m, r.status)
+		}
+	}
+}

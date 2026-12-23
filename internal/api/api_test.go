@@ -33,6 +33,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/enrolcode"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
@@ -54,6 +55,7 @@ type fixture struct {
 	// Bearer tokens for the management audience.
 	system, root, limited, readonly, globex string
 	mail                                    *mail.Store
+	idps                                    *idpstore.Store
 	// queue holds the notices; it sends nothing until a test delivers it.
 	queue *mail.Queue
 	// roots makes the API trust the certificate of a test SMTP server.
@@ -110,6 +112,7 @@ func newFixture(t *testing.T) fixture {
 	var handler atomic.Value
 	var serve func(api.Mail)
 	f.mail = mail.NewStore(pool, box)
+	f.idps = idpstore.NewStore(pool, box)
 	smtp := api.Mail{Store: f.mail, Limiter: ratelimit.New(pool, box.Derive("ratelimit")), EnrolCodes: enrolcode.NewStore(pool, box.Derive("enrolment-code"))}
 	resolve := func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
@@ -125,7 +128,7 @@ func newFixture(t *testing.T) fixture {
 		serve(smtp)
 	}
 	serve = func(smtp api.Mail) {
-		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).Handler())
+		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).Handler())
 	}
 	serve(smtp)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,

@@ -1,6 +1,6 @@
 # Management API
 
-The management API manages tenants, settings, SMTP settings, users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
+The management API manages tenants, settings, SMTP settings, identity providers (Google and Apple), users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
 
 ## Calling it
 
@@ -38,7 +38,7 @@ Sign-in requests have no session yet, so they must come from the panel's origin 
 - Bodies are JSON with `Content-Type: application/json`, at most 64 KiB. Unknown fields are refused, so a misspelled field fails instead of being ignored.
 - `PUT` replaces the object. Send every field you want to keep.
 - Lists return `{"items": [...], "next": "..."}` in a stable order. Send `next` as `after` to get the next page. `limit` is 1 to 500, 100 by default.
-- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409), `managed_by_configuration` (409), `smtp_not_configured` (409), `smtp_failed` (422), `rate_limited` (429), `last_administrator` (409, the last active system administrator cannot be suspended or deleted), `busy` (503) and `server_error` (500). A `server_error` says nothing more. The details are in the log. `busy` means that too many changes wait for the same tenant, and this one gave up after 15 seconds, or (on every endpoint, as `{"error":"busy"}`) that the request waited for its turn until its time of 25 seconds ended, because more requests came than the process can serve (see [resilience](resilience.md)). It carries a `Retry-After` header. The change was not made, so it is safe to send it again after the wait.
+- Errors are `{"error": "code", "error_description": "..."}`. Codes: `invalid_request` (400), `invalid_token` (401), `insufficient_permission`, `escalation` and `system_only` (403), `not_found` (404), `conflict` (409), `managed_by_configuration` (409), `smtp_not_configured` (409), `smtp_failed` (422), `rate_limited` (429), `last_administrator` (409, the last active system administrator cannot be suspended or deleted), `last_sign_in_method` (409, the last way a user can sign in cannot be unlinked), `busy` (503) and `server_error` (500). A `server_error` says nothing more. The details are in the log. `busy` means that too many changes wait for the same tenant, and this one gave up after 15 seconds, or (on every endpoint, as `{"error":"busy"}`) that the request waited for its turn until its time of 25 seconds ended, because more requests came than the process can serve (see [resilience](resilience.md)). It carries a `Retry-After` header. The change was not made, so it is safe to send it again after the wait.
 - Responses carry `Cache-Control: no-store`.
 - A deleted user does not exist for the API. Deleting a user removes personal data and ends their sessions.
 - A secret is returned once, when it is added. Tugra keeps only its hash.
@@ -100,6 +100,45 @@ The tenant setting `invitation_ttl_seconds` (300 to 2592000, 7 days if left out)
 
 The reason is specific on purpose, because an administrator of a tenant has no access to the log of the server and needs to know whether the host, the TLS setup or the login is wrong. The price is that the test works as a very slow probe of the ports of public hosts: from `connection_failed`, `tls_failed` and `authentication_failed` a tenant administrator can tell whether a TCP port of a public host is open and speaks SMTP. This is accepted, because the calls are limited (5 per caller in 15 minutes, 20 per tenant in an hour), addresses in private, loopback and link-local ranges are refused with `address_not_allowed` before any connection, and the answer never contains what the server said. An operator who does not accept it puts the mail settings of the tenants into the [configuration file](declarative-config.md#smtp), where tenants cannot change them.
 
+## Identity providers
+
+A tenant can offer "Sign in with Google" and "Sign in with Apple". The settings are the credentials of the application of the tenant at the provider. The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
+
+| Call | Permission | What it does |
+|---|---|---|
+| `GET /api/v1/tenants/{tenant}/identity-providers` | `tugra:settings:read` | `{"items": [...]}`: the providers that have settings, `apple` before `google`. Not paged: there are two at most. |
+| `GET .../identity-providers/{provider}` | `tugra:settings:read` | The settings of `google` or `apple`. `404` if there are none. |
+| `PUT .../identity-providers/{provider}` | `tugra:settings:write` | Creates or replaces them. Answers like the `GET`. |
+| `DELETE .../identity-providers/{provider}` | `tugra:settings:write` | Removes them: `204`, or `404` if there are none. |
+
+`provider` is `google` or `apple`, else `404`. The tenant `system` has no providers, because it has no authorization endpoint: every call for it answers `404`. A tenant token reaches its own tenant only.
+
+The body of a `PUT`:
+
+| Field | For | |
+|---|---|---|
+| `enabled` | both | Whether the provider is offered. `false` if left out. A provider that is not complete is never offered. |
+| `client_id` | both | The client id of Google, or the Services ID of Apple. Printable ASCII without spaces, at most 255 characters. |
+| `allow_sign_up` | both | Whether a person who has no account may sign in with the provider and so get one. `false` if left out, see [Sign-up](decisions.md#sign-up-and-the-default-of-allow_sign_up). |
+| `client_secret` | Google | Write only. |
+| `team_id`, `key_id` | Apple | Letters and digits, at most 64. |
+| `private_key` | Apple | Write only: the `.p8` file, a PKCS#8 PEM of an EC P-256 key. It is checked when it is saved, and the error says only that it is not valid. |
+
+The answer has `provider`, `enabled`, `client_id`, `allow_sign_up`, `team_id` and `key_id` (Apple), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
+
+- A `PUT` without the secret keeps the stored one only if `client_id` stays the same, and for Apple `team_id` and `key_id` too. Otherwise send it again, so that nobody can have a stored secret sent to an application of their choice. This is the rule of the [SMTP](#smtp) password. `400 invalid_request` says which secret is missing.
+- Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`.
+- No setting can name a URL. The endpoints of Google and Apple are part of the code.
+- Providers that the configuration file defines have `locked: true` and answer `409 managed_by_configuration` to a change ([file](declarative-config.md#identity-providers)).
+- Every `PUT` and `DELETE` is the audit event `idp.update`.
+
+### Linked identities
+
+An identity is the account of a person at a provider, linked to a user. It is linked when the person signs in, never by a call of this API.
+
+- `GET /api/v1/tenants/{tenant}/users/{user}/identities` (`tugra:users:read`) answers `{"items": [...]}`, oldest first. An item has `id`, `provider`, `email` (the address that the provider gave at the last sign-in, for information; absent if none), `created_at` and `last_sign_in_at`. The subject of the provider is not shown. `404` for a user that does not exist or is deleted.
+- `DELETE .../users/{user}/identities/{identity}` (`tugra:users:write`) unlinks it and answers `204`. It follows the rule of the other changes of a user: a user who holds a `tugra:` permission that the caller lacks answers `403 escalation`. It answers `409 last_sign_in_method` if it is the last way the user can sign in: no password and no other identity. It does not end sessions: use the [session endpoints](#user-sessions) for that. The audit event is `identity.unlink`, with the provider.
+
 ## Settings and the MFA policy
 
 `GET` and `PUT /api/v1/tenants/{tenant}/settings` read and replace the settings of a tenant, and with the tenant `system` those of the system realm. Reading needs `tugra:settings:read`, replacing `tugra:settings:write`. `PUT` replaces the settings, so omitted lifetimes and lists have their defaults, with one exception: `mfa`.
@@ -138,7 +177,7 @@ These help a user interface, and other callers too.
 
 - `GET /api/v1/me` says who the token is: `realm` (a tenant id, or `system`), `subject` (the user or client id), `type` (`user` or `client`), `system` (the caller belongs to the system realm) and `permissions`, the `tugra:` permissions that the caller holds now. Any valid management token will do, from a tenant or from the system realm, and no permission is needed. The permissions are read from the database, not from the token, so a role that was changed shows at once. A system caller holds all of them, so all are listed. A token that is not valid, or whose user is suspended or deleted, or whose session ended, or whose client is disabled, is `401 invalid_token`. The answer is about the caller only.
 - `GET .../users?q=text` lists only the users whose email, username or name holds the text, in any case. It is plain text: `%` and `_` match themselves, and the text goes to the database as a parameter. It is trimmed, at most 100 characters, with no control characters, else `400 invalid_request`. It needs `tugra:users:read`, stays in the tenant of the path and never finds a deleted user, whose personal data is gone. `limit` and `after` work as without `q`, and the order is by id. Without `q`, or with an empty one, the list is as before.
-- Objects that the configuration file defines have `locked: true` when they are read: tenants (with their settings), the settings of the system realm, permissions, roles and clients, and the SMTP settings. A change of such an object answers `409 managed_by_configuration`. An object that left the file has `locked: false`. `locked` is read-only. The settings of a tenant can be sent back to `PUT` as they were read, and the flag is ignored.
+- Objects that the configuration file defines have `locked: true` when they are read: tenants (with their settings), the settings of the system realm, permissions, roles and clients, the SMTP settings and the identity providers. A change of such an object answers `409 managed_by_configuration`. An object that left the file has `locked: false`. `locked` is read-only. The settings of a tenant can be sent back to `PUT` as they were read, and the flag is ignored.
 
 Search has no index of its own. A substring match cannot use a b-tree index, and a trigram index would need the `pg_trgm` extension, which a database user without the right to create extensions cannot add. The query reads the users of one tenant in id order through the index on `(tenant_id, id)` and stops at the page size, so a page costs a scan of the tenant at worst. That is a few milliseconds for tens of thousands of users per tenant. If a tenant grows far beyond that and search is slow, add the extension and a `gin (lower(email) gin_trgm_ops)` index, and the query can use it with `ILIKE`.
 

@@ -6,7 +6,7 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `security_notices`, `account_page`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `security_notices`, `account_page`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), [identity providers](#identity-providers), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
 
 A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes.
 
@@ -27,6 +27,7 @@ The API answers `409 managed_by_configuration` to a change of a config-owned obj
 |---|---|---|
 | Tenant and tenant settings | yes | yes |
 | SMTP | yes | yes |
+| Identity providers (Google, Apple) | yes | yes |
 | Client | yes | yes |
 | Permission | yes | yes |
 | Role and its permissions | yes | yes |
@@ -122,6 +123,7 @@ tenants:
 - A tenant is owned with its settings, as before: while the tenant is in the file, the API answers `409 managed_by_configuration` to a change of its settings, `mfa` included.
 - A `system.settings` block replaces the settings of the system realm and locks them as a whole, like an `smtp` block. What the block leaves out has its default, so `mfa` is `off` again if you remove the key. No `adopt` is needed. When the block leaves the file, the settings stay as they are and the API can change them again.
 - A value that is not `off`, `optional` or `required` stops startup.
+- **Identity providers:** like SMTP. A `google` or `apple` block replaces what was set through the API and is locked. When it leaves the file, it is released and stays.
 - While a value is locked, only the file changes it. If everybody is locked out, edit the file and restart.
 
 ## SMTP
@@ -142,6 +144,33 @@ system:
 ```
 
 The file is trusted, so the server can be in a private network, and a tenant can use any sender domain. `allowed_sender_domains` limits what tenant administrators can set through the API. A block replaces the settings of that tenant and locks them. When it leaves the file, the settings stay and can be changed through the API again. No `adopt` is needed. [Email (SMTP)](installation.md#email-smtp) says how Tugra connects.
+
+## Identity providers
+
+`tenants[].identity_providers` sets up "Sign in with Google" and "Sign in with Apple" for a tenant. The system realm has none. A block is the whole definition of that provider, and the secret is part of it.
+
+```yaml
+tenants:
+  - id: acme
+    name: Acme
+    identity_providers:
+      google:
+        enabled: true                   # true if left out
+        client_id: 1234-abc.apps.googleusercontent.com
+        client_secret: ${GOOGLE_CLIENT_SECRET}
+        allow_sign_up: false            # false if left out
+      apple:
+        client_id: com.acme.services    # the Services ID
+        team_id: ABCDE12345
+        key_id: FGHIJ67890
+        private_key: ${file:/secrets/apple-key.p8}   # the .p8 file
+```
+
+- `client_secret` (Google) and `private_key` (Apple) are required and take `${NAME}` and `${file:path}` references like the SMTP password. They are never printed. Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`. A key that is not an EC P-256 key in PKCS#8 PEM, or a value that is not allowed (see [the API](management-api.md#identity-providers)), is an error at the line of the block.
+- Any other key is an error. In particular, no key names a URL: the endpoints of the providers are part of the code.
+- A block replaces the settings of that provider and locks them, so the API and the panel cannot change or remove them. When it leaves the file, the settings stay and can be changed through the API again. No `adopt` is needed. A changed secret updates the stored one on the next start.
+- The file records `config.create`, `config.update`, `config.claim` and `config.release` events with the target type `idp` and the provider as its id.
+- `tugra config check` validates the blocks and lists them as `tenant/provider`.
 
 ## Secrets
 

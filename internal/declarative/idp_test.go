@@ -1,0 +1,258 @@
+package declarative_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/declarative"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/idpstore"
+)
+
+func idpStore(t *testing.T, pool *pgxpool.Pool) *idpstore.Store {
+	t.Helper()
+	box, err := encrypt.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return idpstore.NewStore(pool, box)
+}
+
+func p8(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+const withProviders = `version: 1
+tenants:
+  - id: acme
+    name: Acme
+    identity_providers:
+      google:
+        client_id: acme.apps.example
+        client_secret: ${G}
+        allow_sign_up: true
+      apple:
+        enabled: false
+        client_id: com.acme.services
+        team_id: TEAM123456
+        key_id: KEY1234567
+        private_key: ${file:/run/secrets/apple.p8}
+`
+
+func providerEnv(t *testing.T) declarative.Env {
+	return env(map[string]string{"G": secret("google"), "G2": secret("google-two")},
+		map[string]string{"/run/secrets/apple.p8": p8(t)})
+}
+
+func TestIdentityProvidersAreParsed(t *testing.T) {
+	f, err := declarative.Parse([]byte(withProviders), providerEnv(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Tenants[0].IdentityProviders
+	if len(got) != 2 || got[0].Provider != "google" || got[1].Provider != "apple" {
+		t.Fatalf("providers: %+v", got)
+	}
+	g, a := got[0], got[1]
+	if !g.Enabled || !g.AllowSignUp || g.ClientID != "acme.apps.example" || g.Secret.Reveal() != secret("google") {
+		t.Errorf("google: %+v", g)
+	}
+	if a.Enabled || a.AllowSignUp || a.TeamID != "TEAM123456" || a.KeyID != "KEY1234567" || !strings.Contains(a.Secret.Reveal(), "PRIVATE KEY") {
+		t.Errorf("apple: %+v", a)
+	}
+	// The secrets do not show when the file is printed.
+	if out := strings.Join([]string{g.Secret.String(), a.Secret.String()}, " "); strings.Contains(out, "SECRET-") || strings.Contains(out, "PRIVATE") {
+		t.Errorf("printed: %s", out)
+	}
+}
+
+func TestWrongIdentityProviderBlocks(t *testing.T) {
+	key := strings.ReplaceAll(strings.TrimSpace(p8(t)), "\n", "\\n")
+	for name, c := range map[string]struct{ block, want string }{
+		"no client id":      {"google: {client_secret: s}", "client_id"},
+		"no secret":         {"google: {client_id: a.b}", "client_secret is required"},
+		"apple no key":      {"apple: {client_id: a.b, team_id: TEAM123456, key_id: KEY1234567}", "private_key is required"},
+		"apple no team":     {"apple: {client_id: a.b, key_id: KEY1234567, private_key: \"" + key + "\"}", "team_id"},
+		"apple bad key id":  {"apple: {client_id: a.b, team_id: TEAM123456, key_id: 'bad id', private_key: \"" + key + "\"}", "key_id"},
+		"apple bad key":     {"apple: {client_id: a.b, team_id: TEAM123456, key_id: KEY1234567, private_key: not-a-key}", "private_key is not valid"},
+		"google apple keys": {"google: {client_id: a.b, client_secret: s, team_id: TEAM123456}", "team_id"},
+		"apple secret":      {"apple: {client_id: a.b, team_id: TEAM123456, key_id: KEY1234567, client_secret: s}", "client_secret"},
+		"unknown provider":  {"github: {client_id: a.b, client_secret: s}", "github"},
+		"unknown key":       {"google: {client_id: a.b, client_secret: s, issuer: https://evil.example}", "issuer"},
+		"url":               {"google: {client_id: a.b, client_secret: s, token_url: https://evil.example}", "token_url"},
+		"null block":        {"google:", ""},
+		"enabled not bool":  {"google: {client_id: a.b, client_secret: s, enabled: maybe}", "line 5"},
+	} {
+		_, err := declarative.Parse([]byte("version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      "+c.block+"\n"), providerEnv(t))
+		if c.want == "" {
+			continue // a block with no content is as if it were not there
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "PRIVATE KEY") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The system realm has no providers.
+	_, err := declarative.Parse([]byte("version: 1\nsystem:\n  identity_providers:\n    google: {client_id: a.b, client_secret: s}\n"), declarative.Env{})
+	if err == nil || !strings.Contains(err.Error(), "identity_providers") {
+		t.Errorf("system realm: %v", err)
+	}
+	// A reference that is not set is an error that names the variable, not a value.
+	_, err = declarative.Parse([]byte("version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      google: {client_id: a.b, client_secret: '${NOT_SET}'}\n"), providerEnv(t))
+	if err == nil || !strings.Contains(err.Error(), "NOT_SET") || !strings.Contains(err.Error(), "line 5") {
+		t.Errorf("missing secret: %v", err)
+	}
+	// A secret never shows in the error, even where it is in a wrong place.
+	_, err = declarative.Parse([]byte("version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      google: {client_id: '${G}', client_secret: '${G}', enabled: '${G}'}\n"), providerEnv(t))
+	if err == nil || strings.Contains(err.Error(), secret("google")) {
+		t.Errorf("secret in error: %v", err)
+	}
+	// The line of a wrong block is in the message.
+	_, err = declarative.Parse([]byte("version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      google:\n        client_id: a.b\n"), declarative.Env{})
+	if err == nil || !strings.Contains(err.Error(), "line 5: tenants[0] (acme).identity_providers.google: client_secret is required") {
+		t.Errorf("line: %v", err)
+	}
+}
+
+func TestIdentityProviderBlocksAreAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	store := idpStore(t, pool)
+	apply := func(yaml string, e declarative.Env) declarative.Result {
+		t.Helper()
+		f, err := declarative.Parse([]byte(yaml), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := declarative.Apply(ctx, pool, f, mailStore(t, pool), store, audit.NewRecorder(pool, quiet), quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	e := providerEnv(t)
+	noBlocks := "version: 1\ntenants:\n  - id: acme\n    name: Acme\n"
+
+	// What the API wrote before is replaced, and a new provider is created.
+	apply(noBlocks, e)
+	if err := store.Put(ctx, "acme", idpstore.Config{Provider: "google", ClientID: "api.apps.example", ClientSecret: []byte("api-secret")}); err != nil {
+		t.Fatal(err)
+	}
+	r := apply(withProviders, e)
+	if got := actions(r); !slices.Equal(got, []string{"claimed idp google", "created idp apple"}) {
+		t.Fatalf("changes = %v", got)
+	}
+	g, err := store.Effective(ctx, "acme", "google")
+	if err != nil || g.ClientID != "acme.apps.example" || string(g.ClientSecret) != secret("google") || !g.Enabled || !g.AllowSignUp {
+		t.Fatalf("google: %+v %v", g, err)
+	}
+	a, err := store.Get(ctx, "acme", "apple")
+	if err != nil || a.Enabled || !a.Locked || !a.PrivateKeySet || a.TeamID != "TEAM123456" {
+		t.Fatalf("apple: %+v %v", a, err)
+	}
+	// The API cannot change or remove them.
+	for _, p := range []string{"google", "apple"} {
+		other := idpstore.Config{Provider: p, ClientID: "x.y", ClientSecret: []byte("s")}
+		if p == "apple" {
+			other = idpstore.Config{Provider: p, ClientID: "x.y", TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKey: []byte(p8(t))}
+		}
+		if err := store.Put(ctx, "acme", other); !errors.Is(err, directory.ErrManaged) {
+			t.Errorf("put %s: %v", p, err)
+		}
+		if err := store.Delete(ctx, "acme", p); !errors.Is(err, directory.ErrManaged) {
+			t.Errorf("delete %s: %v", p, err)
+		}
+	}
+	if r = apply(withProviders, e); len(r.Changes) != 0 {
+		t.Errorf("applying twice changes %v", actions(r))
+	}
+
+	// A new secret in the environment updates the stored one.
+	r = apply(strings.Replace(withProviders, "${G}", "${G2}", 1), e)
+	if got := actions(r); !slices.Equal(got, []string{"updated idp google"}) {
+		t.Fatalf("new secret: %v", got)
+	}
+	if g, _ = store.Effective(ctx, "acme", "google"); string(g.ClientSecret) != secret("google-two") {
+		t.Error("the secret was not replaced")
+	}
+	// So does another setting.
+	r = apply(strings.Replace(withProviders, "allow_sign_up: true", "allow_sign_up: false", 1), e)
+	if got := actions(r); !slices.Equal(got, []string{"updated idp google"}) {
+		t.Fatalf("setting: %v", got)
+	}
+
+	// One block that leaves the file is released and stays; the other stays owned.
+	oneBlock := withProviders[:strings.Index(withProviders, "      apple:")]
+	r = apply(oneBlock, e)
+	if got := actions(r); !slices.Equal(got, []string{"updated idp google", "released idp apple"}) {
+		t.Fatalf("release: %v", got)
+	}
+	if a, err = store.Get(ctx, "acme", "apple"); err != nil || a.Locked || a.ClientID != "com.acme.services" {
+		t.Fatalf("released: %+v %v", a, err)
+	}
+	if err := store.Delete(ctx, "acme", "apple"); err != nil {
+		t.Errorf("deleting a released provider: %v", err)
+	}
+	// Without any block the other one is released too.
+	r = apply(noBlocks, e)
+	if got := actions(r); !slices.Equal(got, []string{"released idp google"}) {
+		t.Fatalf("release all: %v", got)
+	}
+	if g, err := store.Get(ctx, "acme", "google"); err != nil || g.Locked || g.ClientID != "acme.apps.example" {
+		t.Fatalf("released: %+v %v", g, err)
+	}
+
+	// The changes are in the audit log with the kind idp and no secret.
+	events, err := audit.List(ctx, pool, "acme", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, ev := range events {
+		if ev.Target.Type == "idp" {
+			seen[ev.Action+" "+ev.Target.ID] = true
+		}
+	}
+	for _, want := range []string{"config.claim google", "config.create apple", "config.update google", "config.release apple", "config.release google"} {
+		if !seen[want] {
+			t.Errorf("no event %q in %v", want, seen)
+		}
+	}
+}
+
+func TestAnIdentityProviderThatFailsAppliesNothing(t *testing.T) {
+	// A block that the store refuses at apply time rolls the whole file back.
+	ctx := context.Background()
+	pool := newPool(t)
+	f, err := declarative.Parse([]byte(withProviders), providerEnv(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Tenants[0].IdentityProviders[1].Secret = declarative.Secret("not a key")
+	if _, err := declarative.Apply(ctx, pool, f, mailStore(t, pool), idpStore(t, pool), nil, quiet); err == nil || strings.Contains(err.Error(), "not a key") {
+		t.Fatalf("apply: %v", err)
+	}
+	if got, _ := idpStore(t, pool).List(ctx, "acme"); len(got) != 0 {
+		t.Errorf("a failed apply left %v", got)
+	}
+}

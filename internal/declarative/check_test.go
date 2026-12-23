@@ -155,3 +155,24 @@ func TestCheckFailsLikeLoad(t *testing.T) {
 		t.Error("a missing file passed")
 	}
 }
+
+func TestCheckListsIdentityProviders(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tugra.yaml")
+	body := "version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      google: {client_id: a.b, client_secret: '${CHECK_G}'}\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHECK_G", secret("check"))
+	r, err := declarative.Check(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.IdentityProviders) != 1 || r.IdentityProviders[0] != "acme/google" || strings.Join(r.Variables, ",") != "CHECK_G" {
+		t.Errorf("%+v", r)
+	}
+	// Without the variable the file is wrong, at the line of the block.
+	t.Setenv("CHECK_G", "")
+	if _, err := declarative.Check(path); err == nil || !strings.Contains(err.Error(), "line 5") || strings.Contains(err.Error(), "SECRET-") {
+		t.Errorf("%v", err)
+	}
+}

@@ -69,6 +69,49 @@ type smtpTestBody struct {
 	To string `json:"to" doc:"the one address the test message goes to" rule:"address"`
 }
 
+type identityProviderInput struct {
+	Enabled     bool   `json:"enabled,omitempty" doc:"whether the sign-in page and idp_hint offer the provider; false if left out"`
+	ClientID    string `json:"client_id" doc:"the client id of the application at Google, or the Services ID of Apple" rule:"idp_client_id"`
+	AllowSignUp bool   `json:"allow_sign_up,omitempty" doc:"whether a person who has no account may sign in with the provider and so get one; false if left out"`
+
+	ClientSecret string `json:"client_secret,omitempty" doc:"Google only, write only; left out, the stored secret stays if client_id does, and a changed client_id needs a new one" rule:"idp_client_secret"`
+
+	TeamID     string `json:"team_id,omitempty" doc:"Apple only: the team id, letters and digits" rule:"idp_apple_id"`
+	KeyID      string `json:"key_id,omitempty" doc:"Apple only: the id of the key, letters and digits" rule:"idp_apple_id"`
+	PrivateKey string `json:"private_key,omitempty" doc:"Apple only, write only: the .p8 key, a PKCS#8 PEM of an EC P-256 key; left out, the stored key stays if client_id, team_id and key_id do, and a change of one needs a new one. It is checked on save and never returned" rule:"idp_private_key"`
+}
+
+type identityProviderBody struct {
+	Provider    string `json:"provider" enum:"google,apple"`
+	Enabled     bool   `json:"enabled"`
+	ClientID    string `json:"client_id"`
+	AllowSignUp bool   `json:"allow_sign_up"`
+	TeamID      string `json:"team_id,omitempty" doc:"Apple only"`
+	KeyID       string `json:"key_id,omitempty" doc:"Apple only"`
+
+	ClientSecretSet bool `json:"client_secret_set" doc:"a Google client secret is stored; it is never returned"`
+	PrivateKeySet   bool `json:"private_key_set" doc:"an Apple private key is stored; it is never returned"`
+	Locked          bool `json:"locked" doc:"defined by the configuration file, so it cannot be changed here"`
+
+	RedirectURI string `json:"redirect_uri" doc:"read only: the address to register at the provider as the redirect or return URL; it is built from the public URL of Tugra"`
+}
+
+type identityProviderList struct {
+	Items []identityProviderBody `json:"items" doc:"the providers that have settings, in the order of their names"`
+}
+
+type identityBody struct {
+	ID           string `json:"id"`
+	Provider     string `json:"provider" enum:"google,apple"`
+	Email        string `json:"email,omitempty" doc:"the address that the provider gave at the last sign-in; for information only"`
+	CreatedAt    string `json:"created_at" doc:"RFC 3339: when the identity was linked"`
+	LastSignInAt string `json:"last_sign_in_at" doc:"RFC 3339"`
+}
+
+type identityList struct {
+	Items []identityBody `json:"items" doc:"the identities that are linked to the user, oldest first"`
+}
+
 type userBody struct {
 	ID       string         `json:"id"`
 	Email    string         `json:"email,omitempty"`

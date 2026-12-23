@@ -60,6 +60,7 @@ SCHEMA_CANNOT_SAY = {
     "POST /tenants/{tenant}/invitations": "the roles of an invitation have to exist in the tenant, which no schema knows",
     "PUT /tenants/{tenant}/settings": "the idle lifetimes may not be longer than the maximum ones: two fields depend on each other",
     "PUT /tenants/{tenant}/smtp": "a password needs a username, and only the system takes allowed_sender_domains",
+    "PUT /tenants/{tenant}/identity-providers/{provider}": "a new client id needs its secret, Google takes no team id and no key, Apple needs a team id, a key id and a key that parses, and the system realm has no providers",
 }
 
 

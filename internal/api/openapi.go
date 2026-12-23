@@ -133,7 +133,7 @@ func errorResponses() map[string]any {
 		"401": "No valid management token. The `WWW-Authenticate` header says so.",
 		"403": "The token lacks the permission (`insufficient_permission`), or the change would give the caller more than it holds (`escalation`), or only a system administrator may make it (`system_only`).",
 		"404": "The tenant or the object does not exist.",
-		"409": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), or no SMTP server is configured (`smtp_not_configured`).",
+		"409": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), no SMTP server is configured (`smtp_not_configured`), or the user would have no way left to sign in (`last_sign_in_method`).",
 		"422": "The test message was not sent (`smtp_failed`). The description says at which step.",
 		"429": "Too many attempts (`rate_limited`). `Retry-After` says when to try again.",
 		"500": "Something failed in Tugra. Nothing more is said about it.",

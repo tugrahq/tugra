@@ -61,6 +61,7 @@ func formatReport(path string, r declarative.Report) string {
 	}
 	list("environment variables it reads", r.Variables)
 	list("files it reads", r.Files)
+	list("identity providers it defines", r.IdentityProviders)
 	list("objects that claim an existing one (adopt)", r.Adopt)
 	list("references to objects that the file does not define, which have to exist when it is applied", r.Outside)
 	b.WriteString("  This check does not read a database: whether an object of the file collides with one that\n")

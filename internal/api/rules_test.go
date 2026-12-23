@@ -11,6 +11,7 @@ import (
 	"github.com/tugrahq/tugra/internal/api"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 )
 
@@ -134,6 +135,16 @@ func TestOpenAPIRulesAreWhatTheCodeChecks(t *testing.T) {
 		{name: "role name", field: property(t, doc, "roleInput", "name"), accepts: func(s string) bool { return directory.ValidateRole(directory.Role{ID: "a", Name: s}) == nil }, exact: true},
 		{name: "permission", field: property(t, doc, "permissionInput", "name"), accepts: func(s string) bool { return directory.ValidatePermission(s) == nil }, exact: true, extra: []string{"tugra:users:read", "tugra:x", "tugra", "tugr", "tugra:", "tug:a", "a:tugra:", "t", "tu", "ttugra:", ".", "..", "...", ".a", "..a", "a.", "a..", "-", ".:", "..-"}},
 		{name: "username", field: property(t, doc, "createUserBody", "username"), accepts: func(s string) bool { _, err := identity.Username(s); return err == nil }},
+		{name: "idp client id", field: property(t, doc, "identityProviderInput", "client_id"), accepts: func(s string) bool {
+			return idpstore.Validate(idpstore.Config{Provider: idpstore.Google, ClientID: s, ClientSecret: []byte("x")}) == nil
+		}, exact: true, extra: []string{"1234-abc.apps.example", "com.example.services", strings.Repeat("a", 255), strings.Repeat("a", 256)}},
+		{name: "idp apple id", field: property(t, doc, "identityProviderInput", "team_id"), accepts: func(s string) bool {
+			// Left out is allowed by the schema, and refused for Apple by the code, which needs it.
+			return s == "" || idpstore.Validate(idpstore.Config{Provider: idpstore.Apple, ClientID: "a.b", TeamID: s, KeyID: "KEY1234567"}) == nil
+		}, exact: true, extra: []string{"TEAM123456", "ab09", strings.Repeat("A", 64), strings.Repeat("A", 65)}},
+		{name: "idp client secret", field: property(t, doc, "identityProviderInput", "client_secret"), accepts: func(s string) bool {
+			return idpstore.Validate(idpstore.Config{Provider: idpstore.Google, ClientID: "a.b", ClientSecret: []byte(s)}) == nil
+		}, extra: []string{"GOCSPX-abc_def"}},
 		{name: "smtp from", field: property(t, doc, "smtpInput", "from"), accepts: mail.ValidAddress, exact: true, extra: []string{"a@b.example", "no-reply@example.com", "a@b..c", "a@-b.c", strings.Repeat("a", 64) + "@x.y", strings.Repeat("a", 65) + "@x.y"}},
 		{name: "smtp host", field: property(t, doc, "smtpInput", "host"), accepts: func(s string) bool {
 			return mail.Settings{Host: s, Port: 587, Security: mail.STARTTLS, From: "a@example.com"}.Validate("acme") == nil
@@ -188,6 +199,11 @@ func TestOpenAPILimitsAreTheLimitsOfTheCode(t *testing.T) {
 		{"createClientBody", "audience", -1, directory.MaxAudience},
 		{"settingsBody", "page_title", -1, directory.MaxPageTitle},
 		{"smtpInput", "from_name", -1, mail.MaxFromName},
+		{"identityProviderInput", "client_id", 1, idpstore.MaxClientID},
+		{"identityProviderInput", "client_secret", -1, idpstore.MaxClientSecret},
+		{"identityProviderInput", "private_key", -1, idpstore.MaxPrivateKey},
+		{"identityProviderInput", "team_id", -1, idpstore.MaxAppleID},
+		{"identityProviderInput", "key_id", -1, idpstore.MaxAppleID},
 	} {
 		p := property(t, doc, c.schema, c.name)
 		if ptr(p.MinLength) != c.min || ptr(p.MaxLength) != c.max {
@@ -295,8 +311,14 @@ func TestOpenAPIPathParametersHaveRules(t *testing.T) {
 						t.Errorf("%s %s: {%s} has the pattern %q", method, path, p.Name, p.Schema.Pattern)
 					}
 				}
-				if (p.Name == "user" || p.Name == "session") && p.Schema.Format != "uuid" {
+				if (p.Name == "user" || p.Name == "session" || p.Name == "identity") && p.Schema.Format != "uuid" {
 					t.Errorf("%s %s: {%s} is not a uuid", method, path, p.Name)
+				}
+				if p.Name == "provider" {
+					seen["provider"] = true
+					if len(p.Schema.Enum) != 2 || p.Schema.Enum[0] != idpstore.Google || p.Schema.Enum[1] != idpstore.Apple {
+						t.Errorf("%s %s: {provider} has the enum %v", method, path, p.Schema.Enum)
+					}
 				}
 				if p.Name == "slot" && len(p.Schema.Enum) != 2 {
 					t.Errorf("%s %s: {slot} has no enum", method, path)
@@ -308,5 +330,8 @@ func TestOpenAPIPathParametersHaveRules(t *testing.T) {
 		if !seen[name] {
 			t.Errorf("no path has {%s}", name)
 		}
+	}
+	if !seen["provider"] {
+		t.Error("no path has {provider}")
 	}
 }

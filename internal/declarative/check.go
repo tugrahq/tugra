@@ -14,6 +14,8 @@ type Report struct {
 	// Variables are the environment variables that the file refers to, and Files
 	// the files it reads, both sorted.
 	Variables, Files []string
+	// IdentityProviders lists the providers that the file defines, such as "acme/google".
+	IdentityProviders []string
 	// Adopt lists the objects that claim an existing one, such as "role acme/admin".
 	Adopt []string
 	// Outside lists references to objects that the file does not define. They
@@ -86,6 +88,9 @@ func report(f File) Report {
 		r.Roles += len(t.Roles)
 		r.Clients += len(t.Clients)
 		adopt(t.Adopt, "tenant %s", t.ID)
+		for _, p := range t.IdentityProviders {
+			r.IdentityProviders = append(r.IdentityProviders, t.ID+"/"+p.Provider)
+		}
 		for _, p := range t.Permissions {
 			adopt(p.Adopt, "permission %s/%s", t.ID, p.Name)
 		}

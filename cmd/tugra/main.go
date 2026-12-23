@@ -176,7 +176,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	if file != nil {
-		if _, err := declarative.Apply(ctx, pool, *file, smtp, recorder, logger); err != nil {
+		if _, err := declarative.Apply(ctx, pool, *file, smtp, idps, recorder, logger); err != nil {
 			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
 		}
 	}
@@ -319,7 +319,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL:   cfg.PublicURL,
 		PublicKeys:  signingKeys.Public,
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,

@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -33,13 +32,25 @@ const (
 	Apple  = "apple"
 )
 
+// The limits of the values, in bytes. The management API shows them in its
+// description.
 const (
-	maxClientID     = 255
-	maxClientSecret = 1024
-	maxPrivateKey   = 4096
+	MaxClientID     = 255
+	MaxClientSecret = 1024
+	MaxPrivateKey   = 4096
+	// MaxAppleID is the longest team id or key id.
+	MaxAppleID = 64
+	// ClientIDPattern is what a client id of Google or a Services ID of Apple
+	// is made of: printable ASCII without the space.
+	ClientIDPattern = `^[\x21-\x7e]{1,255}$`
+	// AppleIDPattern is what a team id and a key id of Apple are made of.
+	AppleIDPattern = `^[A-Za-z0-9]{1,64}$`
 )
 
-var appleID = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+var (
+	appleID  = regexp.MustCompile(AppleIDPattern)
+	clientID = regexp.MustCompile(ClientIDPattern)
+)
 
 // Config are the settings of one provider of one tenant, with the secrets in
 // clear. It is what the sign-in flow reads (Effective) and what a write takes.
@@ -185,8 +196,8 @@ func validate(c Config) error {
 	if !Valid(c.Provider) {
 		return invalid("provider is google or apple")
 	}
-	if c.ClientID == "" || len(c.ClientID) > maxClientID || !utf8.ValidString(c.ClientID) || strings.ContainsFunc(c.ClientID, unicode.IsControl) {
-		return invalid("client_id is required, at most %d bytes, without control characters", maxClientID)
+	if !clientID.MatchString(c.ClientID) {
+		return invalid("client_id is required: printable ASCII without spaces, at most %d characters", MaxClientID)
 	}
 	if c.Provider == Google {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
@@ -203,12 +214,17 @@ func validate(c Config) error {
 	return checkKey(c.PrivateKey)
 }
 
+// Validate checks settings that are to be written, as Put and Define do. A
+// secret that is left out is not an error here. The error never repeats a
+// secret.
+func Validate(c Config) error { return validate(c) }
+
 // checkSecret checks a secret that is given, not one that is kept.
 func checkSecret(secret []byte) error {
 	if len(secret) == 0 {
 		return nil
 	}
-	if len(secret) > maxClientSecret || !utf8.Valid(secret) || bytes.ContainsFunc(secret, unicode.IsControl) {
+	if len(secret) > MaxClientSecret || !utf8.Valid(secret) || bytes.ContainsFunc(secret, unicode.IsControl) {
 		return invalid("client_secret is not valid")
 	}
 	return nil
@@ -220,7 +236,7 @@ func checkKey(key []byte) error {
 	if len(key) == 0 {
 		return nil
 	}
-	if len(key) > maxPrivateKey {
+	if len(key) > MaxPrivateKey {
 		return invalid("private_key is not valid")
 	}
 	block, _ := pem.Decode(key)
