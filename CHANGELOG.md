@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/tugrahq/tugra/compare/v0.13.1...v0.13.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* make the migration lock safe behind PgBouncer in transaction mode ([#285](https://github.com/tugrahq/tugra/issues/285)) ([f9909f8](https://github.com/tugrahq/tugra/commit/f9909f8db014d86c451748e0913ddd3ac5bf4ec7))
+
 ## [0.13.1](https://github.com/tugrahq/tugra/compare/v0.13.0...v0.13.1) (2026-12-22)
 
 
