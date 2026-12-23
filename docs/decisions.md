@@ -266,3 +266,357 @@ This is not a certification, and nothing was sent to the certification service. 
 | `oidcc-ensure-registered-redirect-uri`, `oidcc-ensure-request-object-with-redirect-uri` | review | a person looks at the screenshot of the error page |
 
 The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=consent` to ask for `offline_access`, and repeats the scope in the refresh request. Tugra refused both and now accepts both. `acr_values` and `claims` were refused too, and two tests failed; they are ignored now. `prompt`, `max_age` and single sign-on are covered by the suite; that UserInfo refuses the token of an ended session by `TestUserInfoStopsWhenTheSignInEnds` and `TestTwoReplicas`.
+
+## Sign in with Google and Apple
+
+Status: design, not built. The work is tracked in the epic "Epic: sign in with Google and Apple" and in the issues it lists. Targeted at 1.x as additions only, see [Compatibility with 1.x](#compatibility-with-1x-of-social-sign-in).
+
+Tugra becomes the OpenID Connect relying party of Google and of Apple, for each tenant. An application that uses Tugra for sign-in, also one with its **own** sign-in screen, offers "Sign in with Google" by sending the browser to the authorization endpoint with `idp_hint=google`. The application still receives a normal authorization code from Tugra and never talks to Google or Apple.
+
+### Decisions of the owner (fixed)
+
+- An email address is unique per user in a tenant (already true: `UNIQUE (tenant_id, email)`).
+- A social sign-in is **linked automatically** to the existing user with the same email address. There is no "sign in with your password first" step.
+- The first sign-in of a person may be a social one. Tugra then creates the user (if the provider allows sign-up, see [Sign-up](#sign-up-and-the-default-of-allow_sign_up)).
+- The "hide my email" address of Apple is a different address. It matches nobody, so it makes a separate account. This is accepted and is documented, nothing is done about it.
+- Applications start the flow from `/authorize`, with their own screen. Buttons on the built-in page come in addition.
+
+### Decisions added by this design
+
+| Topic | Decision | Reason |
+|---|---|---|
+| When to link | Only if the provider says the email address is verified. | An unverified address says nothing about who holds it. Linking on it is account takeover. |
+| Account with an unverified address | Linking clears its password hash, ends all its sessions, removes its second factors and enrolment codes, and marks the address verified. | Closes the pre-registration takeover, see [Pre-registration takeover](#pre-registration-takeover). |
+| Several identities | A user may have any number of linked identities, at most one per provider and subject. | A person may use Google and Apple. |
+| Unlinking | Not allowed for the last way to sign in (a password, or another identity). Management API and panel only in this version. | A user must not lock themselves out. |
+| Second factor | The tenant policy and the factors of the user still apply after a social sign-in. Tugra does not trust the second factor of Google or Apple. | Tugra cannot see how Google or Apple signed the person in. The policy is a promise of the tenant to its applications. |
+| `amr` | `["fed"]`, and `["fed", "otp", "mfa"]` after a code. A new claim `idp` holds `google` or `apple`. | RFC 8176 has no value for a federated sign-in. `fed` is an extension that is documented here, and `idp` names the source. `pwd` would be false. |
+| `allow_sign_up` | Per provider and tenant, default `false`. | Tugra has no self-registration today. Creating a user for any person with a Google account is a decision of the tenant, not a default. |
+| Endpoints | The URLs of Google and Apple are constants in the code. No setting, API field or file key can name a URL. | No server-side request forgery through the configuration. |
+| State | Kept in the database, on the server. Not in a cookie. | Apple sends the callback as a cross-site POST (`response_mode=form_post`), and a cookie of `SameSite=Lax` or `Strict` does not come with it. |
+| Secrets | The Google client secret and the Apple private key are encrypted with the existing encryption key, like the SMTP password. | One mechanism, one rotation. |
+| Apple client secret | A short-lived ES256 JWT made on demand from team id, key id and the `.p8` key, never stored. | Apple allows up to 6 months. Making it per use removes the need to rotate or store it. |
+
+### Data model
+
+One migration, expand only (the number is the next free one at the time of the merge; the previous release must be able to run on the new schema).
+
+```sql
+-- Which providers a tenant offers, and the credentials of its application at the provider.
+CREATE TABLE identity_providers (
+    tenant_id      text    NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    provider       text    NOT NULL CHECK (provider IN ('google', 'apple')),
+    enabled        boolean NOT NULL DEFAULT false,
+    client_id      text    NOT NULL,                 -- Google client id; Apple Services ID
+    client_secret  bytea   NOT NULL DEFAULT ''::bytea, -- Google only, encrypted (Box.Seal, use "idp_secret/<tenant>/<provider>")
+    apple_team_id  text    NOT NULL DEFAULT '',
+    apple_key_id   text    NOT NULL DEFAULT '',
+    apple_key      bytea   NOT NULL DEFAULT ''::bytea, -- Apple only, the .p8 PEM, encrypted
+    allow_sign_up  boolean NOT NULL DEFAULT false,
+    config_locked  boolean NOT NULL DEFAULT false,   -- defined by the configuration file
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, provider),
+    CHECK (provider <> 'apple' OR (apple_team_id <> '' AND apple_key_id <> ''))
+);
+
+-- A person's account at a provider, linked to a user.
+CREATE TABLE user_identities (
+    tenant_id      text NOT NULL,
+    id             uuid NOT NULL DEFAULT gen_random_uuid(),
+    user_id        uuid NOT NULL,
+    provider       text NOT NULL CHECK (provider IN ('google', 'apple')),
+    subject        text NOT NULL CHECK (subject <> '' AND octet_length(subject) <= 255), -- the "sub" of the provider
+    email          text,                 -- the address the provider gave at the last sign-in, normalized; informational
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    last_sign_in_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, provider, subject),
+    FOREIGN KEY (tenant_id, user_id) REFERENCES users (tenant_id, id) ON DELETE CASCADE
+);
+CREATE INDEX user_identities_user ON user_identities (tenant_id, user_id);
+
+-- Which provider signed a session in, so that a refresh repeats the claim idp.
+ALTER TABLE sessions     ADD COLUMN idp text;
+ALTER TABLE sso_sessions ADD COLUMN idp text;
+```
+
+- Every query names `tenant_id`. The re-encryption queries across tenants go in the `unscoped` allowlist.
+- The config ownership table (`config_objects`) gets the kind `idp` (an existing text column, so no change of schema) with the id `<provider>`.
+- No token of the provider is stored: Tugra never calls an API of Google or Apple after the sign-in.
+- Users created by a social sign-in have `state = active`, `password_hash IS NULL`, `email_verified = true`, no username, no roles. The previous release already treats an active user without a password hash as one who cannot sign in with a password (`internal/directory/sessions.go`), so a rollback is safe.
+- The maintenance task that re-encrypts stored values gets `identity_providers.client_secret` and `apple_key`, with the count and "under an unknown key" metrics that exist for the SMTP password.
+- The state and the ticket of a flow are one-time tokens (`internal/onetime`, purposes `social_state` and `social_ticket`), so there is no new table and the existing purge applies.
+
+### Fixed provider endpoints
+
+The code holds, as constants, for each provider: issuer, authorization endpoint, token endpoint, JWKS URI.
+
+| | Google | Apple |
+|---|---|---|
+| Issuer | `https://accounts.google.com` (the form `accounts.google.com` without scheme is accepted too) | `https://appleid.apple.com` |
+| Authorization | `https://accounts.google.com/o/oauth2/v2/auth` | `https://appleid.apple.com/auth/authorize` |
+| Token | `https://oauth2.googleapis.com/token` | `https://appleid.apple.com/auth/token` |
+| JWKS | `https://www.googleapis.com/oauth2/v3/certs` | `https://appleid.apple.com/auth/keys` |
+| Scopes | `openid email profile` | `name email` (response mode `form_post`, required by Apple with these scopes) |
+| ID token algorithm | RS256 | RS256 |
+
+Discovery documents are not fetched at run time: a fetched document would be input to trust. A change of these URLs is a code change and a release. The provider layer takes its endpoints from a struct, and only tests and a test-only build tag (`fakeidp`, see [Tests](#tests-with-a-fake-provider)) can set another one.
+
+### The flow, step by step
+
+Paths are below the issuer of the tenant (`<public url>/t/<tenant>`).
+
+Starting:
+
+1. The application sends the browser to `<issuer>/authorize?...&idp_hint=google`. The built-in sign-in page offers the same through a button, a link to the start endpoint below with its own request id.
+2. The authorization endpoint validates the request as it does today (client, exact redirect URI, PKCE, scopes). With a usable single sign-on session and no `prompt=login`, it issues the code at once, the hint is not needed. With `prompt=none` it answers `login_required`. Otherwise, with `idp_hint`:
+   - a hint that is repeated is refused as any repeated parameter is;
+   - a hint that names a provider that is unknown, disabled or not fully configured for the tenant is answered with the error `invalid_request` to the redirect URI (description "idp_hint names a provider that is not available");
+   - otherwise the endpoint stores the request in the login request store (the one the built-in page uses, with its limit per address and per tenant) and redirects to `<issuer>/login/social/<provider>?request=<id>&origin=app`. The hint wins over the `login_url` of the client: an application that has its own login page still reaches the provider.
+3. `GET <issuer>/login/social/<provider>?request=<id>` (start): limited per address; reads the login request (without using it up); checks that the provider is enabled. It makes
+   - the **state**: a one-time token of 256 bits (only its hash is stored), purpose `social_state`, valid 10 minutes, whose data holds the provider, the login request id (hash), the origin (`app` or `page`), the nonce, the PKCE verifier (encrypted with the encryption key) and the hash of the binding cookie;
+   - a **nonce** of 128 random bits and a **PKCE** `code_verifier` (S256);
+   - a **binding cookie**: 32 random bytes, `HttpOnly`, `SameSite=Lax`, `Secure` as the single sign-on cookie is, named like it with a prefix of its own, path of the issuer, 10 minutes.
+   It answers `303` to the authorization endpoint of the provider with `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method=S256`, and for Apple `response_mode=form_post`. For Google it adds `prompt=select_account`, so that a person with several accounts chooses.
+4. The person signs in at Google or Apple.
+
+The callback, which is `<issuer>/login/social/google/callback` (GET) and `<issuer>/login/social/apple/callback` (POST, `application/x-www-form-urlencoded`, at most 16 KB). This exact URI is the redirect URI that the owner registers at the provider. It is built from `TUGRA_PUBLIC_URL`, never from the request, and shown by the management API (`redirect_uri`) and the panel.
+
+5. Callback, in this order. Any failure at a step stops there:
+   1. The method must be the one of the provider. The request is counted against the limit of the address.
+   2. `state` is required; it is **consumed atomically** (one use, across replicas) for the tenant of the path. An unknown, expired, used or foreign state gives the error page "Cannot sign in" (400) and no redirect, because nothing is trusted yet. Only now is the state known, so the provider of the state has to equal the provider of the path.
+   3. If the provider sent `error` (for example `access_denied` when the person cancelled), the flow ends with the error `access_denied`, or `temporarily_unavailable` for `temporarily_unavailable` and `server_error`. The text of the provider is never shown or logged.
+   4. `code` is required. Tugra sends the token request to the fixed token endpoint: `grant_type=authorization_code`, `code`, `redirect_uri`, `code_verifier`, and the client credentials (Google: `client_id` and `client_secret` in the body; Apple: `client_id` and `client_secret` = the JWT below).
+   5. The **ID token** from the token response is validated: signature with a key of the JWKS of the provider (matching `kid`, algorithm RS256 only, `none` and HMAC never), `iss` equal to the issuer, `aud` equal to the `client_id` of the tenant (an array must contain it, and with more than one value `azp` must equal it), `exp`, `iat` and `nbf` with 60 seconds of skew, `nonce` equal to the stored nonce (constant time), `sub` present, at most 255 bytes, printable. The access token of the provider is dropped unused.
+   6. Claims are read: `email` (normalized with the same function as the rest of Tugra), `email_verified`, `sub`. `email_verified` is true if it is the boolean `true` or the string `"true"` (Apple sends a string in some cases and a boolean in others), and false otherwise, also when it is missing. For Apple, `is_private_email` is read the same way and only noted in the audit event. The name comes from the claim `name` of Google. Apple sends the name only the first time and **in the POST form field `user` (JSON), which is not signed**: it is used only as the display name of a user that Tugra is creating, trimmed, at most 200 characters, control characters removed, and **never** for the email address or for linking.
+   7. The identity is resolved in one database transaction, see [Linking rules](#linking-rules). Its outcome is `signed_in`, `linked` or `created`, or a refusal with a reason.
+   8. A new **ticket** is issued (one-time token, purpose `social_ticket`, subject the user, 2 minutes), carrying the provider, the identity, the origin, the login request id and the hash of the binding cookie from the state. The state is already used up.
+   9. The answer is `303` to `<issuer>/login/social/continue?ticket=<t>` with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. The callback sets no cookie and does not sign anybody in.
+6. `GET <issuer>/login/social/continue?ticket=<t>`: this is a same-site top-level navigation, so the `Lax` binding cookie comes with it, also after Apple's cross-site POST. It
+   1. checks that the cookie is present and its hash equals the hash in the ticket (constant time). Without it the ticket is **not** used up and the answer is the error page. **This is the defence against login CSRF**: an attacker who starts a flow in their own browser and makes the victim's browser load the callback gets a ticket that the victim's browser cannot use;
+   2. consumes the ticket, checks that the user is still active, and asks the second step as the built-in page does (`login.SecondFactor.Needs`):
+      - nothing needed: establishes the single sign-on session with `amr = ["fed"]` and `idp`, replaces the session that the browser had, takes the stored login request and calls the authorization endpoint's continuation, which issues the code and redirects to the application;
+      - a factor to type, or to enrol under `required`: `SecondFactor.Begin` with the source `social` (a new source next to `password` and `login_url`). After the right code the session starts with `amr = ["fed", "otp", "mfa"]`. The enrolment under `required` counts the verified email address from the provider as the proof that the enrolment code gives (like accepting an invitation does), so the person is not asked for a code that was mailed to the address they just proved.
+   3. clears the binding cookie.
+
+Errors after the state is valid go to the place the person came from, with fixed texts and no personal data:
+
+| Origin | What happens |
+|---|---|
+| `page` (button on the built-in page) | The sign-in page of the same request is shown again with a generic alert ("Sign-in with Google did not work. Try again or use another way."). The request is not used up. |
+| `app` (`idp_hint`) | The browser is redirected to the redirect URI of the application with `error` and `state` of the authorization request: `access_denied` (cancelled, no verified email, sign-up not allowed, user not usable, ticket or binding failed), `temporarily_unavailable` (provider unreachable or slow, rate limited) or `server_error`. The description is a fixed sentence. |
+
+### Linking rules
+
+One function of `internal/directory` does all of it in one transaction, with the user row locked (`SELECT ... FOR UPDATE`), and is the only place that links or creates:
+
+1. **Known identity** (`tenant, provider, subject` exists): that user signs in, by `sub` only. A changed email at the provider matches nobody else. If the user is not `active` (suspended, deleted) the sign-in is refused (`user_not_usable`) with the same page as every refusal.
+2. **New identity.** If the provider gave no email, or `email_verified` is not true: refused (`email_not_verified`). Nothing is linked or created.
+3. **A user with that email exists:**
+   - `suspended`: refused. A deleted user has no email, so it never matches.
+   - `invited` (an invitation is open): the verified address proves what the invitation link proves. The user becomes `active`, open invitation tokens are consumed, the roles the administrator gave stay.
+   - `active` with a **verified** email: the identity is linked. Nothing else changes.
+   - `active` with an **unverified** email: see [Pre-registration takeover](#pre-registration-takeover). The identity is linked and the account is cleaned.
+4. **Nobody has the email.** If the provider has `allow_sign_up = false`: refused (`sign_up_disabled`). Otherwise a user is created: `active`, the verified email, the display name if there is one, no password, no roles, no username. If two first sign-ins race, the unique keys make one lose, and the loser repeats the resolution once and finds the first one's rows.
+
+The outcome and what happened go into the audit event, so an administrator can see why an account was linked.
+
+### Pre-registration takeover
+
+The attack: an attacker creates an account with the victim's email address and a password they know (any application that creates users with an unverified address allows it), then waits. When the victim signs in with Google and the address matches, an auto-link without a clean-up would give the attacker's password and sessions a way into the victim's account.
+
+The rule: when an identity is linked to an account whose `email_verified` is false, in the same transaction Tugra
+- sets `password_hash` to `NULL`,
+- ends all sessions of the user and their single sign-on sessions (refresh tokens stop working),
+- removes the second factors and enrolment codes of the user (the attacker may have enrolled one under the `optional` policy),
+- deletes the unused one-time tokens of the user (reset, verification, invitation),
+- marks the email address verified.
+
+The person can set a password later with the password reset, which a verified address allows. The audit event `identity.link` records `email_verified_before: false`, `password_cleared`, and `sessions_ended`, and the user gets the security notice for ended sessions that exists today when the tenant has it on. A linking to an account with a verified address does none of this: whoever verified that address held it.
+
+What this does not cover: a provider account that was **not** verified to its real owner (the provider's own flaw) and an address that changed hands at the provider (a person who later gets the same address at the provider gets a different `sub`, and links by email only if the first account was never linked). The second case is the reason that a known `sub` always wins over the address. It is listed in the risks.
+
+### Sign-up and the default of `allow_sign_up`
+
+Today a user can only be created by an administrator or an application with the management API, or by an invitation. Letting a social sign-in create users is the first self-registration of Tugra. It is a per-provider switch of the tenant, **default `false`**: with it off, only a person who already has an account with a matching verified email address (or an open invitation) can sign in with the provider. A tenant whose application wants "first sign-in with Google creates the account" sets `allow_sign_up: true` for that provider. The default is `false` because a tenant that has never allowed self-registration must not start allowing it by adding a provider, and because a created user has no roles, so the application decides what such a user may do.
+
+### Apple client secret
+
+`client_secret` for Apple is a JWT, built when needed and kept in memory for up to 30 minutes:
+
+- header: `alg: ES256`, `kid`: the key id of the tenant's key;
+- claims: `iss`: team id, `iat`: now, `exp`: now + 30 minutes (Apple's limit is 6 months, and a short life costs nothing when it is made on demand), `aud`: `https://appleid.apple.com`, `sub`: the Services ID (`client_id`);
+- signed with the `.p8` private key (PKCS#8 PEM, EC P-256). The key is checked when it is saved (parses, is EC P-256) and the error says only that the key is not valid. It is not shown again; the API only says `private_key_set`.
+
+### Provider HTTP and the JWKS
+
+- One shared `http.Client` for the provider calls: total timeout 10 seconds, connect and TLS handshake 5 seconds, TLS 1.2 or higher, redirects **not** followed (a redirect is an error), the response body read up to 1 MB for the token endpoint and 256 KB for the JWKS, `Content-Type` must be JSON. The proxy settings of the environment are honored, so that an operator can send the traffic through an egress proxy. The client refuses a request whose host is not one of the four fixed hosts (belt and braces: the URLs are constants).
+- The JWKS of a provider is cached in memory per provider (the keys are the provider's, not the tenant's). The cache time follows `Cache-Control: max-age`, bounded to 5 minutes at least and 24 hours at most. A token with an unknown `kid` forces one refetch, at most once a minute for all callers (single flight), which is how a **rotation** is followed. If a refetch fails, the cached keys stay usable for what they cover for up to 24 hours (the signature was checked against a key that the provider published), and a `kid` that is not in the cache fails the sign-in with `temporarily_unavailable`. At most 20 keys are kept. A key that is not RSA of 2048 bits or more is ignored.
+- Metrics: `tugra_social_sign_ins_total{provider,result}` (result is `success` or one of the fixed reasons below) and `tugra_idp_request_duration_seconds{provider,endpoint}` (`token` or `jwks`), in the table of [installation.md](installation.md#metrics).
+- An operator whose network blocks outbound traffic (a Kubernetes `networkPolicy`, a firewall) has to allow HTTPS to the four hosts. The installation guide says so and the chart documents it.
+
+### How the application asks for it
+
+The parameter is **`idp_hint`**, with the values `google` and `apple`.
+
+- The name follows `login_hint` and `id_token_hint`, which OpenID Connect already defines for the same purpose (a hint that does not replace the checks), and it is the name that other identity services use for the same thing, so integrators find it.
+- It is a hint: with a usable session it changes nothing, and Tugra is free to refuse it with `invalid_request`, never to guess another provider.
+- It is an addition: Tugra ignored parameters that it does not know before. A client that sent `idp_hint` to an older Tugra got the normal sign-in page.
+- The built-in sign-in page shows one button for each provider that is enabled for the tenant and fully configured. A tenant without providers sees the page as before.
+
+An application with its own screen draws a "Sign in with Google" button that links to `<issuer>/authorize?client_id=...&redirect_uri=...&response_type=code&scope=openid&state=...&code_challenge=...&idp_hint=google`, and handles the code as for a password sign-in. The brand guidelines of Google and Apple for the button apply to the application's own button. The built-in page uses the official texts "Sign in with Google" and "Sign in with Apple" with inline marks.
+
+### Tokens
+
+For a social sign-in the access token and the ID token carry `amr` (`["fed"]`, or `["fed", "otp", "mfa"]` after the tenant's second factor) and a new claim `idp` (`"google"` or `"apple"`). Both are stored in the session rows, so a refresh repeats them. A password sign-in has no `idp`. UserInfo is unchanged. `fed` is not in the registry of RFC 8176, which has no value for a federated sign-in. It is documented in [tokens.md](tokens.md), and a backend that needs a second factor still checks for `mfa`. The audit event `user.sign_in` has the same two values.
+
+### Management API, file and panel
+
+All of it is an addition, with the permissions that exist.
+
+| Surface | Addition |
+|---|---|
+| API | `GET /tenants/{tenant}/identity-providers` (list), `GET`, `PUT` and `DELETE /tenants/{tenant}/identity-providers/{provider}` (`google` or `apple`), with `tugra:settings:read` and `tugra:settings:write`. The body has `enabled`, `client_id`, `allow_sign_up`, for Google `client_secret` (write only), for Apple `team_id`, `key_id`, `private_key` (write only); the answer has `client_secret_set` or `private_key_set`, `locked` and the read-only `redirect_uri`. A secret that is left out stays if `client_id` (and for Apple team and key id) stay the same; a changed `client_id` needs a new secret. The system realm has no providers (it has no authorization endpoint): `404`. A provider that the file owns answers `409 managed_by_configuration` to a change. |
+| API | `GET /tenants/{tenant}/users/{user}/identities` (`tugra:users:read`) and `DELETE /tenants/{tenant}/users/{user}/identities/{identity}` (`tugra:users:write`, guarded like the other user changes). The last way to sign in answers `409 last_sign_in_method`. Unlinking does not end sessions; the existing session endpoints do. There is no call to link: linking only happens at a sign-in. |
+| File | `tenants[].identity_providers.google` and `.apple` with the keys above (`client_secret` and `private_key` take `${ENV}` references like the SMTP password and are never printed). Each block is owned as a whole and locked, like `smtp`: applying replaces it, and a block that leaves the file is released and stays. The ownership kind is `idp`. |
+| Panel | In Settings, a screen "Sign-in providers" beside SMTP (redirect URI to copy, fields, enabled, sign-up), and on the user page a list "Linked accounts" with an unlink button. The panel's endpoints are not covered by the 1.x promise. |
+| Audit | `idp.update` (create, replace and remove, `removed: true`; details: provider, enabled, allow_sign_up, `client_id` set; never a secret), `identity.link`, `identity.unlink`, and new `via` and `idp` details on `user.sign_in` and `user.create`. File changes use the existing `config.*` events with the target kind `idp`. |
+
+### Security rules
+
+- A sign-in never links or creates without a verified email address, and a known `sub` is always trusted over the address.
+- The state is server side, 256 bits, one use, tenant bound. The nonce, the PKCE verifier and the browser binding each close a different attack (replay of an ID token, interception of the code, login CSRF).
+- The callback trusts nothing before the state is consumed, and shows no detail of the provider or of the person in a page, a redirect, a log line or an audit event. Provider errors are mapped to fixed codes.
+- Redirects to the application are built from the registered redirect URI of the stored request, registered value first, as everywhere else.
+- Secrets are encrypted at rest, never returned, never logged, never in audit details, and checked on save.
+- The audit event of a social sign-in has the user id, provider and outcome. It has no email address, no `sub` and no name, because the audit log of Tugra holds ids and states.
+- Outbound requests go only to four fixed hosts, with timeouts and size caps, and never follow redirects.
+- Pages stay without JavaScript, `Referrer-Policy: no-referrer` and `no-store` as the other sign-in pages.
+
+### Rate limits
+
+New purposes of the limiter, all counted before any database or provider work:
+
+| Purpose | Limit | Why |
+|---|---|---|
+| `social_start` | per address 60 in 5 minutes, per tenant 20000 in 10 minutes | each start writes a state row for 10 minutes: bounded like the login requests |
+| `social_callback` | per address 60 in 5 minutes | each callback costs a request to the provider and a signature check |
+| `social_continue` | per address 60 in 5 minutes | the step before a session |
+
+A refused request answers the error page (`429` with `Retry-After`) or, when the state is known, `temporarily_unavailable` to the application. There is no limit per account: nothing is guessed (the state is 256 bits).
+
+### Audit events (names stable for 1.x)
+
+| Action | When |
+|---|---|
+| `user.sign_in` | success with `via: social`, `idp`, `amr`; failure with `via: social`, `idp` and a `reason`. |
+| `identity.link` | A new identity was linked (also at sign-up). Details: `idp`, `how` (`email` or `sign_up` or `invitation`), `email_verified_before`, `password_cleared`, `sessions_ended`, `private_email` (Apple relay). Actor: the user. |
+| `identity.unlink` | Management API or panel. Details: `idp`. A refused unlink of the last way to sign in is a plain `409` and leaves no event. |
+| `idp.update` | Management API: a provider was written or removed. |
+| `user.create` | with `via: social` for a user created at sign-up. |
+
+Reasons of a failed social sign-in (the same set is the label of the metric): `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `rate_limited`, `mfa_failed`. Failures before the state is known are anonymous failures and fall under the cap of [Failures of anonymous callers](audit.md#failures-of-anonymous-callers).
+
+### Failure modes
+
+| What fails | What the person and the application get |
+|---|---|
+| Provider down, slow or a bad answer | After the state is valid: `temporarily_unavailable` (app) or the alert on the page. Nothing is created. |
+| JWKS unreachable, key known | The sign-in works from the cache. |
+| JWKS unreachable, key unknown | `temporarily_unavailable`. |
+| Wrong client secret or key (configuration) | `server_error` to the application, an error line in the log with the provider and tenant, a `provider_unavailable`-class failure in the metric. The tenant's administrator sees it as failures of one provider. |
+| State used, expired or from another tenant | The error page, no redirect. |
+| Cookie missing at the continue step (another browser, blocked cookies) | The error page; the ticket expires. |
+| Two replicas, one callback | One consumes the state. The other sees an unknown state. |
+| User suspended between steps | Refused at the continue step. |
+| Provider removed or disabled while a flow runs | The callback finds no usable provider: `access_denied`/alert. |
+| Encryption key lost | As for SMTP: the secret cannot be read and the provider answers `server_error` until the secret is saved again. |
+
+### Compatibility with 1.x of social sign-in
+
+Everything above is listed in [versioning.md](versioning.md#what-is-covered) as an addition: new paths and fields of the management API, a new optional parameter, a new claim, a new `amr` value (`fed`; a client must already ignore values it does not know, and the documentation says so), new audit actions and details, new metrics, new optional keys of the file, and a migration that only adds tables and nullable columns. An existing client, token, file or script behaves as before. A tenant without providers sees no change. The rollback of one release works because the previous release ignores the tables and treats an active user without a password as unable to use a password.
+
+### Out of scope of this version, and the plan
+
+| Not now | Plan |
+|---|---|
+| **Native `id_token` exchange** (a mobile app that signs in with the Google or Apple SDK and sends the ID token to Tugra) | Next minor release: a call of the direct API (`POST <issuer>/sign-in/social`, client authentication as there) that validates the ID token with the same provider layer and the same linking function. It needs `additional_client_ids` per provider (the iOS bundle id is the Apple audience) and a nonce rule. Nothing in this design blocks it. |
+| Self-service link and unlink on the account page | After the above, with the account page's "needs the password or a session" rules. |
+| Other providers (Microsoft, GitHub) and a generic OpenID Connect provider | A generic provider needs administrator-supplied URLs and therefore a real SSRF design (allowed schemes and ports, no private networks, DNS rebinding). That is a decision of its own. Providers with fixed hosts fit the same layer. |
+| Roles or a default role for users created at sign-up | A `default_roles` list per provider. |
+| Restricting by domain (`hd` of Google) | `allowed_domains` per provider. |
+| Apple server-to-server notifications (consent revoked, account deleted) | An endpoint per tenant that verifies Apple's signed event, then unlinks or ends sessions. |
+
+### Tests with a fake provider
+
+No real credentials exist, so every test runs against a **fake OpenID Connect provider** (package `internal/idp/idptest`), which is an `httptest` TLS server with an authorization page (query and `form_post`), a token endpoint that checks the client secret (Google) or verifies the ES256 client-secret JWT against a test key (Apple), the PKCE verifier and single use of the code, and a JWKS endpoint with several keys and rotation. It signs ID tokens with switches for each defect: wrong `nonce`, `aud`, `iss`, expired, not yet valid, algorithm `none` and HS256 with the public key as the secret, unknown `kid`, `email_verified` as `false`, `"false"`, `"true"`, missing, no email, a huge token, a slow answer, a redirect, a `500`, a JWKS that is too large.
+
+- **Provider layer** (unit): the validation matrix above, the Apple secret (claims, ES256 verifies with the public key, expires), the cache and the rotation (unknown kid, refetch limit, failed refetch with cached key), the size and time limits, the host allowlist.
+- **Linking** (real PostgreSQL, table driven): every rule, with one mutation check on the line that clears the password hash and ends the sessions of an unverified account; races of two first sign-ins and of unlink against another unlink; the last-method rule.
+- **Flow** (full stack in process with the fake): state replay, state of another tenant, state after expiry, callback without cookie at continue, ticket reuse, an Apple-style cross-site POST with no cookie, each failure of the table above going to the page or to the application, MFA after a social sign-in under `off`, `optional` and `required`, `prompt=none`, `prompt=login`, `idp_hint` with a custom `login_url`, disabled and unknown providers, `amr` and `idp` in the tokens and after a refresh.
+- **Fuzz targets** for what parses untrusted input: the ID token claims decoder (boolean or string `email_verified`), the Apple `user` form field, the callback parameters. Each is added to the list in `ci.yml`.
+- **End to end** (browser, the existing Playwright run): the binary is built with `-tags fakeidp`, which adds an environment variable that points the two providers at the fake. A release build has no such variable, and CI checks that the name is not in the release binary. The test signs in with the fake Google and the fake Apple on the built-in page and with `idp_hint` through a small application, and checks the linking.
+- The tests prove the behavior that the documentation of Google and Apple describes. They cannot prove that the documentation is right. See the first owner step below.
+
+### What the owner does by hand
+
+1. **Google.** In the Google Cloud console create a project and an OAuth consent screen, then a credential of the type "OAuth client ID", "Web application". Add the redirect URI `https://<public host>/t/<tenant>/login/social/google/callback` for each tenant. Copy the client id and the client secret into the tenant (panel, API or file).
+2. **Apple.** In the Apple Developer account create an App ID with "Sign in with Apple", a **Services ID** (this is the `client_id`), and in its configuration the domain and the return URL `https://<public host>/t/<tenant>/login/social/apple/callback` (https only, no `localhost`; Apple verifies the domain with a file). Create a **Key** with "Sign in with Apple" and download the `.p8` once (this is the private key; the key id and the team id are shown in the account). To send email to "hide my email" addresses, register the sending domain or address with Apple's private email relay, or those mails are lost.
+3. **Smoke test with real accounts**, before the feature is announced: sign in once with each provider, and check that the first sign-in creates the user (if `allow_sign_up` is on), that the second one finds the same user, that an existing user with the same email is linked, and that the Apple name is stored. The design makes assumptions about Apple that no test of ours can prove (see the risks).
+4. Allow outbound HTTPS from Tugra to the provider hosts.
+
+The documentation (`docs/social-login.md`, linked from the README, [tokens.md](tokens.md), [installation.md](installation.md) and the management API page) must say: how the application asks (`idp_hint`), the redirect URIs and where to find them, the two steps above, what auto-linking does and the clean-up of an unverified account, that Apple's relay address is a different account, that `allow_sign_up` is off by default, that the second factor of the tenant still applies, the `amr` and `idp` values, how to unlink, the egress hosts, and the audit events.
+
+### Implementation lanes
+
+Five lanes with few shared files. **A must merge first** (the schema and the interfaces); B can start at once because it does not touch the database. D starts when A is merged, C when A and B are merged, E last.
+
+| Lane | Content | Main files | Depends on |
+|---|---|---|---|
+| **A** Schema, store, linking | the migration; `internal/idpstore` (provider settings, encryption, `config_locked`, lock and define for the file); `internal/directory/identities.go` (`ResolveSocial`, `ListIdentities`, `UnlinkIdentity`, the errors); sqlc queries; the re-encryption additions in `internal/maintenance`; tests with a real database | `internal/db/migrations`, `internal/db/queries`, `internal/idpstore`, `internal/directory`, `internal/maintenance` | nothing. Merges first. |
+| **B** Provider layer | `internal/idp`: the `Provider` interface, Google and Apple, the ID token validation, the Apple client secret, the JWKS cache, the HTTP client, the fixed endpoints; `internal/idp/idptest` (the fake provider) | `internal/idp/...` | nothing (no database) |
+| **C** Flow | `internal/social`: start, callback, continue; the `idp_hint` handling in `internal/oauth`; the buttons on the built-in page and the page error text (`internal/login`); the `social` source of the second step; `amr` and `idp` in sessions and tokens (`internal/session`, `internal/sso`, `internal/token`); rate limit purposes; audit events of the flow; metrics; the wiring in `internal/server`; the `fakeidp` tag | `internal/social`, `internal/oauth`, `internal/login`, `internal/session`, `internal/sso`, `internal/token`, `internal/ratelimit`, `internal/server` | A, B |
+| **D** Management | API routes, types and rules for providers and identities; `docs/openapi.json`; the declarative keys, validation, apply and release; `examples/tugra.yaml`; `docs/audit.md`, `docs/management-api.md`, `docs/declarative-config.md` | `internal/api`, `internal/declarative`, `docs` | A |
+| **E** Panel, docs, e2e | the panel screens and tests; `docs/social-login.md`, `docs/tokens.md`, `docs/installation.md` (egress, metrics), the chart notes; the Playwright run against the fake and the release-binary check; the upgrade test | `web/src`, `docs`, `scripts/e2e`, `charts` | C, D |
+
+Interfaces between the lanes (the shapes, names may change in review):
+
+```go
+// A: internal/directory
+type SocialClaims struct { Provider, Subject, Email, Name string; EmailVerified, PrivateEmail bool }
+type SocialResult struct { User User; IdentityID pgtype.UUID; Outcome string /* signed_in, linked, created */
+    How string; EmailVerifiedBefore, PasswordCleared, SessionsEnded bool }
+func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c SocialClaims, allowSignUp bool) (SocialResult, error)
+// errors: ErrSocialEmailMissing, ErrSocialEmailNotVerified, ErrSocialSignUpDisabled, ErrSocialUserNotUsable, ErrLastSignInMethod
+func ListIdentities(ctx, pool, tenant string, user pgtype.UUID) ([]Identity, error)
+func UnlinkIdentity(ctx, pool, tenant string, user, identity pgtype.UUID) error
+
+// A: internal/idpstore
+type Config struct { Provider, ClientID string; Enabled, AllowSignUp bool; ClientSecret []byte; TeamID, KeyID string; PrivateKey []byte }
+func (s *Store) Effective(ctx, tenant, provider string) (Config, error)   // decrypted, for the flow
+func (s *Store) Enabled(ctx, tenant string) ([]string, error)             // for the page buttons
+func (s *Store) Get / Put / Delete / Define                                // for the API and the file, with the SMTP rules
+
+// B: internal/idp
+type Provider interface {
+    Name() string
+    ResponseMode() string                            // "query" or "form_post"
+    AuthURL(p AuthParams) string                     // fixed endpoint, never from config
+    Exchange(ctx context.Context, cfg ClientConfig, code, redirectURI, verifier string) (Claims, error)
+}
+type Claims struct { Subject, Email, Name string; EmailVerified, PrivateEmail bool }
+// errors: ErrUnavailable (provider or network), ErrInvalidToken (anything wrong with the token)
+type Registry interface{ Provider(name string) (Provider, bool) }
+func Default(client *http.Client) Registry
+```
+
+The definition of done of each lane is in its issue. Every lane follows the rules of the brief: tests first with a real database, a mutation check on the security line, fuzz targets for new parsers, `docs/openapi.json` regenerated, `docs/audit.md` and the metrics table updated, no new dependency unless justified (the JOSE library in use, `go-jose`, is enough for RS256 and ES256).
+
+### Risks, in order
+
+1. **Auto-link is account takeover if the provider's email claim is wrong.** Mitigated by the verified rule, the known-`sub`-first rule and the clean-up of unverified accounts, but a provider account that holds an address that it never verified, or an address that changed hands, is outside what Tugra can see. A tenant that cannot accept this leaves `allow_sign_up` off and does not enable the provider for applications with sensitive roles. The audit event `identity.link` is the trail.
+2. **Login CSRF and the cross-site callback of Apple.** The two-step callback and the `Lax` binding cookie are what make `form_post` safe. A mistake in the cookie flags, or a shortcut that signs in at the callback, brings the attack back. Tests with a cookie-less cross-site POST must exist and must fail first.
+3. **ID token validation and outbound traffic.** Algorithm confusion, wrong `aud` or `iss`, a missing nonce check, an unbounded body, a slow provider holding connections, a cache that never refreshes after a rotation, and an egress policy that blocks the provider hosts. The fake provider has a switch for each, and the metrics show the rest.
+4. **Assumptions about Apple that no offline test can check:** that the token endpoint accepts PKCE, the types of `email_verified` and `is_private_email`, that `email` is in the ID token at every sign-in, the name only the first time (and unsigned), and the relay mail rules. PKCE is one constant per provider so that it can be turned off for Apple without a redesign. The smoke test with a real account is part of the definition of done of the epic.
+5. **The first self-registration and users without a password.** With `allow_sign_up` on, anybody with a Google account can make a user; users that have no password and may later be locked out when the last identity is unlinked or the provider account is closed (the password reset is their way back). The last-method rule is enforced in one transaction with the row locked. Rate limits and audit events bound the abuse, and the default is off.
