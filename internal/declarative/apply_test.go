@@ -61,7 +61,7 @@ func apply(t *testing.T, pool *pgxpool.Pool, yaml string) (declarative.Result, e
 	if err != nil {
 		t.Fatal(err)
 	}
-	return declarative.Apply(context.Background(), pool, f, mailStore(t, pool), audit.NewRecorder(pool, quiet), quiet)
+	return declarative.Apply(context.Background(), pool, f, mailStore(t, pool), idpStore(t, pool), audit.NewRecorder(pool, quiet), quiet)
 }
 
 func mustApply(t *testing.T, pool *pgxpool.Pool, yaml string) declarative.Result {

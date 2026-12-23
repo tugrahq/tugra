@@ -78,7 +78,7 @@ func TestSMTPBlocksAreAppliedAndLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err = declarative.Apply(ctx, pool, f, store, nil, quiet)
+	r, err = declarative.Apply(ctx, pool, f, store, idpStore(t, pool), nil, quiet)
 	if err != nil || !slices.Equal(actions(r), []string{"updated smtp system"}) {
 		t.Fatalf("new password: %v %v", actions(r), err)
 	}

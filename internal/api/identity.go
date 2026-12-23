@@ -1,0 +1,149 @@
+package api
+
+import (
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/idpstore"
+)
+
+// WithIdentityProviders gives the API the store of the identity providers of the
+// tenants. Without it the routes of the providers answer not found.
+func (a *API) WithIdentityProviders(s *idpstore.Store) *API {
+	a.idps = s
+	return a
+}
+
+func (c *call) providers() (*idpstore.Store, error) {
+	if c.idps == nil || c.tenant == directory.SystemTenant {
+		// The system realm has no authorization endpoint, so no providers.
+		return nil, directory.ErrNotFound
+	}
+	return c.idps, nil
+}
+
+// redirectURI is the address that the owner registers at the provider. It is
+// built from the public URL, never from the request.
+func (c *call) redirectURI(provider string) string {
+	return c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/social/" + provider + "/callback"
+}
+
+func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
+	return identityProviderBody{
+		Provider: s.Provider, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp,
+		TeamID: s.TeamID, KeyID: s.KeyID,
+		ClientSecretSet: s.ClientSecretSet, PrivateKeySet: s.PrivateKeySet, Locked: s.Locked,
+		RedirectURI: c.redirectURI(s.Provider),
+	}
+}
+
+func listIdentityProviders(c *call) (any, error) {
+	store, err := c.providers()
+	if err != nil {
+		return nil, err
+	}
+	stored, err := store.List(c.ctx(), c.tenant)
+	if err != nil {
+		return nil, err
+	}
+	out := identityProviderList{Items: make([]identityProviderBody, len(stored))}
+	for i, s := range stored {
+		out.Items[i] = c.identityProviderBody(s)
+	}
+	return out, nil
+}
+
+func getIdentityProvider(c *call) (any, error) {
+	store, err := c.providers()
+	if err != nil {
+		return nil, err
+	}
+	s, err := store.Get(c.ctx(), c.tenant, c.param("provider"))
+	if err != nil {
+		return nil, err
+	}
+	return c.identityProviderBody(s), nil
+}
+
+func putIdentityProvider(c *call) (any, error) {
+	store, err := c.providers()
+	if err != nil {
+		return nil, err
+	}
+	provider := c.param("provider")
+	if !idpstore.Valid(provider) {
+		return nil, directory.ErrNotFound
+	}
+	in, err := decode[identityProviderInput](c)
+	if err != nil {
+		return nil, err
+	}
+	cfg := idpstore.Config{
+		Provider: provider, ClientID: in.ClientID, Enabled: in.Enabled, AllowSignUp: in.AllowSignUp,
+		ClientSecret: []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
+	}
+	// No secret is part of the details, and neither is the client id: the event
+	// says that there is one.
+	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != ""}
+	if err := store.Put(c.ctx(), c.tenant, cfg); err != nil {
+		return nil, err
+	}
+	return getIdentityProvider(c)
+}
+
+func deleteIdentityProvider(c *call) (any, error) {
+	store, err := c.providers()
+	if err != nil {
+		return nil, err
+	}
+	provider := c.param("provider")
+	c.details = map[string]any{"provider": provider, "removed": true}
+	return nil, store.Delete(c.ctx(), c.tenant, provider)
+}
+
+func toIdentityBody(i directory.Identity) identityBody {
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	return identityBody{
+		ID: directory.UUIDString(i.ID), Provider: i.Provider, Email: i.Email,
+		CreatedAt: at(i.CreatedAt), LastSignInAt: at(i.LastSignInAt),
+	}
+}
+
+func listIdentities(c *call) (any, error) {
+	id, err := userID(c.param("user"))
+	if err != nil {
+		return nil, err
+	}
+	identities, err := directory.ListIdentities(c.ctx(), c.pool, c.tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	out := identityList{Items: make([]identityBody, len(identities))}
+	for i, identity := range identities {
+		out.Items[i] = toIdentityBody(identity)
+	}
+	return out, nil
+}
+
+func unlinkIdentity(c *call) (any, error) {
+	identityID, err := userID(c.param("identity")) // an identity id is a uuid too
+	if err != nil {
+		return nil, err
+	}
+	user, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	identities, err := directory.ListIdentities(c.ctx(), c.pool, c.tenant, user)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(identities, func(i directory.Identity) bool { return i.ID == identityID })
+	if at < 0 {
+		return nil, directory.ErrNotFound
+	}
+	c.details = map[string]any{"idp": identities[at].Provider, "user": directory.UUIDString(user)}
+	return nil, directory.UnlinkIdentity(c.ctx(), c.pool, c.tenant, user, identityID)
+}

@@ -228,6 +228,8 @@ func TestPutValidates(t *testing.T) {
 		"unknown provider":        func(c *idpstore.Config) { c.Provider = "github" },
 		"no client id":            func(c *idpstore.Config) { c.ClientID = "" },
 		"client id with control":  func(c *idpstore.Config) { c.ClientID = "a\nb" },
+		"client id with space":    func(c *idpstore.Config) { c.ClientID = "a b" },
+		"client id not ascii":     func(c *idpstore.Config) { c.ClientID = "id.\u00e9" },
 		"client id too long":      func(c *idpstore.Config) { c.ClientID = strings.Repeat("a", 256) },
 		"no secret":               func(c *idpstore.Config) { c.ClientSecret = nil },
 		"secret too long":         func(c *idpstore.Config) { c.ClientSecret = []byte(strings.Repeat("s", 2000)) },
@@ -569,5 +571,25 @@ func TestReencryptDoesNotOverwriteAConcurrentChange(t *testing.T) {
 	}
 	if eff, err := s.Effective(ctx, "acme", "google"); err != nil || string(eff.ClientSecret) != "newer-secret" {
 		t.Errorf("the newer secret was overwritten: %v", err)
+	}
+}
+
+func TestValidateChecksWithoutTheDatabase(t *testing.T) {
+	if err := idpstore.Validate(google()); err != nil {
+		t.Errorf("a valid Google block: %v", err)
+	}
+	if err := idpstore.Validate(apple(t)); err != nil {
+		t.Errorf("a valid Apple block: %v", err)
+	}
+	bad := google()
+	bad.TeamID = "TEAM123456"
+	if err := idpstore.Validate(bad); !errors.Is(err, directory.ErrInvalid) {
+		t.Errorf("a Google block with a team id: %v", err)
+	}
+	// A secret that is left out is not an error: a write may keep the stored one.
+	noSecret := google()
+	noSecret.ClientSecret = nil
+	if err := idpstore.Validate(noSecret); err != nil {
+		t.Errorf("no secret: %v", err)
 	}
 }

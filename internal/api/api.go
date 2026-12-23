@@ -27,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/enrolcode"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
@@ -66,6 +67,7 @@ type API struct {
 	logger    *slog.Logger
 	mail      Mail
 	factors   *totp.Store
+	idps      *idpstore.Store
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so
 	// without a limit enough waiting changes would take every connection and
@@ -307,7 +309,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user", "idp": "provider", "identity": "identity",
 }
 
 // record stores the audit event of a change. Reads have none.
@@ -408,6 +410,8 @@ func (c *call) fail(err error) {
 		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
 	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets):
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
+	case errors.Is(err, directory.ErrLastSignInMethod):
+		status, body = http.StatusConflict, errorBody{"last_sign_in_method", err.Error()}
 	case errors.Is(err, directory.ErrLastAdmin):
 		status, body = http.StatusConflict, errorBody{"last_administrator", err.Error()}
 	case errors.Is(err, directory.ErrManaged):

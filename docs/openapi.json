@@ -49,7 +49,7 @@
             }
           }
         },
-        "description": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), or no SMTP server is configured (`smtp_not_configured`)."
+        "description": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), no SMTP server is configured (`smtp_not_configured`), or the user would have no way left to sign in (`last_sign_in_method`)."
       },
       "422": {
         "content": {
@@ -485,6 +485,182 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "identityBody": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "description": "RFC 3339: when the identity was linked",
+            "type": "string"
+          },
+          "email": {
+            "description": "the address that the provider gave at the last sign-in; for information only",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_sign_in_at": {
+            "description": "RFC 3339",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "google",
+              "apple"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "created_at",
+          "last_sign_in_at"
+        ],
+        "type": "object"
+      },
+      "identityList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "the identities that are linked to the user, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/identityBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "identityProviderBody": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_sign_up": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret_set": {
+            "description": "a Google client secret is stored; it is never returned",
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "key_id": {
+            "description": "Apple only",
+            "type": "string"
+          },
+          "locked": {
+            "description": "defined by the configuration file, so it cannot be changed here",
+            "type": "boolean"
+          },
+          "private_key_set": {
+            "description": "an Apple private key is stored; it is never returned",
+            "type": "boolean"
+          },
+          "provider": {
+            "enum": [
+              "google",
+              "apple"
+            ],
+            "type": "string"
+          },
+          "redirect_uri": {
+            "description": "read only: the address to register at the provider as the redirect or return URL; it is built from the public URL of Tugra",
+            "type": "string"
+          },
+          "team_id": {
+            "description": "Apple only",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "enabled",
+          "client_id",
+          "allow_sign_up",
+          "client_secret_set",
+          "private_key_set",
+          "locked",
+          "redirect_uri"
+        ],
+        "type": "object"
+      },
+      "identityProviderInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_sign_up": {
+            "description": "whether a person who has no account may sign in with the provider and so get one; false if left out",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "client_id": {
+            "description": "the client id of the application at Google, or the Services ID of Apple",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[\\x21-\\x7e]{1,255}$",
+            "type": "string"
+          },
+          "client_secret": {
+            "description": "Google only, write only; left out, the stored secret stays if client_id does, and a changed client_id needs a new one",
+            "maxLength": 1024,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "whether the sign-in page and idp_hint offer the provider; false if left out",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "key_id": {
+            "description": "Apple only: the id of the key, letters and digits",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^([A-Za-z0-9]{1,64})?$",
+            "type": "string"
+          },
+          "private_key": {
+            "description": "Apple only, write only: the .p8 key, a PKCS#8 PEM of an EC P-256 key; left out, the stored key stays if client_id, team_id and key_id do, and a change of one needs a new one. It is checked on save and never returned",
+            "maxLength": 4096,
+            "nullable": true,
+            "pattern": "^[\\x09\\x0a\\x0d\\x20-\\x7e]*$",
+            "type": "string"
+          },
+          "team_id": {
+            "description": "Apple only: the team id, letters and digits",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^([A-Za-z0-9]{1,64})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id"
+        ],
+        "type": "object"
+      },
+      "identityProviderList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "the providers that have settings, in the order of their names",
+            "items": {
+              "$ref": "#/components/schemas/identityProviderBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -2388,6 +2564,267 @@
         "x-tugra-system-only": false
       }
     },
+    "/tenants/{tenant}/identity-providers": {
+      "get": {
+        "operationId": "listIdentityProviders",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/identityProviderList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the identity providers (Google, Apple) that have settings in a tenant; the system realm has none",
+        "tags": [
+          "Identity providers"
+        ],
+        "x-tugra-permission": "tugra:settings:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/identity-providers/{provider}": {
+      "delete": {
+        "operationId": "deleteIdentityProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "google",
+                "apple"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove the settings of an identity provider of a tenant",
+        "tags": [
+          "Identity providers"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "get": {
+        "operationId": "getIdentityProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "google",
+                "apple"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/identityProviderBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the settings of an identity provider of a tenant",
+        "tags": [
+          "Identity providers"
+        ],
+        "x-tugra-permission": "tugra:settings:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "put": {
+        "operationId": "putIdentityProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "google",
+                "apple"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/identityProviderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/identityProviderBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create or replace the settings of an identity provider of a tenant",
+        "tags": [
+          "Identity providers"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
     "/tenants/{tenant}/invitations": {
       "get": {
         "operationId": "listInvitations",
@@ -4057,6 +4494,139 @@
           }
         ],
         "summary": "Mark the email address of a user as verified, without a message",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/identities": {
+      "get": {
+        "operationId": "listIdentities",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/identityList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the identities (accounts at Google or Apple) that are linked to a user",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/identities/{identity}": {
+      "delete": {
+        "operationId": "unlinkIdentity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "identity",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Unlink an identity from a user; refused for the last way to sign in (last_sign_in_method). Sessions stay",
         "tags": [
           "Users"
         ],

@@ -43,6 +43,17 @@ tenants:
     #   from: no-reply@acme.example
     #   from_name: Acme
 
+    # identity_providers:          # "Sign in with Google" and "Sign in with Apple"
+    #   google:
+    #     client_id: 1234-abc.apps.googleusercontent.com
+    #     client_secret: ${GOOGLE_CLIENT_SECRET}
+    #     allow_sign_up: false     # true lets a person without an account get one
+    #   apple:
+    #     client_id: com.acme.services          # the Services ID
+    #     team_id: ABCDE12345
+    #     key_id: FGHIJ67890
+    #     private_key: ${file:/secrets/apple-key.p8}
+
     permissions:
       - invoice:read
       - invoice:write

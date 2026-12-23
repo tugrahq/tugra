@@ -20,6 +20,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 )
 
@@ -58,6 +59,19 @@ type SMTP struct {
 	Password Secret
 }
 
+// IdentityProvider is a block of identity_providers: Google or Apple. The
+// secret is apart, so that it does not show up when the block is printed: the
+// client secret of Google, or the private key of Apple.
+type IdentityProvider struct {
+	Provider    string
+	ClientID    string
+	Enabled     bool
+	AllowSignUp bool
+	// TeamID and KeyID are Apple's.
+	TeamID, KeyID string
+	Secret        Secret
+}
+
 // Tenant is a tenant and the objects the file defines in it.
 type Tenant struct {
 	ID, Name string
@@ -68,6 +82,9 @@ type Tenant struct {
 	Clients     []Client
 	// SMTP is nil if the file does not define it.
 	SMTP *SMTP
+	// IdentityProviders are the providers that the file defines, google
+	// before apple. A provider that is not here is not owned by the file.
+	IdentityProviders []IdentityProvider
 	// Adopt claims an existing object that was not defined by the file.
 	Adopt bool
 }
@@ -215,14 +232,16 @@ type rawSystem struct {
 }
 
 type rawTenant struct {
-	ID          string          `yaml:"id"`
-	Name        string          `yaml:"name"`
-	Adopt       bool            `yaml:"adopt"`
-	Settings    *rawSettings    `yaml:"settings"`
-	SMTP        *rawSMTP        `yaml:"smtp"`
-	Permissions []rawPermission `yaml:"permissions"`
-	Roles       []rawRole       `yaml:"roles"`
-	Clients     []rawClient     `yaml:"clients"`
+	ID       string       `yaml:"id"`
+	Name     string       `yaml:"name"`
+	Adopt    bool         `yaml:"adopt"`
+	Settings *rawSettings `yaml:"settings"`
+	SMTP     *rawSMTP     `yaml:"smtp"`
+	// IdentityProviders is a mapping of google and apple only.
+	IdentityProviders *rawProviders   `yaml:"identity_providers"`
+	Permissions       []rawPermission `yaml:"permissions"`
+	Roles             []rawRole       `yaml:"roles"`
+	Clients           []rawClient     `yaml:"clients"`
 }
 
 type rawSettings struct {
@@ -254,6 +273,31 @@ type rawSMTP struct {
 	FromName string `yaml:"from_name"`
 
 	AllowedSenderDomains []string `yaml:"allowed_sender_domains"`
+}
+
+type rawProviders struct {
+	Google *rawProvider `yaml:"google"`
+	Apple  *rawApple    `yaml:"apple"`
+}
+
+// rawProvider is the block of Google.
+type rawProvider struct {
+	Enabled      *bool  `yaml:"enabled"`
+	ClientID     string `yaml:"client_id"`
+	ClientSecret string `yaml:"client_secret"`
+	AllowSignUp  bool   `yaml:"allow_sign_up"`
+}
+
+// rawApple is the block of Apple.
+type rawApple struct {
+	Enabled     *bool  `yaml:"enabled"`
+	ClientID    string `yaml:"client_id"`
+	TeamID      string `yaml:"team_id"`
+	KeyID       string `yaml:"key_id"`
+	PrivateKey  string `yaml:"private_key"`
+	AllowSignUp bool   `yaml:"allow_sign_up"`
+	// ClientSecret is not a key of Apple. It is read, to say so.
+	ClientSecret *string `yaml:"client_secret"`
 }
 
 type rawRole struct {
@@ -444,6 +488,7 @@ func (v *validator) tenant(path string, t rawTenant) Tenant {
 	}
 	out := Tenant{ID: t.ID, Name: t.Name, Adopt: t.Adopt, Settings: directory.DefaultSettings}
 	out.SMTP = v.smtp(path+".smtp", t.ID, t.SMTP)
+	out.IdentityProviders = v.identityProviders(path+".identity_providers", t.IdentityProviders)
 	if t.Settings != nil {
 		out.Settings = v.settings(path+".settings", *t.Settings)
 	}
@@ -493,6 +538,38 @@ func (v *validator) smtp(path, tenant string, raw *rawSMTP) *SMTP {
 	}
 	out := &SMTP{Settings: s, Password: Secret(s.Password)}
 	out.Settings.Password = ""
+	return out
+}
+
+// identityProviders returns the blocks of the file, which are checked as a write
+// of the API is. Each needs its secret: the file is the whole definition.
+func (v *validator) identityProviders(path string, raw *rawProviders) []IdentityProvider {
+	if raw == nil {
+		return nil
+	}
+	var out []IdentityProvider
+	enabled := func(p *bool) bool { return p == nil || *p } // a block that is there is on, unless it says not
+	if g := raw.Google; g != nil {
+		cfg := idpstore.Config{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: enabled(g.Enabled), AllowSignUp: g.AllowSignUp, ClientSecret: []byte(g.ClientSecret)}
+		gpath := path + "." + idpstore.Google
+		v.check(gpath, idpstore.Validate(cfg))
+		if g.ClientSecret == "" {
+			v.add(gpath, "client_secret is required")
+		}
+		out = append(out, IdentityProvider{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: cfg.Enabled, AllowSignUp: g.AllowSignUp, Secret: Secret(g.ClientSecret)})
+	}
+	if a := raw.Apple; a != nil {
+		cfg := idpstore.Config{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: enabled(a.Enabled), AllowSignUp: a.AllowSignUp, TeamID: a.TeamID, KeyID: a.KeyID, PrivateKey: []byte(a.PrivateKey)}
+		apath := path + "." + idpstore.Apple
+		if a.ClientSecret != nil {
+			v.add(apath, "client_secret is for google: apple takes a private_key")
+		}
+		v.check(apath, idpstore.Validate(cfg))
+		if a.PrivateKey == "" {
+			v.add(apath, "private_key is required")
+		}
+		out = append(out, IdentityProvider{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: cfg.Enabled, AllowSignUp: a.AllowSignUp, TeamID: a.TeamID, KeyID: a.KeyID, Secret: Secret(a.PrivateKey)})
+	}
 	return out
 }
 

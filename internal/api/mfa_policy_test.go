@@ -121,7 +121,7 @@ tenants:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := declarative.Apply(context.Background(), f.pool, file, f.mail, nil, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := declarative.Apply(context.Background(), f.pool, file, f.mail, f.idps, nil, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	const managed = "managed_by_configuration"
