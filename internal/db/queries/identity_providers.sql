@@ -1,0 +1,70 @@
+-- name: GetIdentityProvider :one
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider;
+
+-- name: LockIdentityProvider :one
+-- Like GetIdentityProvider, and holds the row until the change is written.
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider FOR UPDATE;
+
+-- name: ListIdentityProviders :many
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+FROM identity_providers WHERE tenant_id = @tenant_id ORDER BY provider;
+
+-- name: EnabledIdentityProviders :many
+-- The providers that the tenant offers: enabled and complete, so that the
+-- sign-in page never shows a button that cannot work.
+SELECT provider FROM identity_providers
+WHERE tenant_id = @tenant_id AND enabled AND client_id <> ''
+  AND ((provider = 'google' AND client_secret <> ''::bytea) OR (provider = 'apple' AND apple_key <> ''::bytea))
+ORDER BY provider;
+
+-- name: SetIdentityProvider :exec
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked)
+VALUES (@tenant_id, @provider, @enabled, @client_id, @client_secret, @apple_team_id, @apple_key_id, @apple_key, @allow_sign_up, @config_locked)
+ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
+    client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
+    apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked,
+    updated_at = now();
+
+-- name: DeleteIdentityProvider :execrows
+DELETE FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider;
+
+-- name: LockedIdentityProviders :many
+-- Across all tenants: what the configuration file defined last time.
+SELECT tenant_id, provider FROM identity_providers WHERE config_locked ORDER BY tenant_id, provider;
+
+-- name: UnlockIdentityProvider :exec
+UPDATE identity_providers SET config_locked = false, updated_at = now() WHERE tenant_id = @tenant_id AND provider = @provider;
+
+-- name: IdentityProviderSecretsToReencrypt :many
+-- Maintenance across all tenants: the rows with a secret that does not begin
+-- like a value of the current encryption key.
+SELECT tenant_id, provider, client_secret, apple_key FROM identity_providers
+WHERE (client_secret <> ''::bytea AND substring(client_secret FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea)
+   OR (apple_key <> ''::bytea AND substring(apple_key FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea)
+ORDER BY tenant_id, provider LIMIT 500;
+
+-- name: CountIdentityProviderSecretsToReencrypt :one
+-- Across all tenants, one for each secret.
+SELECT (count(*) FILTER (WHERE client_secret <> ''::bytea AND substring(client_secret FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea)
+      + count(*) FILTER (WHERE apple_key <> ''::bytea AND substring(apple_key FROM 1 FOR octet_length(@current_prefix::bytea)) <> @current_prefix::bytea))::bigint
+FROM identity_providers;
+
+-- name: CountIdentityProviderSecretsUnderUnknownKey :one
+-- Across all tenants: the values that begin like a value of none of the
+-- configured encryption keys. Nothing can read them.
+SELECT (count(*) FILTER (WHERE client_secret <> ''::bytea AND NOT EXISTS (
+            SELECT 1 FROM unnest(@known_prefixes::bytea[]) AS known
+            WHERE substring(client_secret FROM 1 FOR octet_length(known)) = known))
+      + count(*) FILTER (WHERE apple_key <> ''::bytea AND NOT EXISTS (
+            SELECT 1 FROM unnest(@known_prefixes::bytea[]) AS known
+            WHERE substring(apple_key FROM 1 FOR octet_length(known)) = known)))::bigint
+FROM identity_providers;
+
+-- name: ReencryptIdentityProviderSecrets :execrows
+-- Writes only over the values that were read, so that replicas do not get in
+-- each other's way.
+UPDATE identity_providers SET client_secret = @client_secret, apple_key = @apple_key
+WHERE tenant_id = @tenant_id AND provider = @provider
+  AND client_secret = @previous_client_secret AND apple_key = @previous_apple_key;
