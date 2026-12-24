@@ -39,3 +39,29 @@ FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @id;
 
 -- name: SetUserInvited :exec
 UPDATE users SET state = 'invited', updated_at = now() WHERE tenant_id = @tenant_id AND id = @id;
+
+-- name: ListSCIMRoles :many
+-- The roles of a tenant as SCIM groups, in id order. role_id and display_name
+-- narrow the list; the name is compared in any case.
+SELECT id, name, created_at, updated_at FROM roles
+WHERE tenant_id = @tenant_id
+  AND (sqlc.narg('role_id')::text IS NULL OR id = sqlc.narg('role_id')::text)
+  AND (sqlc.narg('display_name')::text IS NULL OR lower(name) = lower(sqlc.narg('display_name')::text))
+ORDER BY id COLLATE "C" OFFSET @skip::bigint LIMIT @max_rows::int;
+
+-- name: CountSCIMRoles :one
+SELECT count(*) FROM roles
+WHERE tenant_id = @tenant_id
+  AND (sqlc.narg('role_id')::text IS NULL OR id = sqlc.narg('role_id')::text)
+  AND (sqlc.narg('display_name')::text IS NULL OR lower(name) = lower(sqlc.narg('display_name')::text));
+
+-- name: LockSCIMRole :one
+-- The row lock keeps two changes of one role apart.
+SELECT id, name, created_at, updated_at FROM roles WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: SCIMRoleMembers :many
+-- The users who hold the roles, other than deleted ones.
+SELECT ur.role_id, ur.user_id FROM user_roles ur
+JOIN users u ON u.tenant_id = ur.tenant_id AND u.id = ur.user_id
+WHERE ur.tenant_id = @tenant_id AND ur.role_id = ANY(@role_ids::text[]) AND u.state <> 'deleted'
+ORDER BY ur.role_id COLLATE "C", ur.user_id;

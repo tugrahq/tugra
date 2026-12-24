@@ -43,6 +43,12 @@ func simple(names ...string) map[string]attrDef {
 	return m
 }
 
+var groupDef = func() schemaDef {
+	attrs := simple("displayName", "externalId")
+	attrs["members"] = attrDef{name: "members", multi: true, subs: subs("value", "display", "type", "$ref")}
+	return schemaDef{urn: strings.ToLower(SchemaGroup), attrs: attrs}
+}()
+
 var userDef = func() schemaDef {
 	attrs := simple("userName", "externalId", "displayName", "active")
 	attrs["name"] = attrDef{name: "name", subs: subs("formatted", "givenName", "familyName")}
@@ -230,7 +236,22 @@ func applyMulti(doc map[string]any, attr attrDef, pp PatchPath, kind string, val
 		}
 		switch kind {
 		case "remove":
-			delete(doc, attr.name)
+			if value == nil {
+				delete(doc, attr.name)
+				return nil
+			}
+			// Entra ID removes members by listing them in the value.
+			list, err := asElements(attr, value)
+			if err != nil {
+				return err
+			}
+			kept := current[:0:0]
+			for _, e := range current {
+				if !slices.ContainsFunc(list, func(gone map[string]any) bool { return contains(e, gone) }) {
+					kept = append(kept, e)
+				}
+			}
+			store(doc, attr, kept)
 		case "replace":
 			list, err := asElements(attr, value)
 			if err != nil {
@@ -416,4 +437,18 @@ func truncate(s string) string {
 		return s[:80] + "..."
 	}
 	return s
+}
+
+// contains is true if every attribute of part is in e with the same value, so
+// that {"value": "x"} names the element {"value": "x", "display": "X"}.
+func contains(e, part map[string]any) bool {
+	if len(part) == 0 {
+		return false
+	}
+	for k, v := range part {
+		if !reflect.DeepEqual(e[k], v) {
+			return false
+		}
+	}
+	return true
 }

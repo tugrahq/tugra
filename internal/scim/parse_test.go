@@ -151,11 +151,18 @@ func FuzzPatchOps(f *testing.F) {
 	f.Add("Replace", "active", `"False"`)
 	f.Add("add", "name.givenName", `null`)
 	f.Add("replace", `emails[primary eq true]`, `{"value":"x"}`)
+	f.Add("remove", "members", `[{"value":"1"}]`)
+	f.Add("add", `members[value eq "1"]`, `{"display":"One"}`)
 	f.Fuzz(func(t *testing.T, kind, path, value string) {
 		doc := map[string]any{
 			"userName": "a", "displayName": "A", "active": true,
 			"name":   map[string]any{"formatted": "A"},
 			"emails": []any{map[string]any{"value": "a@b.c", "type": "work", "primary": true}},
+		}
+		group := map[string]any{"displayName": "G", "members": []any{map[string]any{"value": "1"}, map[string]any{"value": "2", "display": "Two"}}}
+		_ = applyOps(group, groupDef, []patchOp{{Op: kind, Path: path, Value: json.RawMessage(value)}})
+		if _, err := json.Marshal(group); err != nil {
+			t.Fatalf("the group cannot be written: %v", err)
 		}
 		err := applyOps(doc, userDef, []patchOp{{Op: kind, Path: path, Value: json.RawMessage(value)}})
 		if err != nil {
@@ -180,4 +187,27 @@ func asError(err error, target **Error) bool {
 		*target = e
 	}
 	return ok
+}
+
+func TestRemoveListedElements(t *testing.T) {
+	doc := map[string]any{"members": []any{
+		map[string]any{"value": "1"}, map[string]any{"value": "2", "display": "Two"}, map[string]any{"value": "3"},
+	}}
+	ops := []patchOp{{Op: "remove", Path: "members", Value: json.RawMessage(`[{"value":"2"},{"value":"3"},{"value":"9"}]`)}}
+	if err := applyOps(doc, groupDef, ops); err != nil {
+		t.Fatal(err)
+	}
+	if got := elements(doc, groupDef.attrs["members"]); len(got) != 1 || got[0]["value"] != "1" {
+		t.Errorf("members: %v", doc["members"])
+	}
+	// An empty object names nothing.
+	ops = []patchOp{{Op: "remove", Path: "members", Value: json.RawMessage(`[{}]`)}}
+	if err := applyOps(doc, groupDef, ops); err != nil || len(elements(doc, groupDef.attrs["members"])) != 1 {
+		t.Errorf("an empty object removed an element: %v %v", err, doc)
+	}
+	// What is not an element is refused.
+	ops = []patchOp{{Op: "remove", Path: "members", Value: json.RawMessage(`"1"`)}}
+	if err := applyOps(doc, groupDef, ops); err == nil {
+		t.Error("a text names no element")
+	}
 }

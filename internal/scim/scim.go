@@ -126,7 +126,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) routes() []route {
-	const users, user = "/Users", "/Users/{id}"
+	const users, user, groups, group = "/Users", "/Users/{id}", "/Groups", "/Groups/{id}"
 	return []route{
 		{method: "GET", path: "/ServiceProviderConfig", resource: "discovery", operation: "get", permission: PermissionRead, handle: (*call).serviceProviderConfig},
 		{method: "GET", path: "/ResourceTypes", resource: "discovery", operation: "list", permission: PermissionRead, handle: (*call).resourceTypes},
@@ -140,6 +140,13 @@ func (s *Server) routes() []route {
 		{method: "PUT", path: user, resource: "user", operation: "replace", permission: PermissionWrite, guarded: true, handle: (*call).replaceUser},
 		{method: "PATCH", path: user, resource: "user", operation: "patch", permission: PermissionWrite, guarded: true, handle: (*call).patchUser},
 		{method: "DELETE", path: user, resource: "user", operation: "delete", permission: PermissionWrite, guarded: true, handle: (*call).deleteUser},
+
+		{method: "GET", path: groups, resource: "group", operation: "list", permission: PermissionRead, handle: (*call).listGroups},
+		{method: "POST", path: groups, resource: "group", operation: "create", permission: PermissionWrite, guarded: true, handle: (*call).createGroup},
+		{method: "GET", path: group, resource: "group", operation: "get", permission: PermissionRead, handle: (*call).getGroup},
+		{method: "PUT", path: group, resource: "group", operation: "replace", permission: PermissionWrite, guarded: true, handle: (*call).replaceGroup},
+		{method: "PATCH", path: group, resource: "group", operation: "patch", permission: PermissionWrite, guarded: true, handle: (*call).patchGroup},
+		{method: "DELETE", path: group, resource: "group", operation: "delete", permission: PermissionWrite, guarded: true, handle: (*call).deleteGroup},
 	}
 }
 
