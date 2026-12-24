@@ -215,6 +215,16 @@ jobs:
           persist-credentials: false
       - run: docker build -t tugra:ci .
 
+  release-branch:
+    # The checks that keep a release branch to patch releases of its own line
+    # (scripts/release-branch/check.sh runs in the release workflow).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/release-branch/test.sh
+
   upgrade:
     # Starts a release, creates data, and starts this code on the same database,
     # checks the smoke test, and starts the release again, as a rollback does.

@@ -214,19 +214,21 @@ Users sign in on the built-in page of the tenant, or on [your own page](tokens.m
 
 The release workflow of this repository signs the container image and the Helm chart with [Sigstore](https://docs.sigstore.dev/) keyless signing, and publishes a software bill of materials (SBOM) and a build provenance for the image. A valid signature shows that the artifact was pushed by that workflow, from this repository, and not by somebody who got hold of a registry password. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.1 or newer. For the provenance you also need the [GitHub CLI](https://cli.github.com/).
 
-The identity in the signature is the workflow file and the branch that ran it, and the issuer is the token service of GitHub Actions. These are the values to check, and the only ones to trust:
+The identity in the signature is the workflow file and the branch that ran it, and the issuer is the token service of GitHub Actions. A release of the latest minor line is made on `main`. A security fix for the previous minor line is made on the branch `release/X.Y` of that line (see [Support](versioning.md#support)), so it is signed with the identity of that branch. These are the values to check, and the only ones to trust:
 
 ```bash
 export VERSION=1.0.0   # the release that you pull, without a leading v
-export IDENTITY=https://github.com/tugrahq/tugra/.github/workflows/release-please.yml@refs/heads/main
+export IDENTITY_REGEXP='^https://github\.com/tugrahq/tugra/\.github/workflows/release-please\.yml@refs/heads/(main|release/[0-9]+\.[0-9]+)$'
 export ISSUER=https://token.actions.githubusercontent.com
 ```
+
+The expression accepts `main` and the branches `release/X.Y` of this repository, and nothing else. To be stricter, name the branch of the release that you pull with `--certificate-identity` and the whole identity: `https://github.com/tugrahq/tugra/.github/workflows/release-please.yml@refs/heads/main` for a release of the latest minor line, `...@refs/heads/release/1.1` for a patch of the line 1.1 that was made after `1.2.0`.
 
 **Image.** The signature is on the digest of the image. `cosign verify` prints the digest that it verified, so use that digest and not the tag, which can move:
 
 ```bash
 cosign verify "ghcr.io/tugrahq/tugra:${VERSION}" \
-  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+  --certificate-identity-regexp "$IDENTITY_REGEXP" --certificate-oidc-issuer "$ISSUER" \
   | jq -r '.[0].critical.image."docker-manifest-digest"'
 # sha256:...   (it also prints that the claims and the certificate were verified)
 docker pull "ghcr.io/tugrahq/tugra@sha256:..."
@@ -236,7 +238,7 @@ docker pull "ghcr.io/tugrahq/tugra@sha256:..."
 
 ```bash
 cosign verify "ghcr.io/tugrahq/charts/tugra:${VERSION}" \
-  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" > /dev/null
+  --certificate-identity-regexp "$IDENTITY_REGEXP" --certificate-oidc-issuer "$ISSUER" > /dev/null
 helm install tugra "oci://ghcr.io/tugrahq/charts/tugra" --version "$VERSION" \
   --set image.digest=sha256:... \
   --set publicUrl=https://id.example.com \
@@ -251,7 +253,7 @@ A signature check that fails exits with a non-zero status and prints why: no sig
 ```bash
 cosign verify-blob "tugra-${VERSION}-linux-amd64.spdx.json" \
   --bundle "tugra-${VERSION}-linux-amd64.spdx.json.sigstore.json" \
-  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
+  --certificate-identity-regexp "$IDENTITY_REGEXP" --certificate-oidc-issuer "$ISSUER"
 # Verified OK
 
 docker buildx imagetools inspect "ghcr.io/tugrahq/tugra@sha256:..." --format '{{ json .SBOM }}'

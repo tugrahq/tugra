@@ -61,12 +61,12 @@ documented() { # documented <start of the statement>: prints the statement
 }
 
 # The identity and the issuer are the values of the documentation too.
-for var in IDENTITY ISSUER; do
+for var in IDENTITY_REGEXP ISSUER; do
   line=$(grep -m1 "^export $var=" <<<"$section" | sed -E 's/[ ]+#.*//') || true
   [[ -n "$line" ]] || { echo "FAIL: docs/installation.md does not export $var" >&2; exit 1; }
   eval "$line"
 done
-export VERSION=$version IDENTITY ISSUER
+export VERSION=$version IDENTITY_REGEXP ISSUER
 
 # run_documented <start> [sed expression]: runs the command of the documentation.
 run_documented() {
