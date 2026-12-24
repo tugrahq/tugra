@@ -297,6 +297,9 @@ func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 	if err := EndSessions(ctx, q, tenant, id); err != nil {
 		return err
 	}
+	if _, err := q.DeleteRecoveryCodes(ctx, dbgen.DeleteRecoveryCodesParams{TenantID: tenant, UserID: id}); err != nil {
+		return err
+	}
 	if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: id}); err != nil {
 		return err
 	}

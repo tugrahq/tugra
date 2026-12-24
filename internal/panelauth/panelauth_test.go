@@ -97,9 +97,9 @@ func newFixture(t *testing.T) fixture {
 	box, err := encrypt.New(make([]byte, 32))
 	must(err)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
-	factors := totp.NewStore(pool, box, limiter, discard).WithClock(totptest.Now)
 	recorder := audit.NewRecorder(pool, discard)
 	recorder.Limiter = limiter
+	factors := totp.NewStore(pool, box, limiter, discard).WithClock(totptest.Now).WithRecoveryAudit(recorder)
 	f.sessions, err = panelsession.NewService(panelsession.Options{Pool: pool, PublicURL: publicURL, CSRFKeys: box.DeriveAll("panel-csrf"), Audit: recorder, Logger: discard})
 	must(err)
 	f.keys = keys.NewStore(pool, box)
@@ -1093,4 +1093,36 @@ func (f fixture) adminCode(t *testing.T, realm, login string) string {
 		t.Fatal(err)
 	}
 	return code
+}
+
+// The first factor gives its recovery codes with the session, once. A code
+// signs in instead of the code of the app, and only once.
+func TestPanelRecoveryCodes(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "acme", "required")
+	res := f.signIn(t, "acme", "ann@acme.example", password)
+	challenge := res.body["challenge"].(string)
+	set := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/enroll", body: map[string]any{"realm": "acme", "challenge": challenge, "enrolment_code": f.adminCode(t, "acme", "ann@acme.example")}})
+	secret, _ := set.body["secret"].(string)
+	done := f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa/confirm", body: map[string]any{"realm": "acme", "challenge": challenge, "code": f.code(t, secret)}})
+	codes := anyStrings(done.body["recovery_codes"])
+	if done.status != 200 || len(codes) != 10 || !hasCookie(f, done) || done.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %s", done.status, done.raw)
+	}
+	f.policy(t, "acme", "optional")
+
+	signInWith := func(code string) reply {
+		res := f.signIn(t, "acme", "ann@acme.example", password)
+		return f.do(t, call{method: "POST", path: "/api/v1/panel/sign-in/mfa", body: map[string]any{"realm": "acme", "challenge": res.body["challenge"], "code": code}})
+	}
+	ok := signInWith(strings.ToUpper(codes[0]))
+	if ok.status != 200 || ok.body["status"] != "authenticated" || !hasCookie(f, ok) || ok.body["recovery_codes"] != nil {
+		t.Fatalf("a recovery code: %d %s", ok.status, ok.raw)
+	}
+	if again := signInWith(codes[0]); again.status != 401 || again.body["error"] != "invalid_code" || hasCookie(f, again) {
+		t.Errorf("a used code: %d %s", again.status, again.raw)
+	}
+	if e := f.last(t, "acme", "user.mfa_recovery_use"); e.Outcome != "success" || e.Details["codes_left"] != float64(9) {
+		t.Errorf("event %+v", e)
+	}
 }

@@ -114,13 +114,16 @@ type what struct {
 }
 
 var byAction = map[string]what{
-	"user.password_change": {"notice_password_changed", "Your password was changed", "Your password was changed."},
-	"user.password_reset":  {"notice_password_reset", "Your password was reset", "Your password was reset with the link that was sent to this address."},
-	"user.password_set":    {"notice_password_set", "A new password was set for your account", "An administrator set a new password for your account."},
-	"user.mfa_enroll":      {"notice_mfa_added", "A second factor was added to your account", "A second factor was added to your account."},
-	"user.mfa_remove":      {"notice_mfa_removed", "A second factor was removed from your account", "A second factor was removed from your account."},
-	"user.mfa_reset":       {"notice_mfa_reset", "Your second factor was reset", "Your second factor was reset by an administrator. You can set up a new one when you sign in."},
-	"session.end":          {"notice_sessions_ended", "Your sessions were ended", "All your sessions were ended by someone else. You have to sign in again everywhere."},
+	"user.password_change":         {"notice_password_changed", "Your password was changed", "Your password was changed."},
+	"user.password_reset":          {"notice_password_reset", "Your password was reset", "Your password was reset with the link that was sent to this address."},
+	"user.password_set":            {"notice_password_set", "A new password was set for your account", "An administrator set a new password for your account."},
+	"user.mfa_enroll":              {"notice_mfa_added", "A second factor was added to your account", "A second factor was added to your account."},
+	"user.mfa_remove":              {"notice_mfa_removed", "A second factor was removed from your account", "A second factor was removed from your account."},
+	"user.mfa_reset":               {"notice_mfa_reset", "Your second factor was reset", "Your second factor was reset by an administrator. You can set up a new one when you sign in."},
+	"user.mfa_recovery_use":        {"notice_mfa_recovery_used", "A recovery code of your account was used", "A recovery code was used as the second factor of your account. It cannot be used again."},
+	"user.mfa_recovery_regenerate": {"notice_mfa_recovery_regenerated", "New recovery codes were made for your account", "New recovery codes were made for your account. The old ones no longer work."},
+	"user.mfa_recovery_reset":      {"notice_mfa_recovery_reset", "Your recovery codes were reset", "An administrator reset your recovery codes. They no longer work, and you can make new ones on your account page."},
+	"session.end":                  {"notice_sessions_ended", "Your sessions were ended", "All your sessions were ended by someone else. You have to sign in again everywhere."},
 }
 
 var emailChanged = what{"notice_email_changed", "The email address of your account was changed", "The email address of your account was changed. This message goes to the old address."}

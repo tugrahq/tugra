@@ -124,15 +124,18 @@ export async function currentSession(): Promise<Session | null> {
 
 /** What the server asks for after a password. */
 export type Step =
-  | { kind: "session"; session: Session }
+  | { kind: "session"; session: Session; recoveryCodes?: string[] }
   | { kind: "code"; challenge: string }
   | { kind: "enrol"; challenge: string; proof?: true };
 
 function stepOf(answer: Answer): Step {
   const challenge = typeof answer.challenge === "string" ? answer.challenge : "";
   switch (answer.status) {
-    case "authenticated":
-      return { kind: "session", session: sessionOf(answer) };
+    case "authenticated": {
+      // The recovery codes of a factor that this sign-in set up come once, with the session.
+      const codes = Array.isArray(answer.recovery_codes) ? answer.recovery_codes.filter((c): c is string => typeof c === "string") : [];
+      return codes.length > 0 ? { kind: "session", session: sessionOf(answer), recoveryCodes: codes } : { kind: "session", session: sessionOf(answer) };
+    }
     case "mfa_required":
       return { kind: "code", challenge };
     case "mfa_enrollment_required":

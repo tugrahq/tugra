@@ -139,3 +139,9 @@ test("an ended session on a management call takes the page back to the sign-in",
   expect(out).toHaveBeenCalledTimes(1);
   whenSignedOut(() => {});
 });
+
+test("the recovery codes of a new factor come with the session", async () => {
+  server({ status: 200, body: { ...authenticated, recovery_codes: ["abcde-fghjk", 7, "mnpqr-stuvw"] } }, { status: 200, body: authenticated });
+  expect(await confirmEnrolment("acme", "c", "654321")).toMatchObject({ kind: "session", recoveryCodes: ["abcde-fghjk", "mnpqr-stuvw"] });
+  expect(await sendCode("acme", "c", "123456")).not.toHaveProperty("recoveryCodes");
+});

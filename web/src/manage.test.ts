@@ -38,11 +38,11 @@ test("a query string leaves out what is empty and escapes the rest", () => {
 });
 
 test("a list of users is asked with the search text and the cursor, and read as text", async () => {
-  const f = stub(answer(200, { items: [{ id: "u1", name: "<b>x</b>", state: "active", email_verified: true, mfa_enabled: false, metadata: {} }], next: "n1" }));
+  const f = stub(answer(200, { items: [{ id: "u1", name: "<b>x</b>", state: "active", email_verified: true, mfa_enabled: false, recovery_codes_left: 4, metadata: {} }], next: "n1" }));
   const page = await listUsers("acme corp", "ann", "c1");
   expect(f.mock.calls[0]?.[0]).toBe("/api/v1/tenants/acme%20corp/users?q=ann&after=c1&limit=50");
   expect(page.next).toBe("n1");
-  expect(page.items[0]).toMatchObject({ id: "u1", name: "<b>x</b>", emailVerified: true, mfaEnabled: false });
+  expect(page.items[0]).toMatchObject({ id: "u1", name: "<b>x</b>", emailVerified: true, mfaEnabled: false, recoveryCodesLeft: 4 });
 });
 
 test("a last page has no cursor", async () => {

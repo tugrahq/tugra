@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   confirmEnrolment,
   describe,
@@ -17,7 +17,9 @@ export type View =
   | { kind: "password" }
   | { kind: "code"; challenge: string }
   | { kind: "proof"; challenge: string }
-  | { kind: "enrol"; challenge: string; enrolment: Enrolment | null };
+  | { kind: "enrol"; challenge: string; enrolment: Enrolment | null }
+  /** The recovery codes of the factor that was just set up, shown once before the session opens. */
+  | { kind: "codes"; codes: string[] };
 
 interface FormProps {
   realm: string;
@@ -31,6 +33,8 @@ interface FormProps {
   onBack: () => void;
   /** Sends the enrolment code by email. */
   onSend?: () => void;
+  /** Goes on after the recovery codes were shown. */
+  onContinue?: () => void;
 }
 
 /** Four characters at a time, as authenticator apps show a key. */
@@ -62,12 +66,14 @@ function value(form: HTMLFormElement, name: string): string {
 }
 
 /** The form of the sign-in, without any state of its own, so that each step can be shown and tested alone. */
-export function SignInForm({ realm, view, busy, error, notice = "", onPassword, onCode, onBack, onSend }: FormProps) {
+export function SignInForm({ realm, view, busy, error, notice = "", onPassword, onCode, onBack, onSend, onContinue }: FormProps) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     if (view.kind === "password") {
       onPassword(value(form, "login").trim(), value(form, "password"));
+    } else if (view.kind === "codes") {
+      onContinue?.();
     } else {
       onCode(value(form, view.kind === "proof" ? "enrolment-code" : "code").replace(/[\s-]+/g, ""));
     }
@@ -86,8 +92,8 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
           )}
           {view.kind === "code" && (
             <>
-              <p className="muted">Enter the 6-digit code from your authenticator app.</p>
-              <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+              <p className="muted">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+              <Field id="code" label="Code or recovery code" autoComplete="one-time-code" className="code" autoFocus />
             </>
           )}
           {view.kind === "proof" && (
@@ -115,6 +121,16 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
               <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
             </>
           )}
+          {view.kind === "codes" && (
+            <>
+              <p className="muted">If you lose your authenticator app, each of these recovery codes lets you sign in once. They are shown only now. Keep them somewhere safe, apart from your password.</p>
+              <ul className="codes" aria-label="Recovery codes">
+                {view.codes.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </>
+          )}
           {notice !== "" && (
             <p className="muted" role="status">
               {notice}
@@ -126,14 +142,14 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
             </p>
           )}
           <button type="submit" className="primary" disabled={busy || (view.kind === "enrol" && view.enrolment === null)}>
-            {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : view.kind === "proof" ? "Continue" : "Turn on and sign in"}
+            {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : view.kind === "proof" ? "Continue" : view.kind === "codes" ? "I saved them" : "Turn on and sign in"}
           </button>
           {view.kind === "proof" && onSend !== undefined && (
             <button type="button" className="link" disabled={busy} onClick={onSend}>
               Send me a code by email
             </button>
           )}
-          {view.kind !== "password" && (
+          {view.kind !== "password" && view.kind !== "codes" && (
             <button type="button" className="link" onClick={onBack}>
               Start again
             </button>
@@ -151,6 +167,7 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const pending = useRef<Session | null>(null);
 
   const run = async (work: () => Promise<Step | null>) => {
     setBusy(true);
@@ -174,7 +191,13 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
       return;
     }
     if (step.kind === "session") {
-      onSession(step.session);
+      if (step.recoveryCodes !== undefined) {
+        // The session is open already. The codes are shown once, and the page goes on when the person says so.
+        pending.current = step.session;
+        setView({ kind: "codes", codes: step.recoveryCodes });
+      } else {
+        onSession(step.session);
+      }
     } else if (step.kind === "code") {
       setView({ kind: "code", challenge: step.challenge });
     } else if (step.proof === true) {
@@ -208,6 +231,12 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
               setBusy(false);
             }
           })();
+        }
+      }}
+      onContinue={() => {
+        if (pending.current !== null) {
+          onSession(pending.current);
+          pending.current = null;
         }
       }}
       onPassword={(login, password) => void run(() => signIn(realm, login, password))}

@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
@@ -78,6 +79,8 @@ type Store struct {
 	limiter *ratelimit.Limiter
 	logger  *slog.Logger
 	now     func() time.Time
+	// recorder writes the event of a recovery code that was used. It may be nil.
+	recorder *audit.Recorder
 }
 
 // NewStore returns a Store that encrypts secrets with box and counts attempts
@@ -134,12 +137,14 @@ func (s *Store) Confirm(ctx context.Context, tenant string, user pgtype.UUID, in
 	return s.check(ctx, tenant, user, input, false)
 }
 
-// Verify checks a code against the confirmed factor of the user and uses it up.
-// It returns ErrNoFactor without a confirmed factor, ErrInvalidCode for a code
-// that does not work and a *ratelimit.LimitedError after too many wrong codes.
-// The limit is its own: a right password does not reset it.
+// Verify checks a second factor code against the factor of the user and uses
+// it up: the code of the app, or a recovery code (see VerifyFactor). It returns
+// ErrNoFactor without a confirmed factor, ErrInvalidCode for a code that does
+// not work and a *ratelimit.LimitedError after too many wrong codes. The limit
+// is its own: a right password does not reset it.
 func (s *Store) Verify(ctx context.Context, tenant string, user pgtype.UUID, input string) error {
-	return s.check(ctx, tenant, user, input, true)
+	_, err := s.VerifyFactor(ctx, tenant, user, input)
+	return err
 }
 
 func (s *Store) check(ctx context.Context, tenant string, user pgtype.UUID, input string, confirmed bool) error {
@@ -204,14 +209,26 @@ func (s *Store) Confirmed(ctx context.Context, tenant string, user pgtype.UUID) 
 // codes. It asks for no code: the caller has to check one, or be allowed to
 // reset the user. It returns ErrNoFactor if there is nothing to remove.
 func (s *Store) Remove(ctx context.Context, tenant string, user pgtype.UUID) error {
-	n, err := dbgen.New(s.pool).DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: user})
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return deleteFactor(ctx, dbgen.New(tx), tenant, user)
+	})
 	if err != nil {
 		return err
 	}
-	if n == 0 {
-		return ErrNoFactor
-	}
 	return s.limiter.ClearUser(ctx, ratelimit.TOTP, tenant, directory.UUIDString(user))
+}
+
+// deleteFactor deletes the factor of the user with its recovery codes, which
+// exist only while the factor does. It returns ErrNoFactor if there was no factor.
+func deleteFactor(ctx context.Context, q *dbgen.Queries, tenant string, user pgtype.UUID) error {
+	if _, err := q.DeleteRecoveryCodes(ctx, dbgen.DeleteRecoveryCodesParams{TenantID: tenant, UserID: user}); err != nil {
+		return err
+	}
+	n, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: user})
+	if err == nil && n == 0 {
+		err = ErrNoFactor
+	}
+	return err
 }
 
 // Reset is Remove for a user who lost the device: it also ends every session of
@@ -227,12 +244,8 @@ func (s *Store) Reset(ctx context.Context, tenant string, user pgtype.UUID) erro
 			}
 			return err
 		}
-		n, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: user})
-		if err != nil {
+		if err := deleteFactor(ctx, q, tenant, user); err != nil {
 			return err
-		}
-		if n == 0 {
-			return ErrNoFactor
 		}
 		return directory.EndSessions(ctx, q, tenant, user)
 	})
@@ -267,7 +280,10 @@ func (s *Store) Purge(ctx context.Context) error {
 	if _, err := q.PurgeUnconfirmedTOTPFactors(ctx, pendingTTL.Seconds()); err != nil {
 		return err
 	}
-	_, err := q.PurgeDeletedUserTOTPFactors(ctx)
+	if _, err := q.PurgeDeletedUserTOTPFactors(ctx); err != nil {
+		return err
+	}
+	_, err := q.PurgeOrphanRecoveryCodes(ctx)
 	return err
 }
 

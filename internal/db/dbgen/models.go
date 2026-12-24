@@ -135,6 +135,13 @@ type MfaEnrolmentCode struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
+type MfaRecoveryCode struct {
+	TenantID  string
+	UserID    pgtype.UUID
+	CodeHash  []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type OneTimeToken struct {
 	TenantID   string
 	Hash       []byte

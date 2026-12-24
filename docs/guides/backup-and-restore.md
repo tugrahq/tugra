@@ -25,6 +25,7 @@ Every value that Tugra has to read back is encrypted with AES-256-GCM and record
 |---|---|---|
 | Private signing keys | `signing_keys.private_key` | No token can be signed. Tokens that were issued cannot be checked once the keys are replaced. |
 | TOTP secrets | `totp_factors.secret` | No second factor can be checked. Users enrol again. |
+| Recovery codes | `mfa_recovery_codes.code_hash` (a keyed hash, derived from the key) | No recovery code can be checked. They go with the second factors. |
 | SMTP passwords | `smtp_settings.password` | Mail cannot be sent until the password is set again. |
 | Client secrets and private keys of sign-in providers (Google, Apple) | `identity_providers.client_secret`, `identity_providers.apple_key` | Sign-in with that provider does not work until the secret is saved again. |
 | Queued emails | `email_queue.payload` | The messages that wait are gone. |
@@ -127,7 +128,7 @@ This is the case where no copy of any key that encrypted the data exists. It is 
 What is lost:
 
 - **Signing keys.** Tugra makes a new key for every tenant on demand. Applications fetch the new keys, but access tokens signed with the old keys are not accepted any more (they live minutes). Refresh tokens are stored as hashes and keep working: the next refresh gives a token signed by the new key. Everybody who holds an access token gets a new one at the next refresh or sign-in.
-- **Second factors.** Every user loses theirs. A user signs in with the password until they set up a new one. Under the policy `required` a user without a factor sets one up at the next sign-in, so whoever has a stolen password could set it, see [Turn on MFA](../installation.md#turn-on-mfa). End the sessions, and tell the users to enrol at once.
+- **Second factors.** Every user loses theirs, and the recovery codes with them. A user signs in with the password until they set up a new one. Under the policy `required` a user without a factor sets one up at the next sign-in, so whoever has a stolen password could set it, see [Turn on MFA](../installation.md#turn-on-mfa). End the sessions, and tell the users to enrol at once.
 - **SMTP passwords.** Settings from the configuration file are written again at the next start. Set the others again through the API or the panel.
 - **Sign-in providers.** Settings from the configuration file are written again at the next start. Save the secrets of the others again through the API or the panel.
 - **Queued emails.** Gone. Users ask for a new link.
@@ -141,6 +142,7 @@ Steps, with the old instance stopped, against the restored database:
    ```sql
    BEGIN;
    DELETE FROM signing_keys;
+   DELETE FROM mfa_recovery_codes;
    DELETE FROM totp_factors;
    DELETE FROM email_queue;
    UPDATE smtp_settings SET password = '' WHERE password <> ''::bytea;

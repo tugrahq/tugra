@@ -41,6 +41,8 @@ type Options struct {
 	SignInMFA, SignInMFAEnroll, SignInMFAConfirm IssuerHandler
 	MFAEnroll, MFAConfirm, MFARemove             IssuerHandler
 	SignInMFAEnrolCode, MFAEnrolCode             IssuerHandler
+	// MFARecoveryCodes makes new recovery codes for a user who is signed in.
+	MFARecoveryCodes IssuerHandler
 	// Revoke is the revocation endpoint of every issuer. It may be nil, and then
 	// discovery does not name the endpoint. TokenPreflight answers its preflight
 	// requests too.

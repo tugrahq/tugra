@@ -101,6 +101,16 @@ func (f *fixture) submit(t *testing.T, s step, form url.Values, mods ...func(*ht
 	return send(t, req)
 }
 
+// afterCodes goes on from the page that shows the recovery codes of a factor
+// that was just set up, which comes before the end of the sign-in.
+func (f *fixture) afterCodes(t *testing.T, s step, shown response) response {
+	t.Helper()
+	if shown.StatusCode != http.StatusOK || !strings.Contains(shown.body, "Save your recovery codes") {
+		return shown
+	}
+	return f.submit(t, s, pageFields(t, shown.body))
+}
+
 func pageFields(t *testing.T, body string) url.Values {
 	t.Helper()
 	v := url.Values{}
@@ -426,7 +436,7 @@ func TestSetUpAtSignIn(t *testing.T) {
 	secret = keyOf(t, bad.body)
 	form = pageFields(t, bad.body)
 	form.Set("code", totpCode(t, secret, 0))
-	done := f.submit(t, s, form)
+	done := f.afterCodes(t, s, f.submit(t, s, form))
 	if done.StatusCode != http.StatusSeeOther || ssoCookie(done) == nil {
 		t.Fatalf("right code: %d\n%s", done.StatusCode, done.body)
 	}
