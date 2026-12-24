@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/pat"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/secheaders"
 	"github.com/tugrahq/tugra/internal/session"
 )
@@ -34,6 +37,9 @@ type UserInfoOptions struct {
 	Pool   *pgxpool.Pool
 	Keys   PublicKeys
 	Logger *slog.Logger
+	// Tokens checks personal access tokens. Without it the endpoint takes
+	// none, and such a token is as invalid as any other text.
+	Tokens *pat.Service
 }
 
 // UserInfoEndpoint answers UserInfo requests of every tenant.
@@ -59,6 +65,12 @@ func (e *UserInfoEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant,
 	h.Add("Vary", "Origin")
 	raw, ok := accessTokenOf(w, r)
 	if !ok {
+		return
+	}
+	// A personal access token is opaque: the prefix says so, before any
+	// attempt to read a JWT.
+	if pat.Looks(raw) {
+		e.servePersonalToken(w, r, tenant, raw)
 		return
 	}
 	set, err := e.o.Keys(r.Context(), tenant)
@@ -124,6 +136,54 @@ func (e *UserInfoEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant,
 		return
 	}
 	h.Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		e.o.Logger.Debug("cannot write response", "error", err.Error())
+	}
+}
+
+// servePersonalToken answers a request with a personal access token. The token
+// has to belong to a user of the tenant and name the openid scope, and the
+// claims are those of its OpenID Connect scopes, as for a sign-in.
+func (e *UserInfoEndpoint) servePersonalToken(w http.ResponseWriter, r *http.Request, tenant, raw string) {
+	if e.o.Tokens == nil {
+		userInfoError(w, http.StatusUnauthorized, "invalid_token")
+		return
+	}
+	token, err := e.o.Tokens.Authenticate(r.Context(), tenant, r, raw)
+	var limited *ratelimit.LimitedError
+	switch {
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		userInfoError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	case errors.Is(err, pat.ErrInvalid):
+		userInfoError(w, http.StatusUnauthorized, "invalid_token")
+		return
+	case err != nil:
+		e.fail(w, tenant, "cannot check the personal access token", err)
+		return
+	}
+	if !slices.Contains(token.Scopes, directory.ScopeOpenID) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="openid"`)
+		userInfoError(w, http.StatusForbidden, "insufficient_scope")
+		return
+	}
+	user, err := directory.GetUser(r.Context(), e.o.Pool, tenant, token.UserID)
+	if errors.Is(err, directory.ErrNotFound) || err == nil && user.State != "active" {
+		userInfoError(w, http.StatusUnauthorized, "invalid_token")
+		return
+	}
+	if err != nil {
+		e.fail(w, tenant, "cannot read the user", err)
+		return
+	}
+	scopes := slices.DeleteFunc(slices.Clone(token.Scopes), func(s string) bool { return !slices.Contains(directory.TokenScopes, s) })
+	body, err := e.claims(r.Context(), tenant, user, scopes)
+	if err != nil {
+		e.fail(w, tenant, "cannot read the claims", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		e.o.Logger.Debug("cannot write response", "error", err.Error())
 	}

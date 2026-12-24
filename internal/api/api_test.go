@@ -28,6 +28,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/api"
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -38,6 +39,7 @@ import (
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/notice"
+	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
@@ -128,7 +130,9 @@ func newFixture(t *testing.T) fixture {
 		serve(smtp)
 	}
 	serve = func(smtp api.Mail) {
-		handler.Store(api.New(pool, management.NewAuthenticator(pool, store, discard), store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).Handler())
+		auth := management.NewAuthenticator(pool, store, discard)
+		auth.AcceptPersonalTokens(pat.NewService(pat.Options{Pool: pool, Limiter: smtp.Limiter, Audit: recorder, ClientIP: clientip.New(nil), Logger: discard}))
+		handler.Store(api.New(pool, auth, store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).Handler())
 	}
 	serve(smtp)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,

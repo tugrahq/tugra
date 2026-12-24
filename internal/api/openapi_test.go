@@ -65,7 +65,7 @@ func TestOpenAPIDescribesEveryEndpoint(t *testing.T) {
 			}
 			ids[op.OperationID] = true
 			// The caller reads about itself with any management token.
-			if len(op.Security) != 1 || !strings.HasPrefix(op.Permission, "tugra:") && path != "/me" {
+			if len(op.Security) != 1 || !strings.HasPrefix(op.Permission, "tugra:") && path != "/me" && !strings.HasPrefix(path, "/me/") {
 				t.Errorf("%s %s: security %v permission %q", method, path, op.Security, op.Permission)
 			}
 			if op.Responses["401"] == nil || op.Responses["403"] == nil || op.Responses["500"] == nil {

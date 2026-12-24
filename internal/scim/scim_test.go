@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/scim"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
@@ -121,8 +123,11 @@ func newFixture(t *testing.T) fixture {
 	must(err)
 	store := keys.NewStore(pool, box)
 	f := fixture{pool: pool, issuer: token.NewIssuer(store), invited: &invitations{}, ops: &operations{}}
+	auth := management.NewAuthenticator(pool, store, discard)
+	// Tokens are accepted by the management API, and SCIM still refuses them.
+	auth.AcceptPersonalTokens(pat.NewService(pat.Options{Pool: pool, Logger: discard}))
 	handler := scim.New(scim.Options{
-		Pool: pool, Authenticator: management.NewAuthenticator(pool, store, discard), PublicURL: publicURL,
+		Pool: pool, Authenticator: auth, PublicURL: publicURL,
 		Audit: audit.NewRecorder(pool, discard), Logger: discard, Invite: f.invited.invite, Observe: f.ops.observe,
 	}).Handler()
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public, SCIM: handler}, discard))
@@ -234,4 +239,34 @@ func (f fixture) user(t *testing.T, id string) directory.User {
 		t.Fatal(err)
 	}
 	return u
+}
+
+func TestSCIMRefusesPersonalAccessTokens(t *testing.T) {
+	f := newFixture(t)
+	settings := directory.DefaultSettings
+	settings.PersonalTokens = directory.PersonalTokensOn
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "provisioner", Permissions: []string{scim.PermissionRead, scim.PermissionWrite}}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := directory.CreateUser(ctx, f.pool, "acme", directory.NewUser{Profile: directory.Profile{Email: "pat@acme.example"}, Password: "correct horse battery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.AssignRole(ctx, f.pool, "acme", user.ID, "provisioner"); err != nil {
+		t.Fatal(err)
+	}
+	id, secret, text := pat.Generate()
+	if _, err := directory.CreatePersonalToken(ctx, f.pool, "acme", user.ID, id, pat.Hash(secret), directory.NewPersonalToken{Name: "scim", Scopes: []string{scim.PermissionRead, scim.PermissionWrite}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// A token that the management API takes is not a credential of an identity source.
+	if r := f.do(t, text, "GET", "/Users", nil); r.status != 401 {
+		t.Errorf("a personal access token at SCIM: %d %s", r.status, r.raw)
+	}
+	if r := f.do(t, f.scim, "GET", "/Users", nil); r.status != 200 {
+		t.Errorf("the client: %d %s", r.status, r.raw)
+	}
 }

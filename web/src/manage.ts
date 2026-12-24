@@ -45,6 +45,17 @@ export interface UserSession {
   expiresAt: string;
 }
 
+/** A personal access token of a user. The secret is never part of it. */
+export interface PersonalToken {
+  id: string;
+  name: string;
+  scopes: string[];
+  expiresAt: string;
+  expired: boolean;
+  lastUsedAt: string;
+  lastUsedIp: string;
+}
+
 /** Who the cookie is and what it may do, from GET /me. */
 export interface Caller {
   realm: string;
@@ -110,6 +121,18 @@ function readSession(o: Raw): UserSession {
     lastUsedAt: text(o, "last_used_at"),
     authTime: text(o, "auth_time"),
     expiresAt: text(o, "expires_at"),
+  };
+}
+
+export function readToken(o: Raw): PersonalToken {
+  return {
+    id: text(o, "id"),
+    name: text(o, "name"),
+    scopes: Array.isArray(o.scopes) ? o.scopes.filter((x): x is string => typeof x === "string") : [],
+    expiresAt: text(o, "expires_at"),
+    expired: o.expired === true,
+    lastUsedAt: text(o, "last_used_at"),
+    lastUsedIp: text(o, "last_used_ip"),
   };
 }
 
@@ -259,6 +282,14 @@ export async function endSession(tenant: string, id: string, session: string): P
 
 export async function endAllSessions(tenant: string, id: string): Promise<void> {
   await send("DELETE", `${user(tenant, id)}/sessions`);
+}
+
+export async function listTokens(tenant: string, id: string): Promise<PersonalToken[]> {
+  return objects(await send("GET", `${user(tenant, id)}/tokens`)).map(readToken);
+}
+
+export async function revokeToken(tenant: string, id: string, token: string): Promise<void> {
+  await send("DELETE", `${user(tenant, id)}/tokens/${enc(token)}`);
 }
 
 export async function listInvitations(tenant: string, after?: string): Promise<Page<Invitation>> {

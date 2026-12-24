@@ -9,6 +9,9 @@ import {
   holds,
   issueEnrolmentCode,
   listSessions,
+  listTokens,
+  revokeToken,
+  type PersonalToken,
   markVerified,
   parseMetadata,
   resetMfa,
@@ -80,6 +83,7 @@ function Detail(props: { ctx: Context; user: User; reload: () => void }) {
       <RolesSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <MfaSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <SessionsSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
+      {ctx.tenant !== "system" && <TokensSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />}
       <DeleteSection ctx={ctx} user={user} editable={editable} onDeleted={() => setGone(true)} onLocked={() => setLocked(true)} />
     </>
   );
@@ -596,6 +600,48 @@ function SessionRow(props: { session: UserSession; editable: boolean; busy: bool
         </button>
       )}
     </li>
+  );
+}
+
+export function tokenLine(t: PersonalToken): string {
+  const expiry = t.expiresAt === "" ? "never expires" : t.expired ? `expired ${formatTime(t.expiresAt)}` : `expires ${formatTime(t.expiresAt)}`;
+  const used = t.lastUsedAt === "" ? "never used" : `last used ${formatTime(t.lastUsedAt)}${t.lastUsedIp === "" ? "" : ` from ${t.lastUsedIp}`}`;
+  return `${t.scopes.join(" ")} · ${expiry} · ${used}`;
+}
+
+function TokensSection(props: SectionProps) {
+  const { ctx, user, editable } = props;
+  const { state, reload } = useLoad(() => listTokens(ctx.tenant, user.id), [ctx.tenant, user.id]);
+  const action = useGuarded(props.onLocked);
+  const tokens = state.kind === "ready" ? state.data : [];
+  return (
+    <Section
+      title="Personal access tokens"
+      value={state.kind === "ready" && tokens.length === 0 ? "No personal access token." : undefined}
+    >
+      {tokens.length > 0 && (
+        <ul className="rows" aria-label="Personal access tokens">
+          {tokens.map((t) => (
+            <li key={t.id}>
+              <div>
+                <div>{t.name}</div>
+                <div className="muted">{tokenLine(t)}</div>
+              </div>
+              {editable && (
+                <ConfirmButton
+                  label="Revoke"
+                  question={`Revoke the token ${t.name}? Anything that uses it stops working at once.`}
+                  confirm="Revoke"
+                  onConfirm={() => action.run(() => revokeToken(ctx.tenant, user.id, t.id)).then((ok) => { if (ok) reload(); return ok; })}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {state.kind === "error" && <Notice kind="error">{state.message}</Notice>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
   );
 }
 

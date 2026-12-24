@@ -945,3 +945,37 @@ tenants:
 		t.Error("the flag without an address parsed")
 	}
 }
+
+func TestPersonalTokenSettingsAreAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	read := func() directory.Settings {
+		t.Helper()
+		s, err := directory.GetSessionSettings(ctx, pool, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	on := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      personal_access_tokens: on\n      personal_access_token_max_days: 0\n      personal_access_token_password_change: keep\n", 1)
+	if r := mustApply(t, pool, on); !has(r, "created tenant acme") {
+		t.Fatalf("%v", actions(r))
+	}
+	if s := read(); s.PersonalTokens != directory.PersonalTokensOn || s.PersonalTokenMaxDays == nil || *s.PersonalTokenMaxDays != 0 || s.PersonalTokenPasswordChange != directory.PersonalTokenKeep {
+		t.Errorf("%+v", s)
+	}
+	if again := mustApply(t, pool, on); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	if err := directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("%v", err)
+	}
+	// Leaving them out is the default, and a change of a value is a change.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || read().PersonalTokens != directory.PersonalTokensOff || *read().PersonalTokenMaxDays != directory.DefaultPersonalTokenMaxDays {
+		t.Errorf("%v %+v", actions(r), read())
+	}
+	days := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      personal_access_token_max_days: 30\n", 1)
+	if r := mustApply(t, pool, days); !has(r, "updated tenant acme") || *read().PersonalTokenMaxDays != 30 {
+		t.Errorf("%v", actions(r))
+	}
+}

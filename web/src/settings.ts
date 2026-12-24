@@ -66,6 +66,12 @@ export interface TenantSettings {
   accountPage: Switch;
   /** Tokens carry the permissions (on) or only the roles (off, API value `roles_only`). */
   tokenPermissions: Switch;
+  /** Users may make personal access tokens. Off by default, and always off for the system realm. */
+  personalTokens: Switch;
+  /** The longest life of a token in days, 0 for no maximum. Kept as it is when another setting is saved. */
+  personalTokenMaxDays: number;
+  /** What a password change does to the tokens of the user. Kept as it is when another setting is saved. */
+  personalTokenPasswordChange: "revoke" | "keep";
   claims: string[];
   pageTitle: string;
   /** As the server sent it. It is shown only after `safeLogo` has accepted it. */
@@ -87,6 +93,10 @@ export function readSettings(o: Raw): TenantSettings {
     securityNotices: text(o, "security_notices") === "off" ? "off" : "on",
     accountPage: text(o, "account_page") === "off" ? "off" : "on",
     tokenPermissions: text(o, "token_claims") === "roles_only" ? "off" : "on",
+    personalTokens: text(o, "personal_access_tokens") === "on" ? "on" : "off",
+    // The server's default when an answer has no value: 0 would mean no maximum.
+    personalTokenMaxDays: typeof o.personal_access_token_max_days === "number" ? Math.trunc(o.personal_access_token_max_days) : 365,
+    personalTokenPasswordChange: text(o, "personal_access_token_password_change") === "keep" ? "keep" : "revoke",
     claims: strings(o, "token_metadata_claims"),
     pageTitle: text(o, "page_title"),
     logo: text(o, "logo"),
@@ -113,6 +123,9 @@ export function settingsBody(current: TenantSettings, patch: Partial<TenantSetti
   body.security_notices = s.securityNotices;
   body.account_page = s.accountPage;
   body.token_claims = s.tokenPermissions === "off" ? "roles_only" : "roles_and_permissions";
+  body.personal_access_tokens = s.personalTokens;
+  body.personal_access_token_max_days = s.personalTokenMaxDays;
+  body.personal_access_token_password_change = s.personalTokenPasswordChange;
   if (s.pageTitle !== "") {
     body.page_title = s.pageTitle;
   }

@@ -518,3 +518,26 @@ func TestTypeErrorsDoNotQuoteValues(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalTokenSettingsNeedKnownValues(t *testing.T) {
+	for key, bad := range map[string][]string{
+		"personal_access_tokens":                {"maybe", "yes", "''"},
+		"personal_access_token_password_change": {"ignore", "on", "''"},
+		"personal_access_token_max_days":        {"3651", "-1"},
+	} {
+		for _, v := range bad {
+			_, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {"+key+": "+v+"}\n", env(nil, nil))
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s %s: %v", key, v, err)
+			}
+		}
+	}
+	// The system realm has none.
+	if _, err := parse(t, header+"system:\n  settings: {personal_access_tokens: on}\n", env(nil, nil)); err == nil || !strings.Contains(err.Error(), "personal_access_tokens") {
+		t.Errorf("system realm: %v", err)
+	}
+	f, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {personal_access_tokens: on, personal_access_token_max_days: 0}\n", env(nil, nil))
+	if err != nil || f.Tenants[0].Settings.PersonalTokens != directory.PersonalTokensOn || *f.Tenants[0].Settings.PersonalTokenMaxDays != 0 {
+		t.Errorf("%v", err)
+	}
+}

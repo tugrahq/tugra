@@ -49,6 +49,10 @@ func (a *API) routes() []route {
 	return []route{
 		{method: "GET", path: "/me", tag: "Caller", summary: "Read who the token is and what it may do; any management token, no permission", response: meBody{}, status: ok, self: true, handle: getMe},
 
+		{method: "GET", path: "/me/tokens", tag: "Caller", summary: "List the personal access tokens of the caller, a user of a tenant; not for a client, the system realm or a personal access token", response: tokenList{}, status: ok, self: true, handle: listOwnTokens},
+		{method: "POST", path: "/me/tokens", tag: "Caller", summary: "Make a personal access token; the answer holds it once, and only its hash is stored. The tenant must allow tokens (personal_access_tokens on). Not for a client, the system realm or a personal access token", request: tokenInput{}, response: tokenCreated{}, status: created, self: true, limited: true, audit: "pat.create", handle: createOwnToken},
+		{method: "DELETE", path: "/me/tokens/{token}", tag: "Caller", summary: "Revoke a personal access token of the caller", status: 204, self: true, audit: "pat.revoke", handle: deleteOwnToken},
+
 		{method: "GET", path: tenants, permission: settingsRead, tag: "Tenants", summary: "List tenants (system only)", response: tenantList{}, status: ok, paged: true, handle: listTenants},
 		{method: "POST", path: tenants, permission: settingsWrite, tag: "Tenants", summary: "Create a tenant (system only)", request: tenantInput{}, response: tenantBody{}, status: created, audit: "tenant.create", handle: createTenant},
 		{method: "GET", path: tenant, permission: settingsRead, tag: "Tenants", summary: "Read a tenant", response: tenantBody{}, status: ok, handle: getTenant},
@@ -86,6 +90,9 @@ func (a *API) routes() []route {
 		{method: "GET", path: sessions, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
+
+		{method: "GET", path: user + "/tokens", permission: usersRead, tag: "Users", summary: "List the personal access tokens of a user; the secrets are never returned", response: tokenList{}, status: ok, handle: listUserTokens},
+		{method: "DELETE", path: user + "/tokens/{token}", permission: usersWrite, tag: "Users", summary: "Revoke a personal access token of a user", status: 204, audit: "pat.revoke", handle: revokeUserToken},
 
 		{method: "GET", path: invitations, permission: usersRead, cursor: "uuid_or_empty", tag: "Invitations", summary: "List the invitations whose link still works", response: invitationList{}, status: ok, paged: true, handle: listInvitations},
 		{method: "POST", path: invitations, permission: usersWrite, tag: "Invitations", summary: "Invite a person by email; the answer is the same if the address belongs to a user already", request: invitationInput{}, status: 204, guarded: true, limited: true, audit: "invitation.create", handle: createInvitation},
@@ -196,7 +203,12 @@ func getSettings(c *call) (any, error) {
 		SecurityNotices:      string(s.SecurityNotices),
 		AccountPage:          string(s.AccountPage),
 		TokenClaims:          string(s.TokenClaims),
-		PageTitle:            s.PageTitle, Logo: s.Logo,
+
+		PersonalAccessTokens:              string(s.PersonalTokens),
+		PersonalAccessTokenMaxDays:        s.PersonalTokenMaxDays,
+		PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
+
+		PageTitle: s.PageTitle, Logo: s.Logo,
 		Locked: locked,
 	}, nil
 }
@@ -233,7 +245,12 @@ func putSettings(c *call) (any, error) {
 		SecurityNotices:     directory.NoticePolicy(in.SecurityNotices),
 		AccountPage:         directory.AccountPagePolicy(in.AccountPage),
 		TokenClaims:         directory.TokenClaimsPolicy(in.TokenClaims),
-		Branding:            directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
+
+		PersonalTokens:              directory.PersonalTokenPolicy(in.PersonalAccessTokens),
+		PersonalTokenMaxDays:        in.PersonalAccessTokenMaxDays,
+		PersonalTokenPasswordChange: directory.PersonalTokenPasswordPolicy(in.PersonalAccessTokenPasswordChange),
+
+		Branding: directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
 	})
 	if err != nil {
 		return nil, err
@@ -243,7 +260,7 @@ func putSettings(c *call) (any, error) {
 		in.MFA = string(previous)
 	}
 	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
-	if in.SecurityNotices == "" || in.AccountPage == "" || in.TokenClaims == "" {
+	if in.SecurityNotices == "" || in.AccountPage == "" || in.TokenClaims == "" || in.PersonalAccessTokens == "" || in.PersonalAccessTokenMaxDays == nil || in.PersonalAccessTokenPasswordChange == "" {
 		// Also a request without them must show the values that are in force.
 		now, err := directory.GetSessionSettings(c.ctx(), c.pool, c.tenant)
 		if err != nil {
@@ -252,8 +269,14 @@ func putSettings(c *call) (any, error) {
 		in.SecurityNotices = cmp.Or(in.SecurityNotices, string(now.SecurityNotices))
 		in.AccountPage = cmp.Or(in.AccountPage, string(now.AccountPage))
 		in.TokenClaims = cmp.Or(in.TokenClaims, string(now.TokenClaims))
+		in.PersonalAccessTokens = cmp.Or(in.PersonalAccessTokens, string(now.PersonalTokens))
+		if in.PersonalAccessTokenMaxDays == nil {
+			in.PersonalAccessTokenMaxDays = now.PersonalTokenMaxDays
+		}
+		in.PersonalAccessTokenPasswordChange = cmp.Or(in.PersonalAccessTokenPasswordChange, string(now.PersonalTokenPasswordChange))
 	}
 	c.details["security_notices"], c.details["account_page"], c.details["token_claims"] = in.SecurityNotices, in.AccountPage, in.TokenClaims
+	c.details["personal_access_tokens"], c.details["personal_access_token_max_days"], c.details["personal_access_token_password_change"] = in.PersonalAccessTokens, *in.PersonalAccessTokenMaxDays, in.PersonalAccessTokenPasswordChange
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
 	in.Locked = false
 	return in, nil
@@ -1115,5 +1138,5 @@ func getMe(c *call) (any, error) {
 	if c.p.Client {
 		kind = "client"
 	}
-	return meBody{Realm: c.p.Realm, Subject: c.p.Subject, Type: kind, System: c.p.System(), Permissions: normalised(held)}, nil
+	return meBody{Realm: c.p.Realm, Subject: c.p.Subject, Type: kind, System: c.p.System(), Permissions: normalised(held), Token: c.p.Token}, nil
 }

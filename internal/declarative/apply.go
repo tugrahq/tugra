@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -271,7 +272,18 @@ func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSet
 		SecurityNotices:      string(s.SecurityNotices),
 		AccountPage:          string(s.AccountPage),
 		TokenClaims:          string(s.TokenClaims),
+
+		PersonalAccessTokens:              string(s.PersonalTokens),
+		PersonalAccessTokenMaxDays:        maxDaysParam(s.PersonalTokenMaxDays),
+		PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
 	}
+}
+
+func maxDaysParam(d *int) pgtype.Int4 {
+	if d == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: int32(*d), Valid: true}
 }
 
 func (a *applier) tenant(t Tenant) error {
@@ -689,6 +701,17 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out at the default, for the same reason.
 		if s.TokenClaims != string(directory.TokenClaimsFull) {
 			field("token_claims", s.TokenClaims)
+		}
+		// Left out at the default, for the same reason.
+		if s.PersonalAccessTokens != string(directory.PersonalTokensOff) {
+			field("personal_access_tokens", s.PersonalAccessTokens)
+		}
+		if int(s.PersonalAccessTokenMaxDays) != directory.DefaultPersonalTokenMaxDays {
+			field("personal_access_token_max_days", s.PersonalAccessTokenMaxDays)
+		}
+		// A constant, not the value: only "keep" differs from the default.
+		if s.PersonalAccessTokenPasswordChange != string(directory.PersonalTokenRevoke) {
+			field("personal_access_token_revocation", "keep")
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {

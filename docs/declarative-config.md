@@ -107,6 +107,18 @@ tenants:
       account_page: off
 ```
 
+## Personal access tokens
+
+`personal_access_tokens` (`on` or `off`, the default), `personal_access_token_max_days` (0 to 3650, 365 by default, 0 for no maximum) and `personal_access_token_password_change` (`revoke`, the default, or `keep`) are settings of a tenant, see [Personal access tokens](guides/personal-access-tokens.md). The system realm cannot turn them on. The API cannot change them while the tenant is in the file, and a key that is left out is its default.
+
+```yaml
+tenants:
+  - id: acme
+    settings:
+      personal_access_tokens: on
+      personal_access_token_max_days: 90
+```
+
 ## Token claims
 
 `token_claims` is `roles_and_permissions` (the default) or `roles_only`. It is a setting of a tenant, and of the system realm in `system.settings`. With `roles_only`, tokens carry the roles and no `permissions` claim, see [Roles only](tokens.md#roles-only). Like `mfa`, the API cannot change the value while the tenant is in the file, a key that is left out is `roles_and_permissions`, and any other value stops startup.

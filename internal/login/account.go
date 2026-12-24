@@ -38,6 +38,9 @@ type AccountOptions struct {
 	SSO           *sso.Service
 	Audit         *audit.Recorder
 	ClientIP      *clientip.Resolver
+	// Limiter limits how many personal access tokens a user can make. It may
+	// be nil, and then nothing is limited.
+	Limiter *ratelimit.Limiter
 	// Enrol sends and checks the codes that set up the first factor under the
 	// required policy. Without it nobody can set one up there on this page.
 	Enrol *enrolcode.Service

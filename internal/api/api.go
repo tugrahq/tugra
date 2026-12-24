@@ -316,7 +316,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user", "idp": "provider", "identity": "identity",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user", "idp": "provider", "identity": "identity", "pat": "token",
 }
 
 // record stores the audit event of a change. Reads have none.
@@ -335,6 +335,11 @@ func (c *call) record(rt route, outcome string) {
 	realm := c.tenant
 	if realm == "" {
 		realm = directory.SystemTenant
+		if rt.self && c.p.Realm != "" {
+			// A request about the caller names no tenant: the realm of the
+			// caller is the one.
+			realm = c.p.Realm
+		}
 	}
 	actor := audit.Actor{Type: audit.User, ID: c.p.Subject, Realm: c.p.Realm}
 	if c.p.Client {
@@ -348,6 +353,14 @@ func (c *call) record(rt route, outcome string) {
 			details = map[string]any{}
 		}
 		details["panel"] = true
+	}
+	if c.p.Token != "" {
+		// The change was made with a personal access token.
+		details = maps.Clone(details)
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["via"], details["token"] = "pat", c.p.Token
 	}
 	c.audit.Record(c.ctx(), audit.Event{
 		Tenant: realm, Action: rt.audit, Outcome: outcome, Actor: actor,
@@ -415,7 +428,9 @@ func (c *call) fail(err error) {
 		status, body = http.StatusConflict, errorBody{"conflict", "the user is not active"}
 	case errors.Is(err, directory.ErrNotFound), errors.Is(err, totp.ErrNoFactor), errors.Is(err, totp.ErrNoUser):
 		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
-	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets):
+	case errors.Is(err, errNotForTokens):
+		status, body = http.StatusForbidden, errorBody{"insufficient_permission", err.Error()}
+	case errors.Is(err, directory.ErrExists), errors.Is(err, directory.ErrIdentifierTaken), errors.Is(err, directory.ErrTooManySecrets), errors.Is(err, directory.ErrPersonalTokensOff), errors.Is(err, directory.ErrTooManyTokens):
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
 	case errors.Is(err, directory.ErrLastSignInMethod):
 		status, body = http.StatusConflict, errorBody{"last_sign_in_method", err.Error()}

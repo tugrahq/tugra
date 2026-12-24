@@ -5,6 +5,8 @@
 package dbgen
 
 import (
+	"net/netip"
+
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -194,6 +196,19 @@ type Permission struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type PersonalAccessToken struct {
+	ID         string
+	TenantID   string
+	UserID     pgtype.UUID
+	Name       string
+	SecretHash []byte
+	Scopes     []string
+	ExpiresAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	LastUsedIp *netip.Addr
+}
+
 type RateLimit struct {
 	TenantID      string
 	Key           []byte
@@ -279,22 +294,25 @@ type SsoSession struct {
 }
 
 type Tenant struct {
-	ID                   string
-	Name                 string
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	RefreshIdleSeconds   int32
-	RefreshMaxSeconds    int32
-	SsoIdleSeconds       int32
-	SsoMaxSeconds        int32
-	TokenMetadataClaims  []string
-	PageTitle            string
-	Logo                 string
-	InvitationTtlSeconds int32
-	MfaPolicy            string
-	SecurityNotices      string
-	AccountPage          string
-	TokenClaims          string
+	ID                                string
+	Name                              string
+	CreatedAt                         pgtype.Timestamptz
+	UpdatedAt                         pgtype.Timestamptz
+	RefreshIdleSeconds                int32
+	RefreshMaxSeconds                 int32
+	SsoIdleSeconds                    int32
+	SsoMaxSeconds                     int32
+	TokenMetadataClaims               []string
+	PageTitle                         string
+	Logo                              string
+	InvitationTtlSeconds              int32
+	MfaPolicy                         string
+	SecurityNotices                   string
+	AccountPage                       string
+	TokenClaims                       string
+	PersonalAccessTokens              string
+	PersonalAccessTokenMaxDays        int32
+	PersonalAccessTokenPasswordChange string
 }
 
 type TotpFactor struct {

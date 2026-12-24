@@ -26,7 +26,7 @@ import {
   splitDuration,
   toSeconds,
 } from "./settings";
-import { accountSwitch, BrandingSection, noticesSwitch, permissionsSwitch, PolicyQuestion, SwitchSection } from "./TenantSettings";
+import { accountSwitch, BrandingSection, noticesSwitch, permissionsSwitch, personalTokensSwitch, PolicyQuestion, SwitchSection } from "./TenantSettings";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -81,6 +81,9 @@ test("a change puts the settings as they are under it, so no other field changes
     security_notices: "off",
     account_page: "on",
     token_claims: "roles_and_permissions",
+    personal_access_tokens: "off",
+    personal_access_token_max_days: 365,
+    personal_access_token_password_change: "revoke",
     token_metadata_claims: ["plan", "team"],
     page_title: "New",
     logo: stored.logo,
@@ -337,4 +340,22 @@ test("a locked setting is read only with the reason, and the system realm is tol
   expect(html).not.toContain("<button");
   const sys = renderToString(<SwitchSection ctx={contextOf(system, "system")} settings={readSettings(stored)} editable {...accountSwitch} onSaved={() => {}} onLocked={() => {}} />);
   expect(sys).toContain("no effect there");
+});
+
+test("personal access token settings default to off, 365 days and revoke, and are sent back unchanged", async () => {
+  const read = readSettings(stored);
+  expect(read.personalTokens).toBe("off");
+  expect(read.personalTokenMaxDays).toBe(365);
+  expect(read.personalTokenPasswordChange).toBe("revoke");
+  const set = { ...stored, personal_access_tokens: "on", personal_access_token_max_days: 0, personal_access_token_password_change: "keep" };
+  expect(readSettings(set)).toMatchObject({ personalTokens: "on", personalTokenMaxDays: 0, personalTokenPasswordChange: "keep" });
+  // Saving another setting keeps them, and 0 stays 0.
+  const fetchMock = stub(answer(200, set), answer(200, { ...set, mfa: "required" }));
+  await saveSettings("acme", { mfa: "required" });
+  expect(sent(fetchMock, 1).body).toMatchObject({ personal_access_tokens: "on", personal_access_token_max_days: 0, personal_access_token_password_change: "keep" });
+  const second = stub(answer(200, stored), answer(200, { ...stored, personal_access_tokens: "on" }));
+  await saveSettings("acme", { personalTokens: "on" });
+  expect(sent(second, 1).body).toMatchObject({ personal_access_tokens: "on", personal_access_token_max_days: 365 });
+  const html = renderToString(<SwitchSection ctx={contextOf(admin, "acme")} settings={read} editable onSaved={() => {}} onLocked={() => {}} {...personalTokensSwitch} />).replaceAll("<!-- -->", "");
+  expect(html.replace(/<[^>]+>/g, "")).toContain("off. Users cannot make personal access tokens");
 });
