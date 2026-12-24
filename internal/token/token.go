@@ -210,7 +210,7 @@ type Logout struct {
 }
 
 // LogoutEvent is the key of the events claim of a logout token.
-const LogoutEvent = "http://schemas.openid.net/event/backchannel-logout"
+const LogoutEvent = "http://schemas.openid.net/event/backchannel-logout" // NOSONAR: a fixed identifier that the specification defines, not an address that is called
 
 // Logout returns a signed logout token for tenant, issued by issuerURL. Its
 // type is logout+jwt and it has no nonce (the specification forbids one). Every
