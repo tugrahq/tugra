@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-jose/go-jose/v4"
@@ -22,6 +23,8 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/panelsession"
+	"github.com/tugrahq/tugra/internal/pat"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
 var (
@@ -48,6 +51,10 @@ type Principal struct {
 	// Panel is true if the caller is signed in to the admin panel and used its
 	// session cookie, not a token.
 	Panel bool
+	// Token is the id of the personal access token that the caller used, or
+	// empty for another credential. Such a caller is a user, and holds of their
+	// permissions only those that the token names.
+	Token string
 }
 
 // System reports whether the caller is a system administrator or system client.
@@ -129,7 +136,13 @@ type Authenticator struct {
 	keys   *keys.Store
 	logger *slog.Logger
 	panel  *panelsession.Service
+	tokens *pat.Service
 }
+
+// AcceptPersonalTokens makes the authenticator accept personal access tokens as
+// bearer tokens, for the requests that Authenticate serves. Call it before the
+// first request. Without it, such a token is as invalid as any other text.
+func (a *Authenticator) AcceptPersonalTokens(tokens *pat.Service) { a.tokens = tokens }
 
 // AcceptPanelSessions makes the authenticator accept the session cookie of the
 // admin panel from a request that has no Authorization header. A request with a
@@ -188,6 +201,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, realm, issuerURL strin
 	if !ok || bearer == "" {
 		return Principal{}, ErrUnauthenticated
 	}
+	// A personal access token is opaque, so the prefix decides before any
+	// attempt to read a JWT. This is the one place that accepts it.
+	if pat.Looks(bearer) {
+		return a.authenticateToken(ctx, realm, r, bearer)
+	}
 	claims, err := a.verify(ctx, realm, issuerURL, bearer)
 	if err != nil {
 		return Principal{}, err
@@ -219,6 +237,32 @@ func (a *Authenticator) Authenticate(ctx context.Context, realm, issuerURL strin
 	}
 	p.Permissions = access.Permissions
 	return p, nil
+}
+
+// authenticateToken authenticates a personal access token. The realm is the
+// tenant of the request, or "" to take the tenant of the token (for requests
+// that name none). The system realm has no such tokens. What the caller may do
+// is the part of the scopes of the token that its user holds now, so a role that
+// is taken away from the user takes the permission from the token at once.
+func (a *Authenticator) authenticateToken(ctx context.Context, realm string, r *http.Request, bearer string) (Principal, error) {
+	if a.tokens == nil || realm == directory.SystemTenant {
+		return Principal{}, ErrUnauthenticated
+	}
+	token, err := a.tokens.Authenticate(ctx, realm, r, bearer)
+	if errors.Is(err, pat.ErrInvalid) {
+		return Principal{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Principal{}, err
+	}
+	access, err := directory.PersonalTokenAccess(ctx, a.pool, token.Tenant, token.UserID, token.Scopes)
+	if errors.Is(err, directory.ErrNotFound) {
+		return Principal{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Principal{}, err
+	}
+	return Principal{Realm: token.Tenant, Subject: directory.UUIDString(token.UserID), Permissions: access.Permissions, Token: token.ID}, nil
 }
 
 type tokenClaims struct {
@@ -289,6 +333,10 @@ func (a *Authenticator) userAccess(ctx context.Context, realm string, claims tok
 // that is not the caller's. The credential is checked in Authenticate, which is
 // the one place that decides what a bearer token stands for.
 func (a *Authenticator) AuthorizeSCIM(r *http.Request, tenant, publicURL, permission string) (Principal, error) {
+	// A personal access token belongs to a user, and SCIM takes a client only.
+	if bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); pat.Looks(bearer) {
+		return Principal{}, ErrUnauthenticated
+	}
 	p, err := a.Authenticate(r.Context(), tenant, publicURL+"/t/"+tenant, r)
 	switch {
 	case err != nil:
@@ -306,7 +354,11 @@ func (a *Authenticator) AuthorizeSCIM(r *http.Request, tenant, publicURL, permis
 func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm, issuerURL, permission string) (Principal, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	p, err := a.Authenticate(r.Context(), realm, issuerURL, r)
+	var limited *ratelimit.LimitedError
 	switch {
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		reply(w, http.StatusTooManyRequests, "rate_limited")
 	case errors.Is(err, ErrUnauthenticated):
 		w.Header().Set("WWW-Authenticate", `Bearer realm="tugra"`)
 		reply(w, http.StatusUnauthorized, "invalid_token")
@@ -367,6 +419,10 @@ func (a *Authenticator) AuthorizeTenant(w http.ResponseWriter, r *http.Request, 
 func (a *Authenticator) AuthorizeSelf(w http.ResponseWriter, r *http.Request, publicURL string) (Principal, bool) {
 	if a.panelRequest(r) {
 		return a.authorizePanel(w, r, "")
+	}
+	if bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); pat.Looks(bearer) {
+		// The token names its tenant.
+		return a.Authorize(w, r, "", "", "")
 	}
 	realm, issuer := directory.SystemTenant, publicURL+"/system"
 	if iss := unverifiedIssuer(r); iss != issuer {

@@ -115,8 +115,12 @@ func changeState(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 		return err
 	}
 	if state != stateActive {
-		// Sessions end with the access that made them.
+		// Sessions end with the access that made them, and so do personal
+		// access tokens.
 		if err := EndSessions(ctx, q, tenantID, userID); err != nil {
+			return err
+		}
+		if err := revokePersonalTokens(ctx, q, tenantID, userID); err != nil {
 			return err
 		}
 		if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID}); err != nil {

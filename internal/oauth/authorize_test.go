@@ -37,6 +37,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -189,7 +190,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	tokens := oauth.NewTokenEndpoint(oauth.TokenOptions{
 		Pool: pool, Issuer: issuer, Sessions: f.sessions, Codes: f.codes, Limiter: limiter, ClientIP: resolver, Audit: recorder, Logger: logger,
 	})
-	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Logger: logger, Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
+	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Logger: logger, Tokens: pat.NewService(pat.Options{Pool: pool, Limiter: limiter, Audit: recorder, ClientIP: resolver, Logger: logger}), Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
 		if f.keysDown.Load() {
 			return jose.JSONWebKeySet{}, errors.New("keys are down")
 		}

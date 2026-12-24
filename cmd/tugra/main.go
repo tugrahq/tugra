@@ -49,6 +49,7 @@ import (
 	"github.com/tugrahq/tugra/internal/panelauth"
 	"github.com/tugrahq/tugra/internal/panelsession"
 	"github.com/tugrahq/tugra/internal/passwordreset"
+	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/scim"
 	"github.com/tugrahq/tugra/internal/server"
@@ -257,7 +258,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Observe: meter.SocialSignIn, Logger: logger,
 	})
 	account := login.NewAccount(login.AccountOptions{
-		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Enrol: enrolment,
+		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Limiter: limiter, Enrol: enrolment,
 		Links: socialSignIn, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	verification, err := emailverify.New(emailverify.Options{
@@ -326,8 +327,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Pool: pool, SSO: ssoSessions, Sessions: sessions, Audit: recorder, Keys: signingKeys.Public,
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("logout-csrf"), Logger: logger,
 	})
-	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger})
+	personalTokens := pat.NewService(pat.Options{Pool: pool, Limiter: limiter, Audit: recorder, ClientIP: resolver, Observe: meter.PersonalTokenUse, Logger: logger})
+	userinfo := oauth.NewUserInfoEndpoint(oauth.UserInfoOptions{Pool: pool, Keys: signingKeys.Public, Logger: logger, Tokens: personalTokens})
 	managers := management.NewAuthenticator(pool, signingKeys, logger)
+	managers.AcceptPersonalTokens(personalTokens)
 	var adminPanel, adminPanelAPI http.Handler
 	if cfg.Panel {
 		adminPanel = panel.Handler()

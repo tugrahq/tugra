@@ -858,6 +858,10 @@
             "description": "the caller belongs to the system realm and manages every tenant and the instance",
             "type": "boolean"
           },
+          "token": {
+            "description": "the id of the personal access token that the caller used; absent for another credential. The permissions are those that the token names and the user holds now",
+            "type": "string"
+          },
           "type": {
             "enum": [
               "user",
@@ -1200,6 +1204,33 @@
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
+          "personal_access_token_max_days": {
+            "description": "the longest lifetime of a personal access token in days, up to 3650; 0 means no maximum, so that a token that never expires is allowed; 365 for a new tenant, and a request that leaves it out keeps the current value",
+            "maximum": 3650,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "personal_access_token_password_change": {
+            "description": "what a change of the password does to the personal access tokens of the user: revoke them, or keep them; revoke for a new tenant, and a request that leaves it out keeps the current value",
+            "enum": [
+              "revoke",
+              "keep",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "personal_access_tokens": {
+            "description": "whether users may make personal access tokens, long-lived keys for scripts and tools that work as bearer tokens at the management API and UserInfo, with at most the permissions of the user: on or off; off for a new tenant, and a request that leaves it out keeps the current value. The system realm has none",
+            "enum": [
+              "on",
+              "off",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "refresh_idle_seconds": {
             "description": "how long a refresh token stays valid without use; at least 60",
             "maximum": 31536000,
@@ -1482,6 +1513,159 @@
         ],
         "type": "object"
       },
+      "tokenBody": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "description": "RFC 3339",
+            "type": "string"
+          },
+          "expired": {
+            "description": "the token has expired and no longer works",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "RFC 3339; absent for a token that never expires",
+            "type": "string"
+          },
+          "id": {
+            "description": "the id inside the token text, tgt_pat_\u003cid\u003e_\u003csecret\u003e",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "RFC 3339, to the minute; absent if never used",
+            "type": "string"
+          },
+          "last_used_ip": {
+            "description": "the address of the last use",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "created_at",
+          "expired"
+        ],
+        "type": "object"
+      },
+      "tokenCreated": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "description": "RFC 3339",
+            "type": "string"
+          },
+          "expired": {
+            "description": "the token has expired and no longer works",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "RFC 3339; absent for a token that never expires",
+            "type": "string"
+          },
+          "id": {
+            "description": "the id inside the token text, tgt_pat_\u003cid\u003e_\u003csecret\u003e",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "RFC 3339, to the minute; absent if never used",
+            "type": "string"
+          },
+          "last_used_ip": {
+            "description": "the address of the last use",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "description": "the token, tgt_pat_\u003cid\u003e_\u003csecret\u003e. It is shown here and never again: only its hash is stored",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "created_at",
+          "expired",
+          "token"
+        ],
+        "type": "object"
+      },
+      "tokenInput": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "description": "the lifetime in days; 90 or the maximum of the tenant if that is shorter, when left out",
+            "maximum": 3650,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
+          "name": {
+            "description": "what the token is for, shown in the lists; 1 to 100 characters",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "never_expires": {
+            "description": "a token without an expiry, which only a tenant without a maximum (personal_access_token_max_days 0) allows",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "scopes": {
+            "description": "what the token may do: any of the OpenID Connect scopes openid, profile and email, which UserInfo answers by, and permissions that the user holds now. The token never has more than the user holds at the moment of a call",
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "tokenList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/tokenBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "updateClientBody": {
         "additionalProperties": false,
         "properties": {
@@ -1731,6 +1915,146 @@
           }
         ],
         "summary": "Read who the token is and what it may do; any management token, no permission",
+        "tags": [
+          "Caller"
+        ],
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/me/tokens": {
+      "get": {
+        "operationId": "listOwnTokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tokenList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the personal access tokens of the caller, a user of a tenant; not for a client, the system realm or a personal access token",
+        "tags": [
+          "Caller"
+        ],
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "post": {
+        "operationId": "createOwnToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tokenInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tokenCreated"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "429": {
+            "$ref": "#/components/responses/429"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Make a personal access token; the answer holds it once, and only its hash is stored. The tenant must allow tokens (personal_access_tokens on). Not for a client, the system realm or a personal access token",
+        "tags": [
+          "Caller"
+        ],
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/me/tokens/{token}": {
+      "delete": {
+        "operationId": "deleteOwnToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a personal access token of the caller",
         "tags": [
           "Caller"
         ],
@@ -5409,6 +5733,138 @@
         ],
         "x-tugra-permission": "tugra:users:write",
         "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/tokens": {
+      "get": {
+        "operationId": "listUserTokens",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tokenList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the personal access tokens of a user; the secrets are never returned",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/tokens/{token}": {
+      "delete": {
+        "operationId": "revokeUserToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a personal access token of a user",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": false,
         "x-tugra-system-only": false
       }
     }

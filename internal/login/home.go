@@ -54,6 +54,29 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 {{end}}{{range .Offer}}<button type="submit" class="secondary" name="link" value="{{.Name}}" formnovalidate>Link {{.Label}}</button>
 {{end}}{{else}}<p>To link or unlink an account, sign in again, then open this page.</p>
 {{end}}</form>
+{{end}}{{if .Tokens.Show}}<h2>Personal access tokens</h2>
+{{if .Tokens.New}}<p>This is your new token. It is shown only now, so copy it and keep it somewhere safe. Anyone who has it can act as you, within its scopes.</p>
+<p><code id="new-token">{{.Tokens.New}}</code></p>
+{{end}}<p>A token lets a script or a tool call the API as you, with at most what you may do now. It is not a password: it cannot sign in.</p>
+<form method="post" action="account">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="token_password">Current password</label>
+<input id="token_password" name="password" type="password" autocomplete="current-password" required>
+{{if .Tokens.List}}<ul>
+{{range .Tokens.List}}<li>{{.Name}} ({{.ID}}), {{.Scopes}}, {{.Expires}}, {{.Used}} <button type="submit" class="secondary" name="revoke_token" value="{{.ID}}">Revoke</button></li>
+{{end}}</ul>
+{{else}}<p>You have no personal access tokens.</p>
+{{end}}<h3>Make a token</h3>
+<label for="token_name">Name</label>
+<input id="token_name" name="token_name" type="text" maxlength="100" autocomplete="off">
+<label for="token_days">Valid for (days, at most {{.Tokens.MaxDays}}; {{.Tokens.DefaultDays}} if empty)</label>
+<input id="token_days" name="token_days" type="number" min="1" max="{{.Tokens.MaxDays}}" inputmode="numeric">
+{{if .Tokens.CanNever}}<label><input type="checkbox" name="token_never" value="1"> Never expires</label>
+{{end}}<fieldset><legend>Scopes</legend>
+{{range .Tokens.Choices}}<label><input type="checkbox" name="token_scope" value="{{.}}"> {{.}}</label>
+{{end}}</fieldset>
+<button type="submit" name="action" value="token_create">Make token</button>
+</form>
 {{end}}<h2>Sessions</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -84,6 +107,8 @@ type homeView struct {
 	ShowLinks, CanChange, HasPassword bool
 	Identities                        []homeIdentity
 	Offer                             []homeProvider
+	// Tokens is the part for personal access tokens.
+	Tokens tokensView
 }
 
 // RecentAuth is how recent the sign-in of a user without a password must be to
@@ -130,6 +155,12 @@ func (a *Account) ShowHome(w http.ResponseWriter, r *http.Request, tenant, _ str
 }
 
 func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string) {
+	a.homeToken(w, r, status, tenant, s, user, message, problem, "")
+}
+
+// homeToken is home for a page that also shows a new personal access token,
+// once.
+func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem, newToken string) {
 	factor, err := a.o.Factors.Confirmed(r.Context(), tenant, user)
 	var list []directory.UserSession
 	if err == nil {
@@ -142,6 +173,10 @@ func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenan
 	v := homeView{CSRF: a.csrf.Token(tenant, bondOf(s)), Message: message, Error: problem, Factor: factor}
 	if err := a.links(r.Context(), tenant, s, user, &v); err != nil {
 		a.serverError(w, "cannot read the linked accounts", tenant, err)
+		return
+	}
+	if err := a.tokens(r.Context(), tenant, user, newToken, &v); err != nil {
+		a.serverError(w, "cannot read the personal access tokens", tenant, err)
 		return
 	}
 	for _, u := range list {
@@ -186,6 +221,10 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, iss
 	switch {
 	case values.Has("end"):
 		a.endOne(w, r, tenant, s, user, values.Get("end"), values.Get("password"))
+	case values.Has("revoke_token"):
+		a.revokeToken(w, r, tenant, s, user, values.Get("revoke_token"), values.Get("password"))
+	case values.Get("action") == "token_create":
+		a.createToken(w, r, tenant, s, user, values)
 	case values.Has("unlink"):
 		a.unlink(w, r, tenant, s, user, values.Get("unlink"), values.Get("password"))
 	case values.Has("link"):

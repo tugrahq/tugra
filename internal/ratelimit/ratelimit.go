@@ -96,6 +96,22 @@ var (
 		Name:   "login_challenge",
 		Source: Rule{Max: 100, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// PersonalTokenFailure limits the requests with a personal access token
+	// that does not work: per IP address, and per token id, which is only known
+	// to somebody who has seen it. A request with a token that works is not
+	// counted. Beyond the limit the answer is 429, and no event is written.
+	PersonalTokenFailure = Purpose{
+		Name:   "personal_token_failure",
+		User:   Rule{Max: 10, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
+	}
+	// PersonalTokenCreate limits how many tokens a user can make: they are
+	// made on the account page or by the API, which both need a sign-in, but a
+	// stolen session should not fill the table.
+	PersonalTokenCreate = Purpose{
+		Name: "personal_token_create",
+		User: Rule{Max: 10, Window: time.Hour, Lockout: time.Hour},
+	}
 	// AnonymousSignIn is a budget of the work for logins that are no account, for
 	// each realm: the decoy hashes of sign-ins with an unknown login, or with an
 	// account that is locked. It is checked before the hash. Beyond it the

@@ -265,7 +265,12 @@ type rawSettings struct {
 	SecurityNotices   *string   `yaml:"security_notices"`
 	AccountPage       *string   `yaml:"account_page"`
 	TokenClaims       *string   `yaml:"token_claims"`
-	AccessTokenTTL    yaml.Node `yaml:"access_token_ttl"`
+
+	PersonalAccessTokens              *string `yaml:"personal_access_tokens"`
+	PersonalAccessTokenMaxDays        *int    `yaml:"personal_access_token_max_days"`
+	PersonalAccessTokenPasswordChange *string `yaml:"personal_access_token_password_change"`
+
+	AccessTokenTTL yaml.Node `yaml:"access_token_ttl"`
 }
 
 type rawSMTP struct {
@@ -482,6 +487,9 @@ func (v *validator) file(raw rawFile) File {
 		out.System.Settings = directory.DefaultSettings
 		if raw.System.Settings != nil {
 			out.System.Settings, out.System.SettingsDefined = v.settings("system.settings", *raw.System.Settings), true
+			if out.System.Settings.PersonalTokens == directory.PersonalTokensOn {
+				v.add("system.settings.personal_access_tokens", "the system realm has no personal access tokens")
+			}
 		}
 		out.System.SMTP = v.smtp("system.smtp", directory.SystemTenant, raw.System.SMTP)
 		out.System.Clients = v.clients("system.clients", directory.SystemTenant, raw.System.Clients)
@@ -615,6 +623,17 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	if s.TokenClaims != nil {
 		v.check(path+".token_claims", directory.ValidTokenClaimsPolicy(directory.TokenClaimsPolicy(*s.TokenClaims)))
 		out.TokenClaims = directory.TokenClaimsPolicy(*s.TokenClaims)
+	}
+	if s.PersonalAccessTokens != nil {
+		v.check(path+".personal_access_tokens", directory.ValidPersonalTokenPolicy(directory.PersonalTokenPolicy(*s.PersonalAccessTokens)))
+		out.PersonalTokens = directory.PersonalTokenPolicy(*s.PersonalAccessTokens)
+	}
+	if s.PersonalAccessTokenMaxDays != nil {
+		out.PersonalTokenMaxDays = s.PersonalAccessTokenMaxDays
+	}
+	if s.PersonalAccessTokenPasswordChange != nil {
+		v.check(path+".personal_access_token_password_change", directory.ValidPersonalTokenPasswordPolicy(directory.PersonalTokenPasswordPolicy(*s.PersonalAccessTokenPasswordChange)))
+		out.PersonalTokenPasswordChange = directory.PersonalTokenPasswordPolicy(*s.PersonalAccessTokenPasswordChange)
 	}
 	for _, f := range []struct {
 		key string

@@ -139,6 +139,9 @@ func ResetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID, token, sec
 		if err != nil {
 			return err
 		}
+		if err := revokePersonalTokensOnPasswordChange(ctx, q, tenantID, id); err != nil {
+			return err
+		}
 		return EndSessions(ctx, q, tenantID, id)
 	})
 	if err != nil {
@@ -285,6 +288,9 @@ func ChangePassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, us
 			return err
 		}
 		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
+			return err
+		}
+		if err := revokePersonalTokensOnPasswordChange(ctx, q, tenantID, userID); err != nil {
 			return err
 		}
 		if keep.Valid {

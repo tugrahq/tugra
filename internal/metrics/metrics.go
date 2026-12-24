@@ -32,6 +32,7 @@ type Metrics struct {
 	egress   *prometheus.CounterVec
 	scim     *prometheus.CounterVec
 	logouts  *prometheus.CounterVec
+	pats     *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -70,8 +71,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 		logouts: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_backchannel_logouts_total", Help: "Back-channel logout tokens by what happened to them."},
 			[]string{"outcome"}),
+		pats: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_personal_access_token_uses_total", Help: "Requests with a personal access token by result."},
+			[]string{"result"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress, m.scim, m.logouts,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress, m.scim, m.logouts, m.pats,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -195,6 +199,15 @@ func (m *Metrics) SCIMOperation(resource, operation, result string) {
 		pick(operation, "list", "get", "create", "replace", "patch", "delete"),
 		pick(result, "success", "invalid", "denied", "not_found", "conflict", "error"),
 	).Inc()
+}
+
+// PersonalTokenUse counts a request with a personal access token. The values
+// come from a fixed set; anything else is counted as "other".
+func (m *Metrics) PersonalTokenUse(result string) {
+	if !slices.Contains([]string{"success", "invalid", "expired", "disabled", "rate_limited"}, result) {
+		result = "other"
+	}
+	m.pats.WithLabelValues(result).Inc()
 }
 
 var socialResults = []string{

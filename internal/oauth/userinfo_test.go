@@ -18,6 +18,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/token"
 )
 
@@ -711,4 +712,57 @@ func TestEmailVerifiedClaimComesFromTheUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+}
+
+// personalToken makes a token of ada for the given scopes, as the directory
+// does for the API, and turns the tenant setting on.
+func (f *authFixture) personalToken(t *testing.T, scopes ...string) (text string, id string) {
+	t.Helper()
+	ctx := context.Background()
+	settings := directory.DefaultSettings
+	settings.TokenMetadataClaims = []string{"department"}
+	settings.PersonalTokens = directory.PersonalTokensOn
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", settings); err != nil {
+		t.Fatal(err)
+	}
+	id, secret, text := pat.Generate()
+	if _, err := directory.CreatePersonalToken(ctx, f.pool, "acme", f.ada.ID, id, pat.Hash(secret), directory.NewPersonalToken{Name: "ci", Scopes: scopes}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return text, id
+}
+
+func TestUserInfoTakesAPersonalAccessToken(t *testing.T) {
+	f := newAuthFixture(t)
+	f.grant(t)
+	text, id := f.personalToken(t, "openid", "profile", "email")
+	res := f.userinfo(t, "acme", http.MethodGet, bearer(text))
+	if res.status != http.StatusOK || res.body["sub"] != directory.UUIDString(f.ada.ID) || res.body["email"] == nil {
+		t.Fatalf("%d %s", res.status, res.raw)
+	}
+	if res.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control %q", res.header.Get("Cache-Control"))
+	}
+	// The scopes of the token choose the claims, as for a sign-in.
+	narrow, _ := f.personalToken(t, "openid")
+	if res := f.userinfo(t, "acme", http.MethodGet, bearer(narrow)); res.status != 200 || res.body["email"] != nil {
+		t.Errorf("a token without the email scope gets %s", res.raw)
+	}
+	// Without openid it is no use here.
+	plain, _ := f.personalToken(t, "tugra:users:read")
+	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(plain)), http.StatusForbidden, "insufficient_scope")
+	// Another tenant, a wrong secret and a token that is revoked are invalid.
+	wantInfoError(t, f.userinfo(t, "globex", http.MethodGet, bearer(text)), http.StatusUnauthorized, "invalid_token")
+	wrong := strings.TrimSuffix(text, text[len(text)-1:]) + map[bool]string{true: "b", false: "a"}[text[len(text)-1] == 'a']
+	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(wrong)), http.StatusUnauthorized, "invalid_token")
+	if err := directory.RevokePersonalToken(context.Background(), f.pool, "acme", f.ada.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(text)), http.StatusUnauthorized, "invalid_token")
+	// A user who is not active is refused.
+	again, _ := f.personalToken(t, "openid")
+	if _, err := f.pool.Exec(context.Background(), `UPDATE users SET state = 'suspended' WHERE id = $1`, f.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(again)), http.StatusUnauthorized, "invalid_token")
 }

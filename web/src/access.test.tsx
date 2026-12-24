@@ -26,7 +26,8 @@ import {
 import { ClientFormView } from "./ClientForm";
 import { SecretOnce, Values } from "./ClientDetail";
 import { contextOf } from "./context";
-import { describeAction, type Caller } from "./manage";
+import { describeAction, readToken, type Caller } from "./manage";
+import { tokenLine } from "./UserDetail";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -205,4 +206,12 @@ test("only a system administrator may set the management API and the login setti
 test("an error of the form is shown as an alert", () => {
   const props = { mode: "edit" as const, initial: emptyClientForm(), submit: "Save", busy: false, error: "The values were not accepted.", onSubmit: () => {}, onCancel: () => {} };
   expect(renderToString(<ClientFormView ctx={contextOf(system, "acme")} {...props} />)).toContain('role="alert"');
+});
+
+test("a personal access token is read and described without a secret", () => {
+  const t = readToken({ id: "abcdefghijklmnop", name: "ci", scopes: ["openid", 3, "tugra:users:read"], expired: true, expires_at: "2026-01-01T00:00:00Z", secret: "x" });
+  expect(t).toEqual({ id: "abcdefghijklmnop", name: "ci", scopes: ["openid", "tugra:users:read"], expiresAt: "2026-01-01T00:00:00Z", expired: true, lastUsedAt: "", lastUsedIp: "" });
+  expect(tokenLine(t)).toContain("openid tugra:users:read · expired");
+  expect(tokenLine(t)).toContain("never used");
+  expect(tokenLine({ ...t, expiresAt: "", expired: false, lastUsedAt: "2026-02-02T00:00:00Z", lastUsedIp: "10.0.0.1" })).toMatch(/never expires · last used .* from 10\.0\.0\.1/);
 });

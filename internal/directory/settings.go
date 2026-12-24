@@ -65,6 +65,20 @@ type Settings struct {
 	// roles and permissions unless the tenant sets it. Empty is only valid when
 	// settings are replaced: the current value then stays.
 	TokenClaims TokenClaimsPolicy
+	// PersonalTokens says whether users may make personal access tokens. It is
+	// off unless the tenant sets it. Empty is only valid when settings are
+	// replaced: the current value then stays.
+	PersonalTokens PersonalTokenPolicy
+	// PersonalTokenMaxDays is the longest lifetime of a personal access token
+	// in days, and 0 means that there is no maximum and a token may never
+	// expire. It is 365 unless the tenant sets it. Nil is only valid when
+	// settings are replaced: the current value then stays.
+	PersonalTokenMaxDays *int
+	// PersonalTokenPasswordChange says what a change of the password does to
+	// the personal access tokens of the user: revoke them (the default) or keep
+	// them. Empty is only valid when settings are replaced: the current value
+	// then stays.
+	PersonalTokenPasswordChange PersonalTokenPasswordPolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -72,7 +86,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -109,6 +123,19 @@ func (s Settings) Validate() error {
 	}
 	if s.TokenClaims != "" {
 		if err := ValidTokenClaimsPolicy(s.TokenClaims); err != nil {
+			return err
+		}
+	}
+	if s.PersonalTokens != "" {
+		if err := ValidPersonalTokenPolicy(s.PersonalTokens); err != nil {
+			return err
+		}
+	}
+	if s.PersonalTokenMaxDays != nil && (*s.PersonalTokenMaxDays < 0 || *s.PersonalTokenMaxDays > MaxPersonalTokenMaxDays) {
+		return fmt.Errorf("%w: personal_access_token_max_days is 0 (no maximum) to %d", ErrInvalid, MaxPersonalTokenMaxDays)
+	}
+	if s.PersonalTokenPasswordChange != "" {
+		if err := ValidPersonalTokenPasswordPolicy(s.PersonalTokenPasswordChange); err != nil {
 			return err
 		}
 	}
@@ -280,6 +307,10 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		SecurityNotices: NoticePolicy(row.SecurityNotices),
 		AccountPage:     AccountPagePolicy(row.AccountPage),
 		TokenClaims:     TokenClaimsPolicy(row.TokenClaims),
+
+		PersonalTokens:              PersonalTokenPolicy(row.PersonalAccessTokens),
+		PersonalTokenMaxDays:        new(int(row.PersonalAccessTokenMaxDays)),
+		PersonalTokenPasswordChange: PersonalTokenPasswordPolicy(row.PersonalAccessTokenPasswordChange),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -306,6 +337,9 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 	if tenantID == SystemTenant {
 		kind = KindSettings
 	}
+	if tenantID == SystemTenant && s.PersonalTokens == PersonalTokensOn {
+		return "", fmt.Errorf("%w: the system realm has no personal access tokens", ErrInvalid)
+	}
 	var previous string
 	err := mutate(ctx, pool, tenantID, kind, id, func(q *dbgen.Queries) error {
 		var err error
@@ -319,6 +353,10 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 			SecurityNotices:      string(s.SecurityNotices),
 			AccountPage:          string(s.AccountPage),
 			TokenClaims:          string(s.TokenClaims),
+
+			PersonalAccessTokens:              string(s.PersonalTokens),
+			PersonalAccessTokenMaxDays:        maxDays(s.PersonalTokenMaxDays),
+			PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
 		})
 		return translate(err)
 	})

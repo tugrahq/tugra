@@ -56,6 +56,7 @@ function Sections(props: { ctx: Context; settings: TenantSettings; canWrite: boo
       <SwitchSection {...common} {...noticesSwitch} />
       <SwitchSection {...common} {...accountSwitch} />
       <SwitchSection {...common} {...permissionsSwitch} />
+      {ctx.tenant !== "system" && <SwitchSection {...common} {...personalTokensSwitch} />}
       {ctx.caller.system && <KeySection tenant={ctx.tenant} />}
     </>
   );
@@ -446,7 +447,7 @@ function PillValue(props: { on: boolean; word: string; help: string }) {
 
 interface SwitchKind {
   title: string;
-  name: "securityNotices" | "accountPage" | "tokenPermissions";
+  name: "securityNotices" | "accountPage" | "tokenPermissions" | "personalTokens";
   /** What the setting does, for each value. */
   help: Record<Switch, string>;
   /** Added to the value line for the system realm, if it differs. */
@@ -478,6 +479,15 @@ export const permissionsSwitch: SwitchKind = {
   help: {
     on: "Access tokens, ID tokens and UserInfo carry the roles and the permissions of the user.",
     off: "Tokens carry the roles only and no permissions claim, which keeps them small. The application resolves permissions from the roles. Tokens for the management API keep their permissions.",
+  },
+};
+
+export const personalTokensSwitch: SwitchKind = {
+  title: "Personal access tokens",
+  name: "personalTokens",
+  help: {
+    on: "Users can make tokens on their account page for scripts and tools. A token never gives more than its user may do. The longest life and what a password change does to tokens are set through the API or the configuration file.",
+    off: "Users cannot make personal access tokens, and tokens that exist are refused.",
   },
 };
 

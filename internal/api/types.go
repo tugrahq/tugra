@@ -33,6 +33,12 @@ type settingsBody struct {
 
 	TokenClaims string `json:"token_claims,omitempty" enum:"roles_and_permissions,roles_only" doc:"which authorization claims go into access tokens, ID tokens and UserInfo: roles_and_permissions, or roles_only to leave the permissions claim out and keep tokens small; roles_and_permissions for a new tenant, and a request that leaves it out keeps the current value. Tokens for the management audience always keep their tugra: permissions"`
 
+	PersonalAccessTokens string `json:"personal_access_tokens,omitempty" enum:"on,off" doc:"whether users may make personal access tokens, long-lived keys for scripts and tools that work as bearer tokens at the management API and UserInfo, with at most the permissions of the user: on or off; off for a new tenant, and a request that leaves it out keeps the current value. The system realm has none"`
+
+	PersonalAccessTokenMaxDays *int `json:"personal_access_token_max_days,omitempty" doc:"the longest lifetime of a personal access token in days, up to 3650; 0 means no maximum, so that a token that never expires is allowed; 365 for a new tenant, and a request that leaves it out keeps the current value" rule:"token_max_days"`
+
+	PersonalAccessTokenPasswordChange string `json:"personal_access_token_password_change,omitempty" enum:"revoke,keep" doc:"what a change of the password does to the personal access tokens of the user: revoke them, or keep them; revoke for a new tenant, and a request that leaves it out keeps the current value"`
+
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list" rule:"claim_keys" item:"claim_key"`
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out" rule:"page_title"`
@@ -322,6 +328,7 @@ type meBody struct {
 	Type        string   `json:"type" enum:"user,client"`
 	System      bool     `json:"system" doc:"the caller belongs to the system realm and manages every tenant and the instance"`
 	Permissions []string `json:"permissions" doc:"the tugra: permissions the caller holds now, read from the database, not from the token; a system caller holds all of them"`
+	Token       string   `json:"token,omitempty" doc:"the id of the personal access token that the caller used; absent for another credential. The permissions are those that the token names and the user holds now"`
 }
 
 type auditEventBody struct {

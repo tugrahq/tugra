@@ -97,6 +97,18 @@ Not chosen: the double-submit cookie (a second cookie to keep apart) and a token
 - The panel is served at `/admin/`, and `TUGRA_PANEL_ENABLED=false` turns it off. The web project has no component library and no linter beyond the strict TypeScript check; the dependencies are React, React DOM, Vite, TypeScript, the Vite React plugin, Vitest and the type packages of React. The Node major is raised by hand, together with CI and the `Dockerfile`.
 - Committing the assets was not chosen: generated files cannot be reviewed, and a dependency update would leave them stale.
 
+## Personal access tokens
+
+Details are in [the guide](guides/personal-access-tokens.md). Where that page is silent:
+
+- **One entry.** A token enters `Authenticator.Authenticate` once, after a prefix check and before JWT parsing, so the management API and UserInfo accept it with no second path.
+- **Never more than the user.** A token stores scopes, and what it may do is those scopes minus whatever the user lost. A role that is removed takes the permission from the token at once.
+- **Not for the system realm.** Setting it `on` for the system realm is refused, and a token of it is never valid, so `Principal.System()` is never true for a token.
+- **SCIM stays for clients.** The bearer of SCIM is a client credential. A token is refused there.
+- **Tokens do not manage tokens.** A token cannot make, list or revoke tokens, or it would outlive its own limit.
+- **Only failures are limited.** The rate limit counts wrong tokens by address and by token id. A right token costs one read.
+- **Maximum 0.** `personal_access_token_max_days: 0` means no maximum and allows `never_expires`.
+
 ## Roles-only token claims
 
 Tokens carry `roles` and `permissions` by default. A tenant with many permissions per role gets large tokens, so the tenant setting `token_claims` can be `roles_only`. Details are in [tokens.md](tokens.md#roles-only). Where that page is silent:
