@@ -42,6 +42,7 @@ type resourceType struct {
 func resourceTypes() []resourceType {
 	return []resourceType{
 		{"User", "User", "/Users", "A user of the tenant", SchemaUser},
+		{"Group", "Group", "/Groups", "A role of the tenant, with the users who hold it", SchemaGroup},
 	}
 }
 
@@ -118,8 +119,26 @@ func userSchemaDoc() map[string]any {
 	}
 }
 
+func groupSchemaDoc() map[string]any {
+	return map[string]any{
+		"id": SchemaGroup, "name": "Group", "description": "A role of the tenant. The members are the users who hold it.",
+		"attributes": []map[string]any{
+			attribute("displayName", "string", "The name of the role. The id of the role is made from it when the group is created.", map[string]any{"required": true}),
+			attribute("members", "complex", "The users who hold the role.", map[string]any{
+				"multiValued": true,
+				"subAttributes": []map[string]any{
+					subAttribute("value", "string", "The id of the user.", map[string]any{"mutability": "immutable"}),
+					subAttribute("$ref", "reference", "The address of the user.", map[string]any{"mutability": "readOnly"}),
+					subAttribute("type", "string", "User.", map[string]any{"mutability": "readOnly", "canonicalValues": []string{"User"}}),
+				},
+			}),
+		},
+		"meta": map[string]any{"resourceType": "Schema"},
+	}
+}
+
 func (c *call) schemaDocs() []map[string]any {
-	docs := []map[string]any{userSchemaDoc()}
+	docs := []map[string]any{userSchemaDoc(), groupSchemaDoc()}
 	for _, d := range docs {
 		d["schemas"] = []string{schemaSchema}
 		d["meta"] = c.meta("Schema", d["id"].(string))

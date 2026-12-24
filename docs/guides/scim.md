@@ -1,13 +1,14 @@
 # Provisioning users with SCIM
 
-Tugra speaks [SCIM 2.0](https://datatracker.ietf.org/doc/html/rfc7644), so an identity source such as Microsoft Entra ID or Okta can create, change, disable and delete the users of a tenant. This page covers Users. Groups follow in a later release.
+Tugra speaks [SCIM 2.0](https://datatracker.ietf.org/doc/html/rfc7644), so an identity source such as Microsoft Entra ID or Okta can create, change, disable and delete the users of a tenant. It covers Users and Groups: a SCIM group is a role of the tenant, and its members are the users who hold the role.
 
 The endpoint of a tenant is `<TUGRA_PUBLIC_URL>/t/<tenant>/scim/v2`. Below, Tugra is `https://id.example.com` and the tenant is `acme`.
 
 ## What Tugra supports
 
-- Resources: `User`. Discovery: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`.
+- Resources: `User` and `Group`. Discovery: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`.
 - `GET /Users` with `startIndex`, `count` (at most 200) and a `filter`. A filter is one or more `eq` tests joined by `and`, on `userName`, `externalId`, `emails.value`, `id` or `active`. Any other filter is `400` with `invalidFilter`. The values of `userName` and `emails.value` are compared in lower case.
+- `GET /Groups` takes the same paging and the filters `displayName eq` (in any case) and `id eq`.
 - `POST`, `GET`, `PUT`, `PATCH` (`add`, `replace`, `remove`, with the paths that Entra and Okta send, such as `emails[type eq "work"].value`) and `DELETE`.
 - Not supported, and reported so in `ServiceProviderConfig`: bulk, sort, ETag and change password. `phoneNumbers` and other attributes that Tugra does not store are accepted and ignored.
 - Errors use the SCIM error schema. A user name or external id that is in use is `409` with `uniqueness`.
@@ -59,11 +60,23 @@ In answers, `userName` is the username if the user has one, otherwise the email 
 - `DELETE` does what the management API does: the user is anonymised, loses sessions and role assignments, and stays out of every list. The same user name and external id can be used again.
 - A change of the email address through SCIM makes the new address unverified and invalidates the links that were sent to the old one.
 
+## How groups map
+
+A group is a role. Its `id` is the id of the role, and `members[].value` is the id of a user.
+
+- A new group gets the id that its `displayName` makes: lower case letters and digits, with a hyphen for each run of other characters, at most 64 characters (`Ops / On-Call` becomes `ops-on-call`). A name that makes the id of a role that exists is `409` with `uniqueness`, and a name without a letter of A to Z or a digit is `400`.
+- A group made through SCIM has no permissions, and SCIM cannot give a role any. The roles that you made some other way are groups too, with their members, and `externalId` of a group is ignored.
+- `displayName` is the name of the role and can be changed. A role that the configuration file owns cannot be renamed or deleted (`400` with `mutability`); who holds it can change, as it can through the management API.
+- Changing the members gives the role to users, or takes it from them. A member has to be a user of the tenant who is not deleted (`400` otherwise). `add`, `remove` (with a filter such as `members[value eq "..."]`, or with the members in the value, as Entra sends it) and `replace` all work; deleting a user takes the roles from them.
+- The escalation rules apply: a role that holds a `tugra:` permission that the client lacks cannot be renamed, deleted or given to anyone, and a user who holds such a permission cannot be added or removed. Both are `403`, with a `denied` event in the audit log.
+- Reading a role needs `tugra:scim:read` only, so the client sees the members of every role of the tenant.
+- The `groups` attribute of a user is not served. Read the groups to see who holds which role.
+
 ## Microsoft Entra ID
 
 1. In Entra, add an enterprise application and open **Provisioning**. Set the mode to **Automatic**.
 2. Tenant URL: `https://id.example.com/t/acme/scim/v2`. Entra needs a token that does not expire, see above.
-3. Under **Mappings**, map `userPrincipalName` to `userName` (matching), `mail` to `emails[type eq "work"].value`, `displayName` to `displayName`, `objectId` to `externalId`, and `Switch([IsSoftDeleted], , "False", "True", "True", "False")` to `active`. Remove the mappings for attributes that Tugra does not store.
+3. Under **Mappings**, map `userPrincipalName` to `userName` (matching), `mail` to `emails[type eq "work"].value`, `displayName` to `displayName`, `objectId` to `externalId`, and `Switch([IsSoftDeleted], , "False", "True", "True", "False")` to `active`. Remove the mappings for attributes that Tugra does not store. For groups, keep `displayName` and `members`, which Entra matches by `displayName`.
 4. Test the connection, then start provisioning.
 
 Entra sends `active` as the text `"True"` or `"False"` and looks a user up by `userName` before it creates one. Both work.
@@ -72,10 +85,10 @@ Entra sends `active` as the text `"True"` or `"False"` and looks a user up by `u
 
 1. Add a SCIM 2.0 application. Base URL: `https://id.example.com/t/acme/scim/v2`. Unique identifier field: `userName`.
 2. Authentication: HTTP header or OAuth 2.0 bearer token, with a token for the client.
-3. Enable **Push New Users** and **Push Profile Updates**, and **Push Groups** later, when Tugra supports them.
+3. Enable **Push New Users**, **Push Profile Updates** and, for roles, **Push Groups**. Okta finds a group by `displayName eq`.
 
 Okta deactivates a user with `PATCH` and `{"active": false}`, and sends the whole profile with `PUT`. Both work.
 
 ## What is recorded
 
-Every change is an [audit event](../audit.md) with the actor type `scim`, the id of the client and no personal data. The metric `tugra_scim_operations_total` counts the requests by operation and result, see [Metrics](../installation.md#metrics).
+Group changes are `role.create`, `role.update` and `role.delete`, and each member who is added or removed is a `user.role_assign` or `user.role_remove`. Every change is an [audit event](../audit.md) with the actor type `scim`, the id of the client and no personal data. The metric `tugra_scim_operations_total` counts the requests by operation and result, see [Metrics](../installation.md#metrics).

@@ -67,7 +67,7 @@ func TestDiscovery(t *testing.T) {
 		t.Errorf("maxResults %v", m["maxResults"])
 	}
 	types := f.do(t, f.scim, "GET", "/ResourceTypes", nil).wantStatus(t, 200)
-	if types.body["totalResults"] != float64(1) {
+	if types.body["totalResults"] != float64(2) {
 		t.Errorf("resource types: %s", types.raw)
 	}
 	f.do(t, f.scim, "GET", "/ResourceTypes/User", nil).wantStatus(t, 200)

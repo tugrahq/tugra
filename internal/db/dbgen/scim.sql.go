@@ -11,6 +11,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countSCIMRoles = `-- name: CountSCIMRoles :one
+SELECT count(*) FROM roles
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR id = $2::text)
+  AND ($3::text IS NULL OR lower(name) = lower($3::text))
+`
+
+type CountSCIMRolesParams struct {
+	TenantID    string
+	RoleID      pgtype.Text
+	DisplayName pgtype.Text
+}
+
+func (q *Queries) CountSCIMRoles(ctx context.Context, arg CountSCIMRolesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSCIMRoles, arg.TenantID, arg.RoleID, arg.DisplayName)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countSCIMUsers = `-- name: CountSCIMUsers :one
 SELECT count(*) FROM users
 WHERE tenant_id = $1 AND state <> 'deleted'
@@ -86,6 +106,62 @@ func (q *Queries) CreateSCIMUser(ctx context.Context, arg CreateSCIMUserParams) 
 	return i, err
 }
 
+const listSCIMRoles = `-- name: ListSCIMRoles :many
+SELECT id, name, created_at, updated_at FROM roles
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR id = $2::text)
+  AND ($3::text IS NULL OR lower(name) = lower($3::text))
+ORDER BY id COLLATE "C" OFFSET $4::bigint LIMIT $5::int
+`
+
+type ListSCIMRolesParams struct {
+	TenantID    string
+	RoleID      pgtype.Text
+	DisplayName pgtype.Text
+	Skip        int64
+	MaxRows     int32
+}
+
+type ListSCIMRolesRow struct {
+	ID        string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// The roles of a tenant as SCIM groups, in id order. role_id and display_name
+// narrow the list; the name is compared in any case.
+func (q *Queries) ListSCIMRoles(ctx context.Context, arg ListSCIMRolesParams) ([]ListSCIMRolesRow, error) {
+	rows, err := q.db.Query(ctx, listSCIMRoles,
+		arg.TenantID,
+		arg.RoleID,
+		arg.DisplayName,
+		arg.Skip,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSCIMRolesRow
+	for rows.Next() {
+		var i ListSCIMRolesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSCIMUsers = `-- name: ListSCIMUsers :many
 SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id FROM users
 WHERE tenant_id = $1 AND state <> 'deleted'
@@ -142,6 +218,73 @@ func (q *Queries) ListSCIMUsers(ctx context.Context, arg ListSCIMUsersParams) ([
 			&i.EmailVerified,
 			&i.ExternalID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSCIMRole = `-- name: LockSCIMRole :one
+SELECT id, name, created_at, updated_at FROM roles WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockSCIMRoleParams struct {
+	TenantID string
+	ID       string
+}
+
+type LockSCIMRoleRow struct {
+	ID        string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// The row lock keeps two changes of one role apart.
+func (q *Queries) LockSCIMRole(ctx context.Context, arg LockSCIMRoleParams) (LockSCIMRoleRow, error) {
+	row := q.db.QueryRow(ctx, lockSCIMRole, arg.TenantID, arg.ID)
+	var i LockSCIMRoleRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const sCIMRoleMembers = `-- name: SCIMRoleMembers :many
+SELECT ur.role_id, ur.user_id FROM user_roles ur
+JOIN users u ON u.tenant_id = ur.tenant_id AND u.id = ur.user_id
+WHERE ur.tenant_id = $1 AND ur.role_id = ANY($2::text[]) AND u.state <> 'deleted'
+ORDER BY ur.role_id COLLATE "C", ur.user_id
+`
+
+type SCIMRoleMembersParams struct {
+	TenantID string
+	RoleIds  []string
+}
+
+type SCIMRoleMembersRow struct {
+	RoleID string
+	UserID pgtype.UUID
+}
+
+// The users who hold the roles, other than deleted ones.
+func (q *Queries) SCIMRoleMembers(ctx context.Context, arg SCIMRoleMembersParams) ([]SCIMRoleMembersRow, error) {
+	rows, err := q.db.Query(ctx, sCIMRoleMembers, arg.TenantID, arg.RoleIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SCIMRoleMembersRow
+	for rows.Next() {
+		var i SCIMRoleMembersRow
+		if err := rows.Scan(&i.RoleID, &i.UserID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
