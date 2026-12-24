@@ -766,3 +766,59 @@ func TestUserInfoTakesAPersonalAccessToken(t *testing.T) {
 	}
 	wantInfoError(t, f.userinfo(t, "acme", http.MethodGet, bearer(again)), http.StatusUnauthorized, "invalid_token")
 }
+
+func TestPhoneClaimsFollowTheScope(t *testing.T) {
+	f := newAuthFixture(t)
+	ctx := context.Background()
+	for _, sql := range []string{
+		`UPDATE clients SET scopes = ARRAY['openid','profile','email','phone','offline_access'] WHERE tenant_id = 'acme' AND id = 'web'`,
+		`INSERT INTO user_phones (tenant_id, user_id, phone) VALUES ('acme', '` + directory.UUIDString(f.ada.ID) + `', '+905551234567')`,
+	} {
+		if _, err := f.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phone := []string{"phone_number", "phone_number_verified"}
+	check := func(scope string, verified any) {
+		t.Helper()
+		res := f.signIn(t, "web", scope)
+		if res.status != http.StatusOK {
+			t.Fatalf("%q: %d %v", scope, res.status, res.body)
+		}
+		got := claimsOf(t, res.body["id_token"].(string))
+		info := f.userinfo(t, "acme", http.MethodGet, bearer(res.body["access_token"].(string)))
+		if info.status != http.StatusOK {
+			t.Fatalf("%q: userinfo %d %s", scope, info.status, info.raw)
+		}
+		for _, k := range phone {
+			_, inID := got[k]
+			_, inInfo := info.body[k]
+			if want := verified != nil; inID != want || inInfo != want {
+				t.Errorf("scope %q: %s in the ID token %v, in UserInfo %v, want %v", scope, k, inID, inInfo, want)
+			}
+		}
+		if verified != nil && (got["phone_number"] != "+905551234567" || got["phone_number_verified"] != verified ||
+			info.body["phone_number"] != got["phone_number"] || info.body["phone_number_verified"] != verified) {
+			t.Errorf("scope %q: %v / %v", scope, got, info.body)
+		}
+		// The access token has no phone claim: it is for the API of an application.
+		if _, ok := f.claims(t, "acme", res.body["access_token"].(string))["phone_number"]; ok {
+			t.Errorf("scope %q: the access token holds the number", scope)
+		}
+	}
+	check("openid profile email", nil)
+	check("openid", nil)
+	check("openid phone", false)
+	if _, err := f.pool.Exec(ctx, `UPDATE user_phones SET verified = true, verified_at = now() WHERE tenant_id = 'acme'`); err != nil {
+		t.Fatal(err)
+	}
+	check("openid phone", true)
+	check("openid profile email phone", true)
+	// A user without a number gets no claims, and no empty ones.
+	res := f.signInAs(t, f.bob, "openid phone")
+	for _, k := range phone {
+		if _, ok := claimsOf(t, res.body["id_token"].(string))[k]; ok {
+			t.Errorf("bob has %s", k)
+		}
+	}
+}

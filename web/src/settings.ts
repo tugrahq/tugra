@@ -351,3 +351,44 @@ export async function removeSmtp(tenant: string): Promise<void> {
 export async function sendTestMessage(tenant: string, to: string): Promise<void> {
   await send("POST", `/tenants/${enc(tenant)}/smtp/test`, { body: { to: to.trim() } });
 }
+
+// ---- Text messages ----------------------------------------------------------
+
+export interface Sms {
+  webhookUrl: string;
+  /** A secret is stored. It is never sent to the panel. */
+  secretSet: boolean;
+}
+
+export function readSms(o: Raw): Sms {
+  return { webhookUrl: text(o, "webhook_url"), secretSet: o.secret_set === true };
+}
+
+/** The webhook of the installation, or null if there is none, which turns phone verification off. */
+export async function getSms(): Promise<Sms | null> {
+  try {
+    return readSms(await send("GET", "/tenants/system/sms"));
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** A blank secret is left out, which keeps the stored one. */
+export async function saveSms(webhookUrl: string, secret: string): Promise<Sms> {
+  const body: Record<string, unknown> = { webhook_url: webhookUrl.trim() };
+  if (secret !== "") {
+    body.secret = secret;
+  }
+  return readSms(await send("PUT", "/tenants/system/sms", { body }));
+}
+
+export async function removeSms(): Promise<void> {
+  await send("DELETE", "/tenants/system/sms");
+}
+
+export async function sendTestText(to: string): Promise<void> {
+  await send("POST", "/tenants/system/sms/test", { body: { to: to.trim() } });
+}

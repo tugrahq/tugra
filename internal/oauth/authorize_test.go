@@ -987,7 +987,7 @@ func TestDiscovery(t *testing.T) {
 		"prompt_values_supported":               []any{"none", "login"},
 		"claim_types_supported":                 []any{"normal"},
 		"userinfo_endpoint":                     publicURL + "/t/acme/userinfo",
-		"scopes_supported":                      []any{"email", "offline_access", "openid", "profile"},
+		"scopes_supported":                      []any{"email", "offline_access", "openid", "phone", "profile"},
 		"subject_types_supported":               []any{"public"},
 		"id_token_signing_alg_values_supported": []any{"RS256"},
 		"request_parameter_supported":           false,

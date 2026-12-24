@@ -73,6 +73,9 @@ type Options struct {
 	// AccountPage and AccountSubmit are the account page of a user who is signed
 	// in: password, sessions and a link to the second factor.
 	AccountPage, AccountSubmit IssuerHandler
+	// AccountPhonePage and AccountPhoneSubmit are the page where a user who is
+	// signed in adds a phone number and verifies it.
+	AccountPhonePage, AccountPhoneSubmit IssuerHandler
 	// Authorize is the authorization endpoint of tenants. It may be nil.
 	Authorize IssuerHandler
 	// LoginChallenge, AcceptLogin and RejectLogin are the API for the custom

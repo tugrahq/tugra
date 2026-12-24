@@ -20,6 +20,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/passwordreset"
+	"github.com/tugrahq/tugra/internal/phone"
 	"github.com/tugrahq/tugra/internal/secheaders"
 	"github.com/tugrahq/tugra/internal/signin"
 )
@@ -41,7 +42,7 @@ type IssuerHandler func(w http.ResponseWriter, r *http.Request, tenant, issuerUR
 // claimsSupported are the claims that the ID token and UserInfo can hold.
 var claimsSupported = []string{
 	"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "at_hash",
-	"name", "preferred_username", "roles", "permissions", "metadata", "email", "email_verified",
+	"name", "preferred_username", "roles", "permissions", "metadata", "email", "email_verified", "phone_number", "phone_number_verified",
 }
 
 type discoveryDocument struct {
@@ -308,6 +309,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.AccountMFAPage != nil && o.AccountMFASubmit != nil {
 		tenantOnly(http.MethodGet, login.AccountPath, pages(o.AccountMFAPage))
 		tenantOnly(http.MethodPost, login.AccountPath, pages(o.AccountMFASubmit))
+	}
+	if o.AccountPhonePage != nil && o.AccountPhoneSubmit != nil {
+		tenantOnly(http.MethodGet, phone.Path, pages(o.AccountPhonePage))
+		tenantOnly(http.MethodPost, phone.Path, pages(o.AccountPhoneSubmit))
 	}
 	if o.AccountPage != nil && o.AccountSubmit != nil {
 		tenantOnly(http.MethodGet, login.HomePath, pages(o.AccountPage))

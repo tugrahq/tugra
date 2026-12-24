@@ -312,12 +312,30 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	if login == nil || !slices.Contains(scopes, directory.ScopeOpenID) {
 		return out, nil
 	}
+	profile, err := WithPhone(ctx, s.pool, tenant, user.ID, scopes, Profile(user, access, settings))
+	if err != nil {
+		return Tokens{}, err
+	}
 	out.ID, err = s.issuer.ID(ctx, tenant, issuerURL, token.ID{
 		ClientID: client.ID, SessionID: directory.UUIDString(sid), Nonce: login.Nonce, AuthTime: login.AuthTime,
 		AccessToken: accessToken, Scopes: scopes, AMR: amr, IDP: idp,
-		Profile: Profile(user, access, settings),
+		Profile: profile,
 	})
 	return out, err
+}
+
+// WithPhone adds the phone number of the user to the profile if the scopes ask
+// for it, so that the number is read only when it is used.
+func WithPhone(ctx context.Context, pool *pgxpool.Pool, tenant string, user pgtype.UUID, scopes []string, p token.Profile) (token.Profile, error) {
+	if !slices.Contains(scopes, directory.ScopePhone) {
+		return p, nil
+	}
+	row, err := dbgen.New(pool).GetUserPhone(ctx, dbgen.GetUserPhoneParams{TenantID: tenant, UserID: user})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, nil
+	}
+	p.Phone, p.PhoneVerified = row.Phone, row.Verified
+	return p, err
 }
 
 // Profile returns what the ID token and UserInfo say about the user.

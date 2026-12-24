@@ -129,8 +129,20 @@ func changeState(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
 			return err
 		}
+		// A code and a text message that wait for a number are of no use to a
+		// user who cannot use them.
+		if err := q.DeleteUserSMS(ctx, dbgen.DeleteUserSMSParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		if _, err := q.DeletePhoneCode(ctx, dbgen.DeletePhoneCodeParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
 	}
 	if state == stateDeleted {
+		// A deleted user keeps no phone number.
+		if _, err := q.DeleteUserPhone(ctx, dbgen.DeleteUserPhoneParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
 		if _, err := q.DeleteRecoveryCodes(ctx, dbgen.DeleteRecoveryCodesParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err
 		}

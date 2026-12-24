@@ -201,7 +201,11 @@ func (e *UserInfoEndpoint) claims(ctx context.Context, tenant string, user direc
 			return nil, err
 		}
 	}
-	return session.Profile(user, access, settings).Claims(scopes), nil
+	profile, err := session.WithPhone(ctx, e.o.Pool, tenant, user.ID, scopes, session.Profile(user, access, settings))
+	if err != nil {
+		return nil, err
+	}
+	return profile.Claims(scopes), nil
 }
 
 func (e *UserInfoEndpoint) fail(w http.ResponseWriter, tenant, message string, err error) {

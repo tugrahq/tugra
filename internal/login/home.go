@@ -42,7 +42,9 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 <p>Changing it signs you out on every other device.</p>
 <h2>Two-factor sign-in</h2>
 <p>{{if .Factor}}You have a second factor.{{else}}You have no second factor.{{end}} <a href="account/mfa">Manage it</a>.</p>
-{{if .ShowLinks}}<h2>Linked accounts</h2>
+{{if .Phone}}<h2>Phone number</h2>
+<p>Add a phone number and verify it with a code. <a href="account/phone">Manage it</a>.</p>
+{{end}}{{if .ShowLinks}}<h2>Linked accounts</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Identities}}<ul>
@@ -120,7 +122,9 @@ type homeSession struct {
 type homeView struct {
 	CSRF, Message, Error string
 	Factor, Others       bool
-	Sessions             []homeSession
+	// Phone says that the page links to the page of the phone number.
+	Phone    bool
+	Sessions []homeSession
 	// ShowLinks, Identities and Offer are the linked accounts: what the user
 	// has, and the providers that they can still link. CanChange says that the
 	// user may change them now (see reauthenticate).
@@ -192,6 +196,7 @@ func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	v := homeView{CSRF: a.csrf.Token(tenant, bondOf(s)), Message: message, Error: problem, Factor: factor}
+	v.Phone = a.o.PhoneOffered != nil && tenant != directory.SystemTenant && a.o.PhoneOffered(r.Context())
 	if err := a.links(r.Context(), tenant, s, user, &v); err != nil {
 		a.serverError(w, "cannot read the linked accounts", tenant, err)
 		return

@@ -367,6 +367,10 @@ export function describeAction(error: unknown): string {
       return "The configuration file manages this, so it cannot be changed here. Change it in the file.";
     case "smtp_not_configured":
       return "No email server is set up, so no message can be sent. Set up SMTP first, then try again.";
+    case "sms_not_configured":
+      return "No text message webhook is set up, so no message can be sent. Set it up under Settings, Text messages.";
+    case "sms_failed":
+      return "The webhook did not accept the test message. Check the address, the secret and the receiver, then try again.";
     case "smtp_failed":
       return smtpReason(error.description);
     case "last_sign_in_method":

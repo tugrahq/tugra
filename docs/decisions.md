@@ -295,7 +295,8 @@ This is not a certification, and nothing was sent to the certification service. 
 | `oidcc-claims-essential` | warning | `claims` is ignored, so `name` is not returned without the `profile` scope |
 | `oidcc-scope-profile` | warning | no profile claims beyond `name` and `preferred_username` |
 | `oidcc-scope-email`, `oidcc-alternate-happy-flow` | warning | the ID token holds the email claims too, on purpose: applications read them there |
-| `oidcc-scope-address`, `-phone`, `-all` | skipped | the scopes `address` and `phone` are not supported |
+| `oidcc-scope-address`, `-all` | skipped | the scope `address` is not supported |
+| `oidcc-scope-phone` | warning | the scope `phone` is supported, but the user of the suite has no verified phone number, so the claims are left out |
 | `oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported` | skipped | request objects are refused, which is allowed |
 | `oidcc-prompt-login`, `oidcc-max-age-1` | review | a person looks at the screenshot of the second sign-in page |
 | `oidcc-ensure-registered-redirect-uri`, `oidcc-ensure-request-object-with-redirect-uri` | review | a person looks at the screenshot of the error page |

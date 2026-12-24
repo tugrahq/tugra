@@ -114,7 +114,11 @@ func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access)
 type Profile struct {
 	Subject, Email, Username, Name string
 	EmailVerified                  bool
-	Roles, Permissions             []string
+	// Phone is the phone number of the user in E.164 form, empty if there is
+	// none. The claims of it are given under the scope phone only.
+	Phone              string
+	PhoneVerified      bool
+	Roles, Permissions []string
 	// RolesOnly leaves the permissions claim out.
 	RolesOnly bool
 	// Metadata is the part of the user's metadata that the tenant puts into
@@ -123,7 +127,8 @@ type Profile struct {
 }
 
 // Claims returns the claims that the granted scopes give: sub for openid, the
-// profile claims for profile and the email claims for email. It never holds a
+// profile claims for profile, the email claims for email and the phone claims
+// for phone. It never holds a
 // permission of Tugra itself, because these tokens are for applications.
 func (p Profile) Claims(scopes []string) map[string]any {
 	claims := map[string]any{"sub": p.Subject}
@@ -145,6 +150,10 @@ func (p Profile) Claims(scopes []string) map[string]any {
 	if slices.Contains(scopes, "email") && p.Email != "" {
 		claims["email"] = p.Email
 		claims["email_verified"] = p.EmailVerified
+	}
+	if slices.Contains(scopes, "phone") && p.Phone != "" {
+		claims["phone_number"] = p.Phone
+		claims["phone_number_verified"] = p.PhoneVerified
 	}
 	return claims
 }

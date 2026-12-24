@@ -269,6 +269,41 @@ var (
 		Name: "enrolment_proof",
 		User: Rule{Max: 20, Window: time.Hour, Lockout: time.Hour},
 	}
+	// SMSTest limits the test messages to the SMS webhook of the management
+	// API: per caller, per number and per tenant. Each one costs a text message.
+	SMSTest = Purpose{
+		Name:    "sms_test",
+		User:    Rule{Max: 5, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 20, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
+	// PhoneCode limits the codes that are sent to a phone number, per user, per
+	// number, per IP address and per tenant, by the hour. Every code is a text
+	// message that costs money, and a flood is also a way to harass a number.
+	PhoneCode = Purpose{
+		Name:    "phone_code",
+		User:    Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Address: Rule{Max: 3, Window: time.Hour, Lockout: time.Hour},
+		Source:  Rule{Max: 10, Window: time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 300, Window: time.Hour, Lockout: 10 * time.Minute},
+	}
+	// PhoneCodeDaily is the cap of a day for the same counters, so that the
+	// hourly rules cannot be spread out to pump traffic to premium numbers:
+	// per user, per number, per IP address and per tenant.
+	PhoneCodeDaily = Purpose{
+		Name:    "phone_code_daily",
+		User:    Rule{Max: 10, Window: 24 * time.Hour, Lockout: time.Hour},
+		Address: Rule{Max: 10, Window: 24 * time.Hour, Lockout: time.Hour},
+		Source:  Rule{Max: 30, Window: 24 * time.Hour, Lockout: time.Hour},
+		Tenant:  Rule{Max: 1000, Window: 24 * time.Hour, Lockout: time.Hour},
+	}
+	// PhoneProof limits the codes that are tried for a phone number, per user,
+	// whatever the code. A code allows five tries itself; this bounds what is
+	// asked when there is no code.
+	PhoneProof = Purpose{
+		Name: "phone_proof",
+		User: Rule{Max: 20, Window: time.Hour, Lockout: time.Hour},
+	}
 	// EmailVerification limits requests for a new verification email.
 	EmailVerification = Purpose{
 		Name:    "email_verification",

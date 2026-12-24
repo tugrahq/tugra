@@ -15,8 +15,12 @@
     "reason": "As oidcc-scope-email."
   },
   "oidcc-scope-address": {"result": "SKIPPED", "reason": "The scope address is not supported."},
-  "oidcc-scope-phone": {"result": "SKIPPED", "reason": "The scope phone is not supported."},
-  "oidcc-scope-all": {"result": "SKIPPED", "reason": "The scopes address and phone are not supported."},
+  "oidcc-scope-phone": {
+    "result": "WARNING",
+    "conditions": ["VerifyScopesReturnedInUserInfoClaims"],
+    "reason": "The scope phone is supported, but the user of the suite has no verified phone number, so the claims are optional and left out."
+  },
+  "oidcc-scope-all": {"result": "SKIPPED", "reason": "The scope address is not supported."},
   "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported": {
     "result": "SKIPPED",
     "reason": "Request objects are refused as unsupported, which the test allows."
