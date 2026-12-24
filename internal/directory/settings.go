@@ -61,6 +61,10 @@ type Settings struct {
 	// unless the tenant sets it. Empty is only valid when settings are replaced:
 	// the current value then stays.
 	AccountPage AccountPagePolicy
+	// TokenClaims says which authorization claims go into tokens. It is both
+	// roles and permissions unless the tenant sets it. Empty is only valid when
+	// settings are replaced: the current value then stays.
+	TokenClaims TokenClaimsPolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -68,7 +72,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -103,8 +107,36 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
+	if s.TokenClaims != "" {
+		if err := ValidTokenClaimsPolicy(s.TokenClaims); err != nil {
+			return err
+		}
+	}
 	return validateBranding(s.Branding)
 }
+
+// TokenClaimsPolicy says which authorization claims a tenant puts into tokens.
+type TokenClaimsPolicy string
+
+// The two values of the setting.
+const (
+	// TokenClaimsFull puts the roles and the permissions into tokens.
+	TokenClaimsFull TokenClaimsPolicy = "roles_and_permissions"
+	// TokenClaimsRolesOnly puts the roles into tokens and leaves the
+	// permissions out.
+	TokenClaimsRolesOnly TokenClaimsPolicy = "roles_only"
+)
+
+// ValidTokenClaimsPolicy checks the value of the setting.
+func ValidTokenClaimsPolicy(p TokenClaimsPolicy) error {
+	if p != TokenClaimsFull && p != TokenClaimsRolesOnly {
+		return fmt.Errorf("%w: token_claims is roles_and_permissions or roles_only", ErrInvalid)
+	}
+	return nil
+}
+
+// RolesOnly says whether the tenant leaves the permissions out of tokens.
+func (s Settings) RolesOnly() bool { return s.TokenClaims == TokenClaimsRolesOnly }
 
 // AccountPagePolicy says whether a tenant serves the built-in account page.
 type AccountPagePolicy string
@@ -247,6 +279,7 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 
 		SecurityNotices: NoticePolicy(row.SecurityNotices),
 		AccountPage:     AccountPagePolicy(row.AccountPage),
+		TokenClaims:     TokenClaimsPolicy(row.TokenClaims),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -285,6 +318,7 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 			MfaPolicy:            string(s.MFA),
 			SecurityNotices:      string(s.SecurityNotices),
 			AccountPage:          string(s.AccountPage),
+			TokenClaims:          string(s.TokenClaims),
 		})
 		return translate(err)
 	})

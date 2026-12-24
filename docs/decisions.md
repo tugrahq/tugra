@@ -97,6 +97,17 @@ Not chosen: the double-submit cookie (a second cookie to keep apart) and a token
 - The panel is served at `/admin/`, and `TUGRA_PANEL_ENABLED=false` turns it off. The web project has no component library and no linter beyond the strict TypeScript check; the dependencies are React, React DOM, Vite, TypeScript, the Vite React plugin, Vitest and the type packages of React. The Node major is raised by hand, together with CI and the `Dockerfile`.
 - Committing the assets was not chosen: generated files cannot be reviewed, and a dependency update would leave them stale.
 
+## Roles-only token claims
+
+Tokens carry `roles` and `permissions` by default. A tenant with many permissions per role gets large tokens, so the tenant setting `token_claims` can be `roles_only`. Details are in [tokens.md](tokens.md#roles-only). Where that page is silent:
+
+- **Left out, not empty.** With `roles_only` the `permissions` claim is absent. An empty list would say that the user has no permissions, and an application that only checks the list would deny everything or, worse, a library that treats a missing claim as "unknown" would be handed a wrong answer. Absent says "not in this token".
+- **The management audience is not touched.** Tokens for `tugra` keep their `tugra:` permissions. The setting is about the application's permissions, and a management token never carries those. The management API reads the permissions from the database anyway.
+- **One switch for every token.** Access token, ID token, UserInfo and machine tokens follow the same value, so an application cannot see two shapes for one user. There is no per-client override: a client that needs permissions can resolve them from the roles like the others.
+- **No introspection added.** The planned alternative, to resolve permissions by introspection, needs an endpoint that Tugra does not have (see [Tokens](tokens.md#verifying-access-tokens)). `GET .../roles` of the management API lists the roles with their permissions, for an application that wants to load the mapping.
+- **Name and values.** `token_claims` with `roles_and_permissions` and `roles_only`, so a third value can come without a new setting. The admin panel shows it as an on/off switch, "Permissions in tokens". An empty value in a replacing request keeps the current one, as for `account_page`.
+- **Storage.** A `text` column with a check on tenants, default `roles_and_permissions`, so a replica of the previous release keeps putting both claims in until it is upgraded.
+
 ## Account lockout by address
 
 A lock of 5 attempts for each account lets anybody who knows a login keep its owner out for ever, with one request every 15 minutes from anywhere. The counters are now of two kinds:

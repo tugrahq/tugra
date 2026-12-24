@@ -505,8 +505,13 @@ func (s *tokenServer) ClientCredentialsExchange(ctx context.Context, r *op.Clien
 			Details: map[string]any{"audience": audience},
 		})
 	}
+	settings, err := directory.GetSessionSettings(ctx, s.pool, iss.tenant)
+	if err != nil {
+		return nil, s.fail("cannot read the settings of the tenant", iss.tenant, err)
+	}
 	accessToken, err := s.issuer.Access(ctx, iss.tenant, iss.url, token.Access{
 		Subject: c.ID, Audience: audience, ClientID: c.ID, Roles: access.Roles, Permissions: access.Permissions,
+		RolesOnly: settings.RolesOnly(),
 	})
 	if err != nil {
 		return nil, s.fail("cannot sign the access token", iss.tenant, err)

@@ -47,6 +47,11 @@ type Access struct {
 	Email, Username, Name string
 	Roles, Permissions    []string
 
+	// RolesOnly leaves the permissions claim out, for a tenant that puts only
+	// the roles into tokens. A token for the management audience keeps its
+	// permissions: they are what that audience reads.
+	RolesOnly bool
+
 	// Metadata is the part of the user's metadata that the tenant puts into
 	// tokens. It is left out if empty.
 	Metadata map[string]any
@@ -74,15 +79,17 @@ func NewIssuer(store *keys.Store) *Issuer {
 func (i *Issuer) Access(ctx context.Context, tenant, issuerURL string, a Access) (string, error) {
 	now := time.Now()
 	claims := map[string]any{
-		"iss":         issuerURL,
-		"sub":         a.Subject,
-		"aud":         a.Audience,
-		"client_id":   a.ClientID,
-		"jti":         rand.Text(),
-		"iat":         now.Unix(),
-		"exp":         now.Add(AccessLifetime).Unix(),
-		"roles":       list(a.Roles),
-		"permissions": permissionsFor(a.Audience, a.Permissions),
+		"iss":       issuerURL,
+		"sub":       a.Subject,
+		"aud":       a.Audience,
+		"client_id": a.ClientID,
+		"jti":       rand.Text(),
+		"iat":       now.Unix(),
+		"exp":       now.Add(AccessLifetime).Unix(),
+		"roles":     list(a.Roles),
+	}
+	if !a.RolesOnly || a.Audience == directory.ManagementAudience {
+		claims["permissions"] = permissionsFor(a.Audience, a.Permissions)
 	}
 	for name, value := range map[string]string{
 		"sid": a.SessionID, "scope": a.Scope, "email": a.Email, "preferred_username": a.Username, "name": a.Name,
@@ -108,6 +115,8 @@ type Profile struct {
 	Subject, Email, Username, Name string
 	EmailVerified                  bool
 	Roles, Permissions             []string
+	// RolesOnly leaves the permissions claim out.
+	RolesOnly bool
 	// Metadata is the part of the user's metadata that the tenant puts into
 	// tokens.
 	Metadata map[string]any
@@ -120,7 +129,9 @@ func (p Profile) Claims(scopes []string) map[string]any {
 	claims := map[string]any{"sub": p.Subject}
 	if slices.Contains(scopes, "profile") {
 		claims["roles"] = list(p.Roles)
-		claims["permissions"] = permissionsFor("", p.Permissions)
+		if !p.RolesOnly {
+			claims["permissions"] = permissionsFor("", p.Permissions)
+		}
 		if p.Name != "" {
 			claims["name"] = p.Name
 		}

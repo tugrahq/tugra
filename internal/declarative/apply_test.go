@@ -843,3 +843,30 @@ func TestAccountPageOfATenantIsAppliedAndLocked(t *testing.T) {
 		t.Errorf("%v %v", actions(r), on())
 	}
 }
+
+func TestTokenClaimsOfATenantAreAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	rolesOnly := func() bool {
+		t.Helper()
+		s, err := directory.GetSessionSettings(ctx, pool, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.RolesOnly()
+	}
+	only := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      token_claims: roles_only\n", 1)
+	if r := mustApply(t, pool, only); !has(r, "created tenant acme") || !rolesOnly() {
+		t.Fatalf("%v %v", actions(r), rolesOnly())
+	}
+	if again := mustApply(t, pool, only); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	if err := directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) || !rolesOnly() {
+		t.Errorf("%v %v", err, rolesOnly())
+	}
+	// A key that the file leaves out is the default.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || rolesOnly() {
+		t.Errorf("%v %v", actions(r), rolesOnly())
+	}
+}

@@ -64,6 +64,8 @@ export interface TenantSettings {
   securityNotices: Switch;
   /** The built-in account page is served. */
   accountPage: Switch;
+  /** Tokens carry the permissions (on) or only the roles (off, API value `roles_only`). */
+  tokenPermissions: Switch;
   claims: string[];
   pageTitle: string;
   /** As the server sent it. It is shown only after `safeLogo` has accepted it. */
@@ -84,6 +86,7 @@ export function readSettings(o: Raw): TenantSettings {
     // `on` is the default of the server, so an answer without the field reads as on.
     securityNotices: text(o, "security_notices") === "off" ? "off" : "on",
     accountPage: text(o, "account_page") === "off" ? "off" : "on",
+    tokenPermissions: text(o, "token_claims") === "roles_only" ? "off" : "on",
     claims: strings(o, "token_metadata_claims"),
     pageTitle: text(o, "page_title"),
     logo: text(o, "logo"),
@@ -109,6 +112,7 @@ export function settingsBody(current: TenantSettings, patch: Partial<TenantSetti
   body.mfa = s.mfa;
   body.security_notices = s.securityNotices;
   body.account_page = s.accountPage;
+  body.token_claims = s.tokenPermissions === "off" ? "roles_only" : "roles_and_permissions";
   if (s.pageTitle !== "") {
     body.page_title = s.pageTitle;
   }
