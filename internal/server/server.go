@@ -41,6 +41,9 @@ type Options struct {
 	SignInMFA, SignInMFAEnroll, SignInMFAConfirm IssuerHandler
 	MFAEnroll, MFAConfirm, MFARemove             IssuerHandler
 	SignInMFAEnrolCode, MFAEnrolCode             IssuerHandler
+	// SignInSocial and SignInSocialNonce are the native sign-in with the ID token
+	// of Google or Apple. Both may be nil, and then the path is not served.
+	SignInSocial, SignInSocialNonce IssuerHandler
 	// Revoke is the revocation endpoint of every issuer. It may be nil, and then
 	// discovery does not name the endpoint. TokenPreflight answers its preflight
 	// requests too.

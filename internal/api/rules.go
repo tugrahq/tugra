@@ -143,6 +143,7 @@ var rules = map[string]map[string]any{
 	"from_name":         {"maxLength": mail.MaxFromName, "pattern": directory.NoControlPattern},
 	"domain":            {"maxLength": mail.MaxHost, "pattern": mail.HostNamePattern},
 	"domains":           {"maxItems": mail.MaxDomains},
+	"idp_client_ids":    {"maxItems": idpstore.MaxAdditionalClientIDs, "uniqueItems": true},
 	"idp_client_id":     {"minLength": 1, "maxLength": idpstore.MaxClientID, "pattern": idpstore.ClientIDPattern},
 	"idp_client_secret": {"maxLength": idpstore.MaxClientSecret, "pattern": directory.NoControlPattern},
 	"idp_apple_id":      {"maxLength": idpstore.MaxAppleID, "pattern": optional(idpstore.AppleIDPattern)},

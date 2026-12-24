@@ -287,3 +287,42 @@ func TestDatabaseErrors(t *testing.T) {
 		t.Error("issue: no error")
 	}
 }
+
+func TestSeenIsTrueOnce(t *testing.T) {
+	f := newFixture(t)
+	pool, s := f.pool, f.store
+	if first, err := s.Seen(ctx, "acme", "native_token", "a-value", time.Minute); err != nil || !first {
+		t.Fatalf("first = %v, %v", first, err)
+	}
+	if first, err := s.Seen(ctx, "acme", "native_token", "a-value", time.Minute); err != nil || first {
+		t.Fatalf("second = %v, %v", first, err)
+	}
+	// Another value, another purpose and another tenant are other things.
+	for _, c := range [][3]string{{"acme", "native_token", "b-value"}, {"acme", "other", "a-value"}, {"globex", "native_token", "a-value"}} {
+		if first, err := s.Seen(ctx, c[0], c[1], c[2], time.Minute); err != nil || !first {
+			t.Errorf("%v = %v, %v", c, first, err)
+		}
+	}
+	for _, bad := range [][3]string{{"", "p", "v"}, {"acme", "", "v"}, {"acme", "p", ""}} {
+		if _, err := s.Seen(ctx, bad[0], bad[1], bad[2], time.Minute); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if _, err := s.Seen(ctx, "acme", "p", "v", 0); err == nil {
+		t.Error("a zero ttl was accepted")
+	}
+	// Only a hash is stored, and the row ends with the ttl like any token.
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM one_time_tokens WHERE encode(hash, 'escape') LIKE '%a-value%'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the value is stored: %d, %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE one_time_tokens SET expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := onetime.Purge(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM one_time_tokens`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("rows after the purge: %d, %v", n, err)
+	}
+}

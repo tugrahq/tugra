@@ -32,7 +32,7 @@ func (c *call) redirectURI(provider string) string {
 
 func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 	return identityProviderBody{
-		Provider: s.Provider, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp,
+		Provider: s.Provider, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: s.AdditionalClientIDs,
 		TeamID: s.TeamID, KeyID: s.KeyID,
 		ClientSecretSet: s.ClientSecretSet, PrivateKeySet: s.PrivateKeySet, Locked: s.Locked,
 		RedirectURI: c.redirectURI(s.Provider),
@@ -82,11 +82,12 @@ func putIdentityProvider(c *call) (any, error) {
 	}
 	cfg := idpstore.Config{
 		Provider: provider, ClientID: in.ClientID, Enabled: in.Enabled, AllowSignUp: in.AllowSignUp,
-		ClientSecret: []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
+		AdditionalClientIDs: in.AdditionalClientIDs,
+		ClientSecret:        []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
 	}
 	// No secret is part of the details, and neither is the client id: the event
 	// says that there is one.
-	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != ""}
+	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs)}
 	if err := store.Put(c.ctx(), c.tenant, cfg); err != nil {
 		return nil, err
 	}

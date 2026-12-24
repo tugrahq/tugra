@@ -108,6 +108,14 @@ func (s *Service) StartWith(ctx context.Context, tenant, issuerURL string, user 
 	return tokens, err
 }
 
+// StartFederated is StartWith for a user who signed in with an identity
+// provider ("google" or "apple"): the tokens, also after a refresh, carry the
+// claim idp.
+func (s *Service) StartFederated(ctx context.Context, tenant, issuerURL string, user directory.User, client directory.Client, audience string, amr []string, idp string) (Tokens, error) {
+	tokens, _, err := s.start(ctx, tenant, issuerURL, user, client, audience, pgtype.UUID{}, nil, Login{}, amr, idp)
+	return tokens, err
+}
+
 // StartInSSO is Start for a sign-in in a browser: the session belongs to the
 // single sign-on session, keeps the granted scopes and has the amr of that
 // session. Ending that session ends
@@ -142,7 +150,7 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 			started, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID, Scopes: slices.Concat([]string{}, scopes)})
 			sid, amr, idp = started.ID, started.Amr, started.Idp.String
 		} else {
-			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, Amr: amr})
+			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, Amr: amr, Idp: idp})
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return directory.ErrNotFound

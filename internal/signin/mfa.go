@@ -59,6 +59,9 @@ type challenge struct {
 	Kind     string `json:"kind"`
 	Client   string `json:"client"`
 	Audience string `json:"audience"`
+	// IDP is google or apple for a challenge of a native sign-in: the session
+	// that it ends with is federated, not a password one.
+	IDP string `json:"idp,omitempty"`
 }
 
 type challengeResponse struct {
@@ -101,7 +104,7 @@ type selfRequest struct {
 
 // challenged answers a sign-in whose password was right but that needs a
 // second step, and returns true. It returns false if the user needs none.
-func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user directory.User, audience string) bool {
+func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user directory.User, audience, idp string) bool {
 	confirmed, err := e.factors.Confirmed(r.Context(), tenant, user.ID)
 	var policy directory.MFAPolicy
 	if err == nil && !confirmed {
@@ -119,7 +122,7 @@ func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant str
 	default:
 		return false
 	}
-	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience})
+	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience, IDP: idp})
 	// Replace: one open challenge per user, so that repeated sign-ins leave
 	// nothing behind.
 	value, err := e.challenges.Issue(r.Context(), onetime.Params{
@@ -173,7 +176,11 @@ func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuer
 		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
 		return
 	}
-	tokens, err := e.sessions.StartWith(r.Context(), tenant, issuerURL, directory.User{ID: user}, client, audience, session.PasswordAndTOTP)
+	amr := session.PasswordAndTOTP
+	if data.IDP != "" {
+		amr = session.FederatedAndTOTP
+	}
+	tokens, err := e.sessions.StartFederated(r.Context(), tenant, issuerURL, directory.User{ID: user}, client, audience, amr, data.IDP)
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		e.recordFailure(r, tenant, "user.sign_in", client, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
@@ -185,7 +192,7 @@ func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuer
 	}
 	subject := directory.UUIDString(user)
 	e.record(r, tenant, "user.sign_in", audit.Success, audit.Actor{Type: audit.User, ID: subject, Realm: tenant},
-		audit.Target{Type: "user", ID: subject}, map[string]any{"client": client.ID, "audience": audience, "amr": session.PasswordAndTOTP})
+		audit.Target{Type: "user", ID: subject}, signInDetails(client, audience, amr, data.IDP))
 	reply(w, http.StatusOK, signInResponse{
 		Status: "authenticated", AccessToken: tokens.Access, RefreshToken: tokens.Refresh,
 		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),

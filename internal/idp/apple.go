@@ -32,6 +32,7 @@ const (
 // the team id, the key id and the .p8 key.
 func NewApple(ep Endpoints, client *http.Client, opts ...Option) Provider {
 	p := newProvider("apple", "form_post", appleScopes, applePKCE, nil, ep, client, collect(opts))
+	p.hashedNonce = true
 	o := collect(opts)
 	maker := newAppleSecretMaker()
 	p.clientAuth = func(cfg ClientConfig, form url.Values) error {

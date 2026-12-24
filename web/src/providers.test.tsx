@@ -91,7 +91,7 @@ test("a stored secret is asked for again only when the application at the provid
 });
 
 test("a new provider starts on and with sign-up off", () => {
-  expect(providerFormOf(null)).toEqual({ enabled: true, clientId: "", secret: "", teamId: "", keyId: "", allowSignUp: false });
+  expect(providerFormOf(null)).toEqual({ enabled: true, clientId: "", secret: "", teamId: "", keyId: "", allowSignUp: false, additionalClientIds: "" });
 });
 
 test("the body names only what the provider has, and a blank secret is left out", () => {
@@ -106,6 +106,15 @@ test("the body names only what the provider has, and a blank secret is left out"
     private_key: "-----BEGIN PRIVATE KEY-----",
   });
   expect(providerBody("apple", { ...providerFormOf(apple) })).not.toHaveProperty("private_key");
+});
+
+test("the client ids of native apps are read, shown one per line and sent as a list", () => {
+  const withIds = readProvider({ provider: "google", client_id: "w", additional_client_ids: ["a.example", 5, "b.example"] }) as Provider;
+  expect(withIds.additionalClientIds).toEqual(["a.example", "b.example"]);
+  expect(google.additionalClientIds).toEqual([]);
+  expect(providerFormOf(withIds).additionalClientIds).toBe("a.example\nb.example");
+  const body = providerBody("google", { ...providerFormOf(null), clientId: "w", additionalClientIds: " a.example \r\n\n b.example\n" });
+  expect(body.additional_client_ids).toEqual(["a.example", "b.example"]);
 });
 
 test("the expected redirect address is built from the origin and the tenant", () => {

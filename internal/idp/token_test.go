@@ -224,3 +224,55 @@ func FuzzParseAppleUser(f *testing.F) {
 		_ = fmt.Sprint(got)
 	})
 }
+
+func TestAdditionalAudiencesAndAuthorizedParty(t *testing.T) {
+	r := rules()
+	r.extraAudiences = []string{"android-1", "ios-1"}
+	for _, tc := range []struct {
+		name string
+		mod  map[string]any
+		ok   bool
+	}{
+		{"extra audience alone", map[string]any{"aud": "ios-1"}, true},
+		{"web client as aud, app as azp", map[string]any{"aud": "client-1", "azp": "android-1"}, true},
+		{"extra audience, azp the web client", map[string]any{"aud": "ios-1", "azp": "client-1"}, true},
+		{"azp of nobody we know", map[string]any{"aud": "client-1", "azp": "evil-1"}, false},
+		{"azp of nobody we know, extra aud", map[string]any{"aud": "ios-1", "azp": "evil-1"}, false},
+		{"two audiences, no azp", map[string]any{"aud": []string{"client-1", "ios-1"}, "azp": nil}, false},
+		{"two audiences, azp ours", map[string]any{"aud": []string{"other-1", "ios-1"}, "azp": "ios-1"}, true},
+		{"two audiences, azp not ours", map[string]any{"aud": []string{"ios-1", "other-1"}, "azp": "other-1"}, false},
+		{"audience that is not listed", map[string]any{"aud": "ios-2"}, false},
+		{"empty audience", map[string]any{"aud": ""}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := decodeClaims(claimsJSON(tc.mod))
+			if err == nil {
+				err = r.check(c, t0)
+			}
+			if tc.ok != (err == nil) {
+				t.Fatalf("err = %v, want ok = %v", err, tc.ok)
+			}
+		})
+	}
+	// Without the list the extra audience is refused.
+	c, _ := decodeClaims(claimsJSON(map[string]any{"aud": "ios-1"}))
+	if err := rules().check(c, t0); err == nil {
+		t.Error("an audience that is not configured was accepted")
+	}
+}
+
+func TestAlternativeNonce(t *testing.T) {
+	r := rules()
+	r.altNonce = "hashed-1"
+	for nonce, ok := range map[string]bool{"nonce-1": true, "hashed-1": true, "hashed-2": false, "": false} {
+		c, _ := decodeClaims(claimsJSON(map[string]any{"nonce": nonce}))
+		if err := r.check(c, t0); (err == nil) != ok {
+			t.Errorf("nonce %q: err = %v, want ok = %v", nonce, err, ok)
+		}
+	}
+	// No alternative: the hash is not a second value.
+	c, _ := decodeClaims(claimsJSON(map[string]any{"nonce": "hashed-1"}))
+	if err := rules().check(c, t0); err == nil {
+		t.Error("an alternative nonce was accepted without being set")
+	}
+}

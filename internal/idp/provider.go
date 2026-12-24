@@ -2,6 +2,8 @@ package idp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -25,8 +27,11 @@ type provider struct {
 	extra              url.Values // fixed extra parameters of the authorization request
 	reauth             url.Values // replaces extra when the person must sign in again; nil if the provider cannot
 	ep                 Endpoints
-	fetch              *fetcher
-	ver                *verifier
+	// hashedNonce: the native SDK is given the SHA-256 of the nonce, and the
+	// token carries that (Apple). Google's carries the nonce as it is.
+	hashedNonce bool
+	fetch       *fetcher
+	ver         *verifier
 	// clientAuth adds the client credentials to the token request.
 	clientAuth func(cfg ClientConfig, form url.Values) error
 }
@@ -130,6 +135,19 @@ func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirec
 	}
 	// The access token of the provider is not read and is dropped with the body.
 	return p.ver.verify(ctx, tr.IDToken, cfg.ClientID, nonce)
+}
+
+// VerifyIDToken validates the ID token of a native app. See Provider.
+func (p *provider) VerifyIDToken(ctx context.Context, cfg ClientConfig, idToken, nonce string) (Claims, error) {
+	if cfg.ClientID == "" {
+		return Claims{}, ErrBadClient
+	}
+	rules := tokenRules{audience: cfg.ClientID, extraAudiences: cfg.AdditionalClientIDs, nonce: nonce}
+	if p.hashedNonce && nonce != "" {
+		sum := sha256.Sum256([]byte(nonce))
+		rules.altNonce = hex.EncodeToString(sum[:])
+	}
+	return p.ver.verifyWith(ctx, idToken, rules)
 }
 
 // NewGoogle returns the Google provider with the given endpoints (use the

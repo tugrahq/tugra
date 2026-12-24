@@ -372,3 +372,32 @@ func TestIdentityRoutesAuthorisationMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityProviderAdditionalClientIDs(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers"
+	body := google(googleSecret)
+	body["additional_client_ids"] = []string{"android.apps.example", "ios.apps.example"}
+	put := f.expect(t, 200, f.root, "PUT", base+"/google", body)
+	got, _ := put.body["additional_client_ids"].([]any)
+	if len(got) != 2 || got[0] != "android.apps.example" || got[1] != "ios.apps.example" {
+		t.Errorf("put: %s", put.raw)
+	}
+	if r := f.expect(t, 200, f.root, "GET", base+"/google", nil); len(r.body["additional_client_ids"].([]any)) != 2 {
+		t.Errorf("get: %s", r.raw)
+	}
+	// A provider without the list says so with an empty list, not with null.
+	f.expect(t, 200, f.root, "PUT", base+"/apple", apple(appleKey(t)))
+	if r := f.expect(t, 200, f.root, "GET", base+"/apple", nil); r.body["additional_client_ids"] == nil {
+		t.Errorf("apple: %s", r.raw)
+	}
+	for name, ids := range map[string]any{
+		"twice": []string{"a.example", "a.example"}, "the client id": []string{googleID}, "a space": []string{"a b"},
+		"too many": []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"},
+	} {
+		bad := google(googleSecret)
+		bad["additional_client_ids"] = ids
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/google", bad)
+		_ = name
+	}
+}

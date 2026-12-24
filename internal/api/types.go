@@ -74,6 +74,8 @@ type identityProviderInput struct {
 	ClientID    string `json:"client_id" doc:"the client id of the application at Google, or the Services ID of Apple" rule:"idp_client_id"`
 	AllowSignUp bool   `json:"allow_sign_up,omitempty" doc:"whether a person who has no account may sign in with the provider and so get one; false if left out"`
 
+	AdditionalClientIDs []string `json:"additional_client_ids,omitempty" doc:"more audiences that the ID token of a native app may have: the Android and iOS client ids of Google, the bundle id of an iOS app for Apple; at most 10, used by the native sign-in only (POST /sign-in/social)" rule:"idp_client_ids" item:"idp_client_id"`
+
 	ClientSecret string `json:"client_secret,omitempty" doc:"Google only, write only; left out, the stored secret stays if client_id does, and a changed client_id needs a new one" rule:"idp_client_secret"`
 
 	TeamID     string `json:"team_id,omitempty" doc:"Apple only: the team id, letters and digits" rule:"idp_apple_id"`
@@ -86,8 +88,11 @@ type identityProviderBody struct {
 	Enabled     bool   `json:"enabled"`
 	ClientID    string `json:"client_id"`
 	AllowSignUp bool   `json:"allow_sign_up"`
-	TeamID      string `json:"team_id,omitempty" doc:"Apple only"`
-	KeyID       string `json:"key_id,omitempty" doc:"Apple only"`
+
+	AdditionalClientIDs []string `json:"additional_client_ids" doc:"the extra audiences of the native sign-in; empty if there are none"`
+
+	TeamID string `json:"team_id,omitempty" doc:"Apple only"`
+	KeyID  string `json:"key_id,omitempty" doc:"Apple only"`
 
 	ClientSecretSet bool `json:"client_secret_set" doc:"a Google client secret is stored; it is never returned"`
 	PrivateKeySet   bool `json:"private_key_set" doc:"an Apple private key is stored; it is never returned"`

@@ -542,7 +542,7 @@ func (a *applier) releaseSMTP() error {
 func (a *applier) defineIdentityProviders(t Tenant) error {
 	for _, p := range t.IdentityProviders {
 		a.want[object{t.ID, kindIdentityProvider, p.Provider}] = true
-		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, TeamID: p.TeamID, KeyID: p.KeyID}
+		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, AdditionalClientIDs: p.AdditionalClientIDs, TeamID: p.TeamID, KeyID: p.KeyID}
 		if p.Provider == idpstore.Google {
 			cfg.ClientSecret = []byte(p.Secret.Reveal())
 		} else {

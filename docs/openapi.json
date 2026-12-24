@@ -541,6 +541,13 @@
       "identityProviderBody": {
         "additionalProperties": false,
         "properties": {
+          "additional_client_ids": {
+            "description": "the extra audiences of the native sign-in; empty if there are none",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "allow_sign_up": {
             "type": "boolean"
           },
@@ -587,6 +594,7 @@
           "enabled",
           "client_id",
           "allow_sign_up",
+          "additional_client_ids",
           "client_secret_set",
           "private_key_set",
           "locked",
@@ -597,6 +605,19 @@
       "identityProviderInput": {
         "additionalProperties": false,
         "properties": {
+          "additional_client_ids": {
+            "description": "more audiences that the ID token of a native app may have: the Android and iOS client ids of Google, the bundle id of an iOS app for Apple; at most 10, used by the native sign-in only (POST /sign-in/social)",
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[\\x21-\\x7e]{1,255}$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
           "allow_sign_up": {
             "description": "whether a person who has no account may sign in with the provider and so get one; false if left out",
             "nullable": true,

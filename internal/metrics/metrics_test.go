@@ -159,3 +159,20 @@ func TestIDPRequestsAreTimedWithFixedLabels(t *testing.T) {
 		t.Error("a caller value became a label")
 	}
 }
+
+func TestSocialNativeSignInsHaveFixedLabels(t *testing.T) {
+	m := metrics.New(nil)
+	m.SocialNativeSignIn("google", "success")
+	m.SocialNativeSignIn("apple", "token_replayed")
+	m.SocialNativeSignIn("evil", "invented")
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_social_native_sign_ins_total{provider="google",result="success"} 1`,
+		`tugra_social_native_sign_ins_total{provider="apple",result="token_replayed"} 1`,
+		`tugra_social_native_sign_ins_total{provider="other",result="other"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+}

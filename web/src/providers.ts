@@ -40,6 +40,8 @@ export interface Provider {
   /** The client id at Google, or the Services ID at Apple. */
   clientId: string;
   allowSignUp: boolean;
+  /** More audiences of the native sign-in: the Android and iOS client ids, the bundle id of an iOS app. */
+  additionalClientIds: string[];
   teamId: string;
   keyId: string;
   /** A client secret (Google) or a private key (Apple) is stored. It is never sent to the panel. */
@@ -60,6 +62,7 @@ export function readProvider(o: Raw): Provider | null {
     enabled: o.enabled === true,
     clientId: text(o, "client_id"),
     allowSignUp: o.allow_sign_up === true,
+    additionalClientIds: Array.isArray(o.additional_client_ids) ? o.additional_client_ids.filter((v): v is string => typeof v === "string") : [],
     teamId: text(o, "team_id"),
     keyId: text(o, "key_id"),
     secretSet: o.client_secret_set === true || o.private_key_set === true,
@@ -77,6 +80,16 @@ export interface ProviderForm {
   teamId: string;
   keyId: string;
   allowSignUp: boolean;
+  /** One client id per line. */
+  additionalClientIds: string;
+}
+
+/** The ids of a text with one per line: trimmed, no empty lines. */
+export function clientIdLines(value: string): string[] {
+  return value
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
 }
 
 export function providerFormOf(stored: Provider | null): ProviderForm {
@@ -87,6 +100,7 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
     teamId: stored?.teamId ?? "",
     keyId: stored?.keyId ?? "",
     allowSignUp: stored?.allowSignUp ?? false,
+    additionalClientIds: (stored?.additionalClientIds ?? []).join("\n"),
   };
 }
 
@@ -112,6 +126,10 @@ export function secretNeeded(name: ProviderName, stored: Provider | null, form: 
 /** The body of a PUT. A blank secret is left out, which keeps the stored one. */
 export function providerBody(name: ProviderName, form: ProviderForm): Record<string, unknown> {
   const body: Record<string, unknown> = { enabled: form.enabled, client_id: form.clientId.trim(), allow_sign_up: form.allowSignUp };
+  const audiences = clientIdLines(form.additionalClientIds);
+  if (audiences.length > 0) {
+    body.additional_client_ids = audiences;
+  }
   const secret = form.secret.trim();
   if (name === "google") {
     if (secret !== "") {

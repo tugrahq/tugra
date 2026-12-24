@@ -57,6 +57,7 @@ type Endpoint struct {
 	audit         *audit.Recorder
 	logger        *slog.Logger
 	limiter       *ratelimit.Limiter
+	social        *SocialOptions
 	// ClientIP says where a request comes from, for the limit of the client
 	// authentication. Without it only the client is counted. Set it before the
 	// endpoint is used.
@@ -121,7 +122,7 @@ func (e *Endpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerU
 		return
 	}
 	user, ok := e.authenticateUser(w, r, client, "user.sign_in", tenant, req.Login, req.Password, req.IP)
-	if !ok || e.challenged(w, r, tenant, client, user, req.Audience) {
+	if !ok || e.challenged(w, r, tenant, client, user, req.Audience, "") {
 		return
 	}
 	tokens, err := e.sessions.Start(r.Context(), tenant, issuerURL, user, client, audience)

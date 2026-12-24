@@ -136,6 +136,16 @@ type tokenRules struct {
 	issuers  []string
 	audience string
 	nonce    string
+	// extraAudiences are more audiences that are as good as audience (the
+	// additional client ids of the native sign-in). altNonce is a second value
+	// that the nonce claim may have (the SHA-256 of nonce, see Apple).
+	extraAudiences []string
+	altNonce       string
+}
+
+// audienceOK says whether a is one of the audiences that are accepted.
+func (r tokenRules) audienceOK(a string) bool {
+	return a != "" && (a == r.audience || slices.Contains(r.extraAudiences, a))
 }
 
 // check applies the rules of the design: iss, aud (and azp), exp, iat, nbf with
@@ -144,10 +154,13 @@ func (r tokenRules) check(c rawClaims, now time.Time) error {
 	if !slices.Contains(r.issuers, c.iss) || c.iss == "" {
 		return invalid("issuer")
 	}
-	if r.audience == "" || !slices.Contains(c.aud, r.audience) {
+	if r.audience == "" || !slices.ContainsFunc(c.aud, r.audienceOK) {
 		return invalid("audience")
 	}
-	if (len(c.aud) > 1 && c.azp != r.audience) || (c.azp != "" && c.azp != r.audience) {
+	// OpenID Connect Core 3.1.3.7: with several audiences azp is needed, and
+	// when it is there it names a client that is ours. A Google token of an
+	// Android or iOS app has the web client as aud and the app as azp.
+	if (len(c.aud) > 1 && c.azp == "") || (c.azp != "" && !r.audienceOK(c.azp)) {
 		return invalid("authorized party")
 	}
 	if c.exp.IsZero() || now.After(c.exp.Add(clockSkew)) {
@@ -159,7 +172,7 @@ func (r tokenRules) check(c rawClaims, now time.Time) error {
 	if !c.nbf.IsZero() && c.nbf.After(now.Add(clockSkew)) {
 		return invalid("not valid yet")
 	}
-	if r.nonce == "" || c.nonce == "" || subtle.ConstantTimeCompare([]byte(c.nonce), []byte(r.nonce)) != 1 {
+	if r.nonce == "" || c.nonce == "" || (!sameNonce(c.nonce, r.nonce) && (r.altNonce == "" || !sameNonce(c.nonce, r.altNonce))) {
 		return invalid("nonce")
 	}
 	if !validSubject(c.sub) {
@@ -167,6 +180,8 @@ func (r tokenRules) check(c rawClaims, now time.Time) error {
 	}
 	return nil
 }
+
+func sameNonce(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 func validSubject(s string) bool {
 	if s == "" || len(s) > maxSubject || !utf8.ValidString(s) {
@@ -177,12 +192,16 @@ func validSubject(s string) bool {
 
 // claims turns checked raw claims into the claims of the layer.
 func (c rawClaims) claims() Claims {
-	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail}
+	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail, Expires: c.exp}
 	if strings.TrimSpace(c.email) != "" {
 		out.Email = identity.Normalize(c.email)
 	}
 	return out
 }
+
+// CleanName is cleanName for a display name that is not signed, such as the
+// one that a native app sends: see cleanName.
+func CleanName(s string) string { return cleanName(s) }
 
 // cleanName makes a display name safe to store and show: no control or invisible
 // characters, trimmed, at most 200 characters.
@@ -209,6 +228,12 @@ type verifier struct {
 // verify checks the signature (RS256 only, key by kid) and the rules, and
 // returns the claims.
 func (v *verifier) verify(ctx context.Context, raw, audience, nonce string) (Claims, error) {
+	return v.verifyWith(ctx, raw, tokenRules{audience: audience, nonce: nonce})
+}
+
+// verifyWith is verify with the audience and nonce rules of the caller. The
+// issuers are the ones of the provider.
+func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules) (Claims, error) {
 	if raw == "" || len(raw) > maxIDToken {
 		return Claims{}, invalid("no token or token too large")
 	}
@@ -232,7 +257,8 @@ func (v *verifier) verify(ctx context.Context, raw, audience, nonce string) (Cla
 	if err != nil {
 		return Claims{}, err
 	}
-	if err := (tokenRules{issuers: v.issuers, audience: audience, nonce: nonce}).check(rc, v.now()); err != nil {
+	rules.issuers = v.issuers
+	if err := rules.check(rc, v.now()); err != nil {
 		return Claims{}, err
 	}
 	return rc.claims(), nil

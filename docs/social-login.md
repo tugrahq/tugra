@@ -104,6 +104,77 @@ The access token and the ID token have the claim `amr`: `["fed"]`, or `["fed", "
 }
 ```
 
+## Native apps: sign in with an ID token
+
+A mobile app can use the SDK of Google or Apple and let the user choose an account in a system dialog. The SDK gives the app an **ID token**. The app sends it to **your backend**, and your backend sends it to Tugra, which checks it and returns tokens. The user needs no browser and no redirect.
+
+```
+app -> SDK of Google/Apple -> ID token -> your backend -> Tugra -> tokens
+```
+
+Only a backend may call Tugra here: the call is part of the [direct API](tokens.md#direct-api) and needs a confidential client with the `direct_sign_in` grant. A public client is not supported, see [decisions.md](decisions.md#native-id-token-exchange).
+
+**1. Settings.** Add the audiences of your apps to the provider (panel, API or file): `additional_client_ids`. At Google these are the Android and iOS client ids, at Apple the bundle id of the iOS app. The ID token has to be for `client_id` or one of them.
+
+**2. Get a nonce.** Your backend asks for one for each sign-in and gives it to the app:
+
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
+  -d '{"provider": "google"}' https://auth.example.com/t/acme/sign-in/social/nonce
+# {"nonce": "q3...", "expires_in": 300}
+```
+
+The nonce is valid for 5 minutes and for one use, and only for this client and this provider.
+
+**3. The app asks the SDK for a token with the nonce.** Google puts the nonce in the token as it is. Apple wants the SHA-256 of it, and Tugra accepts the hash in lowercase hex, or the nonce itself.
+
+iOS (Apple):
+
+```swift
+let request = ASAuthorizationAppleIDProvider().createRequest()
+request.requestedScopes = [.fullName, .email]
+request.nonce = sha256Hex(nonce)          // lowercase hex
+// after the sign-in: String(data: credential.identityToken!, encoding: .utf8)
+// credential.fullName is sent only the first time: send it as "name"
+```
+
+Android (Google, Credential Manager):
+
+```kotlin
+val option = GetGoogleIdOption.Builder()
+    .setServerClientId(WEB_CLIENT_ID)     // the client_id of the tenant, or one of additional_client_ids
+    .setNonce(nonce)                      // as Tugra gave it
+    .build()
+// after the sign-in: GoogleIdTokenCredential.createFrom(result.credential.data).idToken
+```
+
+iOS with Google works the same way: `GIDSignIn.sharedInstance.signIn(withPresenting:hint:additionalScopes:nonce:)` and `user.idToken?.tokenString`.
+
+**4. Your backend sends the token to Tugra:**
+
+```bash
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
+  -d '{"provider": "apple", "id_token": "eyJ...", "nonce": "q3...", "name": "Ada Lovelace", "ip": "203.0.113.7"}' \
+  https://auth.example.com/t/acme/sign-in/social
+```
+
+`name` is optional and only for Apple (it sends the name once, unsigned): Tugra cuts it to 200 characters, removes control characters and uses it only for a user it creates. `ip` is the address of the end user, as at the password sign-in, optional and used for the rate limit. `audience` is optional, as at the password sign-in. The answer is the same as the one of `/sign-in`: tokens, or `{"status": "mfa_required", "challenge": "..."}` that your backend completes at `POST <issuer>/sign-in/mfa`.
+
+The same rules as the browser flow apply: linking by a verified address, `allow_sign_up`, the cleanup of an unverified account, the second factor, `amr` `["fed"]` and `idp`. The token is accepted once: Tugra keeps its hash until it expires.
+
+| Status and `error` | Meaning |
+|---|---|
+| `400` `invalid_request` | Missing or too long field, unknown provider. |
+| `400` `invalid_nonce` | No such nonce, or it is used, expired, or for another client or provider. Ask for a new one. |
+| `401` `invalid_client` | Client authentication failed. |
+| `401` `invalid_id_token` | Signature, issuer, audience, `azp`, expiry, nonce or replay check failed. The reason is the same for all. |
+| `403` `email_missing`, `email_not_verified`, `sign_up_disabled`, `access_denied` | The linking rules said no, as in the browser flow. |
+| `409` `provider_disabled` | The tenant has no enabled provider of this name. |
+| `429` `too_many_attempts` | Rate limit; see `Retry-After`. |
+| `503` `provider_unavailable` | The keys of the provider could not be fetched. The nonce is not used up: retry. |
+
+Audit: `user.sign_in` with `via: social`, `idp` and `client`; failures have a `reason`, see [audit.md](audit.md). Metric: `tugra_social_native_sign_ins_total`.
+
 ## Set it up in Tugra
 
 You need the credentials of the provider first, see the two sections below. Register the **redirect address** of the tenant at the provider. It is

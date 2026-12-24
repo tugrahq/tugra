@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
@@ -154,6 +155,31 @@ func Invalidate(ctx context.Context, q *dbgen.Queries, tenant, subject string, p
 		return fmt.Errorf("onetime: invalidate: %w", err)
 	}
 	return nil
+}
+
+// Seen records that value was used, until ttl has passed, and says whether this
+// is the first time. Only a hash of value is stored. Of any number of calls with
+// the same value, also at the same moment and on different replicas, one gets
+// true. It is for things that arrive from outside and have no one-time token of
+// their own, such as the ID token of a native app: they are kept only until
+// they would be refused anyway. The value is not a token that Issue made, and
+// purpose keeps it apart from them.
+func (s *Store) Seen(ctx context.Context, tenant, purpose, value string, ttl time.Duration) (first bool, err error) {
+	if tenant == "" || purpose == "" || value == "" || ttl <= 0 {
+		return false, errors.New("onetime: tenant, purpose, a value and a positive ttl are required")
+	}
+	sum := sha256.Sum256([]byte(purpose + "\x00" + value))
+	err = dbgen.New(s.pool).AddOneTimeToken(ctx, dbgen.AddOneTimeTokenParams{
+		TenantID: tenant, Hash: sum[:], Purpose: purpose, Subject: "seen", TtlSeconds: ttl.Seconds(),
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: seen before
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("onetime: seen: %w", err)
+	}
+	return true, nil
 }
 
 // Purge deletes tokens that are expired or used.

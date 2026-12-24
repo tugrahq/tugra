@@ -51,6 +51,15 @@ type Provider interface {
 	// (ignored by a provider that does not use PKCE) and nonce the value sent in
 	// the authorization request; a token with another nonce is refused.
 	Exchange(ctx context.Context, cfg ClientConfig, code, redirectURI, verifier, nonce string) (Claims, error)
+	// VerifyIDToken validates an ID token that a native app got from the SDK of
+	// the provider, without any request to the token endpoint: signature by the
+	// keys of the provider, iss, exp, iat, nbf, and aud and azp against
+	// cfg.ClientID and cfg.AdditionalClientIDs (OpenID Connect Core 3.1.3.7).
+	// nonce is the value that Tugra issued for this sign-in. It is required, and
+	// the token has to carry it: as it is, or for Apple also as its SHA-256 in
+	// lower-case hex, which is what the SDK of Apple is given to send. It does
+	// not check that the token was seen before: that is for the caller.
+	VerifyIDToken(ctx context.Context, cfg ClientConfig, idToken, nonce string) (Claims, error)
 }
 
 // AuthParams are the values of an authorization request.
@@ -66,6 +75,10 @@ type AuthParams struct {
 // ClientConfig is what one tenant has configured for a provider, decrypted.
 type ClientConfig struct {
 	ClientID string
+	// AdditionalClientIDs are more audiences that VerifyIDToken accepts: the
+	// Android and iOS client ids of Google, the bundle id of an iOS app of
+	// Apple. The code exchange does not use them.
+	AdditionalClientIDs []string
 	// ClientSecret is the Google client secret.
 	ClientSecret []byte
 	// TeamID, KeyID and PrivateKey (PKCS#8 PEM of the .p8 file) make the Apple
@@ -87,6 +100,9 @@ type Claims struct {
 	EmailVerified bool
 	// PrivateEmail is Apple's is_private_email, read the same way.
 	PrivateEmail bool
+	// Expires is the exp of the token: when it stops being valid, before the
+	// clock skew that the checks allow.
+	Expires time.Time
 }
 
 // Registry finds a provider by name.
