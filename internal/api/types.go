@@ -323,7 +323,7 @@ type auditEventBody struct {
 }
 
 type auditParty struct {
-	Type  string `json:"type" doc:"actor: user, client, anonymous, configuration or command_line. target: the kind of object"`
+	Type  string `json:"type" doc:"actor: user, client, scim, anonymous, configuration or command_line. target: the kind of object"`
 	ID    string `json:"id"`
 	Realm string `json:"realm,omitempty" doc:"actor only: where the actor is known, a tenant or system"`
 }

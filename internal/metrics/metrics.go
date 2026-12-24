@@ -30,6 +30,7 @@ type Metrics struct {
 	social   *prometheus.CounterVec
 	native   *prometheus.CounterVec
 	egress   *prometheus.CounterVec
+	scim     *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -62,8 +63,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 		egress: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_outbound_requests_total", Help: "Requests to URLs that administrators supplied, by purpose and class."},
 			[]string{"purpose", "class"}),
+		scim: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_scim_operations_total", Help: "SCIM requests by resource, operation and result."},
+			[]string{"resource", "operation", "result"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress, m.scim,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -156,6 +160,22 @@ func (m *Metrics) EgressRequest(purpose string, class egress.Class) {
 // egressPurposes are the callers of internal/egress. A new caller adds its
 // name here.
 var egressPurposes = []string{"logout", "oidc", "saml", "ldap", "sms"}
+
+// SCIMOperation counts a SCIM request. The values come from a fixed set; anything
+// else is counted as "other", so the labels stay a fixed set.
+func (m *Metrics) SCIMOperation(resource, operation, result string) {
+	pick := func(v string, allowed ...string) string {
+		if slices.Contains(allowed, v) {
+			return v
+		}
+		return "other"
+	}
+	m.scim.WithLabelValues(
+		pick(resource, "user", "group", "discovery"),
+		pick(operation, "list", "get", "create", "replace", "patch", "delete"),
+		pick(result, "success", "invalid", "denied", "not_found", "conflict", "error"),
+	).Inc()
+}
 
 var socialResults = []string{
 	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",

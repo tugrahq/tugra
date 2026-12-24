@@ -48,6 +48,7 @@ import (
 	"github.com/tugrahq/tugra/internal/panelsession"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/scim"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -343,6 +344,12 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Metrics:     meter.Handler(),
 		PublicURL:   cfg.PublicURL,
 		PublicKeys:  signingKeys.Public,
+		SCIM: scim.New(scim.Options{
+			Pool: pool, Authenticator: managers, PublicURL: cfg.PublicURL, Audit: recorder, Logger: logger, Notices: notices, Observe: meter.SCIMOperation,
+			Invite: func(ctx context.Context, tenant string, user directory.User) error {
+				return invitations.Resend(ctx, tenant, user)
+			},
+		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
 			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).Handler(),
 		Token:          tokens.Serve,

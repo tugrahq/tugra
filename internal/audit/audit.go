@@ -42,6 +42,9 @@ const (
 	Configuration = "configuration"
 	// CommandLine is a command of the binary, run by whoever operates it.
 	CommandLine = "command_line"
+	// SCIM is a client that provisions users for an identity source. Its id is
+	// the client id, its realm the tenant.
+	SCIM = "scim"
 )
 
 const (

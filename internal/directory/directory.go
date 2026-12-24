@@ -102,45 +102,51 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 		if err != nil {
 			return err
 		}
-		// A change of the state ends an invitation: the user no longer accepts
-		// it, or has another state.
-		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeInvitation); err != nil {
+		return changeState(ctx, q, tenantID, userID, state)
+	})
+}
+
+// changeState stores the state of a user whose row the caller has locked, and
+// ends what the old state allowed.
+func changeState(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID, state string) error {
+	// A change of the state ends an invitation: the user no longer accepts
+	// it, or has another state.
+	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeInvitation); err != nil {
+		return err
+	}
+	if state != stateActive {
+		// Sessions end with the access that made them.
+		if err := EndSessions(ctx, q, tenantID, userID); err != nil {
 			return err
 		}
-		if state != stateActive {
-			// Sessions end with the access that made them.
-			if err := EndSessions(ctx, q, tenantID, userID); err != nil {
-				return err
-			}
-			if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID}); err != nil {
-				return err
-			}
-			if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
-				return err
-			}
+		if err := q.DeleteUserEmails(ctx, dbgen.DeleteUserEmailsParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
 		}
-		if state == stateDeleted {
-			if _, err := q.DeleteRecoveryCodes(ctx, dbgen.DeleteRecoveryCodesParams{TenantID: tenantID, UserID: userID}); err != nil {
-				return err
-			}
-			if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenantID, UserID: userID}); err != nil {
-				return err
-			}
-			// A deleted user keeps no link to a person's account at a provider.
-			if err := q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenantID, UserID: userID}); err != nil {
-				return err
-			}
-			if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
-				return err
-			}
-			if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID)); err != nil {
-				return err
-			}
-			if err := q.ClearUserLoginContext(ctx, dbgen.ClearUserLoginContextParams{TenantID: tenantID, UserID: userID}); err != nil {
-				return err
-			}
-			return q.AnonymizeUser(ctx, dbgen.AnonymizeUserParams{TenantID: tenantID, ID: userID})
+		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposePasswordReset); err != nil {
+			return err
 		}
-		return q.SetUserState(ctx, dbgen.SetUserStateParams{TenantID: tenantID, ID: userID, State: state})
-	})
+	}
+	if state == stateDeleted {
+		if _, err := q.DeleteRecoveryCodes(ctx, dbgen.DeleteRecoveryCodesParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		// A deleted user keeps no link to a person's account at a provider.
+		if err := q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID)); err != nil {
+			return err
+		}
+		if err := q.ClearUserLoginContext(ctx, dbgen.ClearUserLoginContextParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
+		return q.AnonymizeUser(ctx, dbgen.AnonymizeUserParams{TenantID: tenantID, ID: userID})
+	}
+	return q.SetUserState(ctx, dbgen.SetUserStateParams{TenantID: tenantID, ID: userID, State: state})
 }

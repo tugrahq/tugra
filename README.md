@@ -108,7 +108,7 @@ tenants:
 | 1. Core (done) | users, roles, tokens, HTTP API, YAML configuration, Docker |
 | 2. OpenID Connect (done) | sign-in pages, single sign-on, email flows |
 | 3. Admin panel and hardening (done, `v1.0`) | admin panel, MFA, audit log viewer, Helm chart, security review |
-| Later | more external identity providers (Google and Apple are [done](docs/social-login.md)), SAML, passkeys, SCIM, SDKs |
+| Later | more external identity providers (Google and Apple are [done](docs/social-login.md)), SAML, passkeys, SDKs |
 
 Details are in [docs/scope.md](docs/scope.md).
 
@@ -122,6 +122,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Versioning, compatibility and upgrades](docs/versioning.md)
 - Install with [Docker Compose](docs/guides/docker-compose.md), the [Helm chart](charts/tugra/README.md) or [Argo CD](docs/guides/argocd-install.md)
 - [Backup, restore and a lost encryption key](docs/guides/backup-and-restore.md)
+- Provisioning: [SCIM for Microsoft Entra ID and Okta](docs/guides/scim.md)
 - Single sign-on: [Grafana](docs/guides/grafana.md), [Gitea](docs/guides/gitea.md), [oauth2-proxy](docs/guides/oauth2-proxy.md), [Argo CD](docs/guides/argocd.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)

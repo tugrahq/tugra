@@ -120,6 +120,7 @@ test("only objects that exist and belong to the log get a link", () => {
   expect(link({ type: "user", id: "u 1", realm: "" })).toBe("/admin/users/u%201?tenant=acme");
   expect(link({ type: "role", id: "r1", realm: "" })).toBe("/admin/roles/r1?tenant=acme");
   expect(link({ type: "client", id: "web", realm: "acme" })).toBe("/admin/clients/web?tenant=acme");
+  expect(link({ type: "scim", id: "idp", realm: "acme" })).toBe("/admin/clients/idp?tenant=acme");
   expect(link({ type: "user", id: "u1", realm: "system" })).toBeUndefined();
   expect(link({ type: "user", id: "u1", realm: "" }, "user.delete")).toBeUndefined();
   expect(link({ type: "panel_session", id: "s", realm: "" })).toBeUndefined();

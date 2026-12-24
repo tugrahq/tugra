@@ -1,0 +1,81 @@
+# Provisioning users with SCIM
+
+Tugra speaks [SCIM 2.0](https://datatracker.ietf.org/doc/html/rfc7644), so an identity source such as Microsoft Entra ID or Okta can create, change, disable and delete the users of a tenant. This page covers Users. Groups follow in a later release.
+
+The endpoint of a tenant is `<TUGRA_PUBLIC_URL>/t/<tenant>/scim/v2`. Below, Tugra is `https://id.example.com` and the tenant is `acme`.
+
+## What Tugra supports
+
+- Resources: `User`. Discovery: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`.
+- `GET /Users` with `startIndex`, `count` (at most 200) and a `filter`. A filter is one or more `eq` tests joined by `and`, on `userName`, `externalId`, `emails.value`, `id` or `active`. Any other filter is `400` with `invalidFilter`. The values of `userName` and `emails.value` are compared in lower case.
+- `POST`, `GET`, `PUT`, `PATCH` (`add`, `replace`, `remove`, with the paths that Entra and Okta send, such as `emails[type eq "work"].value`) and `DELETE`.
+- Not supported, and reported so in `ServiceProviderConfig`: bulk, sort, ETag and change password. `phoneNumbers` and other attributes that Tugra does not store are accepted and ignored.
+- Errors use the SCIM error schema. A user name or external id that is in use is `409` with `uniqueness`.
+
+## Who may call it
+
+The caller is a client of the tenant with `management_api: true` and a role that holds `tugra:scim:write` (and `tugra:scim:read`, which `write` does not imply). It gets a token with the grant `client_credentials` and `audience=tugra`, as described in [the management API](../management-api.md#calling-it). No other secret exists.
+
+- A token of another tenant or of the system realm is `401`. A user token and an admin panel cookie are `401` too.
+- `tugra:scim:read` allows the `GET` requests. Everything else needs `tugra:scim:write`.
+- The escalation rules of the management API apply: the client cannot change a user who holds a `tugra:` permission that the client does not hold. That is `403`, and the audit log has a `denied` event.
+
+An example of the configuration file:
+
+```yaml
+tenants:
+  - id: acme
+    name: Acme
+    roles:
+      - id: scim
+        name: SCIM provisioning
+        permissions: [tugra:scim:read, tugra:scim:write]
+    clients:
+      - id: idp
+        name: Identity source
+        secret: ${IDP_SECRET}
+        grants: [client_credentials]
+        management_api: true
+        roles: [scim]
+```
+
+Access tokens last 10 minutes. An identity source that can fetch a token with the client credentials itself (Okta with OAuth 2.0, a script, a gateway) works as it is. Entra ID asks for one fixed "secret token" that does not expire, which this kind of token cannot be. Until Tugra has personal access tokens, put a small gateway in front that does the token request, or run the provisioning job yourself.
+
+## How users map
+
+| SCIM | Tugra |
+|---|---|
+| `userName` | the username, or the email address if it has an `@` (then the user has no username) |
+| `emails` | the email address: the primary one, else the one of type `work`, else the first. It is ignored when `userName` is an address. |
+| `name`, `displayName` | the name, one string. `name.formatted` wins, then `displayName`, then `givenName` and `familyName` joined. A change of one part alone is ignored. |
+| `externalId` | `externalId`, unique in the tenant |
+| `active` | `false` suspends the user and ends all their sessions; `true` makes them active again |
+| `id` | the id of the user |
+
+In answers, `userName` is the username if the user has one, otherwise the email address.
+
+- A user that SCIM creates has no password and an email address that is **not verified**. The user is `invited`, and gets the invitation email if the tenant has [SMTP](../installation.md#email-smtp) set up. The user sets a password from the link, or signs in with Google or Apple if the address matches.
+- A user that is made active again is `active` if they can sign in, and `invited` (with a new invitation) if they cannot.
+- `DELETE` does what the management API does: the user is anonymised, loses sessions and role assignments, and stays out of every list. The same user name and external id can be used again.
+- A change of the email address through SCIM makes the new address unverified and invalidates the links that were sent to the old one.
+
+## Microsoft Entra ID
+
+1. In Entra, add an enterprise application and open **Provisioning**. Set the mode to **Automatic**.
+2. Tenant URL: `https://id.example.com/t/acme/scim/v2`. Entra needs a token that does not expire, see above.
+3. Under **Mappings**, map `userPrincipalName` to `userName` (matching), `mail` to `emails[type eq "work"].value`, `displayName` to `displayName`, `objectId` to `externalId`, and `Switch([IsSoftDeleted], , "False", "True", "True", "False")` to `active`. Remove the mappings for attributes that Tugra does not store.
+4. Test the connection, then start provisioning.
+
+Entra sends `active` as the text `"True"` or `"False"` and looks a user up by `userName` before it creates one. Both work.
+
+## Okta
+
+1. Add a SCIM 2.0 application. Base URL: `https://id.example.com/t/acme/scim/v2`. Unique identifier field: `userName`.
+2. Authentication: HTTP header or OAuth 2.0 bearer token, with a token for the client.
+3. Enable **Push New Users** and **Push Profile Updates**, and **Push Groups** later, when Tugra supports them.
+
+Okta deactivates a user with `PATCH` and `{"active": false}`, and sends the whole profile with `PUT`. Both work.
+
+## What is recorded
+
+Every change is an [audit event](../audit.md) with the actor type `scim`, the id of the client and no personal data. The metric `tugra_scim_operations_total` counts the requests by operation and result, see [Metrics](../installation.md#metrics).

@@ -29,7 +29,7 @@ SELECT state FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: AnonymizeUser :exec
 UPDATE users SET state = 'deleted', email = NULL, username = NULL, password_hash = NULL,
-    name = '', metadata = '{}', updated_at = now()
+    name = '', metadata = '{}', external_id = NULL, updated_at = now()
 WHERE tenant_id = $1 AND id = $2;
 
 -- name: LockActiveUsers :many

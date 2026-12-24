@@ -30,6 +30,7 @@ var ManagementPermissions = []string{
 	"tugra:audit:read",
 	"tugra:clients:read", "tugra:clients:write",
 	"tugra:roles:read", "tugra:roles:write",
+	"tugra:scim:read", "tugra:scim:write",
 	"tugra:settings:read", "tugra:settings:write",
 	"tugra:users:read", "tugra:users:write",
 }

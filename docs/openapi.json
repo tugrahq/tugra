@@ -185,7 +185,7 @@
             "type": "string"
           },
           "type": {
-            "description": "actor: user, client, anonymous, configuration or command_line. target: the kind of object",
+            "description": "actor: user, client, scim, anonymous, configuration or command_line. target: the kind of object",
             "type": "string"
           }
         },
