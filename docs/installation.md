@@ -359,6 +359,7 @@ Notes:
 - Database backups made before step 3 need the old key. Keep it as long as you keep them, see [Keys and old dumps](guides/backup-and-restore.md#keys-and-old-dumps).
 - The rate limit counters are keyed with the current key. Step 2 resets them: lockouts in effect end, and while replicas of step 1 and step 2 run together, each group counts on its own.
 - Forms of the sign-in and sign-out pages are accepted with any configured key, so they keep working during the rotation.
+- Recovery codes are stored only as a hash keyed from the encryption key, so they are not re-encrypted. When step 4 removes the old key, recovery codes made under it stop working. Before step 4, ask users to make new codes on their account page (the page shows how many are left), or accept that users who lose their app need an administrator's reset.
 - Releases before the one that added TOTP factors do not know their secrets. Start a rotation only when every replica runs a release that does.
 - Sealed refresh token successors live only a few seconds. They are not re-encrypted.
 - Re-encryption does not change the secrets themselves. If the old key leaked together with the database, also [rotate the signing keys](tokens.md#verifying-access-tokens) and change the other stored secrets.

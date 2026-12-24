@@ -98,7 +98,7 @@ func TestEnrolmentProofIsOfOneBrowserStepOnly(t *testing.T) {
 	secret := keyOf(t, setup.body)
 	form = pageFields(t, setup.body)
 	form.Set("code", totpCode(t, secret, 0))
-	if done := f.submit(t, first, form); done.StatusCode != http.StatusSeeOther {
+	if done := f.afterCodes(t, first, f.submit(t, first, form)); done.StatusCode != http.StatusSeeOther {
 		t.Fatalf("%d\n%s", done.StatusCode, done.body)
 	}
 	if f.count(t, `SELECT count(*) FROM mfa_enrolment_codes`) != 0 {
@@ -202,7 +202,7 @@ func TestInvitationSetsUpTheFirstFactorWithoutACode(t *testing.T) {
 	setup := f.submit(t, s, form)
 	form = pageFields(t, setup.body)
 	form.Set("code", totpCode(t, keyOf(t, setup.body), 0))
-	done := f.submit(t, s, form)
+	done := f.afterCodes(t, s, f.submit(t, s, form))
 	// Nobody signs in: the person typed no password.
 	if done.StatusCode != http.StatusOK || !strings.Contains(done.body, "Your second factor is on") || ssoCookie(done) != nil || len(f.completed()) != 0 {
 		t.Fatalf("%d\n%s", done.StatusCode, done.body)

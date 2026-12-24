@@ -152,6 +152,28 @@ export async function proveEnrolment(page: Page, code: string): Promise<void> {
   await page.getByRole("button", { name: "Continue" }).click();
 }
 
+/** The panel shows the recovery codes of a new factor once, then goes on when the person says so. Returns the codes. */
+export async function keepPanelRecoveryCodes(page: Page): Promise<string[]> {
+  const list = page.getByRole("list", { name: "Recovery codes" });
+  await expect(list).toBeVisible();
+  const codes = await list.getByRole("listitem").allTextContents();
+  expect(codes).toHaveLength(10);
+  for (const c of codes) {
+    expect(c).toMatch(/^[a-z2-9]{5}-[a-z2-9]{5}$/);
+  }
+  await page.getByRole("button", { name: "I saved them" }).click();
+  return codes;
+}
+
+/** The built-in page shows the recovery codes of a new factor once, before the sign-in goes on. */
+export async function keepPageRecoveryCodes(page: Page): Promise<string[]> {
+  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  const codes = await page.locator("ul.codes li").allTextContents();
+  expect(codes).toHaveLength(10);
+  await page.getByRole("button", { name: "I saved them" }).click();
+  return codes;
+}
+
 /** Signs in to the panel of a tenant whose policy asks for a second factor, and sets one up with the code of an administrator. Returns its key. */
 export async function panelSignInWithEnrolment(page: Page, realm: string, login: string, password: string, code: string, onSetUp?: () => Promise<void>): Promise<string> {
   await panelSignIn(page, realm, login, password);
@@ -161,6 +183,7 @@ export async function panelSignInWithEnrolment(page: Page, realm: string, login:
   const secret = await enrolmentSecret(page);
   await page.getByLabel("Code", { exact: true }).fill(totp(secret));
   await page.getByRole("button", { name: "Turn on and sign in" }).click();
+  await keepPanelRecoveryCodes(page);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   return secret;
 }

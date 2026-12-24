@@ -69,6 +69,9 @@ func TestMFAReset(t *testing.T) {
 		if _, err := pool.Exec(ctx, "INSERT INTO totp_factors (tenant_id, user_id, secret, confirmed_at) VALUES ($1, $2, 'do-not-print', now())", tenant, u.ID); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := pool.Exec(ctx, "INSERT INTO mfa_recovery_codes (tenant_id, user_id, code_hash) VALUES ($1, $2, 'x'::bytea)", tenant, u.ID); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := pool.Exec(ctx, "INSERT INTO sso_sessions (tenant_id, user_id, token_hash) VALUES ($1, $2, decode(md5($3), 'hex'))", tenant, u.ID, username); err != nil {
 			t.Fatal(err)
 		}
@@ -100,6 +103,10 @@ func TestMFAReset(t *testing.T) {
 	}
 	if count("SELECT count(*) FROM totp_factors WHERE tenant_id = 'system'") != 0 || count("SELECT count(*) FROM totp_factors") != 1 {
 		t.Error("the wrong factors are gone")
+	}
+	// The recovery codes go with the factor, and only those of the user.
+	if count("SELECT count(*) FROM mfa_recovery_codes WHERE tenant_id = 'system'") != 0 || count("SELECT count(*) FROM mfa_recovery_codes") != 1 {
+		t.Error("the recovery codes did not go with the factor")
 	}
 	if count("SELECT count(*) FROM sso_sessions WHERE tenant_id = 'system' AND ended_at IS NULL") != 0 ||
 		count("SELECT count(*) FROM sso_sessions WHERE ended_at IS NULL") != 1 {

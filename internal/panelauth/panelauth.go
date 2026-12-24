@@ -152,6 +152,9 @@ type sessionResponse struct {
 	// when it ends at the latest.
 	ExpiresAt string `json:"expires_at"`
 	EndsAt    string `json:"ends_at"`
+	// RecoveryCodes are the recovery codes of a user who set up the first factor
+	// with this sign-in. They are shown once.
+	RecoveryCodes []string `json:"recovery_codes,omitempty"`
 }
 
 // headers is set on every answer. The answers are about one person and are never
@@ -272,7 +275,7 @@ func (e *Endpoint) SignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if step == "" {
-		e.start(w, r, realm, user.ID, session.Password)
+		e.start(w, r, realm, user.ID, session.Password, nil)
 		return
 	}
 	// One open challenge per user, so that repeated sign-ins leave nothing behind.
@@ -321,7 +324,7 @@ func (e *Endpoint) qualified(ctx context.Context, realm string, user pgtype.UUID
 }
 
 // start opens the session and answers with it.
-func (e *Endpoint) start(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, amr []string) {
+func (e *Endpoint) start(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, amr, codes []string) {
 	qualified, err := e.qualified(r.Context(), realm, user)
 	var sess panelsession.Session
 	if err == nil && qualified {
@@ -343,11 +346,11 @@ func (e *Endpoint) start(w http.ResponseWriter, r *http.Request, realm string, u
 		Target:  audit.Target{Type: "panel_session", ID: directory.UUIDString(sess.ID)},
 		Details: map[string]any{"amr": amr},
 	})
-	e.answer(w, r, sess, http.StatusOK)
+	e.answer(w, r, sess, http.StatusOK, codes)
 }
 
 // answer writes the session for the page.
-func (e *Endpoint) answer(w http.ResponseWriter, r *http.Request, sess panelsession.Session, status int) {
+func (e *Endpoint) answer(w http.ResponseWriter, r *http.Request, sess panelsession.Session, status int, codes []string) {
 	user, err := directory.GetUser(r.Context(), e.o.Pool, sess.Realm, sess.UserID)
 	if err != nil {
 		e.serverError(w, "cannot read the user of a session", sess.Realm, err)
@@ -361,6 +364,7 @@ func (e *Endpoint) answer(w http.ResponseWriter, r *http.Request, sess panelsess
 		Status: statusAuthenticated, Realm: sess.Realm, Name: name, Login: signin.Account(user),
 		CSRFToken: e.o.Sessions.CSRFToken(sess),
 		ExpiresAt: sess.EndsAt().UTC().Format(time.RFC3339), EndsAt: sess.CreatedAt.Add(panelsession.MaxLifetime).UTC().Format(time.RFC3339),
+		RecoveryCodes: codes,
 	})
 }
 
@@ -381,7 +385,7 @@ func (e *Endpoint) Session(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		e.serverError(w, "cannot read the panel session", "", err)
 	default:
-		e.answer(w, r, sess, http.StatusOK)
+		e.answer(w, r, sess, http.StatusOK, nil)
 	}
 }
 
@@ -485,14 +489,14 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, req challengeReq
 }
 
 // finish uses up the challenge and starts the session.
-func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, challenge string) {
+func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, challenge string, codes []string) {
 	if _, err := e.o.Challenges.Consume(r.Context(), realm, directory.PurposePanelMFA, challenge); err != nil {
 		// Used by a request that came first.
 		e.failure(r, realm, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge")
 		return
 	}
-	e.start(w, r, realm, user, session.PasswordAndTOTP)
+	e.start(w, r, realm, user, session.PasswordAndTOTP, codes)
 }
 
 // MFA finishes a sign-in that answered mfa_required.
@@ -511,7 +515,7 @@ func (e *Endpoint) MFA(w http.ResponseWriter, r *http.Request) {
 		e.codeRefused(w, r, realm, "user.mfa_verify", user, err)
 		return
 	}
-	e.finish(w, r, realm, user, req.Challenge)
+	e.finish(w, r, realm, user, req.Challenge, nil)
 }
 
 // MFAEnroll starts the set-up of a factor in a sign-in that answered
@@ -577,7 +581,13 @@ func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.usedUp(r, realm, user)
-	e.finish(w, r, realm, user, req.Challenge)
+	// The recovery codes of the new factor are shown once, with the session. The
+	// factor stands without them: a user who gets none can make them later.
+	codes, err := e.o.Factors.NewRecoveryCodes(r.Context(), realm, user)
+	if err != nil {
+		e.o.Logger.Error("cannot make recovery codes", "tenant", logsafe.Clean(realm), "error", err.Error())
+	}
+	e.finish(w, r, realm, user, req.Challenge, codes)
 }
 
 func codeGiven(w http.ResponseWriter, code string) bool {

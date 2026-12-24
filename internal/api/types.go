@@ -127,9 +127,11 @@ type userBody struct {
 	Metadata map[string]any `json:"metadata" doc:"free-form object for application fields; at most 16 KiB"`
 	State    string         `json:"state" enum:"invited,active,suspended,deleted"`
 	// EmailVerified is false again after the address changes.
-	EmailVerified bool     `json:"email_verified"`
-	MFAEnabled    bool     `json:"mfa_enabled" doc:"the user has set up a second factor"`
-	Roles         []string `json:"roles,omitempty" doc:"only when a single user is read"`
+	EmailVerified bool `json:"email_verified"`
+	MFAEnabled    bool `json:"mfa_enabled" doc:"the user has set up a second factor"`
+	// RecoveryCodesLeft is a count and nothing else: nobody can read the codes.
+	RecoveryCodesLeft int      `json:"recovery_codes_left" doc:"how many recovery codes the user has left; 0 for a user without a second factor"`
+	Roles             []string `json:"roles,omitempty" doc:"only when a single user is read"`
 }
 
 type userList struct {

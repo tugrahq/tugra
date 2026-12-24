@@ -1560,6 +1560,10 @@
           "name": {
             "type": "string"
           },
+          "recovery_codes_left": {
+            "description": "how many recovery codes the user has left; 0 for a user without a second factor",
+            "type": "integer"
+          },
           "roles": {
             "description": "only when a single user is read",
             "items": {
@@ -1585,7 +1589,8 @@
           "metadata",
           "state",
           "email_verified",
-          "mfa_enabled"
+          "mfa_enabled",
+          "recovery_codes_left"
         ],
         "type": "object"
       },
@@ -4785,6 +4790,66 @@
           }
         ],
         "summary": "Issue a one-time code, shown once, that lets a user without a second factor set up the first one while the tenant requires it; it works for 10 minutes; not for users of the system realm",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/mfa/recovery-codes": {
+      "delete": {
+        "operationId": "resetRecoveryCodes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete the recovery codes of a user, who can make new ones with their password and a code; the second factor stays; 404 if the user has none; not for users of the system realm",
         "tags": [
           "Users"
         ],

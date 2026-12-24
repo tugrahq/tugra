@@ -35,8 +35,8 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
 <label for="new_password">New password</label>
 <input id="new_password" name="new_password" type="password" autocomplete="new-password" required>
-{{if .Factor}}<label for="code">Code of your authenticator app</label>
-<input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required>
+{{if .Factor}}<label for="code">Code of your authenticator app, or a recovery code</label>
+<input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required>
 {{end}}<button type="submit">Change password</button>
 </form>
 <p>Changing it signs you out on every other device.</p>

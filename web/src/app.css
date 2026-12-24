@@ -221,6 +221,22 @@ button.link:hover:not(:disabled) {
   word-break: break-all;
 }
 
+.codes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  font-family: var(--font-family-mono);
+}
+
+.codes li {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
 /* After sign-in: the menu on the left, a title with one primary action. */
 .shell {
   min-height: 100vh;

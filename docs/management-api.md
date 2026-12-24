@@ -156,13 +156,17 @@ An identity is the account of a person at a provider, linked to a user. It is li
 
 ## Second factor
 
-A user answer has `mfa_enabled`: `true` if the user has set up a second factor. A setup that was not confirmed with a code does not count.
+A user answer has `mfa_enabled`: `true` if the user has set up a second factor, and `recovery_codes_left`, how many recovery codes the user has (`0` without a factor). It is a count only: nobody, an administrator included, can read the codes. A setup that was not confirmed with a code does not count.
 
 `DELETE /api/v1/tenants/{tenant}/users/{user}/mfa` resets it, for a user who lost the device. It needs `tugra:users:write` and answers `204`. Like a password change by an administrator, it ends every session of the user, so the user signs in again and can set up a new factor.
 
 - The escalation rules apply: nobody resets a user who holds a `tugra:` permission that they do not hold. The answer is `403 escalation`, and a `user.mfa_reset` event with the outcome `denied` is recorded.
 - It answers `404 not_found` for a user without a second factor, a deleted user and a user of another tenant. Nothing ends then.
 - It answers `409 conflict` for the tenant `system`, also to a system administrator. A system administrator who lost the device is reset from the command line, see [Reset the second factor of a system administrator](installation.md#reset-the-second-factor-of-a-system-administrator).
+
+### Recovery codes
+
+`DELETE /api/v1/tenants/{tenant}/users/{user}/mfa/recovery-codes` deletes the recovery codes of a user, for example after the user showed them to somebody. It needs `tugra:users:write` and answers `204`. The second factor and the sessions stay, and the user makes new codes on the account page with the password and a code. The escalation rules, the `409` for the tenant `system` and the `404 not_found` for a user without codes work as for the reset of the factor. The event is `user.mfa_recovery_reset`, and the user gets a security notice. The reset of the factor itself deletes the codes too.
 
 ### Enrolment code
 

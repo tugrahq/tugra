@@ -131,3 +131,71 @@ func TestResetMFASystemRealm(t *testing.T) {
 		t.Errorf("events %v", got)
 	}
 }
+
+func TestResetRecoveryCodes(t *testing.T) {
+	f := newFixture(t)
+	s := signIn(t, f, "acme", "ada@acme.example")
+	user := "/tenants/acme/users/" + s.user.Subject()
+	path := user + "/mfa/recovery-codes"
+	left := func() any { return f.expect(t, 200, f.readonly, "GET", user, nil).body["recovery_codes_left"] }
+	count := func() (n int) {
+		if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM mfa_recovery_codes WHERE tenant_id = 'acme' AND user_id = $1", s.user.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Without a factor there is no count to show, and nothing to reset.
+	if got := left(); got != float64(0) {
+		t.Errorf("a count without a factor: %v", got)
+	}
+	f.expectError(t, 404, "not_found", f.limited, "DELETE", path, nil)
+
+	f.factor(t, "acme", s.user.ID)
+	for i := range 3 {
+		if _, err := f.pool.Exec(ctx, "INSERT INTO mfa_recovery_codes (tenant_id, user_id, code_hash) VALUES ('acme', $1, $2)", s.user.ID, []byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := left(); got != float64(3) {
+		t.Errorf("count %v", got)
+	}
+	if list := items(f.expect(t, 200, f.readonly, "GET", "/tenants/acme/users", nil)); len(list) != 1 || list[0]["recovery_codes_left"] != float64(3) {
+		t.Errorf("list %v", list)
+	}
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "DELETE", path, nil)
+	f.expectError(t, 404, "not_found", f.globex, "DELETE", "/tenants/globex/users/"+s.user.Subject()+"/mfa/recovery-codes", nil)
+	if count() != 3 {
+		t.Fatal("a refused reset changed the codes")
+	}
+	f.expect(t, 204, f.limited, "DELETE", path, nil)
+	if count() != 0 || f.factors(t, "acme", s.user.ID) != 1 || !s.refreshes(t, &s.direct) {
+		t.Error("the reset changed more or less than the codes")
+	}
+	if got := left(); got != float64(0) {
+		t.Errorf("count after reset %v", got)
+	}
+	f.expectError(t, 404, "not_found", f.limited, "DELETE", path, nil)
+	events, err := audit.List(ctx, f.pool, "acme", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.Action == "user.mfa_recovery_reset" && e.Outcome == "success" && e.Target.ID == s.user.Subject() {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d audit events", n)
+	}
+}
+
+func TestResetRecoveryCodesEscalationAndSystem(t *testing.T) {
+	f := newFixture(t)
+	s := signIn(t, f, "acme", "boss@acme.example")
+	if err := directory.AssignRole(ctx, f.pool, "acme", s.user.ID, "root-role"); err != nil {
+		t.Fatal(err)
+	}
+	f.factor(t, "acme", s.user.ID)
+	f.expectError(t, 403, "escalation", f.limited, "DELETE", "/tenants/acme/users/"+s.user.Subject()+"/mfa/recovery-codes", nil)
+}

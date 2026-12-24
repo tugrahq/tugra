@@ -13,6 +13,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
@@ -32,6 +33,8 @@ const (
 	SelfEnrollPath  = "/mfa/enroll"
 	SelfConfirmPath = "/mfa/confirm"
 	SelfRemovePath  = "/mfa/remove"
+	// SelfRecoveryPath makes new recovery codes.
+	SelfRecoveryPath = "/mfa/recovery-codes"
 )
 
 // The statuses of a sign-in that is not finished.
@@ -73,6 +76,12 @@ type challengeResponse struct {
 	Proof string `json:"proof,omitempty"`
 }
 
+// recoveryCodesBody is the answer that carries new recovery codes. They are
+// shown once: Tugra keeps only keyed hashes.
+type recoveryCodesBody struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+}
+
 type enrollmentResponse struct {
 	// Secret is the key for typing it into an app, URI the otpauth URI for a QR
 	// code. Neither is kept anywhere that can be read back.
@@ -83,6 +92,9 @@ type enrollmentResponse struct {
 type challengeRequest struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	// RecoveryCode is a recovery code, in place of Code, for a user who cannot
+	// get a code of the app.
+	RecoveryCode string `json:"recovery_code"`
 	// EnrolmentCode is the one-time code that sets up the first factor under the
 	// required policy.
 	EnrolmentCode string `json:"enrolment_code"`
@@ -100,6 +112,9 @@ type selfRequest struct {
 	// EnrolmentCode is the one-time code that sets up the first factor under the
 	// required policy.
 	EnrolmentCode string `json:"enrolment_code"`
+	// RecoveryCodes asks confirm to make the recovery codes and answer with
+	// them. Without it confirm answers 204 and makes none, as it always did.
+	RecoveryCodes bool `json:"recovery_codes"`
 }
 
 // challenged answers a sign-in whose password was right but that needs a
@@ -166,7 +181,7 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, tenant string, c
 
 // finish uses up the challenge and starts the session. The audience is checked
 // again, as the client may have changed since the password was.
-func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, user pgtype.UUID, value string, data challenge) {
+func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, user pgtype.UUID, value string, data challenge, recoveryCodes []string) {
 	audience, err := client.AudienceFor(data.Audience)
 	if err == nil {
 		_, err = e.challenges.Consume(r.Context(), tenant, directory.PurposeMFAChallenge, value)
@@ -195,7 +210,7 @@ func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuer
 		audit.Target{Type: "user", ID: subject}, signInDetails(client, audience, amr, data.IDP))
 	reply(w, http.StatusOK, signInResponse{
 		Status: "authenticated", AccessToken: tokens.Access, RefreshToken: tokens.Refresh,
-		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()),
+		TokenType: "Bearer", ExpiresIn: int(token.AccessLifetime.Seconds()), RecoveryCodes: recoveryCodes,
 	})
 }
 
@@ -207,16 +222,35 @@ func (e *Endpoint) MFA(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		return
 	}
 	data, user, ok := e.open(w, r, tenant, client, req.Challenge, kindVerify)
-	if !ok || !e.codeGiven(w, req.Code) {
+	if !ok {
+		return
+	}
+	// The second factor of the challenge: the code of the app, or a recovery code.
+	// More kinds, such as a passkey, come in here.
+	code, ok := e.factorInput(w, req)
+	if !ok {
 		return
 	}
 	// A wrong code leaves the challenge as it is, and counts against the limit
 	// of the user.
-	if err := e.factors.Verify(r.Context(), tenant, user, req.Code); err != nil {
+	if err := e.factors.Verify(r.Context(), tenant, user, code); err != nil {
 		e.codeRefused(w, r, tenant, "user.mfa_verify", client, user, err)
 		return
 	}
-	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data)
+	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data, nil)
+}
+
+// factorInput returns what the user typed as the second factor of a challenge:
+// code or recovery_code, not both. It answers and returns false if there is none.
+func (e *Endpoint) factorInput(w http.ResponseWriter, req challengeRequest) (string, bool) {
+	if req.Code != "" && req.RecoveryCode != "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "send code or recovery_code, not both")
+		return "", false
+	}
+	if req.RecoveryCode != "" {
+		return req.RecoveryCode, true
+	}
+	return req.Code, e.codeGiven(w, req.Code)
 }
 
 // MFAEnroll starts the setup of a factor in a sign-in that answered
@@ -249,7 +283,19 @@ func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request, tenant, is
 		return
 	}
 	e.usedUp(r, tenant, user)
-	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data)
+	e.finish(w, r, tenant, issuerURL, client, user, req.Challenge, data, e.firstRecoveryCodes(r, tenant, user))
+}
+
+// firstRecoveryCodes makes the recovery codes of a user whose factor was just
+// confirmed. The factor stands whatever happens here: a user who gets none can
+// make them later, so a failure is logged and the answer has none.
+func (e *Endpoint) firstRecoveryCodes(r *http.Request, tenant string, user pgtype.UUID) []string {
+	codes, err := e.factors.NewRecoveryCodes(r.Context(), tenant, user)
+	if err != nil {
+		e.logger.Error("cannot make recovery codes", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		return nil
+	}
+	return codes
 }
 
 // enroll answers with a new secret for the user.
@@ -407,7 +453,43 @@ func (e *Endpoint) SelfConfirm(w http.ResponseWriter, r *http.Request, tenant, _
 		return
 	}
 	e.usedUp(r, tenant, user.ID)
-	w.WriteHeader(http.StatusNoContent)
+	if !req.RecoveryCodes {
+		w.WriteHeader(http.StatusNoContent) // as before: a client that asks for no codes gets none
+		return
+	}
+	// The codes of the first factor are shown once, here.
+	reply(w, http.StatusOK, recoveryCodesBody{RecoveryCodes: e.firstRecoveryCodes(r, tenant, user.ID)})
+}
+
+// SelfRecoveryCodes makes new recovery codes for a user who is signed in, which
+// void the old ones. Like the removal of the factor it needs the password and a
+// code of the factor (a recovery code works), because whoever has the password
+// alone must not be able to void the codes of the user, or learn new ones.
+func (e *Endpoint) SelfRecoveryCodes(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+	client, req, ok := begin[selfRequest](e, w, r, tenant)
+	if !ok || !e.codeGiven(w, req.Code) {
+		return
+	}
+	user, ok := e.signedIn(w, r, tenant, "user.mfa_recovery_regenerate", client, req)
+	if !ok {
+		return
+	}
+	if err := e.factors.Verify(r.Context(), tenant, user.ID, req.Code); err != nil {
+		e.codeRefused(w, r, tenant, "user.mfa_recovery_regenerate", client, user.ID, err)
+		return
+	}
+	codes, err := e.factors.NewRecoveryCodes(r.Context(), tenant, user.ID)
+	if errors.Is(err, totp.ErrNoFactor) || errors.Is(err, totp.ErrNoUser) { // removed meanwhile
+		fail(w, http.StatusConflict, "mfa_not_enrolled", "the user has no second factor")
+		return
+	}
+	if err != nil {
+		e.serverError(w, "cannot make recovery codes", tenant, err)
+		return
+	}
+	e.record(r, tenant, "user.mfa_recovery_regenerate", audit.Success, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
+		audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID})
+	reply(w, http.StatusOK, recoveryCodesBody{RecoveryCodes: codes})
 }
 
 // SelfRemove removes the factor of a user who is signed in and proves it with a

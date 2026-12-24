@@ -144,8 +144,8 @@ func newFixture(t *testing.T) fixture {
 	issuer := token.NewIssuer(store)
 	sessions := session.NewService(pool, box, issuer)
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
-	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now)
 	recorder := audit.NewRecorder(pool, logger)
+	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now).WithRecoveryAudit(recorder)
 	f.inbox = noticetest.Attach(t, pool, recorder)
 	f.kit = enrolcodetest.OnInbox(pool, box, limiter, f.inbox)
 	f.fake = idptest.New(t)
@@ -163,7 +163,7 @@ func newFixture(t *testing.T) fixture {
 		}).Serve,
 		SignIn: direct.Serve, SignOut: direct.SignOut, ChangePassword: direct.ChangePassword,
 		SignInMFA: direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
-		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove,
+		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove, MFARecoveryCodes: direct.SelfRecoveryCodes,
 		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
 		SignInSocial: direct.SocialSignIn, SignInSocialNonce: direct.SocialNonce,
 	}, logger))

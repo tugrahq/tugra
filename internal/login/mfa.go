@@ -50,6 +50,9 @@ const (
 	// StepEnroll sets up a factor first: the tenant requires one and the user has
 	// none.
 	StepEnroll Step = "enroll"
+	// StepCodes shows the recovery codes of a factor that was just set up, once,
+	// and then goes on. Only the confirmation of a factor makes one.
+	StepCodes Step = "codes"
 )
 
 // How long a step waits. Setting up an app takes longer than typing a code.
@@ -231,15 +234,30 @@ func hashOf(s string) []byte {
 	return sum[:]
 }
 
-var verifyPage = page.MustParse(`{{define "content"}}<h1>Enter your code</h1>
-<p>Open your authenticator app and type the 6-digit code it shows.</p>
+var verifyPage = page.MustParse(`{{define "content"}}{{if .Recovery}}<h1>Use a recovery code</h1>
+<p>Type one of the recovery codes that you saved when you set up your second factor. Each code works once.</p>{{else}}<h1>Enter your code</h1>
+<p>Open your authenticator app and type the 6-digit code it shows.</p>{{end}}
 {{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
-{{end}}<form method="post" action="mfa">
+{{end}}<form method="post" action="mfa{{if .Recovery}}?recovery=1{{end}}">
 <input type="hidden" name="step" value="{{.Step}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="code">Code</label>
-<input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required autofocus{{if .Error}} aria-describedby="error"{{end}}>
+{{if .Recovery}}<label for="code">Recovery code</label>
+<input id="code" name="code" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required autofocus{{if .Error}} aria-describedby="error"{{end}}>{{else}}<label for="code">Code</label>
+<input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required autofocus{{if .Error}} aria-describedby="error"{{end}}>{{end}}
 <button type="submit">Continue</button>
+</form>
+{{if .Recovery}}<p><a href="mfa?step={{.Step}}">Use the code of the app</a></p>{{else}}<p><a href="mfa?step={{.Step}}&amp;recovery=1">Use a recovery code</a></p>{{end}}{{end}}`)
+
+// codesPage shows the recovery codes of a factor that was just set up. They are
+// not stored anywhere that can be read back, so this is the only time.
+var codesPage = page.MustParse(`{{define "content"}}<h1>Save your recovery codes</h1>
+{{if .Codes}}<p>If you lose your authenticator app, each of these codes lets you sign in once. They are shown only now. Keep them somewhere safe, apart from your password.</p>
+<ul class="codes">{{range .Codes}}<li>{{.}}</li>
+{{end}}</ul>{{else}}<p>Your recovery codes were shown once, and cannot be shown again. You can make new ones on your account page.</p>{{end}}
+<form method="post" action="mfa">
+<input type="hidden" name="step" value="{{.Step}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">{{if .Codes}}I saved them{{else}}Continue{{end}}</button>
 </form>{{end}}`)
 
 // proofPage asks for the code that proves who is setting up the first factor.
@@ -303,7 +321,16 @@ type setupData struct {
 	Fields []field
 }
 
-type stepForm struct{ Step, CSRF, Error string }
+type stepForm struct {
+	Step, CSRF, Error string
+	// Recovery asks for a recovery code instead of the code of the app.
+	Recovery bool
+}
+
+type codesForm struct {
+	Step, CSRF string
+	Codes      []string
+}
 
 type proofForm struct {
 	Fields         []field
@@ -352,7 +379,11 @@ func (s *SecondFactor) proved(w http.ResponseWriter, r *http.Request, tenant, st
 }
 
 func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message string) {
-	f := stepForm{Step: step, CSRF: s.csrf.Token(tenant, bound(step)), Error: message}
+	f := stepForm{Step: step, CSRF: s.csrf.Token(tenant, bound(step)), Error: message, Recovery: r.URL.Query().Get("recovery") == "1"}
+	if data.Kind == StepCodes {
+		codesPage.Render(w, status, "Your recovery codes", codesForm{Step: step, CSRF: f.CSRF})
+		return
+	}
 	if data.Kind == StepEnroll {
 		proved, ok := s.proved(w, r, tenant, step, data, user)
 		if !ok {
@@ -425,6 +456,11 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 		return
 	}
 	code := values.Get("code")
+	if data.Kind == StepCodes {
+		// The factor is set up and its codes were shown: go on.
+		s.complete(w, r, tenant, issuerURL, step, data, user)
+		return
+	}
 	if data.Kind == StepEnroll {
 		proved, ok := s.proved(w, r, tenant, step, data, user)
 		if !ok {
@@ -449,6 +485,9 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 		case err == nil:
 			s.record(r, tenant, "user.mfa_enroll", audit.Success, data, user, "")
 			s.usedUp(r, tenant, user)
+			if s.showCodes(w, r, tenant, data, user) {
+				return
+			}
 		case errors.Is(err, totp.ErrNoFactor):
 			// The set-up is gone: it is too old, or somebody reset the factor.
 			s.setup(w, r, tenant, step, user, "The set-up has expired. Scan the new code.")
@@ -461,6 +500,37 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 			return
 		}
 	}
+	s.complete(w, r, tenant, issuerURL, step, data, user)
+}
+
+// showCodes makes the recovery codes of the factor that was just confirmed and
+// shows them once, on a page that goes on with the sign-in. The step is
+// replaced by one of the kind StepCodes, which only this call makes. It returns
+// false, and shows nothing, if it cannot: the factor stands, and the user can
+// make codes on the account page.
+func (s *SecondFactor) showCodes(w http.ResponseWriter, r *http.Request, tenant string, data stepData, user pgtype.UUID) bool {
+	codes, err := s.o.Factors.NewRecoveryCodes(r.Context(), tenant, user)
+	var next string
+	if err == nil {
+		data.Kind = StepCodes
+		var raw []byte
+		raw, err = json.Marshal(data)
+		if err == nil {
+			next, err = s.o.Steps.Issue(r.Context(), onetime.Params{
+				Tenant: tenant, Purpose: directory.PurposeMFAStep, Subject: directory.UUIDString(user), TTL: enrollTTL, Data: raw, Replace: true,
+			})
+		}
+	}
+	if err != nil {
+		s.o.Logger.Error("cannot show the recovery codes", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		return false
+	}
+	codesPage.Render(w, http.StatusOK, "Your recovery codes", codesForm{Step: next, CSRF: s.csrf.Token(tenant, bound(next)), Codes: codes})
+	return true
+}
+
+// complete uses up the step and hands the sign-in to its source.
+func (s *SecondFactor) complete(w http.ResponseWriter, r *http.Request, tenant, issuerURL, step string, data stepData, user pgtype.UUID) {
 	finish, known := s.finishers[data.Source]
 	if _, err := s.o.Steps.Consume(r.Context(), tenant, directory.PurposeMFAStep, step); errors.Is(err, onetime.ErrInvalid) || (err == nil && !known) {
 		expired(w) // used by a form that was sent twice

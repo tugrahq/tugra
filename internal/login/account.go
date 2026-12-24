@@ -96,20 +96,41 @@ var accountPage = page.MustParse(`{{define "content"}}<h1>Second factor</h1>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Error}} aria-describedby="error"{{end}}>
 <button type="submit">Set up</button>
 </form>
-{{else}}<p>You have a second factor. To remove it, type your password and a code of your authenticator app.</p>
+{{else}}<p>You have a second factor. To remove it, type your password and a code of your authenticator app, or a recovery code.</p>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="remove">
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Error}} aria-describedby="error"{{end}}>
 <label for="code">Code</label>
-<input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required>
+<input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required>
 <button type="submit">Remove</button>
 </form>
-{{end}}{{end}}`)
+{{end}}{{if or (eq .State "enrolled") (eq .State "mandatory")}}<h2>Recovery codes</h2>
+{{if .Codes}}<p>These are your new recovery codes. Each works once, in place of the code of your app. They are shown only now, so keep them somewhere safe, apart from your password. The old codes no longer work.</p>
+<ul class="codes">{{range .Codes}}<li>{{.}}</li>
+{{end}}</ul>
+{{else}}{{if .Low}}<p class="alert" role="alert">{{if eq .Left 0}}You have no recovery codes.{{else}}You have only {{.Left}} recovery {{if eq .Left 1}}code{{else}}codes{{end}} left.{{end}} Make new ones now.</p>
+{{else}}<p>You have {{.Left}} recovery codes left. Each works once, in place of the code of your app.</p>
+{{end}}<p>New codes void the ones you have. Type your password and a code of your app, or a recovery code.</p>
+<form method="post" action="mfa">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="action" value="regenerate">
+<label for="regenerate-password">Password</label>
+<input id="regenerate-password" name="password" type="password" autocomplete="current-password" required>
+<label for="regenerate-code">Code</label>
+<input id="regenerate-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required>
+<button type="submit">Make new recovery codes</button>
+</form>
+{{end}}{{end}}{{end}}`)
 
 type accountView struct {
 	CSRF, State, Message, Error string
+	// Left is the number of recovery codes, and Low says that the user should
+	// make new ones. Codes are new ones, shown once.
+	Left  int
+	Low   bool
+	Codes []string
 }
 
 // signedIn returns the session and the user of the browser, or answers.
@@ -171,12 +192,25 @@ func (a *Account) Show(w http.ResponseWriter, r *http.Request, tenant, _ string)
 }
 
 func (a *Account) view(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string) {
+	a.viewCodes(w, r, status, tenant, s, user, message, problem, nil)
+}
+
+// viewCodes is view for a page that also shows new recovery codes, once.
+func (a *Account) viewCodes(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string, codes []string) {
 	state, err := a.state(r.Context(), tenant, s, user)
 	if err != nil {
 		a.serverError(w, "cannot read the second factor", tenant, err)
 		return
 	}
-	accountPage.Render(w, status, "Second factor", accountView{CSRF: a.csrf.Token(tenant, bondOf(s)), State: state, Message: message, Error: problem})
+	v := accountView{CSRF: a.csrf.Token(tenant, bondOf(s)), State: state, Message: message, Error: problem, Codes: codes}
+	if state == stateEnrolled || state == stateMandatory {
+		if v.Left, err = a.o.Factors.RecoveryCodesLeft(r.Context(), tenant, user); err != nil {
+			a.serverError(w, "cannot count the recovery codes", tenant, err)
+			return
+		}
+		v.Low = v.Left <= totp.RecoveryLow
+	}
+	accountPage.Render(w, status, "Second factor", v)
 }
 
 // Submit serves POST: setting up, confirming and removing a factor. Each needs a
@@ -214,6 +248,8 @@ func (a *Account) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		a.confirm(w, r, tenant, s, user, state, values.Get("code"))
 	case "remove":
 		a.remove(w, r, tenant, s, user, state, values.Get("password"), values.Get("code"))
+	case "regenerate":
+		a.regenerate(w, r, tenant, s, user, state, values.Get("password"), values.Get("code"))
 	default:
 		page.Error(w, http.StatusBadRequest, "Cannot change the second factor", "The form is not valid.")
 	}
@@ -310,7 +346,13 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 		if _, err := a.o.SSO.SetAMR(r.Context(), tenant, s.ID, amr); err != nil {
 			a.o.Logger.Error("cannot record the second factor in the session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
-		a.view(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is on.", "")
+		// The recovery codes of the new factor are shown here, once. The factor
+		// stands without them: the user can make them later.
+		codes, err := a.o.Factors.NewRecoveryCodes(r.Context(), tenant, user.ID)
+		if err != nil {
+			a.o.Logger.Error("cannot make recovery codes", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		}
+		a.viewCodes(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is on.", "", codes)
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, "user.mfa_enroll", audit.Failure, user, "rate_limited")
@@ -360,6 +402,49 @@ func (a *Account) remove(w http.ResponseWriter, r *http.Request, tenant string, 
 	}
 	a.record(r, tenant, "user.mfa_remove", audit.Success, user, "")
 	a.view(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is removed.", "")
+}
+
+// regenerate makes new recovery codes, which void the old ones. It needs the
+// password and a code of the factor, like the removal of the factor.
+func (a *Account) regenerate(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, secret, code string) {
+	const action = "user.mfa_recovery_regenerate"
+	if state != stateEnrolled && state != stateMandatory {
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "There are no recovery codes without a second factor.")
+		return
+	}
+	if !a.password(w, r, tenant, action, s, user, secret) {
+		return
+	}
+	var limited *ratelimit.LimitedError
+	switch err := a.o.Factors.Verify(r.Context(), tenant, user.ID, code); {
+	case err == nil:
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		a.record(r, tenant, action, audit.Failure, user, "rate_limited")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		return
+	case errors.Is(err, totp.ErrInvalidCode):
+		a.record(r, tenant, action, audit.Failure, user, "invalid_code")
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right.")
+		return
+	case errors.Is(err, totp.ErrNoFactor): // removed meanwhile
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "There are no recovery codes without a second factor.")
+		return
+	default:
+		a.serverError(w, "cannot check a code", tenant, err)
+		return
+	}
+	codes, err := a.o.Factors.NewRecoveryCodes(r.Context(), tenant, user.ID)
+	if errors.Is(err, totp.ErrNoFactor) || errors.Is(err, totp.ErrNoUser) {
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "There are no recovery codes without a second factor.")
+		return
+	}
+	if err != nil {
+		a.serverError(w, "cannot make recovery codes", tenant, err)
+		return
+	}
+	a.record(r, tenant, action, audit.Success, user, "")
+	a.viewCodes(w, r, http.StatusOK, tenant, s, user.ID, "New recovery codes are made.", "", codes)
 }
 
 func (a *Account) record(r *http.Request, tenant, action, outcome string, user directory.User, reason string) {

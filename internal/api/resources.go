@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/identity"
@@ -78,6 +79,7 @@ func (a *API) routes() []route {
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
 		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user, which ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
+		{method: "DELETE", path: user + "/mfa/recovery-codes", permission: usersWrite, tag: "Users", summary: "Delete the recovery codes of a user, who can make new ones with their password and a code; the second factor stays; 404 if the user has none; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_recovery_reset", handle: resetRecoveryCodes},
 		{method: "POST", path: user + "/mfa/enrolment-code", permission: usersWrite, tag: "Users", summary: "Issue a one-time code, shown once, that lets a user without a second factor set up the first one while the tenant requires it; it works for 10 minutes; not for users of the system realm", response: enrolmentCodeBody{}, status: created, guarded: true, audit: "user.mfa_enrol_code_issue", handle: issueEnrolmentCode},
 		{method: "GET", path: user + "/identities", permission: usersRead, tag: "Users", summary: "List the identities (accounts at Google or Apple) that are linked to a user", response: identityList{}, status: ok, handle: listIdentities},
 		{method: "DELETE", path: user + "/identities/{identity}", permission: usersWrite, tag: "Users", summary: "Unlink an identity from a user; refused for the last way to sign in (last_sign_in_method). Sessions stay", status: 204, guarded: true, audit: "identity.unlink", handle: unlinkIdentity},
@@ -364,8 +366,14 @@ func (c *call) addFactors(users []directory.User, out []userBody) error {
 		ids[i] = u.ID
 	}
 	enabled, err := totp.ConfirmedUsers(c.ctx(), c.pool, c.tenant, ids)
+	if err != nil {
+		return err
+	}
+	// Only how many codes are left. The codes are not stored, so nobody can read them.
+	left, err := totp.RecoveryCodesLeftOf(c.ctx(), dbgen.New(c.pool), c.tenant, ids)
 	for i, u := range users {
 		out[i].MFAEnabled = enabled[u.ID]
+		out[i].RecoveryCodesLeft = left[u.ID]
 	}
 	return err
 }
@@ -380,6 +388,19 @@ func resetMFA(c *call) (any, error) {
 		return nil, err
 	}
 	return nil, c.factors.Reset(c.ctx(), c.tenant, id)
+}
+
+// resetRecoveryCodes deletes the recovery codes of a user, for example after
+// they were seen by someone else. The factor stays.
+func resetRecoveryCodes(c *call) (any, error) {
+	if c.tenant == directory.SystemTenant {
+		return nil, errCommandLine
+	}
+	id, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	return nil, c.factors.ResetRecoveryCodes(c.ctx(), c.tenant, id)
 }
 
 // issueEnrolmentCode makes a code that lets the user set up the first factor,

@@ -222,7 +222,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	handle(http.MethodPost, signin.ChangePasswordPath, o.ChangePassword)
 	for path, h := range map[string]IssuerHandler{
 		signin.MFAPath: o.SignInMFA, signin.MFAEnrollPath: o.SignInMFAEnroll, signin.MFAConfirmPath: o.SignInMFAConfirm,
-		signin.SelfEnrollPath: o.MFAEnroll, signin.SelfConfirmPath: o.MFAConfirm, signin.SelfRemovePath: o.MFARemove,
+		signin.SelfEnrollPath: o.MFAEnroll, signin.SelfConfirmPath: o.MFAConfirm, signin.SelfRemovePath: o.MFARemove, signin.SelfRecoveryPath: o.MFARecoveryCodes,
 		signin.MFAEnrolCodePath: o.SignInMFAEnrolCode, signin.SelfEnrolCodePath: o.MFAEnrolCode,
 		signin.SocialPath: o.SignInSocial, signin.SocialNoncePath: o.SignInSocialNonce,
 	} {
