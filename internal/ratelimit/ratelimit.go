@@ -164,6 +164,23 @@ var (
 		Name:   "social_continue",
 		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// SocialNative limits the native sign-ins with an ID token, per client of
+	// the backend and, when the backend names it, per IP address of the end
+	// user. Each one may fetch the keys of the provider and writes rows.
+	SocialNative = Purpose{
+		Name:   "social_native",
+		User:   Rule{Max: 1200, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 60, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
+	// SocialNonce limits the nonces that a backend asks for: per client and
+	// per tenant. A nonce is a row for 5 minutes, so the tenant counter is the
+	// most that wait in the table of one tenant.
+	SocialNonce = Purpose{
+		Name:   "social_nonce",
+		User:   Rule{Max: 1200, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
+		Tenant: Rule{Max: 20000, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
 	// TokenClient limits the authentication of confidential clients at the token
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a

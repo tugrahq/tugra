@@ -89,7 +89,7 @@ func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string)
 }
 
 const getIdentityProvider = `-- name: GetIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2
 `
 
@@ -99,15 +99,16 @@ type GetIdentityProviderParams struct {
 }
 
 type GetIdentityProviderRow struct {
-	Provider     string
-	Enabled      bool
-	ClientID     string
-	ClientSecret []byte
-	AppleTeamID  string
-	AppleKeyID   string
-	AppleKey     []byte
-	AllowSignUp  bool
-	ConfigLocked bool
+	Provider            string
+	Enabled             bool
+	ClientID            string
+	ClientSecret        []byte
+	AppleTeamID         string
+	AppleKeyID          string
+	AppleKey            []byte
+	AllowSignUp         bool
+	ConfigLocked        bool
+	AdditionalClientIds []string
 }
 
 func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProviderParams) (GetIdentityProviderRow, error) {
@@ -123,6 +124,7 @@ func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProvid
 		&i.AppleKey,
 		&i.AllowSignUp,
 		&i.ConfigLocked,
+		&i.AdditionalClientIds,
 	)
 	return i, err
 }
@@ -169,20 +171,21 @@ func (q *Queries) IdentityProviderSecretsToReencrypt(ctx context.Context, curren
 }
 
 const listIdentityProviders = `-- name: ListIdentityProviders :many
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids
 FROM identity_providers WHERE tenant_id = $1 ORDER BY provider
 `
 
 type ListIdentityProvidersRow struct {
-	Provider     string
-	Enabled      bool
-	ClientID     string
-	ClientSecret []byte
-	AppleTeamID  string
-	AppleKeyID   string
-	AppleKey     []byte
-	AllowSignUp  bool
-	ConfigLocked bool
+	Provider            string
+	Enabled             bool
+	ClientID            string
+	ClientSecret        []byte
+	AppleTeamID         string
+	AppleKeyID          string
+	AppleKey            []byte
+	AllowSignUp         bool
+	ConfigLocked        bool
+	AdditionalClientIds []string
 }
 
 func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([]ListIdentityProvidersRow, error) {
@@ -204,6 +207,7 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 			&i.AppleKey,
 			&i.AllowSignUp,
 			&i.ConfigLocked,
+			&i.AdditionalClientIds,
 		); err != nil {
 			return nil, err
 		}
@@ -216,7 +220,7 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 }
 
 const lockIdentityProvider = `-- name: LockIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2 FOR UPDATE
 `
 
@@ -226,15 +230,16 @@ type LockIdentityProviderParams struct {
 }
 
 type LockIdentityProviderRow struct {
-	Provider     string
-	Enabled      bool
-	ClientID     string
-	ClientSecret []byte
-	AppleTeamID  string
-	AppleKeyID   string
-	AppleKey     []byte
-	AllowSignUp  bool
-	ConfigLocked bool
+	Provider            string
+	Enabled             bool
+	ClientID            string
+	ClientSecret        []byte
+	AppleTeamID         string
+	AppleKeyID          string
+	AppleKey            []byte
+	AllowSignUp         bool
+	ConfigLocked        bool
+	AdditionalClientIds []string
 }
 
 // Like GetIdentityProvider, and holds the row until the change is written.
@@ -251,6 +256,7 @@ func (q *Queries) LockIdentityProvider(ctx context.Context, arg LockIdentityProv
 		&i.AppleKey,
 		&i.AllowSignUp,
 		&i.ConfigLocked,
+		&i.AdditionalClientIds,
 	)
 	return i, err
 }
@@ -318,25 +324,26 @@ func (q *Queries) ReencryptIdentityProviderSecrets(ctx context.Context, arg Reen
 }
 
 const setIdentityProvider = `-- name: SetIdentityProvider :exec
-INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[])
 ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
     client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
-    apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked,
+    apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked, additional_client_ids = excluded.additional_client_ids,
     updated_at = now()
 `
 
 type SetIdentityProviderParams struct {
-	TenantID     string
-	Provider     string
-	Enabled      bool
-	ClientID     string
-	ClientSecret []byte
-	AppleTeamID  string
-	AppleKeyID   string
-	AppleKey     []byte
-	AllowSignUp  bool
-	ConfigLocked bool
+	TenantID            string
+	Provider            string
+	Enabled             bool
+	ClientID            string
+	ClientSecret        []byte
+	AppleTeamID         string
+	AppleKeyID          string
+	AppleKey            []byte
+	AllowSignUp         bool
+	ConfigLocked        bool
+	AdditionalClientIds []string
 }
 
 func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProviderParams) error {
@@ -351,6 +358,7 @@ func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProvid
 		arg.AppleKey,
 		arg.AllowSignUp,
 		arg.ConfigLocked,
+		arg.AdditionalClientIds,
 	)
 	return err
 }

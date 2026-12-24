@@ -43,6 +43,16 @@ func (f *Fake) idToken(provider string, c *code) string {
 			claims["is_private_email"] = true
 		}
 	}
+	if c.aud != "" {
+		claims["aud"] = c.aud
+	}
+	if c.azp != nil {
+		if *c.azp == "" {
+			delete(claims, "azp")
+		} else {
+			claims["azp"] = *c.azp
+		}
+	}
 	f.applyClaimDefects(claims, base)
 
 	f.mu.Lock()
@@ -187,4 +197,23 @@ func (f *Fake) keys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.Writer(w).Write(b)
+}
+
+// NativeToken is an ID token as the SDK of a provider gives it to an app.
+type NativeToken struct {
+	// User is who the token is about.
+	User User
+	// Nonce is the nonce claim, as it is (the caller hashes it for Apple).
+	Nonce string
+	// Audience is the aud claim; the client id of the provider if empty.
+	Audience string
+	// AuthorizedParty is the azp claim: the default of the provider if nil, no
+	// claim if it points to an empty string.
+	AuthorizedParty *string
+}
+
+// NativeToken signs an ID token for provider ("google" or "apple") that a native
+// app would send to its backend, with the defects that are on.
+func (f *Fake) NativeToken(provider string, n NativeToken) string {
+	return f.idToken(provider, &code{provider: provider, user: n.User, nonce: n.Nonce, aud: n.Audience, azp: n.AuthorizedParty})
 }

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -38,6 +39,8 @@ const (
 	MaxClientID     = 255
 	MaxClientSecret = 1024
 	MaxPrivateKey   = 4096
+	// MaxAdditionalClientIDs is how many more audiences a provider may have.
+	MaxAdditionalClientIDs = 10
 	// MaxAppleID is the longest team id or key id.
 	MaxAppleID = 64
 	// ClientIDPattern is what a client id of Google or a Services ID of Apple
@@ -60,6 +63,10 @@ type Config struct {
 	ClientID    string
 	Enabled     bool
 	AllowSignUp bool
+	// AdditionalClientIDs are the other audiences that the ID token of a native
+	// app may have: the Android and iOS client ids of Google, the bundle id of
+	// an iOS app for Apple. They are used by the native sign-in only.
+	AdditionalClientIDs []string
 	// ClientSecret is the Google client secret. Empty for Apple.
 	ClientSecret []byte
 	// TeamID, KeyID and PrivateKey (the PEM of the .p8 file) are Apple's. Empty for Google.
@@ -75,6 +82,8 @@ type Stored struct {
 	AllowSignUp bool
 	TeamID      string
 	KeyID       string
+	// AdditionalClientIDs see Config. Never nil.
+	AdditionalClientIDs []string
 	// ClientSecretSet and PrivateKeySet say that the secret is there.
 	ClientSecretSet bool
 	PrivateKeySet   bool
@@ -109,7 +118,7 @@ type row = dbgen.GetIdentityProviderRow
 func stored(r row) Stored {
 	return Stored{
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
-		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID,
+		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		ClientSecretSet: len(r.ClientSecret) > 0, PrivateKeySet: len(r.AppleKey) > 0, Locked: r.ConfigLocked,
 	}
 }
@@ -167,7 +176,7 @@ func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config,
 	}
 	c := Config{
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
-		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID,
+		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 	}
 	if c.ClientSecret, err = s.open(r.ClientSecret, tenant, provider); err != nil {
 		return Config{}, err
@@ -176,6 +185,13 @@ func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config,
 		return Config{}, err
 	}
 	return c, nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func (s *Store) open(sealed []byte, tenant, provider string) ([]byte, error) {
@@ -199,6 +215,9 @@ func validate(c Config) error {
 	if !clientID.MatchString(c.ClientID) {
 		return invalid("client_id is required: printable ASCII without spaces, at most %d characters", MaxClientID)
 	}
+	if err := checkAudiences(c); err != nil {
+		return err
+	}
 	if c.Provider == Google {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
 			return invalid("team_id, key_id and private_key are for apple")
@@ -212,6 +231,25 @@ func validate(c Config) error {
 		return invalid("team_id and key_id are required, letters and digits")
 	}
 	return checkKey(c.PrivateKey)
+}
+
+// checkAudiences checks the additional client ids: few, well formed and each
+// once, and none of them the client id itself.
+func checkAudiences(c Config) error {
+	if len(c.AdditionalClientIDs) > MaxAdditionalClientIDs {
+		return invalid("additional_client_ids has at most %d entries", MaxAdditionalClientIDs)
+	}
+	seen := map[string]bool{c.ClientID: true}
+	for _, id := range c.AdditionalClientIDs {
+		if !clientID.MatchString(id) {
+			return invalid("additional_client_ids entries are printable ASCII without spaces, at most %d characters", MaxClientID)
+		}
+		if seen[id] {
+			return invalid("additional_client_ids has an entry twice or the client_id itself")
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 // Validate checks settings that are to be written, as Put and Define do. A
@@ -326,7 +364,7 @@ func (s *Store) write(ctx context.Context, q *dbgen.Queries, tenant string, c Co
 	err = q.SetIdentityProvider(ctx, dbgen.SetIdentityProviderParams{
 		TenantID: tenant, Provider: c.Provider, Enabled: c.Enabled, ClientID: c.ClientID,
 		ClientSecret: secret, AppleTeamID: c.TeamID, AppleKeyID: c.KeyID, AppleKey: key,
-		AllowSignUp: c.AllowSignUp, ConfigLocked: locked,
+		AllowSignUp: c.AllowSignUp, ConfigLocked: locked, AdditionalClientIds: nonNil(c.AdditionalClientIDs),
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: no such tenant
@@ -408,7 +446,8 @@ func (s *Store) Define(ctx context.Context, q *dbgen.Queries, tenant string, c C
 // same, so the file replaces it.
 func (s *Store) same(tenant string, old *dbgen.LockIdentityProviderRow, c Config) bool {
 	if old.ClientID != c.ClientID || old.Enabled != c.Enabled || old.AllowSignUp != c.AllowSignUp ||
-		old.AppleTeamID != c.TeamID || old.AppleKeyID != c.KeyID {
+		old.AppleTeamID != c.TeamID || old.AppleKeyID != c.KeyID ||
+		!slices.Equal(nonNil(old.AdditionalClientIds), nonNil(c.AdditionalClientIDs)) {
 		return false
 	}
 	secret, err := s.open(old.ClientSecret, tenant, c.Provider)

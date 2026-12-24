@@ -448,10 +448,10 @@ func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHa
 
 const startSession = `-- name: StartSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $4 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $5 AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id, amr)
-SELECT $1, active.id, $2, $3::text[] FROM active
+INSERT INTO sessions (tenant_id, user_id, client_id, amr, idp)
+SELECT $1, active.id, $2, $3::text[], NULLIF($4::text, '') FROM active
 RETURNING id
 `
 
@@ -459,6 +459,7 @@ type StartSessionParams struct {
 	TenantID string
 	ClientID string
 	Amr      []string
+	Idp      string
 	UserID   pgtype.UUID
 }
 
@@ -469,6 +470,7 @@ func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgt
 		arg.TenantID,
 		arg.ClientID,
 		arg.Amr,
+		arg.Idp,
 		arg.UserID,
 	)
 	var id pgtype.UUID

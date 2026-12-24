@@ -190,7 +190,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
 	sessions := session.NewService(pool, box, issuer)
-	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment)
+	providers := idp.Default(idp.NewClient(), idp.WithObserver(meter.IDPRequest))
+	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment).
+		WithSocial(signin.SocialOptions{Providers: providers, Store: idps, Observe: meter.SocialNativeSignIn})
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
 	if err != nil {
 		return err
@@ -239,7 +241,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		},
 	})
 	socialSignIn := social.New(social.Options{
-		Pool: pool, Providers: idp.Default(idp.NewClient(), idp.WithObserver(meter.IDPRequest)), Store: idps,
+		Pool: pool, Providers: providers, Store: idps,
 		Logins: logins, Tokens: oneTime, SSO: ssoSessions, Second: secondFactor, Box: box, Audit: recorder,
 		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
 		Observe: meter.SocialSignIn, Logger: logger,
@@ -366,6 +368,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 
 		ChangePassword: direct.ChangePassword,
 		SignInMFA:      direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
+		SignInSocial: direct.SocialSignIn, SignInSocialNonce: direct.SocialNonce,
 		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
 		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove, MFARecoveryCodes: direct.SelfRecoveryCodes,
 		LoginChallenge: authorize.LoginChallenge,

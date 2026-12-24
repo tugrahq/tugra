@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -100,16 +101,16 @@ func TestPutAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := idpstore.Stored{Provider: "google", ClientID: "id.apps.example", Enabled: true, AllowSignUp: true, ClientSecretSet: true}
-	if got != want {
+	want := idpstore.Stored{Provider: "google", ClientID: "id.apps.example", Enabled: true, AllowSignUp: true, ClientSecretSet: true, AdditionalClientIDs: []string{}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Get google = %+v, want %+v", got, want)
 	}
 	got, err = s.Get(ctx, "acme", "apple")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = idpstore.Stored{Provider: "apple", ClientID: "com.example.web", Enabled: true, TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKeySet: true}
-	if got != want {
+	want = idpstore.Stored{Provider: "apple", ClientID: "com.example.web", Enabled: true, TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKeySet: true, AdditionalClientIDs: []string{}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Get apple = %+v, want %+v", got, want)
 	}
 	list, err := s.List(ctx, "acme")
@@ -388,8 +389,16 @@ func TestDefineLocksAndReleases(t *testing.T) {
 	if action, err := define(changed); err != nil || action != "updated" {
 		t.Errorf("Define of a change = %q, %v", action, err)
 	}
+	audiences := changed
+	audiences.AdditionalClientIDs = []string{"ios.apps.example"}
+	if action, err := define(audiences); err != nil || action != "updated" {
+		t.Errorf("Define of other audiences = %q, %v", action, err)
+	}
+	if action, err := define(audiences); err != nil || action != "" {
+		t.Errorf("Define of the same audiences = %q, %v", action, err)
+	}
 	got, err := s.Get(ctx, "acme", "google")
-	if err != nil || !got.Locked || !got.AllowSignUp {
+	if err != nil || !got.Locked || !got.AllowSignUp || !slices.Equal(got.AdditionalClientIDs, []string{"ios.apps.example"}) {
 		t.Fatalf("after Define: %+v, %v", got, err)
 	}
 	if err := s.Put(ctx, "acme", google()); !errors.Is(err, directory.ErrManaged) {
@@ -591,5 +600,44 @@ func TestValidateChecksWithoutTheDatabase(t *testing.T) {
 	noSecret.ClientSecret = nil
 	if err := idpstore.Validate(noSecret); err != nil {
 		t.Errorf("no secret: %v", err)
+	}
+}
+
+func TestAdditionalClientIDs(t *testing.T) {
+	pool := newPool(t)
+	s := idpstore.NewStore(pool, box(t, 0))
+	g := google()
+	g.AdditionalClientIDs = []string{"android.apps.example", "ios.apps.example"}
+	if err := s.Put(ctx, "acme", g); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, "acme", "google")
+	if err != nil || !slices.Equal(got.AdditionalClientIDs, g.AdditionalClientIDs) {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	eff, err := s.Effective(ctx, "acme", "google")
+	if err != nil || !slices.Equal(eff.AdditionalClientIDs, g.AdditionalClientIDs) {
+		t.Fatalf("Effective = %+v, %v", eff, err)
+	}
+	// A write that leaves the list out empties it, like every other field.
+	g.AdditionalClientIDs = nil
+	if err := s.Put(ctx, "acme", g); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, "acme", "google"); len(got.AdditionalClientIDs) != 0 || got.AdditionalClientIDs == nil {
+		t.Errorf("list after a write without it = %#v", got.AdditionalClientIDs)
+	}
+	for name, ids := range map[string][]string{
+		"twice":         {"a.example", "a.example"},
+		"the client id": {g.ClientID},
+		"a space":       {"a b"},
+		"empty":         {""},
+		"too many":      {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"},
+	} {
+		bad := g
+		bad.AdditionalClientIDs = ids
+		if err := s.Put(ctx, "acme", bad); !errors.Is(err, directory.ErrInvalid) {
+			t.Errorf("%s: Put = %v, want ErrInvalid", name, err)
+		}
 	}
 }

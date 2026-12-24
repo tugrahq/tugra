@@ -227,6 +227,13 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
           {`Off: only people who already have an account here, with the same verified email address, can sign in. On: anyone who signs in with ${title} gets an account, with no roles. This is the first self-registration of Tugra, so turn it on only if you want that.`}
         </span>
       </div>
+      <Field
+        label="Native app audiences"
+        id={id("additional-client-ids")}
+        help={`One per line, optional. The ID tokens of your mobile apps may name these besides the ${name === "apple" ? "services ID" : "client ID"}: ${name === "apple" ? "the bundle ID of the iOS app" : "the Android and iOS client IDs"}. Used by the native sign-in of your backend only.`}
+      >
+        <textarea id={id("additional-client-ids")} rows={3} aria-describedby={`${id("additional-client-ids")}-help`} autoComplete="off" spellCheck={false} value={f.additionalClientIds} onChange={(e) => set({ additionalClientIds: e.target.value })} />
+      </Field>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>

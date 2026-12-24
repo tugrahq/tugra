@@ -41,6 +41,9 @@ type Options struct {
 	SignInMFA, SignInMFAEnroll, SignInMFAConfirm IssuerHandler
 	MFAEnroll, MFAConfirm, MFARemove             IssuerHandler
 	SignInMFAEnrolCode, MFAEnrolCode             IssuerHandler
+	// SignInSocial and SignInSocialNonce are the native sign-in with the ID token
+	// of Google or Apple. Both may be nil, and then the path is not served.
+	SignInSocial, SignInSocialNonce IssuerHandler
 	// MFARecoveryCodes makes new recovery codes for a user who is signed in.
 	MFARecoveryCodes IssuerHandler
 	// Revoke is the revocation endpoint of every issuer. It may be nil, and then

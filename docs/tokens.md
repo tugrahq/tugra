@@ -25,6 +25,8 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
 { "status": "authenticated", "access_token": "eyJ...", "token_type": "Bearer", "expires_in": 600 }
 ```
 
+The same client can also sign in a user with an ID token of Google or Apple that a mobile app got from the SDK of the provider: see [native apps](social-login.md#native-apps-sign-in-with-an-id-token).
+
 A client has to check `status`. Other values name a next step, see [Second factor](#second-factor), and the response then carries what the next request needs and no tokens. A client that does not know a status treats it as a failure.
 
 `POST <issuer>/sign-out` with `{"session_id": "..."}`, the `sid` claim of an access token, ends that session and answers `204`. The client has to be the one that opened the session, and ending a session that does not exist or has ended is not an error. `POST <issuer>/change-password` with `login`, `password` and `new_password` replaces a password the user knows, answers `204` and ends all of the user's sessions. A user who has a [second factor](#second-factor) also sends `code`. `POST <issuer>/password-reset` sends a link for a forgotten password, see [Password reset](#password-reset). All need the same client authentication.

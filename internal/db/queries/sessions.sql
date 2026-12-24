@@ -10,8 +10,8 @@ SELECT * FROM users WHERE tenant_id = $1 AND username = $2;
 WITH active AS (
     SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' FOR SHARE
 )
-INSERT INTO sessions (tenant_id, user_id, client_id, amr)
-SELECT @tenant_id, active.id, @client_id, @amr::text[] FROM active
+INSERT INTO sessions (tenant_id, user_id, client_id, amr, idp)
+SELECT @tenant_id, active.id, @client_id, @amr::text[], NULLIF(@idp::text, '') FROM active
 RETURNING id;
 
 -- name: EndUserSessions :exec

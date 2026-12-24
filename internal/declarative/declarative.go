@@ -67,6 +67,8 @@ type IdentityProvider struct {
 	ClientID    string
 	Enabled     bool
 	AllowSignUp bool
+	// AdditionalClientIDs are the extra audiences of the native sign-in.
+	AdditionalClientIDs []string
 	// TeamID and KeyID are Apple's.
 	TeamID, KeyID string
 	Secret        Secret
@@ -287,6 +289,8 @@ type rawProvider struct {
 	ClientID     string `yaml:"client_id"`
 	ClientSecret string `yaml:"client_secret"`
 	AllowSignUp  bool   `yaml:"allow_sign_up"`
+	// AdditionalClientIDs are the other audiences of the native sign-in.
+	AdditionalClientIDs []string `yaml:"additional_client_ids"`
 }
 
 // rawApple is the block of Apple.
@@ -297,6 +301,9 @@ type rawApple struct {
 	KeyID       string `yaml:"key_id"`
 	PrivateKey  string `yaml:"private_key"`
 	AllowSignUp bool   `yaml:"allow_sign_up"`
+	// AdditionalClientIDs are the other audiences of the native sign-in, such as
+	// the bundle id of an iOS app.
+	AdditionalClientIDs []string `yaml:"additional_client_ids"`
 	// ClientSecret is not a key of Apple. It is read, to say so.
 	ClientSecret *string `yaml:"client_secret"`
 }
@@ -551,16 +558,16 @@ func (v *validator) identityProviders(path string, raw *rawProviders) []Identity
 	var out []IdentityProvider
 	enabled := func(p *bool) bool { return p == nil || *p } // a block that is there is on, unless it says not
 	if g := raw.Google; g != nil {
-		cfg := idpstore.Config{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: enabled(g.Enabled), AllowSignUp: g.AllowSignUp, ClientSecret: []byte(g.ClientSecret)}
+		cfg := idpstore.Config{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: enabled(g.Enabled), AllowSignUp: g.AllowSignUp, AdditionalClientIDs: g.AdditionalClientIDs, ClientSecret: []byte(g.ClientSecret)}
 		gpath := path + "." + idpstore.Google
 		v.check(gpath, idpstore.Validate(cfg))
 		if g.ClientSecret == "" {
 			v.add(gpath, "client_secret is required")
 		}
-		out = append(out, IdentityProvider{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: cfg.Enabled, AllowSignUp: g.AllowSignUp, Secret: Secret(g.ClientSecret)})
+		out = append(out, IdentityProvider{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: cfg.Enabled, AllowSignUp: g.AllowSignUp, AdditionalClientIDs: g.AdditionalClientIDs, Secret: Secret(g.ClientSecret)})
 	}
 	if a := raw.Apple; a != nil {
-		cfg := idpstore.Config{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: enabled(a.Enabled), AllowSignUp: a.AllowSignUp, TeamID: a.TeamID, KeyID: a.KeyID, PrivateKey: []byte(a.PrivateKey)}
+		cfg := idpstore.Config{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: enabled(a.Enabled), AllowSignUp: a.AllowSignUp, AdditionalClientIDs: a.AdditionalClientIDs, TeamID: a.TeamID, KeyID: a.KeyID, PrivateKey: []byte(a.PrivateKey)}
 		apath := path + "." + idpstore.Apple
 		if a.ClientSecret != nil {
 			v.add(apath, "client_secret is for google: apple takes a private_key")
@@ -569,7 +576,7 @@ func (v *validator) identityProviders(path string, raw *rawProviders) []Identity
 		if a.PrivateKey == "" {
 			v.add(apath, "private_key is required")
 		}
-		out = append(out, IdentityProvider{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: cfg.Enabled, AllowSignUp: a.AllowSignUp, TeamID: a.TeamID, KeyID: a.KeyID, Secret: Secret(a.PrivateKey)})
+		out = append(out, IdentityProvider{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: cfg.Enabled, AllowSignUp: a.AllowSignUp, AdditionalClientIDs: a.AdditionalClientIDs, TeamID: a.TeamID, KeyID: a.KeyID, Secret: Secret(a.PrivateKey)})
 	}
 	return out
 }

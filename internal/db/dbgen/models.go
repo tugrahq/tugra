@@ -100,18 +100,19 @@ type EmailQueue struct {
 }
 
 type IdentityProvider struct {
-	TenantID     string
-	Provider     string
-	Enabled      bool
-	ClientID     string
-	ClientSecret []byte
-	AppleTeamID  string
-	AppleKeyID   string
-	AppleKey     []byte
-	AllowSignUp  bool
-	ConfigLocked bool
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	TenantID            string
+	Provider            string
+	Enabled             bool
+	ClientID            string
+	ClientSecret        []byte
+	AppleTeamID         string
+	AppleKeyID          string
+	AppleKey            []byte
+	AllowSignUp         bool
+	ConfigLocked        bool
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	AdditionalClientIds []string
 }
 
 type LoginRequest struct {

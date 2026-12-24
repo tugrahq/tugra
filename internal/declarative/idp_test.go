@@ -52,12 +52,15 @@ tenants:
         client_id: acme.apps.example
         client_secret: ${G}
         allow_sign_up: true
+        additional_client_ids: [android.apps.example]
       apple:
         enabled: false
         client_id: com.acme.services
         team_id: TEAM123456
         key_id: KEY1234567
         private_key: ${file:/run/secrets/apple.p8}
+        additional_client_ids:
+          - com.acme.app
 `
 
 func providerEnv(t *testing.T) declarative.Env {
@@ -75,6 +78,9 @@ func TestIdentityProvidersAreParsed(t *testing.T) {
 		t.Fatalf("providers: %+v", got)
 	}
 	g, a := got[0], got[1]
+	if !slices.Equal(g.AdditionalClientIDs, []string{"android.apps.example"}) || !slices.Equal(a.AdditionalClientIDs, []string{"com.acme.app"}) {
+		t.Errorf("additional client ids: %v, %v", g.AdditionalClientIDs, a.AdditionalClientIDs)
+	}
 	if !g.Enabled || !g.AllowSignUp || g.ClientID != "acme.apps.example" || g.Secret.Reveal() != secret("google") {
 		t.Errorf("google: %+v", g)
 	}

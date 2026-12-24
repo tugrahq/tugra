@@ -22,6 +22,10 @@ type code struct {
 	provider, clientID, redirect, nonce, challenge string
 	user                                           User
 	used                                           bool
+	// aud and azp replace the audience and the authorized party of the token
+	// (native tokens).
+	aud string
+	azp *string
 }
 
 // Handler serves the three endpoints of both providers below /google and

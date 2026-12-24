@@ -28,6 +28,7 @@ type Metrics struct {
 	emails   *prometheus.CounterVec
 	idp      *prometheus.HistogramVec
 	social   *prometheus.CounterVec
+	native   *prometheus.CounterVec
 	egress   *prometheus.CounterVec
 }
 
@@ -55,11 +56,14 @@ func New(pool *pgxpool.Pool) *Metrics {
 		social: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_social_sign_ins_total", Help: "Sign-ins with Google and Apple by provider and result."},
 			[]string{"provider", "result"}),
+		native: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_social_native_sign_ins_total", Help: "Native sign-ins with an ID token of Google and Apple by provider and result."},
+			[]string{"provider", "result"}),
 		egress: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_outbound_requests_total", Help: "Requests to URLs that administrators supplied, by purpose and class."},
 			[]string{"purpose", "class"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.egress,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -110,6 +114,24 @@ func (m *Metrics) SocialSignIn(provider, result string) {
 		result = "other"
 	}
 	m.social.WithLabelValues(provider, result).Inc()
+}
+
+// SocialNativeSignIn counts a request of a backend with the ID token of an app.
+// result is success, mfa_required or one of the reasons of docs/installation.md;
+// anything else is counted as "other", so the labels stay a fixed set.
+func (m *Metrics) SocialNativeSignIn(provider, result string) {
+	if provider != "google" && provider != "apple" {
+		provider = "other"
+	}
+	if !slices.Contains(socialNativeResults, result) {
+		result = "other"
+	}
+	m.native.WithLabelValues(provider, result).Inc()
+}
+
+var socialNativeResults = []string{
+	"success", "mfa_required", "nonce_invalid", "token_invalid", "token_replayed", "provider_unavailable", "provider_disabled",
+	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "rate_limited",
 }
 
 // EgressRequest counts a request that internal/egress sent, or refused. class

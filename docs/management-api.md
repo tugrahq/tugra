@@ -120,6 +120,7 @@ The body of a `PUT`:
 | `enabled` | both | Whether the provider is offered. `false` if left out. A provider that is not complete is never offered. |
 | `client_id` | both | The client id of Google, or the Services ID of Apple. Printable ASCII without spaces, at most 255 characters. |
 | `allow_sign_up` | both | Whether a person who has no account may sign in with the provider and so get one. `false` if left out, see [Sign-up](decisions.md#sign-up-and-the-default-of-allow_sign_up). |
+| `additional_client_ids` | both | Optional list of at most 10 more audiences that an ID token of the [native sign-in](social-login.md#native-apps-sign-in-with-an-id-token) may name: the Android and iOS client ids at Google, the bundle id of the iOS app at Apple. Same format as `client_id`, no duplicates, none equal to `client_id`. The answer always has the list, empty if none. The browser flow ignores it. |
 | `client_secret` | Google | Write only. |
 | `team_id`, `key_id` | Apple | Letters and digits, at most 64. |
 | `private_key` | Apple | Write only: the `.p8` file, a PKCS#8 PEM of an EC P-256 key. It is checked when it is saved, and the error says only that it is not valid. |

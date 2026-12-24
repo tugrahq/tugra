@@ -552,12 +552,24 @@ Everything above is listed in [versioning.md](versioning.md#what-is-covered) as 
 
 | Not now | Plan |
 |---|---|
-| **Native `id_token` exchange** (a mobile app that signs in with the Google or Apple SDK and sends the ID token to Tugra) | Next minor release: a call of the direct API (`POST <issuer>/sign-in/social`, client authentication as there) that validates the ID token with the same provider layer and the same linking function. It needs `additional_client_ids` per provider (the iOS bundle id is the Apple audience) and a nonce rule. Nothing in this design blocks it. |
+| **Native `id_token` exchange** | Done, see [Native ID token exchange](#native-id-token-exchange). |
 | Self-service link and unlink on the account page | After the above, with the account page's "needs the password or a session" rules. |
 | Other providers (Microsoft, GitHub) and a generic OpenID Connect provider | A generic provider needs administrator-supplied URLs and therefore a real SSRF design (allowed schemes and ports, no private networks, DNS rebinding). That is a decision of its own. Providers with fixed hosts fit the same layer. |
 | Roles or a default role for users created at sign-up | A `default_roles` list per provider. |
 | Restricting by domain (`hd` of Google) | `allowed_domains` per provider. |
 | Apple server-to-server notifications (consent revoked, account deleted) | An endpoint per tenant that verifies Apple's signed event, then unlinks or ends sessions. |
+
+### Native ID token exchange
+
+A mobile app signs in with the SDK of Google or Apple and gets an ID token. Its **backend** sends that token to `POST <issuer>/sign-in/social` and gets tokens, or the same second-factor challenge as the password sign-in.
+
+- **Backend only.** The call is part of the direct API: it needs a confidential client with the `direct_sign_in` grant and HTTP Basic. A public client (the app itself) is **not** supported. The app cannot keep a secret, and anyone could then call the endpoint with a stolen ID token. If you need it, ask your backend to call Tugra.
+- **Nonce from Tugra.** `POST <issuer>/sign-in/social/nonce` gives a random nonce, valid 5 minutes, bound to the client and the provider, used once. The app gives it to the SDK, and the ID token has to carry it. It is always required. There is no setting to allow tokens without a nonce: that would turn a stolen token into a login. Apple may send the nonce as given or as its lowercase SHA-256 in hex, Google only as given. The nonce is used up only by a token that was verified, so a backend may retry after `503`.
+- **Replay.** The SHA-256 of the whole ID token is kept in PostgreSQL until the token expires (plus a minute of skew). A second use is refused, on every replica. The same table as other one-time tokens holds it.
+- **Audiences.** The token has to be for `client_id` or one of `additional_client_ids` (at most 10 per provider). With more than one audience in the token, `azp` is required, and any `azp` has to be one of ours (OpenID Connect Core 3.1.3.7). The iOS app of Apple has the bundle id as audience, the Android and iOS apps of Google have their own client ids.
+- **Same rules as the browser.** Linking, `allow_sign_up`, `email_verified`, the cleanup of an account that was never verified, the second factor, the limits, the audit events and `amr` (`["fed"]`) and `idp` are the code of the browser flow (`directory.ResolveSocial`). The name that Apple lets the app send is not signed: it is cut to 200 characters, control characters are removed, and it is used only for a new user.
+- **Sessions.** The session repeats `idp`, so a refresh keeps `amr` and `idp`. After a second factor the `amr` is `["fed", "otp", "mfa"]`.
+- No new dependency and no setting but `additional_client_ids`. The endpoints of the providers stay constants, so there is no egress rule to apply.
 
 ### Tests with a fake provider
 

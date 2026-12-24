@@ -28,6 +28,8 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
+	"github.com/tugrahq/tugra/internal/idp/idptest"
+	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/notice/noticetest"
 	"github.com/tugrahq/tugra/internal/oauth"
@@ -75,6 +77,11 @@ type fixture struct {
 	inbox          *noticetest.Inbox
 	kit            *enrolcodetest.Kit
 	logs           *syncBuffer
+	// fake is the provider of the native sign-in, idps the settings of acme.
+	fake *idptest.Fake
+	idps *idpstore.Store
+	// observed are the results that the native sign-in counted.
+	observed *observed
 }
 
 // newFixture serves tenant acme, which has the user ada, and tenant globex.
@@ -141,7 +148,11 @@ func newFixture(t *testing.T) fixture {
 	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now).WithRecoveryAudit(recorder)
 	f.inbox = noticetest.Attach(t, pool, recorder)
 	f.kit = enrolcodetest.OnInbox(pool, box, limiter, f.inbox)
-	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger).WithEnrolment(f.kit.Service)
+	f.fake = idptest.New(t)
+	f.idps = idpstore.NewStore(pool, box)
+	f.observed = &observed{}
+	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger).WithEnrolment(f.kit.Service).
+		WithSocial(signin.SocialOptions{Providers: f.fake.Registry(), Store: f.idps, Observe: f.observed.add})
 	direct.ClientIP = clientip.New(nil)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
@@ -154,6 +165,7 @@ func newFixture(t *testing.T) fixture {
 		SignInMFA: direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
 		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove, MFARecoveryCodes: direct.SelfRecoveryCodes,
 		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
+		SignInSocial: direct.SocialSignIn, SignInSocialNonce: direct.SocialNonce,
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

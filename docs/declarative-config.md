@@ -170,11 +170,13 @@ tenants:
         client_id: 1234-abc.apps.googleusercontent.com
         client_secret: ${GOOGLE_CLIENT_SECRET}
         allow_sign_up: false            # false if left out
+        additional_client_ids: []       # audiences of native apps, optional
       apple:
         client_id: com.acme.services    # the Services ID
         team_id: ABCDE12345
         key_id: FGHIJ67890
         private_key: ${file:/secrets/apple-key.p8}   # the .p8 file
+        additional_client_ids: [com.acme.app]        # bundle id of the iOS app, optional
 ```
 
 - `client_secret` (Google) and `private_key` (Apple) are required and take `${NAME}` and `${file:path}` references like the SMTP password. They are never printed. Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`. A key that is not an EC P-256 key in PKCS#8 PEM, or a value that is not allowed (see [the API](management-api.md#identity-providers)), is an error at the line of the block.

@@ -1,14 +1,14 @@
 -- name: GetIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids
 FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider;
 
 -- name: LockIdentityProvider :one
 -- Like GetIdentityProvider, and holds the row until the change is written.
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids
 FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider FOR UPDATE;
 
 -- name: ListIdentityProviders :many
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids
 FROM identity_providers WHERE tenant_id = @tenant_id ORDER BY provider;
 
 -- name: EnabledIdentityProviders :many
@@ -20,11 +20,11 @@ WHERE tenant_id = @tenant_id AND enabled AND client_id <> ''
 ORDER BY provider;
 
 -- name: SetIdentityProvider :exec
-INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked)
-VALUES (@tenant_id, @provider, @enabled, @client_id, @client_secret, @apple_team_id, @apple_key_id, @apple_key, @allow_sign_up, @config_locked)
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids)
+VALUES (@tenant_id, @provider, @enabled, @client_id, @client_secret, @apple_team_id, @apple_key_id, @apple_key, @allow_sign_up, @config_locked, @additional_client_ids::text[])
 ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
     client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
-    apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked,
+    apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked, additional_client_ids = excluded.additional_client_ids,
     updated_at = now();
 
 -- name: DeleteIdentityProvider :execrows
