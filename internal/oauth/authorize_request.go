@@ -167,7 +167,7 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 		req.IDTokenHint = hint
 	}
 	if hint := values.Get("idp_hint"); hint != "" {
-		if !slices.Contains(socialProviders, hint) {
+		if hint != "google" && hint != "apple" && !directory.IsProviderSlug(hint) {
 			return req, invalid(unavailableHint)
 		}
 		req.IDPHint = hint
@@ -175,8 +175,8 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 	return req, nil
 }
 
-// socialProviders are the names that idp_hint may have.
-var socialProviders = []string{"google", "apple"}
+// idp_hint is google, apple or the slug of a generic provider. Whether the
+// tenant offers it is checked when the sign-in starts.
 
 // unavailableHint is the description of the error for an idp_hint that names a
 // provider that is unknown, or not offered by the tenant.

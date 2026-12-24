@@ -40,6 +40,10 @@ type rawClaims struct {
 	aud                                   []string
 	exp, iat, nbf                         time.Time
 	emailVerified, privateEmail           bool
+	// verifiedSet says that the token has an email_verified claim, true or not.
+	// xmsEdov is the claim of Microsoft Entra ID: the domain of the address is
+	// owned by the tenant of the account.
+	verifiedSet, xmsEdov bool
 }
 
 // decodeClaims reads the payload of a token. It is strict: the payload must be
@@ -103,6 +107,10 @@ func decodeClaims(payload []byte) (rawClaims, error) {
 	}
 	c.emailVerified = truthy(fields["email_verified"])
 	c.privateEmail = truthy(fields["is_private_email"])
+	if raw, ok := fields["email_verified"]; ok && !isNull(raw) {
+		c.verifiedSet = true
+	}
+	c.xmsEdov = truthyOrOne(fields["xms_edov"])
 	return c, nil
 }
 
@@ -116,6 +124,16 @@ func truthy(raw json.RawMessage) bool {
 	}
 	var s string
 	return json.Unmarshal(raw, &s) == nil && s == "true"
+}
+
+// truthyOrOne is truthy that also takes the number 1 and the string "1", which
+// is how Microsoft sends a flag in the tokens of some versions.
+func truthyOrOne(raw json.RawMessage) bool {
+	if truthy(raw) {
+		return true
+	}
+	t := string(bytes.TrimSpace(raw))
+	return t == "1" || t == `"1"`
 }
 
 func numericDate(raw json.RawMessage) (time.Time, error) {
@@ -224,10 +242,17 @@ type verifier struct {
 	keys    *jwksCache
 	issuers []string
 	now     func() time.Time
+	// algs are the signature algorithms that are accepted. Nil means RS256 only.
+	algs []jose.SignatureAlgorithm
+	// microsoft makes xms_edov count as a verified address when the token has
+	// no email_verified claim (Microsoft Entra ID).
+	microsoft bool
 }
 
-// verify checks the signature (RS256 only, key by kid) and the rules, and
-// returns the claims.
+var rs256 = []jose.SignatureAlgorithm{jose.RS256}
+
+// verify checks the signature (by default RS256 only, key by kid) and the
+// rules, and returns the claims.
 func (v *verifier) verify(ctx context.Context, raw, audience, nonce string) (Claims, error) {
 	return v.verifyWith(ctx, raw, tokenRules{audience: audience, nonce: nonce})
 }
@@ -238,9 +263,13 @@ func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules)
 	if raw == "" || len(raw) > maxIDToken {
 		return Claims{}, invalid("no token or token too large")
 	}
-	sig, err := jose.ParseSignedCompact(raw, []jose.SignatureAlgorithm{jose.RS256})
+	algs := v.algs
+	if algs == nil {
+		algs = rs256
+	}
+	sig, err := jose.ParseSignedCompact(raw, algs)
 	if err != nil || len(sig.Signatures) != 1 {
-		return Claims{}, invalid("token is not an RS256 JWS")
+		return Claims{}, invalid("token is not a JWS with an accepted algorithm")
 	}
 	kid := sig.Signatures[0].Header.KeyID
 	if kid == "" {
@@ -250,7 +279,11 @@ func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules)
 	if err != nil {
 		return Claims{}, err
 	}
-	payload, err := sig.Verify(key)
+	// A key that names an algorithm is used for that one only.
+	if key.alg != "" && string(key.alg) != sig.Signatures[0].Header.Algorithm {
+		return Claims{}, invalid("key and algorithm do not fit")
+	}
+	payload, err := sig.Verify(key.key)
 	if err != nil {
 		return Claims{}, invalid("signature")
 	}
@@ -262,5 +295,9 @@ func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules)
 	if err := rules.check(rc, v.now()); err != nil {
 		return Claims{}, err
 	}
-	return rc.claims(), nil
+	claims := rc.claims()
+	if v.microsoft && !rc.verifiedSet && rc.xmsEdov {
+		claims.EmailVerified = true
+	}
+	return claims, nil
 }

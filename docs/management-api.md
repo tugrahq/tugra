@@ -102,13 +102,14 @@ The reason is specific on purpose, because an administrator of a tenant has no a
 
 ## Identity providers
 
-A tenant can offer "Sign in with Google" and "Sign in with Apple", and up to 10 generic OpenID Connect providers (Microsoft Entra ID, Okta, Keycloak and others). The settings are the credentials of the application of the tenant at the provider. The design of the generic provider is in [decisions.md](decisions.md#generic-openid-connect-provider); until its sign-in flow is released, a generic provider can be stored and read but is not offered. The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
+A tenant can offer "Sign in with Google" and "Sign in with Apple", and up to 10 generic OpenID Connect providers (Microsoft Entra ID, Okta, Keycloak and others). The settings are the credentials of the application of the tenant at the provider. The design of the generic provider is in [decisions.md](decisions.md#generic-openid-connect-provider). The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
 
 | Call | Permission | What it does |
 |---|---|---|
 | `GET /api/v1/tenants/{tenant}/identity-providers` | `tugra:settings:read` | `{"items": [...]}`: the providers that have settings, in the order of their keys. Not paged: there are 12 at most. |
 | `GET .../identity-providers/{provider}` | `tugra:settings:read` | The settings of the provider. `404` if there are none. |
 | `PUT .../identity-providers/{provider}` | `tugra:settings:write` | Creates or replaces them. Answers like the `GET`. |
+| `POST .../identity-providers/{provider}/test` | `tugra:settings:write` | Generic providers only: fetches the discovery document and the keys of the stored issuer and says whether they are usable. See below. |
 | `DELETE .../identity-providers/{provider}` | `tugra:settings:write` | Removes them: `204`, or `404` if there are none. |
 
 `provider` is the key of the provider: `google`, `apple`, or the slug of a generic provider (3 to 32 lower case letters, digits and hyphens, a letter first, no `--`, and not `google`, `apple`, `oidc`, `social`, `callback` or `test`), else `404`. A tenant has at most 10 generic providers. The tenant `system` has no providers, because it has no authorization endpoint: every call for it answers `404`. A tenant token reaches its own tenant only.
@@ -140,6 +141,7 @@ The answer has `provider`, `type` (`google`, `apple` or `oidc`), `enabled`, `cli
 - A `PUT` without the secret keeps the stored one only if `client_id` and, for a generic provider, `issuer` stay the same.
 - Providers that the configuration file defines have `locked: true` and answer `409 managed_by_configuration` to a change ([file](declarative-config.md#identity-providers)).
 - Every `PUT` and `DELETE` is the audit event `idp.update`.
+- `POST .../test` answers `200` with `{"ok": true}`, or `{"ok": false, "error": "<class>"}` where the class is `blocked_address`, `blocked_scheme` (the egress rules or `TUGRA_OUTBOUND_ALLOWED_HOSTS` do not allow the address), `too_large`, `timeout`, `unreachable` or `bad_response` (not a valid document, another issuer, no usable keys). It never returns a status, a body or an address of the server, because a tenant administrator could otherwise use it to look at the network of the installation. It tests the stored issuer, never an address in the request. It answers `400` for Google and Apple, `404` for a provider without settings, and `429 rate_limited` after 20 calls of one caller in 15 minutes or 60 in a tenant in an hour. It is the audit event `idp.test`.
 
 ### Linked identities
 

@@ -14,9 +14,11 @@ FROM identity_providers WHERE tenant_id = @tenant_id ORDER BY provider;
 -- name: EnabledIdentityProviders :many
 -- The providers that the tenant offers: enabled and complete, so that the
 -- sign-in page never shows a button that cannot work.
-SELECT provider FROM identity_providers
+SELECT provider, button_label FROM identity_providers
 WHERE tenant_id = @tenant_id AND enabled AND client_id <> ''
-  AND ((provider = 'google' AND client_secret <> ''::bytea) OR (provider = 'apple' AND apple_key <> ''::bytea))
+  AND ((provider = 'google' AND client_secret <> ''::bytea)
+    OR (provider = 'apple' AND apple_key <> ''::bytea)
+    OR (type = 'oidc' AND client_secret <> ''::bytea AND issuer <> ''))
 ORDER BY provider;
 
 -- name: SetIdentityProvider :exec

@@ -21,7 +21,7 @@ func (a *Account) links(ctx context.Context, tenant string, s sso.Session, user 
 	if err != nil {
 		return err
 	}
-	var offered []string
+	var offered []Button
 	if a.o.Links != nil {
 		if offered, err = a.o.Links.Offered(ctx, tenant); err != nil {
 			return err
@@ -33,23 +33,27 @@ func (a *Account) links(ctx context.Context, tenant string, s sso.Session, user 
 	v.CanChange = v.HasPassword || s.Age <= RecentAuth
 	for _, i := range identities {
 		v.Identities = append(v.Identities, homeIdentity{
-			ID: directory.UUIDString(i.ID), Label: label(i.Provider), Email: i.Email, Linked: i.CreatedAt.UTC().Format(time.DateOnly),
+			ID: directory.UUIDString(i.ID), Label: label(i.Provider, offered), Email: i.Email, Linked: i.CreatedAt.UTC().Format(time.DateOnly),
 		})
 	}
-	for _, name := range offered {
-		if !slices.ContainsFunc(identities, func(i directory.Identity) bool { return i.Provider == name }) {
-			v.Offer = append(v.Offer, homeProvider{Name: name, Label: label(name)})
+	for _, b := range offered {
+		if !slices.ContainsFunc(identities, func(i directory.Identity) bool { return i.Provider == b.Key }) {
+			v.Offer = append(v.Offer, homeProvider{Name: b.Key, Label: b.Text()})
 		}
 	}
 	v.ShowLinks = len(v.Identities) > 0 || len(v.Offer) > 0
 	return nil
 }
 
-func label(provider string) string {
-	if l, ok := labels[provider]; ok {
-		return l
+// label is the name of a provider on the page: what the tenant calls it, or
+// else the name of Google or Apple, or the key.
+func label(provider string, offered []Button) string {
+	for _, b := range offered {
+		if b.Key == provider {
+			return b.Text()
+		}
 	}
-	return provider
+	return Button{Key: provider}.Text()
 }
 
 // reauthenticate makes the user prove who they are again before they link or
@@ -80,7 +84,7 @@ func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	if !a.reauthenticate(w, r, tenant, action, s, user, secret) {
 		return
 	}
-	var offered []string
+	var offered []Button
 	var err error
 	if a.o.Links != nil {
 		offered, err = a.o.Links.Offered(r.Context(), tenant)
@@ -89,7 +93,7 @@ func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		a.serverError(w, "cannot read the identity providers", tenant, err)
 		return
 	}
-	if !slices.Contains(offered, provider) {
+	if !slices.ContainsFunc(offered, func(b Button) bool { return b.Key == provider }) {
 		a.fail(w, r, http.StatusNotFound, tenant, s, user, "This site does not offer that provider.")
 		return
 	}

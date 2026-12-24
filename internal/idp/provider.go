@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/tugrahq/tugra/internal/egress"
 )
 
 // Fixed properties of each provider. PKCE is one constant per provider so that
@@ -33,7 +35,7 @@ type provider struct {
 	fetch       *fetcher
 	ver         *verifier
 	// clientAuth adds the client credentials to the token request.
-	clientAuth func(cfg ClientConfig, form url.Values) error
+	clientAuth func(cfg ClientConfig, form url.Values, hdr http.Header) error
 }
 
 func newProvider(name, mode, scopes string, pkce bool, extra url.Values, ep Endpoints, c *http.Client, o options) *provider {
@@ -71,8 +73,13 @@ func (p *provider) AuthURL(a AuthParams) string {
 			q[k] = v
 		}
 	}
-	// Spaces as %20, which every provider reads.
-	return p.ep.Authorization + "?" + strings.ReplaceAll(q.Encode(), "+", "%20")
+	// Spaces as %20, which every provider reads. An endpoint that has a query of
+	// its own gets the parameters after it.
+	sep := "?"
+	if strings.Contains(p.ep.Authorization, "?") {
+		sep = "&"
+	}
+	return p.ep.Authorization + sep + strings.ReplaceAll(q.Encode(), "+", "%20")
 }
 
 func (p *provider) fetchKeys(ctx context.Context) (keySet, error) {
@@ -101,12 +108,16 @@ func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirec
 	if p.pkce && verifier != "" {
 		form.Set("code_verifier", verifier)
 	}
-	if err := p.clientAuth(cfg, form); err != nil {
+	hdr := http.Header{}
+	if err := p.clientAuth(cfg, form, hdr); err != nil {
 		return Claims{}, err
 	}
 	req, err := http.NewRequest(http.MethodPost, p.ep.Token, strings.NewReader(form.Encode()))
 	if err != nil {
 		return Claims{}, unavailable("bad request")
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := p.fetch.do(ctx, "token", req, maxTokenBody)
@@ -125,13 +136,13 @@ func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirec
 		}
 		return Claims{}, ErrBadGrant
 	default:
-		return Claims{}, unavailable("token endpoint status %d", resp.status)
+		return Claims{}, unavailableClass(egress.BadResponse, "token endpoint status %d", resp.status)
 	}
 	var tr struct {
 		IDToken string `json:"id_token"`
 	}
 	if err := json.Unmarshal(resp.body, &tr); err != nil {
-		return Claims{}, unavailable("token answer is not valid")
+		return Claims{}, unavailableClass(egress.BadResponse, "token answer is not valid")
 	}
 	// The access token of the provider is not read and is dropped with the body.
 	return p.ver.verify(ctx, tr.IDToken, cfg.ClientID, nonce)
@@ -157,7 +168,7 @@ func NewGoogle(ep Endpoints, client *http.Client, opts ...Option) Provider {
 	// prompt=login makes Google ask for the password again. It replaces the
 	// account chooser, which it would only repeat.
 	p.reauth = url.Values{"prompt": {"login"}}
-	p.clientAuth = func(cfg ClientConfig, form url.Values) error {
+	p.clientAuth = func(cfg ClientConfig, form url.Values, _ http.Header) error {
 		if len(cfg.ClientSecret) == 0 {
 			return ErrBadClient
 		}

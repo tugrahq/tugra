@@ -1,9 +1,9 @@
 -- name: IdentityBySubject :one
-SELECT id, user_id FROM user_identities WHERE tenant_id = @tenant_id AND provider = @provider AND subject = @subject;
+SELECT id, user_id, issuer FROM user_identities WHERE tenant_id = @tenant_id AND provider = @provider AND subject = @subject;
 
 -- name: InsertIdentity :one
-INSERT INTO user_identities (tenant_id, user_id, provider, subject, email)
-VALUES (@tenant_id, @user_id, @provider, @subject, sqlc.narg(email))
+INSERT INTO user_identities (tenant_id, user_id, provider, subject, issuer, email)
+VALUES (@tenant_id, @user_id, @provider, @subject, @issuer, sqlc.narg(email))
 RETURNING id;
 
 -- name: TouchIdentity :execrows

@@ -204,7 +204,7 @@ func (q *Queries) GetUserIdentity(ctx context.Context, arg GetUserIdentityParams
 }
 
 const identityBySubject = `-- name: IdentityBySubject :one
-SELECT id, user_id FROM user_identities WHERE tenant_id = $1 AND provider = $2 AND subject = $3
+SELECT id, user_id, issuer FROM user_identities WHERE tenant_id = $1 AND provider = $2 AND subject = $3
 `
 
 type IdentityBySubjectParams struct {
@@ -216,18 +216,19 @@ type IdentityBySubjectParams struct {
 type IdentityBySubjectRow struct {
 	ID     pgtype.UUID
 	UserID pgtype.UUID
+	Issuer string
 }
 
 func (q *Queries) IdentityBySubject(ctx context.Context, arg IdentityBySubjectParams) (IdentityBySubjectRow, error) {
 	row := q.db.QueryRow(ctx, identityBySubject, arg.TenantID, arg.Provider, arg.Subject)
 	var i IdentityBySubjectRow
-	err := row.Scan(&i.ID, &i.UserID)
+	err := row.Scan(&i.ID, &i.UserID, &i.Issuer)
 	return i, err
 }
 
 const insertIdentity = `-- name: InsertIdentity :one
-INSERT INTO user_identities (tenant_id, user_id, provider, subject, email)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO user_identities (tenant_id, user_id, provider, subject, issuer, email)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id
 `
 
@@ -236,6 +237,7 @@ type InsertIdentityParams struct {
 	UserID   pgtype.UUID
 	Provider string
 	Subject  string
+	Issuer   string
 	Email    pgtype.Text
 }
 
@@ -245,6 +247,7 @@ func (q *Queries) InsertIdentity(ctx context.Context, arg InsertIdentityParams) 
 		arg.UserID,
 		arg.Provider,
 		arg.Subject,
+		arg.Issuer,
 		arg.Email,
 	)
 	var id pgtype.UUID

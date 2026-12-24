@@ -21,7 +21,26 @@ export const providerNames: readonly ProviderName[] = ["google", "apple"];
 
 export const providerTitle: Record<ProviderName, string> = { google: "Google", apple: "Apple" };
 
-/** The name of a provider as the server sent it, or null for one that this panel does not know. */
+/** What a provider is: Google, Apple, or a generic OpenID Connect provider (its key is a slug). */
+export type ProviderKind = "google" | "apple" | "oidc";
+
+/** The most generic providers a tenant may have. */
+export const maxGenericProviders = 10;
+
+const slugPattern = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+const reservedSlugs = ["google", "apple", "oidc", "social", "callback", "test"];
+
+/** Whether a text can be the slug of a generic provider, as the server checks it. */
+export function isSlug(value: string): boolean {
+  return slugPattern.test(value) && !value.includes("--") && !reservedSlugs.includes(value);
+}
+
+/** The kind of a provider from its key. */
+export function kindOf(key: string): ProviderKind {
+  return key === "google" || key === "apple" ? key : "oidc";
+}
+
+/** The name of a fixed provider as the server sent it, or null for one that is not Google or Apple. */
 export function providerOf(value: string): ProviderName | null {
   return providerNames.find((p) => p === value) ?? null;
 }
@@ -32,10 +51,22 @@ export function providerLabel(value: string): string {
   return name === null ? value : providerTitle[name];
 }
 
+/** What the person is told when the test of a generic provider fails. The server sends a class only. */
+export const testFailures: Record<string, string> = {
+  blocked_address: "Tugra may not call that address. The operator of Tugra can allow it.",
+  blocked_scheme: "Tugra may not call that address: it has to be https on port 443. The operator of Tugra can allow others.",
+  too_large: "The answer of the server is too large.",
+  timeout: "The server did not answer in time.",
+  unreachable: "The server cannot be reached.",
+  bad_response: "The answer is not a valid discovery document, or it names another issuer, or its keys are not usable.",
+};
+
 // ---- Provider settings ------------------------------------------------------
 
 export interface Provider {
-  provider: ProviderName;
+  /** google, apple, or the slug of a generic provider. */
+  provider: string;
+  kind: ProviderKind;
   enabled: boolean;
   /** The client id at Google, or the Services ID at Apple. */
   clientId: string;
@@ -48,7 +79,14 @@ export interface Provider {
   allowedDomains: string[];
   teamId: string;
   keyId: string;
-  /** A client secret (Google) or a private key (Apple) is stored. It is never sent to the panel. */
+  /** Generic providers: the issuer, the extra scopes, the button text, and how addresses are trusted and linked. */
+  issuer: string;
+  scopes: string[];
+  buttonLabel: string;
+  linkByEmail: boolean;
+  /** "claim" or "allowed_domains". */
+  emailTrust: string;
+  /** A client secret (Google, generic) or a private key (Apple) is stored. It is never sent to the panel. */
   secretSet: boolean;
   /** The configuration file defines it. */
   locked: boolean;
@@ -61,12 +99,15 @@ function strings(v: unknown): string[] {
 }
 
 export function readProvider(o: Raw): Provider | null {
-  const provider = providerOf(text(o, "provider"));
-  if (provider === null) {
+  const provider = text(o, "provider");
+  const kind = kindOf(provider);
+  // A key that is not Google or Apple is a generic provider only if the server says so.
+  if (kind === "oidc" && (text(o, "type") !== "oidc" || !isSlug(provider))) {
     return null;
   }
   return {
     provider,
+    kind,
     enabled: o.enabled === true,
     clientId: text(o, "client_id"),
     allowSignUp: o.allow_sign_up === true,
@@ -75,6 +116,11 @@ export function readProvider(o: Raw): Provider | null {
     allowedDomains: strings(o.allowed_domains),
     teamId: text(o, "team_id"),
     keyId: text(o, "key_id"),
+    issuer: text(o, "issuer"),
+    scopes: strings(o.scopes),
+    buttonLabel: text(o, "button_label"),
+    linkByEmail: o.link_by_email === true,
+    emailTrust: text(o, "email_trust") === "allowed_domains" ? "allowed_domains" : "claim",
     secretSet: o.client_secret_set === true || o.private_key_set === true,
     locked: o.locked === true,
     redirectUri: text(o, "redirect_uri"),
@@ -96,6 +142,14 @@ export interface ProviderForm {
   defaultRoles: string;
   /** One domain per line. */
   allowedDomains: string;
+  /** Generic providers: the issuer. */
+  issuer: string;
+  /** One scope per line, besides openid, email and profile. */
+  scopes: string;
+  buttonLabel: string;
+  linkByEmail: boolean;
+  /** Count the addresses of the allowed domains as verified. */
+  trustDomains: boolean;
 }
 
 /** The ids of a text with one per line: trimmed, no empty lines. */
@@ -117,6 +171,11 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
     additionalClientIds: (stored?.additionalClientIds ?? []).join("\n"),
     defaultRoles: (stored?.defaultRoles ?? []).join("\n"),
     allowedDomains: (stored?.allowedDomains ?? []).join("\n"),
+    issuer: stored?.issuer ?? "",
+    scopes: (stored?.scopes ?? []).join("\n"),
+    buttonLabel: stored?.buttonLabel ?? "",
+    linkByEmail: stored?.linkByEmail ?? false,
+    trustDomains: stored?.emailTrust === "allowed_domains",
   };
 }
 
@@ -126,7 +185,7 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
  * Apple the team id and the key id). The server keeps a stored secret only for
  * the same application, so that nobody can send it to another one.
  */
-export function secretNeeded(name: ProviderName, stored: Provider | null, form: ProviderForm): boolean {
+export function secretNeeded(name: string, stored: Provider | null, form: ProviderForm): boolean {
   if (form.secret.trim() !== "") {
     return false;
   }
@@ -136,13 +195,18 @@ export function secretNeeded(name: ProviderName, stored: Provider | null, form: 
   if (stored.clientId !== form.clientId.trim()) {
     return true;
   }
-  return name === "apple" && (stored.teamId !== form.teamId.trim() || stored.keyId !== form.keyId.trim());
+  if (name === "apple") {
+    return stored.teamId !== form.teamId.trim() || stored.keyId !== form.keyId.trim();
+  }
+  return kindOf(name) === "oidc" && stored.issuer !== form.issuer.trim();
 }
 
 /** The body of a PUT. A blank secret is left out, which keeps the stored one. */
-export function providerBody(name: ProviderName, form: ProviderForm): Record<string, unknown> {
+export function providerBody(name: string, form: ProviderForm): Record<string, unknown> {
   const body: Record<string, unknown> = { enabled: form.enabled, client_id: form.clientId.trim(), allow_sign_up: form.allowSignUp };
-  const audiences = clientIdLines(form.additionalClientIds);
+  const kind = kindOf(name);
+  // The audiences are for the native sign-in, which a generic provider does not have.
+  const audiences = kind === "oidc" ? [] : clientIdLines(form.additionalClientIds);
   if (audiences.length > 0) {
     body.additional_client_ids = audiences;
   }
@@ -156,7 +220,23 @@ export function providerBody(name: ProviderName, form: ProviderForm): Record<str
     body.allowed_domains = domains;
   }
   const secret = form.secret.trim();
-  if (name === "google") {
+  if (kind === "oidc") {
+    body.issuer = form.issuer.trim();
+    const scopes = clientIdLines(form.scopes);
+    if (scopes.length > 0) {
+      body.scopes = scopes;
+    }
+    if (form.buttonLabel.trim() !== "") {
+      body.button_label = form.buttonLabel.trim();
+    }
+    if (form.linkByEmail) {
+      body.link_by_email = true;
+    }
+    if (form.trustDomains) {
+      body.email_trust = "allowed_domains";
+    }
+  }
+  if (name === "google" || kind === "oidc") {
     if (secret !== "") {
       body.client_secret = secret;
     }
@@ -176,7 +256,7 @@ export function providerBody(name: ProviderName, form: ProviderForm): Record<str
  * panel is served from. Once the provider is saved the server's own value is
  * used instead.
  */
-export function expectedRedirectUri(origin: string, tenant: string, name: ProviderName): string {
+export function expectedRedirectUri(origin: string, tenant: string, name: string): string {
   return `${origin}/t/${enc(tenant)}/login/social/${name}/callback`;
 }
 
@@ -194,12 +274,23 @@ export async function listProviders(tenant: string): Promise<Provider[]> {
   }
 }
 
-export async function saveProvider(tenant: string, name: ProviderName, form: ProviderForm): Promise<void> {
-  await send("PUT", `/tenants/${enc(tenant)}/identity-providers/${name}`, { body: providerBody(name, form) });
+export async function saveProvider(tenant: string, name: string, form: ProviderForm): Promise<void> {
+  await send("PUT", `/tenants/${enc(tenant)}/identity-providers/${enc(name)}`, { body: providerBody(name, form) });
 }
 
-export async function removeProvider(tenant: string, name: ProviderName): Promise<void> {
-  await send("DELETE", `/tenants/${enc(tenant)}/identity-providers/${name}`);
+export async function removeProvider(tenant: string, name: string): Promise<void> {
+  await send("DELETE", `/tenants/${enc(tenant)}/identity-providers/${enc(name)}`);
+}
+
+/** The result of the discovery test of a generic provider: ok, or the class of what went wrong. */
+export interface ProbeResult {
+  ok: boolean;
+  error: string;
+}
+
+export async function testProvider(tenant: string, name: string): Promise<ProbeResult> {
+  const answer = await send("POST", `/tenants/${enc(tenant)}/identity-providers/${enc(name)}/test`);
+  return { ok: answer.ok === true, error: text(answer, "error") };
 }
 
 // ---- Linked accounts of a user ----------------------------------------------

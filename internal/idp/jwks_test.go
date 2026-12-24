@@ -2,6 +2,7 @@ package idp
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -68,7 +69,7 @@ func (s *source) fetch(ctx context.Context) (keySet, error) {
 	if s.fail {
 		return keySet{}, fmt.Errorf("%w: boom", ErrUnavailable)
 	}
-	ks := keySet{keys: map[string]*rsa.PublicKey{}, ttl: s.ttl}
+	ks := keySet{keys: map[string]crypto.PublicKey{}, ttl: s.ttl}
 	for i, kid := range s.kids {
 		ks.keys[kid] = testKeys[i%len(testKeys)]
 	}

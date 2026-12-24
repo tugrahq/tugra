@@ -227,3 +227,26 @@ func TestBackchannelLogoutMetrics(t *testing.T) {
 		t.Error("a zero is reported while the database does not answer")
 	}
 }
+
+func TestGenericProvidersUseTheOIDCLabel(t *testing.T) {
+	m := metrics.New(nil)
+	m.SocialSignIn("oidc", "success")
+	m.SocialSignIn("oidc", "account_exists")
+	m.SocialSignIn("oidc", "issuer_changed")
+	m.IDPRequest("oidc", "token", time.Second)
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_social_sign_ins_total{provider="oidc",result="success"} 1`,
+		`tugra_social_sign_ins_total{provider="oidc",result="account_exists"} 1`,
+		`tugra_social_sign_ins_total{provider="oidc",result="issuer_changed"} 1`,
+		`tugra_idp_request_duration_seconds_count{endpoint="token",provider="oidc"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	m.SocialSignIn("entra", "success") // a slug is not a label
+	if out = scrape(t, m); strings.Contains(out, "entra") {
+		t.Error("a slug became a label")
+	}
+}

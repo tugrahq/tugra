@@ -122,7 +122,7 @@ func (m *Metrics) Backchannel(outcome string, n int) {
 // apple and endpoint is token or jwks; anything else is counted as "other", so
 // the labels stay a fixed set.
 func (m *Metrics) IDPRequest(provider, endpoint string, d time.Duration) {
-	if provider != "google" && provider != "apple" {
+	if provider != "google" && provider != "apple" && provider != "oidc" {
 		provider = "other"
 	}
 	if endpoint != "token" && endpoint != "jwks" {
@@ -135,7 +135,7 @@ func (m *Metrics) IDPRequest(provider, endpoint string, d time.Duration) {
 // or one of the reasons of docs/installation.md; anything else is counted as
 // "other", so the labels stay a fixed set.
 func (m *Metrics) SocialSignIn(provider, result string) {
-	if provider != "google" && provider != "apple" {
+	if provider != "google" && provider != "apple" && provider != "oidc" {
 		provider = "other"
 	}
 	if !slices.Contains(socialResults, result) {
@@ -148,7 +148,7 @@ func (m *Metrics) SocialSignIn(provider, result string) {
 // result is success, mfa_required or one of the reasons of docs/installation.md;
 // anything else is counted as "other", so the labels stay a fixed set.
 func (m *Metrics) SocialNativeSignIn(provider, result string) {
-	if provider != "google" && provider != "apple" {
+	if provider != "google" && provider != "apple" && provider != "oidc" {
 		provider = "other"
 	}
 	if !slices.Contains(socialNativeResults, result) {
@@ -213,7 +213,7 @@ func (m *Metrics) PersonalTokenUse(result string) {
 var socialResults = []string{
 	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",
 	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "domain_not_allowed",
-	"rate_limited", "mfa_failed",
+	"rate_limited", "mfa_failed", "account_exists", "account_privileged", "issuer_changed",
 }
 
 // Middleware counts and times the requests that next answers.

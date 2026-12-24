@@ -115,9 +115,6 @@ type homeView struct {
 // link or unlink an account. A user with a password types it instead.
 const RecentAuth = 10 * time.Minute
 
-// labels are the names of the providers on the page.
-var labels = map[string]string{"google": "Google", "apple": "Apple"}
-
 // linkResults are the fixed texts for the result of a link, which the flow of
 // the provider reports in the query of the page. Nothing of the query is shown.
 var linkResults = map[string]struct{ message, problem string }{

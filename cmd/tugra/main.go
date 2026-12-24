@@ -202,6 +202,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	meter.ReportBackchannelQueue(logouts.Depth)
 	sessions := session.NewService(pool, box, issuer)
 	providers := idp.Default(idp.NewClient(), idp.WithObserver(meter.IDPRequest))
+	// The generic OpenID Connect providers: every request to an issuer that an
+	// administrator named goes through the guard of internal/egress.
+	oidcProviders := idp.NewOIDC(idp.OIDCOptions{Policy: cfg.Outbound, Egress: meter.EgressRequest, Observer: meter.IDPRequest})
 	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment).
 		WithSocial(signin.SocialOptions{Providers: providers, Store: idps, Observe: meter.SocialNativeSignIn})
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
@@ -242,17 +245,21 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Pool: pool, Store: logins, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available,
-		Providers: func(ctx context.Context, tenant string) []string {
-			names, err := idps.Enabled(ctx, tenant)
+		Providers: func(ctx context.Context, tenant string) []login.Button {
+			buttons, err := idps.Buttons(ctx, tenant)
 			if err != nil {
 				// A page without the buttons is better than none.
 				logger.Error("cannot read the identity providers", "tenant", logsafe.Clean(tenant), "error", err.Error())
 			}
-			return names
+			out := make([]login.Button, len(buttons))
+			for i, b := range buttons {
+				out[i] = login.Button{Key: b.Key, Label: b.Label}
+			}
+			return out
 		},
 	})
 	socialSignIn := social.New(social.Options{
-		Pool: pool, Providers: providers, Store: idps,
+		Pool: pool, Providers: providers, OIDC: oidcProviders, Store: idps,
 		Logins: logins, Tokens: oneTime, SSO: ssoSessions, Second: secondFactor, Box: box, Audit: recorder,
 		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
 		Observe: meter.SocialSignIn, Logger: logger,
@@ -365,7 +372,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			},
 		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,

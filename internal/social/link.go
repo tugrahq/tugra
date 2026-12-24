@@ -58,19 +58,21 @@ type linkClaims struct {
 	Email         string `json:"email,omitempty"`
 	EmailVerified bool   `json:"email_verified,omitempty"`
 	PrivateEmail  bool   `json:"private_email,omitempty"`
+	// Issuer is the issuer of a generic provider at the time of the exchange.
+	Issuer string `json:"issuer,omitempty"`
 }
 
 // Offered returns the providers that the tenant offers and that this server can
 // reach: the ones a signed-in user may link.
-func (e *Endpoint) Offered(ctx context.Context, tenant string) ([]string, error) {
-	names, err := e.o.Store.Enabled(ctx, tenant)
+func (e *Endpoint) Offered(ctx context.Context, tenant string) ([]login.Button, error) {
+	buttons, err := e.o.Store.Buttons(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}
-	out := names[:0:0]
-	for _, n := range names {
-		if _, ok := e.o.Providers.Provider(n); ok {
-			out = append(out, n)
+	out := make([]login.Button, 0, len(buttons))
+	for _, b := range buttons {
+		if e.canBuild(b.Key) {
+			out = append(out, login.Button{Key: b.Key, Label: b.Label})
 		}
 	}
 	return out, nil
@@ -85,8 +87,14 @@ func (e *Endpoint) StartLink(w http.ResponseWriter, r *http.Request, tenant, iss
 	if !e.allow(w, r, tenant, ratelimit.SocialStart) {
 		return
 	}
-	prov, cfg, ok := e.provider(w, r, tenant, provider)
+	cfg, ok := e.lookup(w, r, tenant, provider)
 	if !ok {
+		return
+	}
+	link := &linkRef{User: user.Subject(), Session: directory.UUIDString(session)}
+	prov, fail := e.build(r, provider, cfg)
+	if fail != nil {
+		e.endLink(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: OriginLink, link: link}, fail.Reason, linkFailed)
 		return
 	}
 	verifier, nonce := random(32), random(16)
@@ -97,7 +105,7 @@ func (e *Endpoint) StartLink(w http.ResponseWriter, r *http.Request, tenant, iss
 		var data []byte
 		data, err = json.Marshal(stateData{
 			Provider: provider, Origin: OriginLink, Nonce: nonce, Sealed: sealed, Cookie: cookieID, Binding: hashOf(cookie),
-			Link: &linkRef{User: user.Subject(), Session: directory.UUIDString(session)},
+			Link: link,
 		})
 		if err == nil {
 			state, err = e.o.Tokens.Issue(r.Context(), onetime.Params{Tenant: tenant, Purpose: PurposeState, Subject: provider, TTL: stateTTL, Data: data})
@@ -120,9 +128,9 @@ func (e *Endpoint) StartLink(w http.ResponseWriter, r *http.Request, tenant, iss
 
 // linkTicket ends the callback of a flow in link mode: it keeps what the
 // provider said in a ticket for the browser that started the flow.
-func (e *Endpoint) linkTicket(w http.ResponseWriter, r *http.Request, f flow, data stateData, claims idp.Claims) {
+func (e *Endpoint) linkTicket(w http.ResponseWriter, r *http.Request, f flow, data stateData, claims idp.Claims, issuer string) {
 	sealed, err := e.seal(f.tenant, "social_link", linkClaims{
-		Subject: claims.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail,
+		Subject: claims.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail, Issuer: issuer,
 	})
 	var ticket string
 	if err == nil {
@@ -175,7 +183,7 @@ func (e *Endpoint) finishLink(w http.ResponseWriter, r *http.Request, tenant, is
 		return
 	}
 	linked, err := directory.LinkIdentity(r.Context(), e.o.Pool, tenant, user, directory.SocialClaims{
-		Provider: data.Provider, Subject: claims.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail,
+		Provider: data.Provider, Subject: claims.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail, Issuer: claims.Issuer,
 	})
 	switch {
 	case err == nil:

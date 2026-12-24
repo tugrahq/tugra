@@ -58,7 +58,7 @@ type AccountOptions struct {
 // account at a provider.
 type IdentityLinks interface {
 	// Offered returns the providers that the tenant offers.
-	Offered(ctx context.Context, tenant string) ([]string, error)
+	Offered(ctx context.Context, tenant string) ([]Button, error)
 	// StartLink sends the browser to the provider. It answers the request.
 	StartLink(w http.ResponseWriter, r *http.Request, tenant, issuerURL, provider string, user directory.User, session pgtype.UUID)
 }

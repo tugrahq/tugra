@@ -26,6 +26,9 @@ type failure struct {
 // The failures, with the error that the application gets for each.
 var (
 	denied       = failure{reasonDenied, "access_denied"}
+	exists       = failure{reasonExists, "access_denied"}
+	privileged   = failure{reasonPrivileged, "access_denied"}
+	issuerMoved  = failure{reasonIssuer, "access_denied"}
 	unavailable  = failure{reasonUnavailable, "temporarily_unavailable"}
 	misconfig    = failure{reasonUnavailable, "server_error"}
 	badToken     = failure{reasonToken, "access_denied"}
@@ -59,15 +62,17 @@ type flow struct {
 // cookie.
 func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	name := r.PathValue("provider")
-	prov, ok := e.o.Providers.Provider(name)
-	if !idpstore.Valid(name) || !ok {
+	if !idpstore.ValidKey(name) || !e.canBuild(name) {
 		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
 		return
 	}
 	want := http.MethodGet
-	if prov.ResponseMode() == "form_post" {
-		want = http.MethodPost
+	if idpstore.Valid(name) {
+		if prov, _ := e.o.Providers.Provider(name); prov.ResponseMode() == "form_post" {
+			want = http.MethodPost
+		}
 	}
+	var ok bool
 	if r.Method != want {
 		w.Header().Set("Allow", want)
 		page.Error(w, http.StatusMethodNotAllowed, "Cannot sign in", "This page does not take this request.")
@@ -128,13 +133,18 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.end(w, r, f, *fail)
 		return
 	}
+	prov, fail := e.build(r, name, cfg)
+	if fail != nil {
+		e.end(w, r, f, *fail)
+		return
+	}
 	claims, fail := e.exchange(r, f, prov, cfg, code, inside.Verifier, data.Nonce)
 	if fail != nil {
 		e.end(w, r, f, *fail)
 		return
 	}
 	if data.Link != nil {
-		e.linkTicket(w, r, f, data, claims)
+		e.linkTicket(w, r, f, data, claims, cfg.Issuer)
 		return
 	}
 	// The name that Apple posts is not signed. It is only the display name of a
@@ -142,14 +152,16 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	if name == idpstore.Apple {
 		claims.Name = idp.ParseAppleUser(values.Get("user"))
 	}
+	// A generic provider may be set to vouch for the addresses of its domains.
+	claims.EmailVerified = cfg.Verified(claims.Email, claims.EmailVerified)
 	if !cfg.DomainAllowed(claims.Email, claims.EmailVerified, claims.HostedDomain) {
 		e.end(w, r, f, wrongDomain)
 		return
 	}
 	result, err := directory.ResolveSocialPolicy(r.Context(), e.o.Pool, tenant, directory.SocialClaims{
 		Provider: name, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
-		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail,
-	}, directory.SocialPolicy{AllowSignUp: cfg.AllowSignUp, DefaultRoles: cfg.DefaultRoles})
+		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail, Issuer: cfg.Issuer,
+	}, directory.SocialPolicy{AllowSignUp: cfg.AllowSignUp, DefaultRoles: cfg.DefaultRoles, LinkByEmail: cfg.LinkByEmail})
 	if err != nil {
 		e.end(w, r, f, resolveFailure(err))
 		return
@@ -235,6 +247,12 @@ func resolveFailure(err error) failure {
 		return noSignUp
 	case errors.Is(err, directory.ErrSocialUserNotUsable):
 		return notUsable
+	case errors.Is(err, directory.ErrSocialAccountExists):
+		return exists
+	case errors.Is(err, directory.ErrSocialAccountPrivileged):
+		return privileged
+	case errors.Is(err, directory.ErrSocialIssuerChanged):
+		return issuerMoved
 	}
 	return internalFail
 }
