@@ -192,6 +192,10 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 		},
 		Logger: f.logger,
 	})
+	account := login.NewAccount(login.AccountOptions{
+		Pool: pool, Factors: f.factors, Authenticator: signin.NewAuthenticator(pool, f.limiter, f.logger), SSO: f.sso, Audit: recorder,
+		ClientIP: resolver, Enrol: f.kit.Service, Links: flow, PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: f.logger,
+	})
 	issuer := token.NewIssuer(f.keys)
 	tokenEndpoint := oauth.NewTokenEndpoint(oauth.TokenOptions{
 		Pool: pool, Issuer: issuer, Sessions: session.NewService(pool, box, issuer), Codes: oauth.NewCodes(pool), Limiter: f.limiter,
@@ -201,6 +205,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
 		Token: tokenEndpoint.Serve, LoginPage: pages.Show, LoginSubmit: pages.Submit, LoginMFAPage: second.Show, LoginMFASubmit: second.Submit,
 		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue,
+		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
 		AllowOrigin: func(context.Context, string, string) (bool, error) { return false, nil },
 	}
 	for _, m := range mods {

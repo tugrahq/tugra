@@ -57,8 +57,13 @@ var (
 	ErrSocialSignUpDisabled = errors.New("sign-up with the provider is not allowed")
 	// ErrSocialUserNotUsable reports a sign-in of a user who cannot sign in: suspended or deleted.
 	ErrSocialUserNotUsable = errors.New("the user cannot sign in")
-	// ErrLastSignInMethod reports an unlink that would leave the user with no way to sign in.
+	// ErrLastSignInMethod reports a removal that would leave the user with no way to sign in.
 	ErrLastSignInMethod = errors.New("the last way to sign in cannot be removed")
+	// ErrIdentityTaken reports an identity at a provider that another user has
+	// linked. It does not say whom.
+	ErrIdentityTaken = errors.New("the identity is linked to another user")
+	// ErrIdentityLinked reports an identity that the user has linked already.
+	ErrIdentityLinked = errors.New("the identity is linked to this user already")
 
 	errRetry = errors.New("repeat the resolution")
 )
@@ -355,7 +360,7 @@ func ListIdentities(ctx context.Context, pool *pgxpool.Pool, tenant string, user
 
 // UnlinkIdentity removes one identity of a user. It returns ErrNotFound if the
 // user does not have it, and ErrLastSignInMethod if the user would have no way
-// left to sign in: no password and no other identity. The row of the user is
+// left to sign in (see RequireOtherSignInMethod). The row of the user is
 // locked, so two unlinks at once cannot both take the second to last away. It
 // does not end sessions.
 func UnlinkIdentity(ctx context.Context, pool *pgxpool.Pool, tenant string, user, id pgtype.UUID) error {
@@ -371,13 +376,151 @@ func UnlinkIdentity(ctx context.Context, pool *pgxpool.Pool, tenant string, user
 		if _, err := q.GetUserIdentity(ctx, dbgen.GetUserIdentityParams{TenantID: tenant, UserID: user, ID: id}); err != nil {
 			return translate(err)
 		}
-		n, err := q.CountUserIdentities(ctx, dbgen.CountUserIdentitiesParams{TenantID: tenant, UserID: user})
-		if err != nil {
+		if err := RequireOtherSignInMethod(ctx, q, tenant, user, SignInMethod{Kind: MethodIdentity, ID: id}); err != nil {
 			return err
-		}
-		if !row.PasswordHash.Valid && n <= 1 {
-			return ErrLastSignInMethod
 		}
 		return affected(q.DeleteUserIdentity(ctx, dbgen.DeleteUserIdentityParams{TenantID: tenant, UserID: user, ID: id}))
 	})
+}
+
+// The kinds of a way to sign in, for RequireOtherSignInMethod.
+const (
+	// MethodPassword is the password of the user.
+	MethodPassword = "password"
+	// MethodIdentity is an identity at a provider; ID is the identity.
+	MethodIdentity = "identity"
+)
+
+// SignInMethod names one way to sign in that is about to be removed.
+type SignInMethod struct {
+	// Kind is one of the Method constants.
+	Kind string
+	// ID names the one that goes, where a user can have several (an identity).
+	ID pgtype.UUID
+}
+
+// RequireOtherSignInMethod is the one rule that keeps a user from locking
+// themselves out. It returns ErrLastSignInMethod unless the user keeps at least
+// one way to sign in once the given one is gone: a password, or an identity at a
+// provider. Whoever adds a way to sign in (passkeys, LDAP, OIDC, SAML) counts it
+// in countMethods, and calls this before removing one of them.
+//
+// The caller must hold the lock of the user row (GetUserForUpdate) in the same
+// transaction, and removes the method only if this returns nil.
+func RequireOtherSignInMethod(ctx context.Context, q *dbgen.Queries, tenant string, user pgtype.UUID, removing SignInMethod) error {
+	if removing.Kind != MethodPassword && removing.Kind != MethodIdentity {
+		return fmt.Errorf("%w: unknown way to sign in %q", ErrInvalid, removing.Kind)
+	}
+	left, err := countMethods(ctx, q, tenant, user, removing)
+	if err != nil {
+		return err
+	}
+	if left == 0 {
+		return ErrLastSignInMethod
+	}
+	return nil
+}
+
+// countMethods counts the ways to sign in that remain without removing.
+func countMethods(ctx context.Context, q *dbgen.Queries, tenant string, user pgtype.UUID, removing SignInMethod) (int, error) {
+	row, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: user})
+	if err != nil {
+		return 0, translate(err)
+	}
+	left := 0
+	if row.PasswordHash.Valid && removing.Kind != MethodPassword {
+		left++
+	}
+	identities, err := q.ListUserIdentities(ctx, dbgen.ListUserIdentitiesParams{TenantID: tenant, UserID: user})
+	if err != nil {
+		return 0, err
+	}
+	for _, i := range identities {
+		if removing.Kind != MethodIdentity || i.ID != removing.ID {
+			left++
+		}
+	}
+	return left, nil
+}
+
+// HasPassword says whether the user can sign in with a password.
+func HasPassword(ctx context.Context, pool *pgxpool.Pool, tenant string, user pgtype.UUID) (bool, error) {
+	row, err := dbgen.New(pool).GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: user})
+	if err != nil {
+		return false, translate(err)
+	}
+	return row.PasswordHash.Valid, nil
+}
+
+// LinkIdentity links an identity at a provider to a user who asked for it while
+// signed in. Unlike ResolveSocial it does not look at the address: the person
+// proved that they own the account at the provider, and the address there need
+// not be the address here. It returns ErrIdentityTaken for an identity of
+// another user, without saying whose, ErrIdentityLinked for one that the user
+// has, and ErrSocialUserNotUsable for a user who is not active. It changes
+// nothing else: no password, session or factor.
+func LinkIdentity(ctx context.Context, pool *pgxpool.Pool, tenant string, user pgtype.UUID, c SocialClaims) (Identity, error) {
+	if err := c.check(); err != nil || tenant == SystemTenant {
+		if err == nil {
+			err = fmt.Errorf("%w: the system realm has no sign-in providers", ErrInvalid)
+		}
+		return Identity{}, err
+	}
+	email, emailErr := identity.Email(c.Email)
+	for range resolveAttempts {
+		var out Identity
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			var err error
+			out, err = linkIdentity(ctx, dbgen.New(tx), tenant, user, c, email, emailErr)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			continue // another link of the same identity won: look again
+		}
+		return out, err
+	}
+	return Identity{}, ErrIdentityTaken
+}
+
+func linkIdentity(ctx context.Context, q *dbgen.Queries, tenant string, user pgtype.UUID, c SocialClaims, email string, emailErr error) (Identity, error) {
+	row, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenant, ID: user})
+	if err != nil {
+		return Identity{}, translate(err)
+	}
+	if row.State == stateDeleted {
+		return Identity{}, ErrNotFound
+	}
+	if row.State != stateActive {
+		return Identity{}, ErrSocialUserNotUsable
+	}
+	known, err := q.IdentityBySubject(ctx, dbgen.IdentityBySubjectParams{TenantID: tenant, Provider: c.Provider, Subject: c.Subject})
+	switch {
+	case err == nil && known.UserID == user:
+		return Identity{}, ErrIdentityLinked
+	case err == nil:
+		other, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: known.UserID})
+		if err != nil {
+			return Identity{}, translate(err)
+		}
+		if other.State != stateDeleted {
+			return Identity{}, ErrIdentityTaken
+		}
+		// A deleted user keeps no identity: this one is free.
+		if err := q.DeleteIdentity(ctx, dbgen.DeleteIdentityParams{TenantID: tenant, ID: known.ID}); err != nil {
+			return Identity{}, err
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return Identity{}, err
+	}
+	seen := pgtype.Text{}
+	if emailErr == nil {
+		seen = text(email)
+	}
+	id, err := q.InsertIdentity(ctx, dbgen.InsertIdentityParams{TenantID: tenant, UserID: user, Provider: c.Provider, Subject: c.Subject, Email: seen})
+	if err != nil {
+		return Identity{}, err
+	}
+	now := time.Now()
+	return Identity{ID: id, Provider: c.Provider, Email: seen.String, CreatedAt: now, LastSignInAt: now}, nil
 }

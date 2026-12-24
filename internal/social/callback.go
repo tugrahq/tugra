@@ -48,6 +48,8 @@ type flow struct {
 	tenant, issuerURL, provider, origin, request string
 	// cookie names the binding cookie of the flow, if it is known.
 	cookie string
+	// link is set for a flow that links an identity to a signed-in user.
+	link *linkRef
 }
 
 // Callback serves the answer of the provider: GET for Google, a POST of a form
@@ -106,7 +108,7 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.serverError(w, "cannot read the state of a sign-in", tenant, err)
 		return
 	}
-	f := flow{tenant: tenant, issuerURL: issuerURL, provider: name, origin: data.Origin, request: inside.Request, cookie: data.Cookie}
+	f := flow{tenant: tenant, issuerURL: issuerURL, provider: name, origin: data.Origin, request: inside.Request, cookie: data.Cookie, link: data.Link}
 	if cause := values.Get("error"); cause != "" || len(values["error"]) > 0 {
 		if cause == "temporarily_unavailable" || cause == "server_error" {
 			e.end(w, r, f, unavailable)
@@ -128,6 +130,10 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	claims, fail := e.exchange(r, f, prov, cfg, code, inside.Verifier, data.Nonce)
 	if fail != nil {
 		e.end(w, r, f, *fail)
+		return
+	}
+	if data.Link != nil {
+		e.linkTicket(w, r, f, data, claims)
 		return
 	}
 	// The name that Apple posts is not signed. It is only the display name of a
@@ -265,6 +271,10 @@ func (e *Endpoint) recordResolved(r *http.Request, f flow, res directory.SocialR
 // from, with a fixed text: the sign-in page of the same request, or the
 // redirect URI of the application.
 func (e *Endpoint) end(w http.ResponseWriter, r *http.Request, f flow, fail failure) {
+	if f.link != nil {
+		e.endLink(w, r, f, fail.Reason, linkFailed)
+		return
+	}
 	e.count(f.provider, fail.Reason)
 	// The flow is over: its cookie is of no use any more.
 	if f.cookie != "" {

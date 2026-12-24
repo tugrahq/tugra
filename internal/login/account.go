@@ -41,11 +41,23 @@ type AccountOptions struct {
 	// Enrol sends and checks the codes that set up the first factor under the
 	// required policy. Without it nobody can set one up there on this page.
 	Enrol *enrolcode.Service
+	// Links starts the flow that links an account at a provider. Without it the
+	// page lists the linked accounts and can unlink them, but offers no link.
+	Links IdentityLinks
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
 	PublicURL string
 	// CSRFKeys sign the tokens of the forms.
 	CSRFKeys [][]byte
 	Logger   *slog.Logger
+}
+
+// IdentityLinks is the social sign-in, as the account page uses it to link an
+// account at a provider.
+type IdentityLinks interface {
+	// Offered returns the providers that the tenant offers.
+	Offered(ctx context.Context, tenant string) ([]string, error)
+	// StartLink sends the browser to the provider. It answers the request.
+	StartLink(w http.ResponseWriter, r *http.Request, tenant, issuerURL, provider string, user directory.User, session pgtype.UUID)
 }
 
 // Account serves the page of the second factor of a user who is signed in.

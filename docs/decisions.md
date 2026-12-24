@@ -299,7 +299,7 @@ Tugra becomes the OpenID Connect relying party of Google and of Apple, for each 
 | When to link | Only if the provider says the email address is verified. | An unverified address says nothing about who holds it. Linking on it is account takeover. |
 | Account with an unverified address | Linking clears its password hash, ends all its sessions, removes its second factors and enrolment codes, and marks the address verified. | Closes the pre-registration takeover, see [Pre-registration takeover](#pre-registration-takeover). |
 | Several identities | A user may have any number of linked identities, at most one per provider and subject. | A person may use Google and Apple. |
-| Unlinking | Not allowed for the last way to sign in (a password, or another identity). Management API and panel only in this version. | A user must not lock themselves out. |
+| Unlinking | Not allowed for the last way to sign in (a password, or another identity). Management API and panel; the user on the account page too, see [Self-service link and unlink](#self-service-link-and-unlink). | A user must not lock themselves out. |
 | Second factor | The tenant policy and the factors of the user still apply after a social sign-in. Tugra does not trust the second factor of Google or Apple. | Tugra cannot see how Google or Apple signed the person in. The policy is a promise of the tenant to its applications. |
 | `amr` | `["fed"]`, and `["fed", "otp", "mfa"]` after a code. A new claim `idp` holds `google` or `apple`. | RFC 8176 has no value for a federated sign-in. `fed` is an extension that is documented here, and `idp` names the source. `pwd` would be false. |
 | `allow_sign_up` | Per provider and tenant, default `false`. | Tugra has no self-registration today. Creating a user for any person with a Google account is a decision of the tenant, not a default. |
@@ -553,11 +553,25 @@ Everything above is listed in [versioning.md](versioning.md#what-is-covered) as 
 | Not now | Plan |
 |---|---|
 | **Native `id_token` exchange** | Done, see [Native ID token exchange](#native-id-token-exchange). |
-| Self-service link and unlink on the account page | After the above, with the account page's "needs the password or a session" rules. |
+| Self-service link and unlink on the account page | Done, see [Self-service link and unlink](#self-service-link-and-unlink). |
 | Other providers (Microsoft, GitHub) and a generic OpenID Connect provider | A generic provider needs administrator-supplied URLs and therefore a real SSRF design (allowed schemes and ports, no private networks, DNS rebinding). That is a decision of its own. Providers with fixed hosts fit the same layer. |
 | Roles or a default role for users created at sign-up | A `default_roles` list per provider. |
 | Restricting by domain (`hd` of Google) | `allowed_domains` per provider. |
 | Apple server-to-server notifications (consent revoked, account deleted) | An endpoint per tenant that verifies Apple's signed event, then unlinks or ends sessions. |
+
+### Self-service link and unlink
+
+The account page (`/account`) lists the linked accounts and offers the providers of the tenant that are not linked yet.
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Proof | A user with a password types it for each link and unlink. A user without one needs a sign-in younger than 10 minutes (`login.RecentAuth`). | A session left open in a browser must not be enough to add a way in. |
+| Address | The address at the provider need not match the account. The identity must not belong to another user (`ErrIdentityTaken`), and the page does not say whose it is. | The person proves the account at the provider by signing in there, and the subject is unique. |
+| Flow | The same start, callback and last step as a sign-in, with a state in link mode that holds the user and the single sign-on session. Nothing is linked at the callback. The last step, a same-site redirect, checks the binding cookie and that the browser has that session, then links. | Apple's form post carries no session cookie. A flow that finishes in the wrong browser or session links nothing. |
+| Provider | The provider is asked to make the person sign in again (`prompt=login` for Google). | The account of a browser that stayed signed in at the provider is not linked without the person seeing it. |
+| Last way to sign in | `directory.RequireOtherSignInMethod(ctx, q, tenant, user, SignInMethod{Kind, ID})`, inside a transaction that holds the lock of the user row. It counts the password and the linked accounts. Passkeys, LDAP, OIDC and SAML identities add their count there. | One rule, one place. |
+| Notice and audit | `identity.link` and `identity.unlink` with `self: true`; the security notice mail follows both. | The user learns of a new way into the account. |
+| Second factor | Not asked at the link. The policy and the factors of the user still apply when the linked account signs in. | The new identity is one more first factor. |
 
 ### Native ID token exchange
 

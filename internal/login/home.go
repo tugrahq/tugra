@@ -42,7 +42,19 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 <p>Changing it signs you out on every other device.</p>
 <h2>Two-factor sign-in</h2>
 <p>{{if .Factor}}You have a second factor.{{else}}You have no second factor.{{end}} <a href="account/mfa">Manage it</a>.</p>
-<h2>Sessions</h2>
+{{if .ShowLinks}}<h2>Linked accounts</h2>
+<form method="post" action="account">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Identities}}<ul>
+{{range .Identities}}<li>{{.Label}}{{if .Email}}, {{.Email}}{{end}}, linked {{.Linked}}{{if $.CanChange}} <button type="submit" class="secondary" name="unlink" value="{{.ID}}">Unlink</button>{{end}}</li>
+{{end}}</ul>
+{{else}}<p>No account at another provider is linked. You can sign in with one after you link it.</p>
+{{end}}{{if .CanChange}}{{if .HasPassword}}<label for="link_password">Current password</label>
+<input id="link_password" name="password" type="password" autocomplete="current-password" required>
+{{end}}{{range .Offer}}<button type="submit" class="secondary" name="link" value="{{.Name}}" formnovalidate>Link {{.Label}}</button>
+{{end}}{{else}}<p>To link or unlink an account, sign in again, then open this page.</p>
+{{end}}</form>
+{{end}}<h2>Sessions</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label for="session_password">Current password</label>
@@ -53,6 +65,10 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 {{if .Others}}<button type="submit" class="secondary" name="action" value="others">Sign out everywhere else</button>
 {{end}}</form>{{end}}`)
 
+type homeIdentity struct{ ID, Label, Email, Linked string }
+
+type homeProvider struct{ Name, Label string }
+
 type homeSession struct {
 	ID, Name, Used string
 	Current        bool
@@ -62,6 +78,29 @@ type homeView struct {
 	CSRF, Message, Error string
 	Factor, Others       bool
 	Sessions             []homeSession
+	// ShowLinks, Identities and Offer are the linked accounts: what the user
+	// has, and the providers that they can still link. CanChange says that the
+	// user may change them now (see reauthenticate).
+	ShowLinks, CanChange, HasPassword bool
+	Identities                        []homeIdentity
+	Offer                             []homeProvider
+}
+
+// RecentAuth is how recent the sign-in of a user without a password must be to
+// link or unlink an account. A user with a password types it instead.
+const RecentAuth = 10 * time.Minute
+
+// labels are the names of the providers on the page.
+var labels = map[string]string{"google": "Google", "apple": "Apple"}
+
+// linkResults are the fixed texts for the result of a link, which the flow of
+// the provider reports in the query of the page. Nothing of the query is shown.
+var linkResults = map[string]struct{ message, problem string }{
+	"linked":  {message: "The account is linked. You can sign in with it now."},
+	"already": {problem: "That account is linked already."},
+	"taken":   {problem: "That account at the provider is linked to another user here."},
+	"session": {problem: "Your session changed while you were at the provider. Try again."},
+	"failed":  {problem: "The account could not be linked. Try again."},
 }
 
 // enabled answers with a not-found page if the tenant switched the page off.
@@ -86,7 +125,8 @@ func (a *Account) ShowHome(w http.ResponseWriter, r *http.Request, tenant, _ str
 	if !ok {
 		return
 	}
-	a.home(w, r, http.StatusOK, tenant, s, user.ID, "", "")
+	message, problem := linkResults[r.URL.Query().Get("link")].message, linkResults[r.URL.Query().Get("link")].problem
+	a.home(w, r, http.StatusOK, tenant, s, user.ID, message, problem)
 }
 
 func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string) {
@@ -100,6 +140,10 @@ func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenan
 		return
 	}
 	v := homeView{CSRF: a.csrf.Token(tenant, bondOf(s)), Message: message, Error: problem, Factor: factor}
+	if err := a.links(r.Context(), tenant, s, user, &v); err != nil {
+		a.serverError(w, "cannot read the linked accounts", tenant, err)
+		return
+	}
 	for _, u := range list {
 		row := homeSession{ID: directory.UUIDString(u.ID), Used: u.LastUsedAt.UTC().Format(time.DateTime) + " UTC"}
 		if u.Kind == directory.SessionSSO {
@@ -119,7 +163,7 @@ func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenan
 // SubmitHome serves POST of the account page: a new password, ending one
 // session and ending all others. Each needs the password again, besides the
 // session of the browser.
-func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, _ string) {
+func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	if !a.enabled(w, r, tenant) {
 		return
 	}
@@ -142,6 +186,10 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, _ s
 	switch {
 	case values.Has("end"):
 		a.endOne(w, r, tenant, s, user, values.Get("end"), values.Get("password"))
+	case values.Has("unlink"):
+		a.unlink(w, r, tenant, s, user, values.Get("unlink"), values.Get("password"))
+	case values.Has("link"):
+		a.link(w, r, tenant, issuerURL, s, user, values.Get("link"), values.Get("password"))
 	case values.Get("action") == "others":
 		a.endOthers(w, r, tenant, s, user, values.Get("password"))
 	case values.Get("action") == "password":

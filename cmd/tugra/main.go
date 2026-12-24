@@ -249,7 +249,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Enrol: enrolment,
-		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
+		Links: socialSignIn, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	verification, err := emailverify.New(emailverify.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
