@@ -97,8 +97,25 @@ def valid_data_accepted(ctx, response, case):
 ENCODED_NAME = {"DELETE /tenants/{tenant}/permissions/{permission}"}
 
 
+def _mutated_path_tenant(case):
+    """True if the negative case made the path parameter `tenant` invalid."""
+    phase = getattr(getattr(case, "meta", None), "phase", None)
+    data = getattr(phase, "data", None)
+    if isinstance(data, dict):
+        name, where = data.get("parameter"), data.get("parameter_location")
+    else:
+        name, where = getattr(data, "parameter", None), getattr(data, "parameter_location", None)
+    return name == "tenant" and str(getattr(where, "value", where)) == "path"
+
+
 @schemathesis.check
 def invalid_data_rejected(ctx, response, case):
     if case.operation.label in ENCODED_NAME:
+        return None
+    # scripts/dast/schemathesis.toml fixes the path parameter `tenant` to "scan",
+    # so a case that made it invalid was sent with the valid value, and a 2xx
+    # answer to it is correct. The invalid tenant ids are tested by
+    # internal/api/api_test.go. Reviewed 2026-12-24, issue #317.
+    if _mutated_path_tenant(case):
         return None
     return negative_data_rejection(ctx, response, case)
