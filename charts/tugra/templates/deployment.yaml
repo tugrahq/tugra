@@ -103,6 +103,10 @@ spec:
             - name: TUGRA_OUTBOUND_ALLOWED_HOSTS
               value: {{ join "," .Values.outboundAllowedHosts | quote }}
             {{- end }}
+            {{- if .Values.outboundAllowLoopbackHttp }}
+            - name: TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP
+              value: "true"
+            {{- end }}
             {{- if .Values.auditRetentionDays }}
             - name: TUGRA_AUDIT_RETENTION_DAYS
               value: {{ .Values.auditRetentionDays | int | quote }}
