@@ -8,7 +8,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { approve, authorization, codeOf, credentials, exchange, person, register, type Person } from "./fake";
-import { asAdmin, call, enrolmentSecret, inspect, newPassword, panelSignIn, totp } from "./support";
+import { asAdmin, call, enrolmentSecret, inspect, keepPageRecoveryCodes, newPassword, panelSignIn, totp } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
@@ -176,6 +176,7 @@ test("a tenant that requires a second factor still asks for it after Google", as
   const secret = await enrolmentSecret(page);
   await page.getByLabel(/code/i).fill(totp(secret));
   await page.getByRole("button", { name: "Confirm" }).click();
+  await keepPageRecoveryCodes(page);
   const tokens = await exchange(page, mfaTenant, await codeOf(page), first.verifier);
   expect(tokens.access.amr).toEqual(["fed", "otp", "mfa"]);
   expect(tokens.id.idp).toBe("google");
