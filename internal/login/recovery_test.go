@@ -257,3 +257,28 @@ func TestAccountPageWithoutRecoveryCodesWarnsAndHasNoFormWithoutAFactor(t *testi
 		t.Errorf("no warning:\n%s", res.body)
 	}
 }
+
+// Wrong codes lock the regeneration like they lock everything else.
+func TestAccountPageRegenerationIsLimited(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	cookie := f.browser(t)
+	f.withFactor(t)
+	f.recoveryCodes(t)
+	form := accountForm(t, f.accountPage(t, cookie).body)
+	form.Set("action", "regenerate")
+	form.Set("password", password)
+	form.Set("code", "aaaaa-aaaaa")
+	for range 5 {
+		if res := f.accountPost(t, cookie, form); res.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong code: %d", res.StatusCode)
+		}
+	}
+	res := f.accountPost(t, cookie, form)
+	if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" || len(regexpCodes.FindAllString(res.body, -1)) != 0 {
+		t.Errorf("after wrong codes: %d", res.StatusCode)
+	}
+	if got := f.auditOf(t, "user.mfa_recovery_regenerate", audit.Failure); len(got) != 6 || got[5].Details["reason"] != "rate_limited" {
+		t.Errorf("failures %+v", got)
+	}
+}

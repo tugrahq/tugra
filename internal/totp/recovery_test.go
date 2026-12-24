@@ -3,6 +3,7 @@ package totp
 import (
 	"bytes"
 	"errors"
+	"github.com/jackc/pgx/v5/pgtype"
 	"log/slog"
 	"strings"
 	"sync"
@@ -403,5 +404,22 @@ func TestUsingARecoveryCodeIsAudited(t *testing.T) {
 	plain := strings.ReplaceAll(codes[0], "-", "")
 	if strings.Contains(details, plain) || strings.Contains(logs.String(), plain) {
 		t.Fatal("the code is in the audit event or the log")
+	}
+}
+
+func TestRecoveryCodesNeedAnActiveUser(t *testing.T) {
+	f := setup(t)
+	f.enrol(t)
+	if _, err := f.store.NewRecoveryCodes(ctx, "acme", pgtype.UUID{Bytes: [16]byte{1}, Valid: true}); !errors.Is(err, ErrNoUser) {
+		t.Errorf("unknown user: %v", err)
+	}
+	if err := directory.SetState(ctx, f.pool, "acme", f.ada, "suspended"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.NewRecoveryCodes(ctx, "acme", f.ada); !errors.Is(err, ErrNoUser) {
+		t.Errorf("suspended user: %v", err)
+	}
+	if f.recoveryCount(t) != 0 {
+		t.Error("codes for a user who is not active")
 	}
 }
