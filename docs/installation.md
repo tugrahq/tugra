@@ -438,6 +438,18 @@ The sign-in page refuses a form that does not come from the origin of `TUGRA_PUB
 
 Whether a cookie is `Secure`, and every link in redirects and emails, come from `TUGRA_PUBLIC_URL`. The request, the `Host` header and `X-Forwarded-Proto` are never used for them. Set `TUGRA_PUBLIC_URL` to the address that users see.
 
+## Outgoing requests
+
+Some settings that administrators make hold a URL that Tugra then calls: the logout address of a client, a provider, a directory server, a webhook. A URL can point at the network behind Tugra, so every such request goes through one guard (`internal/egress`). It resolves the host once, refuses the request if any address is loopback, private (RFC 1918, unique local), link-local (the cloud metadata services at `169.254.169.254` and `fd00:ec2::254` too), shared (`100.64.0.0/10`), multicast, unspecified or reserved, in any IPv4-mapped form, and connects to the address it checked. It allows `https` on port 443 only, no user info or fragment in the URL, no redirect, no proxy, at most 1 MiB and 5 seconds. A failure is told to the caller as a class only: `blocked_address`, `blocked_scheme`, `too_large`, `timeout`, `unreachable` or `bad_response`, never what the target answered.
+
+If a provider or server of yours is on a private network, list it:
+
+```bash
+export TUGRA_OUTBOUND_ALLOWED_HOSTS="idp.corp.example,ldap.corp.example:636,10.20.0.0/16"
+```
+
+An entry is a host name (all its addresses are then allowed, on the allowed ports), `host:port` (that port is allowed too), an address, or a CIDR range (a range that covers every address is refused). Only the entries relax the rule. The setting is read from the environment only: no API, panel or tenant configuration can change it, so a tenant administrator cannot widen it. `TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP=true` allows plain `http` to loopback addresses for tests and local development; it is off by default and logged as a warning at startup.
+
 ## Metrics
 
 `GET /metrics` serves the Prometheus text format. It has no authentication and shows no secrets or user data.
@@ -450,6 +462,7 @@ Whether a cookie is `Secure`, and every link in redirects and emails, come from 
 | `tugra_emails_total{outcome}` | [Queued emails](#email-smtp): `sent`, `retried` (an attempt failed), `failed` (given up) and `expired`. A rise of `retried` or `failed` means the SMTP server refuses or cannot be reached. |
 | `tugra_idp_request_duration_seconds{provider,endpoint}` | Histogram of the requests that Tugra sends to Google and Apple when somebody signs in with them: `provider` is `google` or `apple`, `endpoint` is `token` (the code exchange) or `jwks` (the public keys, rarely). Slow or rising values mean the provider or the network to it is slow. |
 | `tugra_social_sign_ins_total{provider,result}` | Counter of the sign-ins with Google and Apple that ended: `provider` is `google` or `apple`, `result` is `success` or the reason it did not work: `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `mfa_failed`, `rate_limited` (refused by the rate limit, no audit event) or `other`. A rise of `provider_unavailable` is the provider or the network to it; of `binding_failed`, a browser that blocks the cookie of the sign-in, or somebody who tries to use a link of another browser. |
+| `tugra_outbound_requests_total{purpose,class}` | [Outgoing requests](#outgoing-requests) to URLs that administrators supplied. `purpose` is `logout`, `oidc`, `saml`, `ldap`, `sms` or `other`; `class` is `ok` or `blocked_address`, `blocked_scheme`, `too_large`, `timeout`, `unreachable`, `bad_response`. A rise of `blocked_address` is a URL that points inside (a mistake, or an attempt), or a host that needs an entry in `TUGRA_OUTBOUND_ALLOWED_HOSTS`. |
 | `tugra_db_connections{state}` | Database connections: `in_use`, `idle`, `max`. |
 | `tugra_db_acquires_total`, `tugra_db_acquires_waited_total` | Connections taken, and taken only after a wait. Many waits mean the pool is too small. |
 | `tugra_encryption_values_pending` | Stored values that are not encrypted with `TUGRA_ENCRYPTION_KEY`. Above `0` only during a [key rotation](#rotating-the-encryption-key), or when a key is missing. Absent when the database does not answer. |

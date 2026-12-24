@@ -3,9 +3,12 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tugrahq/tugra/internal/declarative"
 )
 
 // goodKey is 32 different bytes.
@@ -211,5 +214,50 @@ func TestLoadRefusesWeakKeys(t *testing.T) {
 	}
 	if _, err := Load(env(map[string]string{"TUGRA_ENCRYPTION_KEY": enc(sixteen)})); err != nil {
 		t.Errorf("a key with 16 different bytes: %v", err)
+	}
+}
+
+func TestOutbound(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.Outbound.LoopbackHTTP() || c.OutboundAllowedHosts != 0 {
+		t.Fatalf("default: %v %+v", err, c)
+	}
+	c, err = Load(env(map[string]string{
+		"TUGRA_OUTBOUND_ALLOWED_HOSTS":       "idp.corp.example, ldap.corp.example:636,10.20.0.0/16",
+		"TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP": "true",
+	}))
+	if err != nil || !c.Outbound.LoopbackHTTP() || c.OutboundAllowedHosts != 3 {
+		t.Fatalf("set: %v %+v", err, c)
+	}
+	for name, v := range map[string]string{
+		"TUGRA_OUTBOUND_ALLOWED_HOSTS":       "0.0.0.0/0,secret-host.example:x",
+		"TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP": "maybe",
+	} {
+		_, err := Load(env(map[string]string{name: v}))
+		if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "secret-host") {
+			t.Errorf("%s=%q: %v", name, v, err)
+		}
+	}
+}
+
+// The setting must not be reachable by a tenant administrator: not through the
+// management API (the OpenAPI document lists every field), not through the
+// panel (its sources), and not through the declarative file.
+func TestOutboundCannotBeSetOutsideTheEnvironment(t *testing.T) {
+	for _, path := range []string{"../../docs/openapi.json", "../../web/src"} {
+		out, err := exec.Command("grep", "-rliE", "outbound[_-]?(allowed|allow)", path).CombinedOutput()
+		if err == nil || len(out) != 0 {
+			t.Errorf("%s mentions the outbound setting: %s", path, out)
+		}
+	}
+	base := "version: 1\ntenants:\n  - id: acme\n    name: Acme\n"
+	if _, err := declarative.Parse([]byte(base), declarative.Env{}); err != nil {
+		t.Fatalf("the base document is not valid: %v", err)
+	}
+	for _, key := range []string{"outbound_allowed_hosts", "outboundAllowedHosts"} {
+		doc := "version: 1\ntenants:\n  - id: acme\n    name: Acme\n    " + key + ": [\"10.0.0.0/8\"]\n"
+		if _, err := declarative.Parse([]byte(doc), declarative.Env{}); err == nil {
+			t.Errorf("the declarative file accepts %s", key)
+		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/egress"
 )
 
 const keySize = 32
@@ -41,6 +42,14 @@ type Config struct {
 	// Panel tells whether the admin panel is served at /admin/. It is on unless
 	// TUGRA_PANEL_ENABLED says false.
 	Panel bool
+	// Outbound is the rule for requests to URLs that administrators supply
+	// (internal/egress). It is read from the environment only, never from the
+	// database, the management API or the panel, so that no tenant
+	// administrator can widen it.
+	Outbound *egress.Policy
+	// OutboundAllowedHosts is the number of entries of TUGRA_OUTBOUND_ALLOWED_HOSTS,
+	// for the log.
+	OutboundAllowedHosts int
 	// ConfigPath is the declarative configuration file, empty if there is none.
 	ConfigPath string
 
@@ -93,6 +102,23 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 	c.TrustedProxies = proxies
+
+	outbound, outboundErr := egress.ParseAllowList(getenv("TUGRA_OUTBOUND_ALLOWED_HOSTS"))
+	if outboundErr != nil {
+		errs = append(errs, errors.New("TUGRA_OUTBOUND_ALLOWED_HOSTS must be a comma separated list of host names, host:port, addresses or CIDR ranges, none of them /0"))
+	}
+	loopback := false
+	if v := strings.TrimSpace(getenv("TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP")); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, errors.New("TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP must be true or false"))
+		}
+		loopback = on
+	}
+	if outboundErr == nil {
+		c.Outbound, _ = egress.ParsePolicy(outbound, loopback)
+		c.OutboundAllowedHosts = len(outbound)
+	}
 
 	if v := strings.TrimSpace(getenv("TUGRA_AUDIT_RETENTION_DAYS")); v != "" {
 		days, err := strconv.Atoi(v)

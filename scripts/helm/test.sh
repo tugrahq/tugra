@@ -68,7 +68,7 @@ grep -q '"uid": "tugra-overview"' <<<"$obs" || fail "the dashboard is not in the
 echo "== every variable of the binary"
 full=$(render -f "$chart/ci/full.yaml")
 for name in TUGRA_PUBLIC_URL TUGRA_DATABASE_URL TUGRA_ENCRYPTION_KEY TUGRA_ENCRYPTION_DECRYPT_KEYS \
-  TUGRA_TRUSTED_PROXIES TUGRA_AUDIT_RETENTION_DAYS TUGRA_PANEL_ENABLED TUGRA_LISTEN_ADDR TUGRA_CONFIG TUGRA_ADMIN_EMAIL TUGRA_ADMIN_PASSWORD; do
+  TUGRA_TRUSTED_PROXIES TUGRA_OUTBOUND_ALLOWED_HOSTS TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP TUGRA_AUDIT_RETENTION_DAYS TUGRA_PANEL_ENABLED TUGRA_LISTEN_ADDR TUGRA_CONFIG TUGRA_ADMIN_EMAIL TUGRA_ADMIN_PASSWORD; do
   grep -q -- "name: $name\$" <<<"$full" || fail "$name is not set"
 done
 # The variables that the binary reads are all covered: keep this list in step with internal/config.
@@ -81,6 +81,8 @@ grep -A3 'name: TUGRA_DATABASE_URL' <<<"$full" | grep -q secretKeyRef || fail "t
 grep -A3 'name: TUGRA_ENCRYPTION_KEY' <<<"$full" | grep -q secretKeyRef || fail "the encryption key is not from a Secret"
 grep -A3 'name: TUGRA_ADMIN_PASSWORD' <<<"$full" | grep -q secretKeyRef || fail "the admin password is not from a Secret"
 grep -q 'value: "10.0.0.0/8,2001:db8::1"' <<<"$full" || fail "the trusted proxies are wrong"
+grep -q 'value: "idp.corp.example,ldap.corp.example:636,10.20.0.0/16"' <<<"$full" || fail "the outbound allowed hosts are wrong"
+! grep -q 'TUGRA_OUTBOUND' <<<"$(render "${required[@]}")" || fail "an outbound setting is set by default"
 grep -q 'value: "365"' <<<"$full" || fail "the retention is wrong"
 grep -A1 'name: TUGRA_PANEL_ENABLED' <<<"$full" | grep -q 'value: "false"' || fail "the panel is not turned off"
 ! grep -q 'TUGRA_PANEL_ENABLED' <<<"$(render "${required[@]}")" || fail "the panel setting is set by default"
