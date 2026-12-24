@@ -729,3 +729,92 @@ Several features call a URL that an administrator typed: back-channel logout, ge
 - Errors are classes, never the status or the body of the target, so that a "test connection" button cannot be used to scan a network.
 - `TUGRA_OUTBOUND_ALLOWED_HOSTS` is the operator's exception for exactly the listed hosts, `host:port` pairs, addresses and ranges. It is read from the environment only. It is not in the database, the management API, the panel or the declarative file, because whoever can set it can reach the network behind Tugra. `TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP` is for tests and local development, off by default and logged at startup.
 - The existing `idp.NewClient` stays for the fixed Google and Apple hosts, where the host allow-list already limits it.
+
+## Generic OpenID Connect provider
+
+Decided for issue #328, in three steps: this design, then the data model with the management API and the configuration file, then the flow with the panel and the guides. Until the third step a generic provider can be stored but nobody can sign in with it.
+
+### What a generic provider is
+
+A tenant can have several providers of type `oidc` besides the fixed `google` and `apple`. Each has a **slug** that is its key. The slug is what the sign-in URL, `idp_hint`, the `idp` claim, `identities.provider` and the audit details already use for Google and Apple, so those places do not change.
+
+- The slug matches `^[a-z][a-z0-9-]{1,30}[a-z0-9]$` (3 to 32 characters, lower case, no `--`). `google` and `apple` are reserved, and so are `oidc`, `social`, `callback` and `test`.
+- The type is not a column that can differ from the key: `google` and `apple` are the types of their own key, every other key is `oidc`. A generated column (`type`) says it, so a query can ask for it and no write can break it.
+- A tenant has at most 10 generic providers. The check runs in the transaction that creates one, under the lock that serializes configuration writes.
+- Google and Apple keep their keys, rows, settings and URLs. Nothing is renamed.
+
+### Settings
+
+| Setting | Rule |
+|---|---|
+| `issuer` | https URL, no query, no fragment, no user info, no trailing slash (it is compared as a string, never normalized). Required. |
+| `client_id` | As for Google. Required. |
+| `client_secret` | Write only, encrypted like the Google secret (`idp_secret/<tenant>/<slug>`). Required, and again when `client_id` or `issuer` changes. A public client (no secret) is not supported: PKCE is always on, but the token endpoint is called as a confidential client. |
+| `scopes` | Extra scopes besides `openid email profile`; at most 10 tokens of printable ASCII without space, quote or backslash. `openid` itself cannot be removed. |
+| `button_label` | Text of the button of the sign-in page; 1 to 40 characters without control characters; shown by the page, escaped. Default: the slug. |
+| `enabled`, `allow_sign_up`, `allowed_domains`, `default_roles` | As for Google and Apple (#339). |
+| `link_by_email` | Default `false`. See the account takeover rule. |
+| `email_trust` | `claim` (default) or `allowed_domains`. See the ID token rules. |
+
+The endpoints are not settings. They come from the discovery document.
+
+### Account takeover rule
+
+A tenant administrator who may only write identity providers could point a generic provider at a server of their own, make it say that any address is verified, and so be linked to any user. Therefore:
+
+- A generic provider never links a new identity to an existing user by address unless `link_by_email` is `true`. With `false`, an address that an existing user holds (active or invited) refuses the sign-in (`account_exists`). The person signs in the way they did, and links the identity on the account page, which proves they hold the account.
+- `link_by_email: true` needs `allowed_domains` to be set. The API and the file refuse the combination without it.
+- Turning `link_by_email` on needs the caller to hold every `tugra:` permission (the escalation rule: the setting can take over any user, so it is for a caller who could be any user). The configuration file is the operator and is exempt.
+- Whatever the setting, a user who holds any `tugra:` permission through a role is never linked by address through a generic provider (`account_privileged`). Such a user can link an identity on the account page.
+- Sign-up and a known identity are not affected: a known `(provider, subject)` signs its user in as for Google.
+
+### Issuer swap
+
+The issuer of the provider is stored on the identity row at the moment of the link (`user_identities.issuer`, empty for Google and Apple). A sign-in whose provider has another issuer now than the identity has refuses with `issuer_changed`, so old `sub` values cannot attach to another identity provider after a delete and create under the same slug. The API also refuses to change the `issuer` of a provider that has identities (`409`), with the message to create a new provider instead.
+
+### Discovery and keys
+
+- Discovery is `GET <issuer>/.well-known/openid-configuration`. The document has to be JSON, its `issuer` has to equal the configured one exactly, and `authorization_endpoint`, `token_endpoint` and `jwks_uri` have to be https URLs that pass `egress.CheckURL`. They may be on other hosts than the issuer (Google's are); each request is checked by the egress dialer anyway, so a host on a private address needs the operator's `TUGRA_OUTBOUND_ALLOWED_HOSTS`.
+- **The setting is `outbound_allowed_hosts` in words and `TUGRA_OUTBOUND_ALLOWED_HOSTS` in the environment.** This feature adds no allow-list of its own and no way to widen it.
+- Every request (discovery, JWKS, token) goes through `internal/egress` with the purpose `oidc`: https, port 443, no redirects, no proxy, 256 KiB for documents and keys, 1 MiB for the token answer, 5 seconds.
+- The discovery document is cached per provider for the time of its `Cache-Control: max-age`, at least 1 minute and at most 1 hour, 15 minutes if there is none. The JWKS has the same rule. An unknown `kid` makes one refetch, and no more than one per minute per provider; a flood of tokens with unknown `kid` values costs one request a minute. The cache holds at most 256 providers (the oldest entry leaves) and at most 100 keys per provider; a document with more keys is refused. A changed `issuer`, client id or secret of a provider drops its entries.
+- The authorization endpoint is only a redirect target for the browser. It is built from the document and needs no request from Tugra.
+- `token_endpoint_auth_methods_supported` decides how the secret is sent: `client_secret_basic` if the document lists it or says nothing, else `client_secret_post`; a document that lists neither is refused.
+
+### The ID token
+
+The rules of the Google layer apply: signature by a key of the JWKS, `iss` equal to the issuer, `aud` has the client id (and `azp` equals it if `aud` has more values), `exp`, `nbf`, `iat` with the usual skew, `nonce` equal to the one issued. Besides:
+
+- Algorithms: `RS256`, `ES256`, `PS256`. No `HS*`, no `none`, no other. A key whose `alg` or `use` does not fit is not used.
+- PKCE S256 and `nonce` are always sent, whatever the document says.
+- **`email_verified`.** The default (`email_trust: claim`) accepts the address as verified if the claim `email_verified` is `true` (boolean or the string), or, when the token has no such claim, if `xms_edov` is `true` (Microsoft Entra: the owner of the domain of the address was verified). Entra's `email` and `preferred_username` otherwise prove nothing: any user can often edit them. A token without a verified address can sign in a known identity but cannot create or link one.
+- `email_trust: allowed_domains` is the administrator's explicit choice for a provider that does not send the claim (Entra without `xms_edov`, a Keycloak that has no verified mail): the address counts as verified if its domain is in `allowed_domains`, which has to be set then. The guide says what that trusts: the directory of the provider is authoritative for those domains.
+- `sub` is the only key of an identity. `email`, `name` and `hd` do not decide who signs in.
+
+### Microsoft Entra ID
+
+Entra serves the discovery document of `https://login.microsoftonline.com/<tenant-id>/v2.0` with the issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`. The multi-tenant endpoints `common`, `organizations` and `consumers` return a document whose issuer is a template (`{tenantid}`) and whose tokens carry the issuer of the signing-in person's own tenant. **They are refused**: the issuer cannot equal the configured one, and accepting any issuer of that family would let every Entra tenant in the world sign in. The save refuses an issuer on `login.microsoftonline.com` whose first path segment is one of these three, or that has a template, with a message that says to use the tenant id. A multi-tenant application can be one provider for each tenant it serves.
+
+### Management API, file and panel
+
+- The routes of `/identity-providers/{provider}` take a slug; `type` (`oidc`) is in the body, fixed by the path: a key that is not `google` or `apple` is a generic provider. The body has the settings above and never a secret; `client_secret_set` says there is one.
+- `POST /identity-providers/{provider}/test` fetches the discovery document and the JWKS of a saved provider and answers `{ "ok": true }` or `{ "ok": false, "error": "<class>" }`. The class is one of the egress classes (`blocked_address`, `blocked_scheme`, `too_large`, `timeout`, `unreachable`, `bad_response`); a document that is not valid (wrong issuer, missing endpoint, bad JSON) is `bad_response`. No body, no status, no header and no address of the target is returned or logged. The call is rate limited per tenant and audited.
+- The file (`identity_providers` with `type: oidc` and `slug`) defines and locks providers like it does for Google and Apple, and may set `link_by_email` (the operator is exempt from the caller rule, not from `allowed_domains`).
+- The panel has a screen to add, test and remove providers, and the sign-in page has one button for each enabled provider, labelled with `button_label`.
+- Audit: `idp.update` (existing) for create, replace and remove, with `type` and without secret, issuer or client id in the details; `idp.test` for the test, with the class. Metrics: the label `provider` of the sign-in counters is the slug, so the number of values is bounded by 10 generic providers for each tenant; the metric maps any slug to `oidc` to keep the label set fixed, and the egress counter uses the purpose `oidc`.
+
+### Migration
+
+One migration, expand only: the check that limits `provider` to `google` and `apple` is replaced by the slug pattern, and the columns `issuer`, `scopes`, `button_label`, `link_by_email` and `email_trust` (all with defaults) are added to `identity_providers`, with `issuer` added to `user_identities`. The previous release does not read them, lists no generic row on the sign-in page (its query names the two providers) and treats an unknown row as it treats any it does not know.
+
+### Limits, in one place
+
+At most 10 generic providers for each tenant; 10 extra scopes; slug 3 to 32 characters; label 40; discovery, JWKS and token answers 256 KiB, 256 KiB and 1 MiB; 100 keys; 256 cached providers; one forced JWKS refetch a minute for each provider.
+
+### Tests
+
+A fake OpenID Connect server in `idptest` (discovery, JWKS with rotation, token endpoint, configurable claims and algorithms). Tests of the egress rules at the provider level: a private address, a redirect to a private address, a resolver that changes its answer, an oversized and a slow answer, an issuer mismatch, a template issuer, unknown `kid` with the rate limit, an `HS256` and a `none` token. Tests of the takeover rule: `link_by_email` default, with and without `allowed_domains`, a privileged user, an issuer swap. Fuzz targets for the discovery document and the slug.
+
+### What stays out
+
+SAML, LDAP and back-channel logout use the same egress package but are other issues. `private_key_jwt` and `client_secret_jwt` client authentication, a public client without a secret, the `userinfo` endpoint, refresh of provider tokens and logout at the provider are not part of this. Tugra never keeps a token of the provider.
