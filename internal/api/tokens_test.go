@@ -459,6 +459,13 @@ func TestWrongPersonalTokensAreCountedAndLimited(t *testing.T) {
 	if failures != 1 {
 		t.Errorf("%d failure events, want 1: %v", failures, f.patEvents(t))
 	}
+	// The event names the token by the id the database holds, and it carries
+	// nothing of the secret that came in the header.
+	for _, e := range f.events(t, "acme") {
+		if e.Action == "pat.use" && e.Outcome == "failure" && (e.Target.ID != id || strings.Contains(fmt.Sprint(e), strings.Repeat("a", 52))) {
+			t.Errorf("event %+v", e)
+		}
+	}
 	// An id that no token has is not written to the log, so that nobody can fill it.
 	f.expectError(t, 401, "invalid_token", "tgt_pat_"+strings.Repeat("b", 16)+"_"+strings.Repeat("a", 52), "GET", "/tenants/acme/users", nil)
 	if got := len(f.patEvents(t)); got != 2 { // the creation and the one failure
