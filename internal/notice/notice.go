@@ -126,6 +126,8 @@ var byAction = map[string]what{
 	"identity.link":                {"notice_identity_linked", "An account was linked to your account", "An account at an identity provider (Google or Apple) was linked to your account. It can be used to sign in."},
 	"identity.unlink":              {"notice_identity_unlinked", "An account was unlinked from your account", "An account at an identity provider (Google or Apple) was unlinked from your account. It can no longer be used to sign in."},
 	"identity.revoke":              {"notice_identity_revoked", "An account was unlinked from your account", "Apple told us that you stopped using Apple ID with this site or deleted your Apple account. The Apple account was unlinked from your account here and can no longer be used to sign in, and the sessions that it signed in were ended."},
+	"passkey.register":             {"notice_passkey_added", "A passkey was added to your account", "A passkey was added to your account."},
+	"passkey.remove":               {"notice_passkey_removed", "A passkey was removed from your account", "A passkey was removed from your account."},
 	"session.end":                  {"notice_sessions_ended", "Your sessions were ended", "All your sessions were ended by someone else. You have to sign in again everywhere."},
 }
 
@@ -141,7 +143,7 @@ func (n *Notifier) Observe(ctx context.Context, e audit.Event) {
 	if !ok {
 		return
 	}
-	if (e.Action == "identity.link" || e.Action == "identity.unlink") && e.Details["self"] != true {
+	if (e.Action == "identity.link" || e.Action == "identity.unlink" || e.Action == "passkey.remove") && e.Details["self"] != true {
 		// Only what the user did themselves. A sign-in that links is not a change
 		// to tell the user about, and the management API has its own audit.
 		return

@@ -16,11 +16,20 @@ not part of the binary and are not listed.
 | [github.com/beorn7/perks/quantile](https://github.com/beorn7/perks/blob/v1.0.1/LICENSE) | v1.0.1 | MIT |
 | [github.com/bmatcuk/doublestar/v4](https://github.com/bmatcuk/doublestar/blob/v4.10.7/LICENSE) | v4.10.7 | MIT |
 | [github.com/cespare/xxhash/v2](https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt) | v2.3.0 | MIT |
+| [github.com/fxamacker/cbor/v2](https://github.com/fxamacker/cbor/blob/v2.9.4/LICENSE) | v2.9.4 | MIT |
 | [github.com/go-chi/chi/v5](https://github.com/go-chi/chi/blob/v5.5.0/LICENSE) | v5.5.0 | MIT |
 | [github.com/go-jose/go-jose/v4/json](https://github.com/go-jose/go-jose/blob/v4.1.9/json/LICENSE) | v4.1.9 | BSD-3-Clause |
 | [github.com/go-jose/go-jose/v4](https://github.com/go-jose/go-jose/blob/v4.1.9/LICENSE) | v4.1.9 | Apache-2.0 |
 | [github.com/go-logr/logr](https://github.com/go-logr/logr/blob/v1.4.4/LICENSE) | v1.4.4 | Apache-2.0 |
 | [github.com/go-logr/stdr](https://github.com/go-logr/stdr/blob/v1.2.2/LICENSE) | v1.2.2 | Apache-2.0 |
+| [github.com/go-viper/mapstructure/v2](https://github.com/go-viper/mapstructure/blob/v2.5.0/LICENSE) | v2.5.0 | MIT |
+| [github.com/go-webauthn/webauthn](https://github.com/go-webauthn/webauthn/blob/v0.18.2/LICENSE) | v0.18.2 | BSD-3-Clause |
+| [github.com/go-webauthn/x/crypto/secp256k1](https://github.com/go-webauthn/x/blob/v0.3.1/crypto/secp256k1/LICENSE) | v0.3.1 | ISC |
+| [github.com/go-webauthn/x/encoding/asn1](https://github.com/go-webauthn/x/blob/v0.3.1/LICENSE) | v0.3.1 | BSD-3-Clause |
+| [github.com/go-webauthn/x/revoke](https://github.com/go-webauthn/x/blob/v0.3.1/revoke/LICENSE) | v0.3.1 | BSD-2-Clause |
+| [github.com/golang-jwt/jwt/v5](https://github.com/golang-jwt/jwt/blob/v5.3.1/LICENSE) | v5.3.1 | MIT |
+| [github.com/google/go-tpm](https://github.com/google/go-tpm/blob/v0.9.8/LICENSE) | v0.9.8 | Apache-2.0 |
+| [github.com/google/uuid](https://github.com/google/uuid/blob/v1.6.0/LICENSE) | v1.6.0 | BSD-3-Clause |
 | [github.com/gorilla/securecookie](https://github.com/gorilla/securecookie/blob/v1.1.2/LICENSE) | v1.1.2 | BSD-3-Clause |
 | [github.com/jackc/pgpassfile](https://github.com/jackc/pgpassfile/blob/v1.0.0/LICENSE) | v1.0.0 | MIT |
 | [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile/blob/5a60cdf6a761/LICENSE) | v0.0.0-20240606120523-5a60cdf6a761 | MIT |
@@ -30,6 +39,7 @@ not part of the binary and are not listed.
 | [github.com/muhlemmer/gu](https://github.com/muhlemmer/gu/blob/v0.3.1/LICENSE) | v0.3.1 | Unlicense |
 | [github.com/muhlemmer/httpforwarded](https://github.com/muhlemmer/httpforwarded/blob/v0.1.0/LICENSE) | v0.1.0 | BSD-3-Clause |
 | [github.com/munnerz/goautoneg](https://github.com/munnerz/goautoneg/blob/a7dc8b61c822/LICENSE) | v0.0.0-20191010083416-a7dc8b61c822 | BSD-3-Clause |
+| [github.com/philhofer/fwd](https://github.com/philhofer/fwd/blob/v1.2.0/LICENSE.md) | v1.2.0 | MIT |
 | [github.com/pressly/goose/v3](https://github.com/pressly/goose/blob/v3.30.2/LICENSE) | v3.30.2 | MIT |
 | [github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil](https://github.com/prometheus/client_golang/blob/v1.25.0/internal/github.com/golang/gddo/LICENSE) | v1.25.0 | BSD-3-Clause |
 | [github.com/prometheus/client_golang/prometheus](https://github.com/prometheus/client_golang/blob/v1.25.0/LICENSE) | v1.25.0 | Apache-2.0 |
@@ -37,6 +47,8 @@ not part of the binary and are not listed.
 | [github.com/prometheus/common](https://github.com/prometheus/common/blob/v0.72.0/LICENSE) | v0.72.0 | Apache-2.0 |
 | [github.com/prometheus/procfs](https://github.com/prometheus/procfs/blob/v0.23.0/LICENSE) | v0.23.0 | Apache-2.0 |
 | [github.com/rs/cors](https://github.com/rs/cors/blob/v1.11.1/LICENSE) | v1.11.1 | MIT |
+| [github.com/tinylib/msgp/msgp](https://github.com/tinylib/msgp/blob/v1.6.4/LICENSE) | v1.6.4 | MIT |
+| [github.com/x448/float16](https://github.com/x448/float16/blob/v0.8.4/LICENSE) | v0.8.4 | MIT |
 | [github.com/zitadel/oidc/v3](https://github.com/zitadel/oidc/blob/v3.56.0/LICENSE) | v3.56.0 | Apache-2.0 |
 | [github.com/zitadel/schema](https://github.com/zitadel/schema/blob/v1.3.2/LICENSE) | v1.3.2 | BSD-3-Clause |
 | [go.opentelemetry.io/auto/sdk](https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE) | v1.2.1 | Apache-2.0 |

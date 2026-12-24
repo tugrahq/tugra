@@ -200,3 +200,38 @@ func TestCSRFAcceptsEveryKey(t *testing.T) {
 		t.Error("the token of an unknown key was accepted")
 	}
 }
+
+func TestPasskeyPageRunsOnlyItsOwnScript(t *testing.T) {
+	tmpl := page.MustParse(`{{define "content"}}<p>{{.}}</p>{{end}}`)
+	plain := httptest.NewRecorder()
+	tmpl.Render(plain, http.StatusOK, "t", "x")
+	if strings.Contains(plain.Body.String(), "<script") || strings.Contains(plain.Header().Get("Content-Security-Policy"), "script-src") {
+		t.Error("a page without passkeys has a script")
+	}
+	if got := plain.Header().Get("Permissions-Policy"); got != secheaders.PermissionsPolicy {
+		t.Errorf("Permissions-Policy of a plain page: %q", got)
+	}
+
+	w := httptest.NewRecorder()
+	tmpl.RenderWithPasskeyScript(w, http.StatusOK, "t", "x")
+	body := w.Body.String()
+	csp := w.Header().Get("Content-Security-Policy")
+	m := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(body)
+	if m == nil || m[1] != page.PasskeyScript || strings.Count(body, "<script") != 1 {
+		t.Fatalf("the page has not exactly the script: %s", body)
+	}
+	sum := sha256.Sum256([]byte(m[1]))
+	want := "script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	if !strings.Contains(csp, want) || strings.Contains(csp, "unsafe") || strings.Contains(csp, "connect-src") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("policy %q does not name the hash of the script", csp)
+	}
+	if got := w.Header().Get("Permissions-Policy"); !strings.Contains(got, "publickey-credentials-create=(self)") || !strings.Contains(got, "publickey-credentials-get=(self)") {
+		t.Errorf("Permissions-Policy: %q", got)
+	}
+	// The script reads nothing it could send anywhere: it has no request.
+	for _, forbidden := range []string{"fetch(", "XMLHttpRequest", "sendBeacon", "eval(", "innerHTML"} {
+		if strings.Contains(page.PasskeyScript, forbidden) {
+			t.Errorf("the script uses %s", forbidden)
+		}
+	}
+}

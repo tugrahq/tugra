@@ -37,6 +37,7 @@ import (
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/notice"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/totp"
 )
@@ -70,6 +71,7 @@ type API struct {
 	logger    *slog.Logger
 	mail      Mail
 	factors   *totp.Store
+	passkeys  *passkey.Store
 	idps      *idpstore.Store
 	oidc      *idp.OIDC
 	outbound  *egress.Policy
@@ -318,7 +320,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user", "idp": "provider", "identity": "identity", "pat": "token",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "invitation": "user", "idp": "provider", "identity": "identity", "pat": "token", "passkey": "passkey",
 }
 
 // record stores the audit event of a change. Reads have none.
@@ -428,7 +430,7 @@ func (c *call) fail(err error) {
 		status, body = http.StatusConflict, errorBody{"conflict", err.Error()}
 	case errors.Is(err, enrolcode.ErrNoUser):
 		status, body = http.StatusConflict, errorBody{"conflict", "the user is not active"}
-	case errors.Is(err, directory.ErrNotFound), errors.Is(err, totp.ErrNoFactor), errors.Is(err, totp.ErrNoUser):
+	case errors.Is(err, directory.ErrNotFound), errors.Is(err, totp.ErrNoFactor), errors.Is(err, totp.ErrNoUser), errors.Is(err, passkey.ErrNotFound):
 		status, body = http.StatusNotFound, errorBody{Error: "not_found"}
 	case errors.Is(err, errNotForTokens):
 		status, body = http.StatusForbidden, errorBody{"insufficient_permission", err.Error()}

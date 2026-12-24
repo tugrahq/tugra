@@ -77,6 +77,21 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 {{end}}</fieldset>
 <button type="submit" name="action" value="token_create">Make token</button>
 </form>
+{{end}}{{if .ShowPasskeys}}<h2>Passkeys</h2>
+<form method="post" action="account">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Passkeys}}<ul>
+{{range .Passkeys}}<li>{{.Name}}, added {{.Added}}{{if .Used}}, last used {{.Used}}{{else}}, never used{{end}}{{if .Synced}}, synced{{end}}{{if .Cloned}}. It may have been copied.{{end}}{{if $.CanChange}} <button type="submit" class="secondary" name="remove_passkey" value="{{.ID}}">Remove</button>{{end}}</li>
+{{end}}</ul>
+{{else}}<p>You have no passkey.</p>
+{{end}}{{if not .CanChange}}<p>To add or remove a passkey, sign in again, then open this page.</p>
+{{else if .PasskeyRoom}}{{if .HasPassword}}<label for="passkey_password">Current password</label>
+<input id="passkey_password" name="password" type="password" autocomplete="current-password" required>
+{{end}}<label for="passkey_name">Name of the new passkey</label>
+<input id="passkey_name" name="passkey_name" type="text" maxlength="60" autocomplete="off" placeholder="Laptop">
+<button type="submit" class="secondary" name="add_passkey" value="1">Add a passkey</button>
+{{else}}<p>You have the most passkeys that are allowed. Remove one to add another.</p>
+{{end}}</form>
 {{end}}<h2>Sessions</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -87,6 +102,11 @@ var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
 {{end}}</ul>
 {{if .Others}}<button type="submit" class="secondary" name="action" value="others">Sign out everywhere else</button>
 {{end}}</form>{{end}}`)
+
+type homePasskey struct {
+	ID, Name, Added, Used string
+	Synced, Cloned        bool
+}
 
 type homeIdentity struct{ ID, Label, Email, Linked string }
 
@@ -109,6 +129,10 @@ type homeView struct {
 	Offer                             []homeProvider
 	// Tokens is the part for personal access tokens.
 	Tokens tokensView
+	// ShowPasskeys says that the site has passkeys; PasskeyRoom, that the user
+	// may add one more.
+	ShowPasskeys, PasskeyRoom bool
+	Passkeys                  []homePasskey
 }
 
 // RecentAuth is how recent the sign-in of a user without a password must be to
@@ -176,6 +200,10 @@ func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, 
 		a.serverError(w, "cannot read the personal access tokens", tenant, err)
 		return
 	}
+	if err := a.passkeys(r.Context(), tenant, user, &v); err != nil {
+		a.serverError(w, "cannot read the passkeys", tenant, err)
+		return
+	}
 	for _, u := range list {
 		row := homeSession{ID: directory.UUIDString(u.ID), Used: u.LastUsedAt.UTC().Format(time.DateTime) + " UTC"}
 		if u.Kind == directory.SessionSSO {
@@ -222,6 +250,12 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, iss
 		a.revokeToken(w, r, tenant, s, user, values.Get("revoke_token"), values.Get("password"))
 	case values.Get("action") == "token_create":
 		a.createToken(w, r, tenant, s, user, values)
+	case values.Has("add_passkey"):
+		a.addPasskey(w, r, tenant, s, user, values.Get("passkey_name"), values.Get("password"))
+	case values.Has("finish_passkey"):
+		a.finishPasskey(w, r, tenant, s, user, values.Get("ceremony"), values.Get("passkey_name"), values.Get("response"))
+	case values.Has("remove_passkey"):
+		a.removePasskey(w, r, tenant, s, user, values.Get("remove_passkey"), values.Get("password"))
 	case values.Has("unlink"):
 		a.unlink(w, r, tenant, s, user, values.Get("unlink"), values.Get("password"))
 	case values.Has("link"):

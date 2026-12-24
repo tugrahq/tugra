@@ -190,6 +190,24 @@ type PanelSession struct {
 	EndedAt    pgtype.Timestamptz
 }
 
+type Passkey struct {
+	TenantID       string
+	ID             pgtype.UUID
+	UserID         pgtype.UUID
+	CredentialID   []byte
+	RpID           string
+	Name           string
+	Credential     []byte
+	SignCount      int64
+	Transports     []string
+	BackupEligible bool
+	BackupState    bool
+	UserVerified   bool
+	CloneWarning   bool
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+}
+
 type Permission struct {
 	TenantID  string
 	Name      string

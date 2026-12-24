@@ -349,6 +349,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 	f.exec("INSERT INTO sso_sessions (tenant_id, user_id, token_hash) VALUES ('acme', $1, 'a'), ('acme', $2, 'b')", victim.ID, other.ID)
 	f.exec("INSERT INTO sessions (tenant_id, user_id, client_id) VALUES ('acme', $1, 'backend'), ('acme', $2, 'backend')", victim.ID, other.ID)
 	f.exec("INSERT INTO totp_factors (tenant_id, user_id, secret, confirmed_at) VALUES ('acme', $1, 'x', now()), ('acme', $2, 'x', now())", victim.ID, other.ID)
+	f.exec("INSERT INTO passkeys (tenant_id, user_id, credential_id, rp_id, name, credential) VALUES ('acme', $1, '\\x01', 'id.example.com', 'k', '{}'), ('acme', $2, '\\x02', 'id.example.com', 'k', '{}')", victim.ID, other.ID)
 	f.exec("INSERT INTO mfa_enrolment_codes (tenant_id, user_id, source, code_hash, expires_at) VALUES ('acme', $1, 'email', 'x', now() + interval '1 hour'), ('acme', $2, 'email', 'x', now() + interval '1 hour')", victim.ID, other.ID)
 	tokens := onetime.New(f.pool)
 	for _, user := range []User{victim, other} {
@@ -378,6 +379,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		"open sessions":     "SELECT count(*) FROM sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"open sso sessions": "SELECT count(*) FROM sso_sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"second factors":    "SELECT count(*) FROM totp_factors WHERE user_id = $1",
+		"passkeys":          "SELECT count(*) FROM passkeys WHERE user_id = $1",
 		"enrolment codes":   "SELECT count(*) FROM mfa_enrolment_codes WHERE user_id = $1",
 		"one-time tokens":   "SELECT count(*) FROM one_time_tokens WHERE subject = $1::text",
 		"mails with a link": "SELECT count(*) FROM email_queue WHERE user_id = $1 AND kind NOT LIKE 'notice\\_%'",
@@ -402,6 +404,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		"sso":      "SELECT count(*) FROM sso_sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"factors":  "SELECT count(*) FROM totp_factors WHERE user_id = $1",
 		"codes":    "SELECT count(*) FROM mfa_enrolment_codes WHERE user_id = $1",
+		"passkeys": "SELECT count(*) FROM passkeys WHERE user_id = $1",
 	} {
 		if f.count(query, other.ID) != 1 {
 			t.Errorf("%s of another user were touched", name)
