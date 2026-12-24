@@ -31,6 +31,42 @@ func (q *Queries) ActivateInvitedUser(ctx context.Context, arg ActivateInvitedUs
 	return result.RowsAffected(), nil
 }
 
+const assignDefaultRoles = `-- name: AssignDefaultRoles :many
+INSERT INTO user_roles (tenant_id, user_id, role_id)
+SELECT r.tenant_id, $1, r.id FROM roles r
+WHERE r.tenant_id = $2 AND r.id = ANY($3::text[])
+ON CONFLICT DO NOTHING
+RETURNING role_id
+`
+
+type AssignDefaultRolesParams struct {
+	UserID   pgtype.UUID
+	TenantID string
+	RoleIds  []string
+}
+
+// The roles that a provider gives to a user it creates. A role that was deleted
+// since the provider was set up is skipped, so a sign-up never fails for it.
+func (q *Queries) AssignDefaultRoles(ctx context.Context, arg AssignDefaultRolesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, assignDefaultRoles, arg.UserID, arg.TenantID, arg.RoleIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var role_id string
+		if err := rows.Scan(&role_id); err != nil {
+			return nil, err
+		}
+		items = append(items, role_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearUnverifiedAccount = `-- name: ClearUnverifiedAccount :execrows
 UPDATE users SET password_hash = NULL, email_verified = true, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND state = 'active' AND NOT email_verified

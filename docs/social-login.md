@@ -91,7 +91,19 @@ An administrator unlinks one in the panel (the user page, "Linked accounts") or 
 
 There is no cap on the number of users that sign-up creates in a tenant. What bounds it is the [rate limits](#security-notes) of the endpoints and the need for a real, verified Google or Apple account for each user. Watch the audit events `user.create` with `via: social` if you leave sign-up on, and turn it off if they are not what you expect.
 
+**Roles of new users.** `default_roles` is a list of role ids (at most 20). A user that a sign-in with the provider creates gets these roles in the same transaction, and nobody else does: a user that exists, or that the sign-in links to, keeps the roles it has. The roles have to exist when the list is saved. A role that was deleted since is skipped, so a sign-up does not fail for it. Through the API a caller can list only roles that the caller could assign to a user (a role with a `tugra:` permission needs the same permission). The configuration file is the owner's own authority and has no such limit, but its roles have to exist in the file or in the tenant.
+
 Tugra has no other self-registration. Turn this on only if your application is meant to be open to anybody with such an account, and decide in the application what a user without roles may do.
+
+## Allowed domains
+
+`allowed_domains` is a list of domains (at most 50, lower case, such as `acme.example`). With a list, every sign-in with the provider has to pass it, for new users and for existing ones, in the browser flow and in the [native sign-in](#native-apps-sign-in-with-an-id-token):
+
+- The address has to be verified, and its domain has to be in the list as written. A subdomain does not match its parent (`mail.acme.example` is not `acme.example`), and a parent does not match a listed subdomain.
+- At Google the `hd` claim of the token, the Workspace domain of the account, has to be in the list too. A token without `hd` is a consumer account and is refused: the address alone does not say who controls the domain.
+- At Apple the address is the only thing there is. The relay address of "Hide My Email" (`privaterelay.appleid.com`) matches nothing unless you list that domain, so those people are refused.
+
+A refused sign-in is `domain_not_allowed` in the audit log and the metric, and the application gets `access_denied`. Linking an account on the account page does not check the list, but the next sign-in with that account does. An empty list means no limit.
 
 ## Second factor, `amr` and `idp`
 
@@ -176,7 +188,7 @@ The same rules as the browser flow apply: linking by a verified address, `allow_
 | `400` `invalid_nonce` | No such nonce, or it is used, expired, or for another client or provider. Ask for a new one. |
 | `401` `invalid_client` | Client authentication failed. |
 | `401` `invalid_id_token` | Signature, issuer, audience, `azp`, expiry, nonce or replay check failed. The reason is the same for all. |
-| `403` `email_missing`, `email_not_verified`, `sign_up_disabled`, `access_denied` | The linking rules said no, as in the browser flow. |
+| `403` `email_missing`, `email_not_verified`, `sign_up_disabled`, `domain_not_allowed`, `access_denied` | The linking rules said no, as in the browser flow. |
 | `409` `provider_disabled` | The tenant has no enabled provider of this name. |
 | `429` `too_many_attempts` | Rate limit; see `Retry-After`. |
 | `503` `provider_unavailable` | The keys of the provider could not be fetched. The nonce is not used up: retry. |
@@ -298,7 +310,7 @@ An error before the state is known (the page of Tugra) shows "Cannot sign in" an
 | A first sign-in is refused though the person has a Google account | The account has no verified address, or `allow_sign_up` is off and no user has that address. |
 | Sign-in works but no mail reaches an Apple user | The sender domain is not registered for Apple's relay, see [Apple Developer](#apple-developer), step 6. |
 
-The audit log of the tenant has `user.sign_in` with `via: social`, `idp`, and for a failure a `reason`. The reasons are `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable` and `mfa_failed` (a wrong second-factor code, or too many tries). A request that the rate limit refuses leaves no audit event, so that a flood cannot fill the log; it is counted in the metric. When a link cleared an account whose address was not verified, the audit event `session.end` has the reason `account_cleaned`. The metric `tugra_social_sign_ins_total{provider,result}` counts the sign-ins by the same reasons and also has `rate_limited`.
+The audit log of the tenant has `user.sign_in` with `via: social`, `idp`, and for a failure a `reason`. The reasons are `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `domain_not_allowed` and `mfa_failed` (a wrong second-factor code, or too many tries). A request that the rate limit refuses leaves no audit event, so that a flood cannot fill the log; it is counted in the metric. When a link cleared an account whose address was not verified, the audit event `session.end` has the reason `account_cleaned`. The metric `tugra_social_sign_ins_total{provider,result}` counts the sign-ins by the same reasons and also has `rate_limited`.
 
 ## Smoke test before you announce it
 
@@ -309,7 +321,7 @@ Test with real accounts. The automated tests use a fake provider and prove the b
 3. The provider is saved and turned on. Open the sign-in page of the tenant (`<issuer>/authorize?...` of a test client). The button is there.
 4. **A new person, with sign-up off.** Sign in with a Google account that has no user. The application gets `access_denied`, and the audit log says `sign_up_disabled`.
 5. **A person that exists.** Create a user with the address of your real Google account and verify it, or give it a password and verify the address. Sign in with Google: you reach the application, and the user page shows the linked account. The ID token has `amr` `["fed"]` and `idp` `google`.
-6. **Sign-up on.** Turn `allow_sign_up` on, sign in with another real account, and see the new user (no roles).
+6. **Sign-up on.** Turn `allow_sign_up` on, sign in with another real account, and see the new user (no roles, or the `default_roles`). With `allowed_domains` set, an account of another domain gets `access_denied` and the audit reason `domain_not_allowed`.
 7. **Apple**, the same, with a real Apple ID. Check both choices on Apple's page: sharing the real address and "Hide My Email". The second makes a separate account, as described above.
 8. **Second factor.** If the tenant uses one, sign in again with a person that has a factor: the page asks for the code after the provider.
 9. **Link and unlink.** Sign in with a user that has a password, open `<issuer>/account`, link the other provider with the password, and sign in with it. Unlink it on the same page. A user that has no password and no other account is refused with a clear message. Then sign in again with the first provider: the account is linked again.

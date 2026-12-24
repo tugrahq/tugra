@@ -78,6 +78,9 @@ type identityProviderInput struct {
 
 	AdditionalClientIDs []string `json:"additional_client_ids,omitempty" doc:"more audiences that the ID token of a native app may have: the Android and iOS client ids of Google, the bundle id of an iOS app for Apple; at most 10, used by the native sign-in only (POST /sign-in/social)" rule:"idp_client_ids" item:"idp_client_id"`
 
+	DefaultRoles   []string `json:"default_roles,omitempty" doc:"ids of roles that a user gets when a sign-in with the provider creates it, and no other user; at most 20; each has to exist, and the caller has to be allowed to assign it (a role with a tugra: permission needs the same permission)" rule:"idp_roles" item:"role_id"`
+	AllowedDomains []string `json:"allowed_domains,omitempty" doc:"if there are any, only a verified address of one of these domains may sign in with the provider, new users and existing ones alike; lower case, no subdomain of a listed domain matches; for Google the hd claim of the token has to be in the list too, so a consumer Google account is refused; at most 50" rule:"idp_domains" item:"idp_domain"`
+
 	ClientSecret string `json:"client_secret,omitempty" doc:"Google only, write only; left out, the stored secret stays if client_id does, and a changed client_id needs a new one" rule:"idp_client_secret"`
 
 	TeamID     string `json:"team_id,omitempty" doc:"Apple only: the team id, letters and digits" rule:"idp_apple_id"`
@@ -92,6 +95,9 @@ type identityProviderBody struct {
 	AllowSignUp bool   `json:"allow_sign_up"`
 
 	AdditionalClientIDs []string `json:"additional_client_ids" doc:"the extra audiences of the native sign-in; empty if there are none"`
+
+	DefaultRoles   []string `json:"default_roles" doc:"the roles of a user that a sign-in creates; empty if there are none"`
+	AllowedDomains []string `json:"allowed_domains" doc:"the domains that may sign in; empty if every address may"`
 
 	TeamID string `json:"team_id,omitempty" doc:"Apple only"`
 	KeyID  string `json:"key_id,omitempty" doc:"Apple only"`

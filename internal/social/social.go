@@ -74,6 +74,7 @@ const (
 	reasonNotVerified = "email_not_verified"
 	reasonNoSignUp    = "sign_up_disabled"
 	reasonNotUsable   = "user_not_usable"
+	reasonDomain      = "domain_not_allowed"
 	reasonRate        = "rate_limited"
 	reasonMFA         = "mfa_failed"
 	reasonOther       = "other"

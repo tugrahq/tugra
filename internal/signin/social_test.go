@@ -565,3 +565,74 @@ func TestNativeFailuresAreAuditedWithoutThePerson(t *testing.T) {
 		t.Errorf("event %+v", e)
 	}
 }
+
+func (f fixture) setPolicy(t *testing.T, provider string, roles, domains []string) {
+	t.Helper()
+	_, err := f.pool.Exec(context.Background(), `UPDATE identity_providers SET default_roles = $2, allowed_domains = $3 WHERE tenant_id = 'acme' AND provider = $1`, provider, append([]string{}, roles...), append([]string{}, domains...))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f fixture) rolesOf(t *testing.T, email string) []string {
+	t.Helper()
+	var roles []string
+	err := f.pool.QueryRow(context.Background(), `SELECT coalesce(array_agg(r.role_id ORDER BY r.role_id), '{}') FROM user_roles r JOIN users u ON u.id = r.user_id AND u.tenant_id = r.tenant_id WHERE u.tenant_id = 'acme' AND u.email = $1`, email).Scan(&roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return roles
+}
+
+func TestNativeDefaultRolesOnlyForANewUser(t *testing.T) {
+	f := newFixture(t)
+	if err := directory.CreateRole(context.Background(), f.pool, "acme", directory.Role{ID: "member", Name: "Member"}); err != nil {
+		t.Fatal(err)
+	}
+	f.enable(t, "google", true)
+	f.setPolicy(t, "google", []string{"member"}, nil)
+	stranger := idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, Name: "New Person"}
+	if res := f.signInNative(t, native{provider: "google", user: stranger}); res.status != http.StatusOK {
+		t.Fatalf("%d %s", res.status, res.raw)
+	}
+	if got := f.rolesOf(t, "new@acme.com"); !slices.Equal(got, []string{"member"}) {
+		t.Errorf("roles of the new user = %v", got)
+	}
+	// Ada exists: not the default role, at the first sign-in and at the next.
+	for range 2 {
+		if res := f.signInNative(t, native{provider: "google"}); res.status != http.StatusOK {
+			t.Fatalf("%d %s", res.status, res.raw)
+		}
+	}
+	if got := f.rolesOf(t, "ada@acme.com"); slices.Contains(got, "member") {
+		t.Errorf("roles of an existing user = %v", got)
+	}
+}
+
+func TestNativeAllowedDomains(t *testing.T) {
+	f := newFixture(t)
+	f.enable(t, "google", true)
+	f.setPolicy(t, "google", nil, []string{"acme.com"})
+	ada := idptest.User{Subject: "g-ada", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}
+	if res := f.signInNative(t, native{provider: "google", user: ada}); res.status != http.StatusOK {
+		t.Fatalf("workspace account: %d %s", res.status, res.raw)
+	}
+	ada.HostedDomain = ""
+	failedWith(t, "consumer account without hd", f.signInNative(t, native{provider: "google", user: ada}), http.StatusForbidden, "domain_not_allowed")
+	ada.HostedDomain = "mail.acme.com"
+	failedWith(t, "hd of a subdomain", f.signInNative(t, native{provider: "google", user: ada}), http.StatusForbidden, "domain_not_allowed")
+	// A new person of another domain is refused too, and no user is made.
+	stranger := idptest.User{Subject: "s-1", Email: "s@other.example", EmailVerified: true, HostedDomain: "other.example"}
+	failedWith(t, "other domain", f.signInNative(t, native{provider: "google", user: stranger}), http.StatusForbidden, "domain_not_allowed")
+	if _, err := directory.UserByEmail(context.Background(), f.pool, "acme", "s@other.example"); err == nil {
+		t.Error("a refused sign-in created a user")
+	}
+	// The same list for Apple: the address alone, and not the relay of Apple.
+	f.enable(t, "apple", true)
+	f.setPolicy(t, "apple", nil, []string{"acme.com"})
+	relay := idptest.User{Subject: "a-1", Email: "abc@privaterelay.appleid.com", EmailVerified: true, PrivateEmail: true}
+	failedWith(t, "apple relay", f.signInNative(t, native{provider: "apple", user: relay}), http.StatusForbidden, "domain_not_allowed")
+	if res := f.signInNative(t, native{provider: "apple", user: idptest.User{Subject: "a-2", Email: "ada@acme.com", EmailVerified: true}}); res.status != http.StatusOK {
+		t.Fatalf("apple: %d %s", res.status, res.raw)
+	}
+}

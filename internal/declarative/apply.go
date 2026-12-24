@@ -305,6 +305,14 @@ func (a *applier) tenant(t Tenant) error {
 			return err
 		}
 	}
+	// The roles exist now, the ones of the file included.
+	for _, p := range t.IdentityProviders {
+		if err := idpstore.RolesExist(a.ctx, a.q, t.ID, p.DefaultRoles); errors.Is(err, directory.ErrInvalid) {
+			a.problem("identity provider %s in %s: %s", p.Provider, t.ID, strings.TrimPrefix(err.Error(), directory.ErrInvalid.Error()+": "))
+		} else if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -543,7 +551,7 @@ func (a *applier) releaseSMTP() error {
 func (a *applier) defineIdentityProviders(t Tenant) error {
 	for _, p := range t.IdentityProviders {
 		a.want[object{t.ID, kindIdentityProvider, p.Provider}] = true
-		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, AdditionalClientIDs: p.AdditionalClientIDs, TeamID: p.TeamID, KeyID: p.KeyID}
+		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, AdditionalClientIDs: p.AdditionalClientIDs, DefaultRoles: p.DefaultRoles, AllowedDomains: p.AllowedDomains, TeamID: p.TeamID, KeyID: p.KeyID}
 		if p.Provider == idpstore.Google {
 			cfg.ClientSecret = []byte(p.Secret.Reveal())
 		} else {

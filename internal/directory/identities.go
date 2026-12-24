@@ -126,6 +126,21 @@ type Identity struct {
 // ErrSocialSignUpDisabled and ErrSocialUserNotUsable. The system realm has no
 // providers and gets ErrInvalid, like a provider or a subject that is not valid.
 func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c SocialClaims, allowSignUp bool) (SocialResult, error) {
+	return ResolveSocialPolicy(ctx, pool, tenant, c, SocialPolicy{AllowSignUp: allowSignUp})
+}
+
+// SocialPolicy is what a provider of a tenant says about a person that has no
+// account yet.
+type SocialPolicy struct {
+	AllowSignUp bool
+	// DefaultRoles are given to a user that this sign-in creates, in the same
+	// transaction, and to nobody else. A role that does not exist any more is
+	// skipped.
+	DefaultRoles []string
+}
+
+// ResolveSocialPolicy is ResolveSocial with the policy of the provider.
+func ResolveSocialPolicy(ctx context.Context, pool *pgxpool.Pool, tenant string, c SocialClaims, policy SocialPolicy) (SocialResult, error) {
 	if err := c.check(); err != nil || tenant == SystemTenant {
 		if err == nil {
 			err = fmt.Errorf("%w: the system realm has no sign-in providers", ErrInvalid)
@@ -135,7 +150,7 @@ func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c Soc
 	for range resolveAttempts {
 		var res SocialResult
 		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-			res, err = resolveSocial(ctx, dbgen.New(tx), tenant, c, allowSignUp)
+			res, err = resolveSocial(ctx, dbgen.New(tx), tenant, c, policy)
 			return err
 		})
 		var pgErr *pgconn.PgError
@@ -159,7 +174,7 @@ func (c SocialClaims) check() error {
 	return nil
 }
 
-func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c SocialClaims, allowSignUp bool) (SocialResult, error) {
+func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c SocialClaims, policy SocialPolicy) (SocialResult, error) {
 	email, emailErr := identity.Email(c.Email)
 	known, err := q.IdentityBySubject(ctx, dbgen.IdentityBySubjectParams{TenantID: tenant, Provider: c.Provider, Subject: c.Subject})
 	switch {
@@ -170,17 +185,17 @@ func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c Socia
 			if err := q.DeleteIdentity(ctx, dbgen.DeleteIdentityParams{TenantID: tenant, ID: known.ID}); err != nil {
 				return SocialResult{}, err
 			}
-			return resolveNew(ctx, q, tenant, c, email, emailErr, allowSignUp)
+			return resolveNew(ctx, q, tenant, c, email, emailErr, policy)
 		}
 		return res, err
 	case !errors.Is(err, pgx.ErrNoRows):
 		return SocialResult{}, err
 	}
-	return resolveNew(ctx, q, tenant, c, email, emailErr, allowSignUp)
+	return resolveNew(ctx, q, tenant, c, email, emailErr, policy)
 }
 
 // resolveNew is the sign-in with an identity that nobody has: rules 2 to 4.
-func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialClaims, email string, emailErr error, allowSignUp bool) (SocialResult, error) {
+func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialClaims, email string, emailErr error, policy SocialPolicy) (SocialResult, error) {
 	if emailErr != nil {
 		return SocialResult{}, ErrSocialEmailMissing
 	}
@@ -194,7 +209,7 @@ func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialCl
 	case !errors.Is(err, pgx.ErrNoRows):
 		return SocialResult{}, err
 	}
-	if !allowSignUp {
+	if !policy.AllowSignUp {
 		return SocialResult{}, ErrSocialSignUpDisabled
 	}
 	created, err := q.CreateSocialUser(ctx, dbgen.CreateSocialUserParams{TenantID: tenant, Email: text(email), Name: displayName(c.Name)})
@@ -204,6 +219,11 @@ func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialCl
 	id, err := q.InsertIdentity(ctx, insertParams(tenant, created.ID, c, email))
 	if err != nil {
 		return SocialResult{}, err
+	}
+	if len(policy.DefaultRoles) > 0 {
+		if _, err := q.AssignDefaultRoles(ctx, dbgen.AssignDefaultRolesParams{TenantID: tenant, UserID: created.ID, RoleIds: policy.DefaultRoles}); err != nil {
+			return SocialResult{}, err
+		}
 	}
 	user, err := toUser(created)
 	return SocialResult{User: user, IdentityID: id, Outcome: OutcomeCreated, How: HowSignUp}, err

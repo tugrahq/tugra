@@ -38,6 +38,9 @@ func (f *Fake) idToken(provider string, c *code) string {
 		if c.user.Name != "" {
 			claims["name"] = c.user.Name
 		}
+		if c.user.HostedDomain != "" {
+			claims["hd"] = c.user.HostedDomain
+		}
 	case "apple":
 		if c.user.PrivateEmail {
 			claims["is_private_email"] = true

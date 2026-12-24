@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"time"
@@ -33,6 +35,7 @@ func (c *call) redirectURI(provider string) string {
 func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 	return identityProviderBody{
 		Provider: s.Provider, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: s.AdditionalClientIDs,
+		DefaultRoles: s.DefaultRoles, AllowedDomains: s.AllowedDomains,
 		TeamID: s.TeamID, KeyID: s.KeyID,
 		ClientSecretSet: s.ClientSecretSet, PrivateKeySet: s.PrivateKeySet, Locked: s.Locked,
 		RedirectURI: c.redirectURI(s.Provider),
@@ -82,12 +85,26 @@ func putIdentityProvider(c *call) (any, error) {
 	}
 	cfg := idpstore.Config{
 		Provider: provider, ClientID: in.ClientID, Enabled: in.Enabled, AllowSignUp: in.AllowSignUp,
-		AdditionalClientIDs: in.AdditionalClientIDs,
-		ClientSecret:        []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
+		AdditionalClientIDs: in.AdditionalClientIDs, DefaultRoles: in.DefaultRoles, AllowedDomains: in.AllowedDomains,
+		ClientSecret: []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
 	}
 	// No secret is part of the details, and neither is the client id: the event
 	// says that there is one.
-	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs)}
+	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs), "default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains)}
+	// The roles are given to whoever signs up, so the caller may name only the
+	// roles that the caller could assign to a user.
+	for _, role := range in.DefaultRoles {
+		permissions, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, role)
+		if errors.Is(err, directory.ErrNotFound) {
+			return nil, fmt.Errorf("%w: default_roles: the role %q does not exist", directory.ErrInvalid, role)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := c.p.MayHandleRole(permissions, permissions); err != nil {
+			return nil, err
+		}
+	}
 	if err := store.Put(c.ctx(), c.tenant, cfg); err != nil {
 		return nil, err
 	}

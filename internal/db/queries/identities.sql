@@ -60,3 +60,12 @@ WHERE tenant_id = @tenant_id AND id = @id AND state = 'invited';
 -- is linked to it: nobody can sign in with the password that was set before.
 UPDATE users SET password_hash = NULL, email_verified = true, updated_at = now()
 WHERE tenant_id = @tenant_id AND id = @id AND state = 'active' AND NOT email_verified;
+
+-- name: AssignDefaultRoles :many
+-- The roles that a provider gives to a user it creates. A role that was deleted
+-- since the provider was set up is skipped, so a sign-up never fails for it.
+INSERT INTO user_roles (tenant_id, user_id, role_id)
+SELECT r.tenant_id, @user_id, r.id FROM roles r
+WHERE r.tenant_id = @tenant_id AND r.id = ANY(@role_ids::text[])
+ON CONFLICT DO NOTHING
+RETURNING role_id;

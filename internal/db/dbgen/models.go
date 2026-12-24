@@ -113,6 +113,8 @@ type IdentityProvider struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	AdditionalClientIds []string
+	DefaultRoles        []string
+	AllowedDomains      []string
 }
 
 type LoginRequest struct {

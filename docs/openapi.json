@@ -551,12 +551,26 @@
           "allow_sign_up": {
             "type": "boolean"
           },
+          "allowed_domains": {
+            "description": "the domains that may sign in; empty if every address may",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "client_id": {
             "type": "string"
           },
           "client_secret_set": {
             "description": "a Google client secret is stored; it is never returned",
             "type": "boolean"
+          },
+          "default_roles": {
+            "description": "the roles of a user that a sign-in creates; empty if there are none",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "enabled": {
             "type": "boolean"
@@ -595,6 +609,8 @@
           "client_id",
           "allow_sign_up",
           "additional_client_ids",
+          "default_roles",
+          "allowed_domains",
           "client_secret_set",
           "private_key_set",
           "locked",
@@ -623,6 +639,18 @@
             "nullable": true,
             "type": "boolean"
           },
+          "allowed_domains": {
+            "description": "if there are any, only a verified address of one of these domains may sign in with the provider, new users and existing ones alike; lower case, no subdomain of a listed domain matches; for Google the hd claim of the token has to be in the list too, so a consumer Google account is refused; at most 50",
+            "items": {
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
           "client_id": {
             "description": "the client id of the application at Google, or the Services ID of Apple",
             "maxLength": 255,
@@ -636,6 +664,17 @@
             "nullable": true,
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
+          },
+          "default_roles": {
+            "description": "ids of roles that a user gets when a sign-in with the provider creates it, and no other user; at most 20; each has to exist, and the caller has to be allowed to assign it (a role with a tugra: permission needs the same permission)",
+            "items": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
           },
           "enabled": {
             "description": "whether the sign-in page and idp_hint offer the provider; false if left out",

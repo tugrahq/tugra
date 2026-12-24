@@ -91,7 +91,7 @@ test("a stored secret is asked for again only when the application at the provid
 });
 
 test("a new provider starts on and with sign-up off", () => {
-  expect(providerFormOf(null)).toEqual({ enabled: true, clientId: "", secret: "", teamId: "", keyId: "", allowSignUp: false, additionalClientIds: "" });
+  expect(providerFormOf(null)).toEqual({ enabled: true, clientId: "", secret: "", teamId: "", keyId: "", allowSignUp: false, additionalClientIds: "", defaultRoles: "", allowedDomains: "" });
 });
 
 test("the body names only what the provider has, and a blank secret is left out", () => {
@@ -115,6 +115,13 @@ test("the client ids of native apps are read, shown one per line and sent as a l
   expect(providerFormOf(withIds).additionalClientIds).toBe("a.example\nb.example");
   const body = providerBody("google", { ...providerFormOf(null), clientId: "w", additionalClientIds: " a.example \r\n\n b.example\n" });
   expect(body.additional_client_ids).toEqual(["a.example", "b.example"]);
+  const policy = providerBody("apple", { ...providerFormOf(null), clientId: "w", defaultRoles: "member\n editor ", allowedDomains: " Acme.Example\n\nacme.test " });
+  expect(policy.default_roles).toEqual(["member", "editor"]);
+  expect(policy.allowed_domains).toEqual(["acme.example", "acme.test"]);
+  expect(providerBody("google", providerFormOf(null)).default_roles).toBeUndefined();
+  const stored = readProvider({ provider: "google", client_id: "w", default_roles: ["member", 3], allowed_domains: ["acme.example"] }) as Provider;
+  expect(stored.defaultRoles).toEqual(["member"]);
+  expect(providerFormOf(stored).allowedDomains).toBe("acme.example");
 });
 
 test("the expected redirect address is built from the origin and the tenant", () => {

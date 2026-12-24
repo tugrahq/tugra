@@ -33,6 +33,7 @@ var (
 	notVerified  = failure{reasonNotVerified, "access_denied"}
 	noSignUp     = failure{reasonNoSignUp, "access_denied"}
 	notUsable    = failure{reasonNotUsable, "access_denied"}
+	wrongDomain  = failure{reasonDomain, "access_denied"}
 	internalFail = failure{reasonOther, "server_error"}
 )
 
@@ -141,10 +142,14 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	if name == idpstore.Apple {
 		claims.Name = idp.ParseAppleUser(values.Get("user"))
 	}
-	result, err := directory.ResolveSocial(r.Context(), e.o.Pool, tenant, directory.SocialClaims{
+	if !cfg.DomainAllowed(claims.Email, claims.EmailVerified, claims.HostedDomain) {
+		e.end(w, r, f, wrongDomain)
+		return
+	}
+	result, err := directory.ResolveSocialPolicy(r.Context(), e.o.Pool, tenant, directory.SocialClaims{
 		Provider: name, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
 		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail,
-	}, cfg.AllowSignUp)
+	}, directory.SocialPolicy{AllowSignUp: cfg.AllowSignUp, DefaultRoles: cfg.DefaultRoles})
 	if err != nil {
 		e.end(w, r, f, resolveFailure(err))
 		return
