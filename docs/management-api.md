@@ -1,6 +1,6 @@
 # Management API
 
-The management API manages tenants, settings, SMTP settings, identity providers (Google and Apple), users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
+The management API manages tenants, settings, SMTP settings, identity providers (Google, Apple and generic OpenID Connect), users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
 
 ## Calling it
 
@@ -102,16 +102,16 @@ The reason is specific on purpose, because an administrator of a tenant has no a
 
 ## Identity providers
 
-A tenant can offer "Sign in with Google" and "Sign in with Apple". The settings are the credentials of the application of the tenant at the provider. The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
+A tenant can offer "Sign in with Google" and "Sign in with Apple", and up to 10 generic OpenID Connect providers (Microsoft Entra ID, Okta, Keycloak and others). The settings are the credentials of the application of the tenant at the provider. The design of the generic provider is in [decisions.md](decisions.md#generic-openid-connect-provider); until its sign-in flow is released, a generic provider can be stored and read but is not offered. The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
 
 | Call | Permission | What it does |
 |---|---|---|
-| `GET /api/v1/tenants/{tenant}/identity-providers` | `tugra:settings:read` | `{"items": [...]}`: the providers that have settings, `apple` before `google`. Not paged: there are two at most. |
-| `GET .../identity-providers/{provider}` | `tugra:settings:read` | The settings of `google` or `apple`. `404` if there are none. |
+| `GET /api/v1/tenants/{tenant}/identity-providers` | `tugra:settings:read` | `{"items": [...]}`: the providers that have settings, in the order of their keys. Not paged: there are 12 at most. |
+| `GET .../identity-providers/{provider}` | `tugra:settings:read` | The settings of the provider. `404` if there are none. |
 | `PUT .../identity-providers/{provider}` | `tugra:settings:write` | Creates or replaces them. Answers like the `GET`. |
 | `DELETE .../identity-providers/{provider}` | `tugra:settings:write` | Removes them: `204`, or `404` if there are none. |
 
-`provider` is `google` or `apple`, else `404`. The tenant `system` has no providers, because it has no authorization endpoint: every call for it answers `404`. A tenant token reaches its own tenant only.
+`provider` is the key of the provider: `google`, `apple`, or the slug of a generic provider (3 to 32 lower case letters, digits and hyphens, a letter first, no `--`, and not `google`, `apple`, `oidc`, `social`, `callback` or `test`), else `404`. A tenant has at most 10 generic providers. The tenant `system` has no providers, because it has no authorization endpoint: every call for it answers `404`. A tenant token reaches its own tenant only.
 
 The body of a `PUT`:
 
@@ -123,15 +123,21 @@ The body of a `PUT`:
 | `additional_client_ids` | both | Optional list of at most 10 more audiences that an ID token of the [native sign-in](social-login.md#native-apps-sign-in-with-an-id-token) may name: the Android and iOS client ids at Google, the bundle id of the iOS app at Apple. Same format as `client_id`, no duplicates, none equal to `client_id`. The answer always has the list, empty if none. The browser flow ignores it. |
 | `default_roles` | both | Optional list of at most 20 role ids that a user gets when a sign-in with the provider creates it, and no other user. Each role has to exist (`400` otherwise), and the caller has to be allowed to assign it (`403` `escalation` for a role with a `tugra:` permission that the caller lacks). See [Sign-up](social-login.md#sign-up). |
 | `allowed_domains` | both | Optional list of at most 50 domains in lower case. With a list only a verified address of one of them may sign in, and at Google the `hd` claim has to be in it too. See [Allowed domains](social-login.md#allowed-domains). |
-| `client_secret` | Google | Write only. |
+| `client_secret` | Google, generic | Write only. |
+| `issuer` | generic | Required. The issuer URL: https, no query, fragment, user info or trailing slash, at most 512 bytes. The multi-tenant issuers of Microsoft (`common`, `organizations`, `consumers`) and any template are refused (`400`): use `https://login.microsoftonline.com/<tenant id>/v2.0`. A host that Tugra may not call (a private address, `localhost`, a port other than 443) is refused too unless the operator allows it with `TUGRA_OUTBOUND_ALLOWED_HOSTS`. It cannot change while people have identities at the provider (`409`); create a provider with another slug. |
+| `scopes` | generic | Optional list of at most 10 scopes to ask for besides `openid`, `email` and `profile`. |
+| `button_label` | generic | Optional text of the button on the sign-in page, at most 40 characters. The slug if left out. |
+| `link_by_email` | generic | `false` if left out. When `true`, a new identity is linked to the existing user that has the verified address. It needs `allowed_domains` (`400`), and the caller has to hold every `tugra:` permission (`403` `escalation`), because the setting can take over any user. A user who holds a `tugra:` permission is never linked this way. |
+| `email_trust` | generic | `claim` (default): the address counts as verified when the ID token says `email_verified` (or, for Microsoft, `xms_edov`). `allowed_domains`: any address of `allowed_domains` counts as verified, which then has to be set; for a provider that sends no such claim. |
 | `team_id`, `key_id` | Apple | Letters and digits, at most 64. |
 | `private_key` | Apple | Write only: the `.p8` file, a PKCS#8 PEM of an EC P-256 key. It is checked when it is saved, and the error says only that it is not valid. |
 
-The answer has `provider`, `enabled`, `client_id`, `allow_sign_up`, `default_roles` and `allowed_domains` (always lists), `team_id` and `key_id` (Apple), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
+The answer has `provider`, `type` (`google`, `apple` or `oidc`), `enabled`, `client_id`, `allow_sign_up`, `default_roles` and `allowed_domains` (always lists), `team_id` and `key_id` (Apple), `issuer`, `scopes`, `button_label`, `link_by_email` and `email_trust` (generic), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
 
 - A `PUT` without the secret keeps the stored one only if `client_id` stays the same, and for Apple `team_id` and `key_id` too. Otherwise send it again, so that nobody can have a stored secret sent to an application of their choice. This is the rule of the [SMTP](#smtp) password. `400 invalid_request` says which secret is missing.
-- Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`.
-- No setting can name a URL. The endpoints of Google and Apple are part of the code.
+- Google takes no `team_id`, `key_id` or `private_key`, Apple takes no `client_secret`, and only a generic provider takes the settings marked generic.
+- The endpoints of a generic provider are not settings: they come from its discovery document. Every request to it goes through the egress rules ([decisions.md](decisions.md#outgoing-requests-to-administrator-urls)).
+- A `PUT` without the secret keeps the stored one only if `client_id` and, for a generic provider, `issuer` stay the same.
 - Providers that the configuration file defines have `locked: true` and answer `409 managed_by_configuration` to a change ([file](declarative-config.md#identity-providers)).
 - Every `PUT` and `DELETE` is the audit event `idp.update`.
 

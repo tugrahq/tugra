@@ -101,7 +101,7 @@ func TestPutAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := idpstore.Stored{Provider: "google", ClientID: "id.apps.example", Enabled: true, AllowSignUp: true, ClientSecretSet: true, AdditionalClientIDs: []string{}, DefaultRoles: []string{}, AllowedDomains: []string{}}
+	want := idpstore.Stored{Type: "google", Scopes: []string{}, EmailTrust: "claim", Provider: "google", ClientID: "id.apps.example", Enabled: true, AllowSignUp: true, ClientSecretSet: true, AdditionalClientIDs: []string{}, DefaultRoles: []string{}, AllowedDomains: []string{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Get google = %+v, want %+v", got, want)
 	}
@@ -109,7 +109,7 @@ func TestPutAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = idpstore.Stored{Provider: "apple", ClientID: "com.example.web", Enabled: true, TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKeySet: true, AdditionalClientIDs: []string{}, DefaultRoles: []string{}, AllowedDomains: []string{}}
+	want = idpstore.Stored{Type: "apple", Scopes: []string{}, EmailTrust: "claim", Provider: "apple", ClientID: "com.example.web", Enabled: true, TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKeySet: true, AdditionalClientIDs: []string{}, DefaultRoles: []string{}, AllowedDomains: []string{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Get apple = %+v, want %+v", got, want)
 	}

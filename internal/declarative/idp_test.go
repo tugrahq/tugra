@@ -307,3 +307,101 @@ func TestIdentityProviderPolicyInTheFile(t *testing.T) {
 		t.Errorf("a refused file changed the settings: %+v", g)
 	}
 }
+
+const withOIDC = `version: 1
+tenants:
+  - id: acme
+    name: Acme
+    identity_providers:
+      oidc:
+        corp-entra:
+          issuer: https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0
+          client_id: entra-app
+          client_secret: ${G}
+          scopes: [offline_access]
+          button_label: Acme staff
+          allow_sign_up: true
+          link_by_email: true
+          email_trust: allowed_domains
+          allowed_domains: [acme.example]
+        keycloak:
+          enabled: false
+          issuer: https://kc.example.com/realms/acme
+          client_id: tugra
+          client_secret: ${G2}
+`
+
+func TestGenericProvidersOfTheFile(t *testing.T) {
+	ctx := context.Background()
+	f, err := declarative.Parse([]byte(withOIDC), providerEnv(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Tenants[0].IdentityProviders
+	if len(got) != 2 || got[0].Provider != "corp-entra" || got[1].Provider != "keycloak" {
+		t.Fatalf("providers (sorted by slug): %+v", got)
+	}
+	if e := got[0]; !e.Enabled || !e.LinkByEmail || e.EmailTrust != "allowed_domains" || e.ButtonLabel != "Acme staff" || e.Secret.Reveal() != secret("google") || strings.Contains(e.Secret.String(), "SECRET-") {
+		t.Errorf("corp-entra: %+v", e)
+	}
+	if got[1].Enabled {
+		t.Errorf("keycloak is on: %+v", got[1])
+	}
+
+	pool := newPool(t)
+	store := idpStore(t, pool)
+	apply := func(f declarative.File) declarative.Result {
+		t.Helper()
+		r, err := declarative.Apply(ctx, pool, f, mailStore(t, pool), store, audit.NewRecorder(pool, quiet), quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if got := actions(apply(f)); !slices.Equal(got, []string{"created tenant acme", "created idp corp-entra", "created idp keycloak"}) {
+		t.Fatalf("changes = %v", got)
+	}
+	e, err := store.Effective(ctx, "acme", "corp-entra")
+	if err != nil || e.Issuer == "" || !e.LinkByEmail || string(e.ClientSecret) != secret("google") || e.EmailTrust != "allowed_domains" {
+		t.Fatalf("corp-entra: %+v %v", e, err)
+	}
+	if s, err := store.Get(ctx, "acme", "keycloak"); err != nil || !s.Locked || s.Enabled {
+		t.Errorf("keycloak: %+v %v", s, err)
+	}
+	if err := store.Delete(ctx, "acme", "keycloak"); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("delete: %v", err)
+	}
+	if got := apply(f); len(got.Changes) != 0 {
+		t.Errorf("applying twice: %v", actions(got))
+	}
+	// A block that leaves the file is released and stays.
+	f2, err := declarative.Parse([]byte(withOIDC[:strings.Index(withOIDC, "        keycloak:")]), providerEnv(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(apply(f2)); !slices.Equal(got, []string{"released idp keycloak"}) {
+		t.Errorf("release: %v", got)
+	}
+	if s, err := store.Get(ctx, "acme", "keycloak"); err != nil || s.Locked {
+		t.Errorf("released: %+v %v", s, err)
+	}
+}
+
+func TestWrongGenericProviderBlocks(t *testing.T) {
+	const head = "version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      oidc:\n"
+	for name, c := range map[string]struct{ block, want string }{
+		"bad slug":        {"        Corp: {issuer: 'https://a.example', client_id: a, client_secret: s}\n", "not a slug"},
+		"reserved slug":   {"        google: {issuer: 'https://a.example', client_id: a, client_secret: s}\n", "not a slug"},
+		"no issuer":       {"        corp: {client_id: a, client_secret: s}\n", "issuer"},
+		"no secret":       {"        corp: {issuer: 'https://a.example', client_id: a}\n", "client_secret is required"},
+		"common":          {"        corp: {issuer: 'https://login.microsoftonline.com/common/v2.0', client_id: a, client_secret: s}\n", "multi-tenant"},
+		"link no domains": {"        corp: {issuer: 'https://a.example', client_id: a, client_secret: s, link_by_email: true}\n", "allowed_domains"},
+		"unknown key":     {"        corp: {issuer: 'https://a.example', client_id: a, client_secret: s, token_url: 'https://evil.example'}\n", "token_url"},
+		"empty block":     {"        corp:\n", "empty"},
+	} {
+		_, err := declarative.Parse([]byte(head+c.block), providerEnv(t))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

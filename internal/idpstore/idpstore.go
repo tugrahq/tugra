@@ -1,7 +1,11 @@
-// Package idpstore keeps the settings of the identity providers (Google and
-// Apple) of each tenant: the credentials of its application at the provider.
-// The Google client secret and the Apple private key are encrypted with the
+// Package idpstore keeps the settings of the identity providers of each
+// tenant: Google, Apple and generic OpenID Connect providers, each with the
+// credentials of its application at the provider. The client secret of Google
+// and of a generic provider and the Apple private key are encrypted with the
 // encryption key, like the SMTP password.
+//
+// A provider is named by its key: google, apple, or the slug of a generic
+// provider. The type follows from the key (TypeOf).
 package idpstore
 
 import (
@@ -13,6 +17,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,13 +30,25 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/encrypt"
 )
 
-// The providers.
+// The fixed providers, and the type of every other key.
 const (
 	Google = "google"
 	Apple  = "apple"
+	// OIDC is the type of a generic OpenID Connect provider. Its key is a slug.
+	OIDC = "oidc"
+)
+
+// How a generic provider decides that an address is verified (Config.EmailTrust).
+const (
+	// TrustClaim: the claim email_verified of the token, or xms_edov of Microsoft.
+	TrustClaim = "claim"
+	// TrustDomains: an address of one of allowed_domains. The administrator
+	// says that the directory of the provider is authoritative for them.
+	TrustDomains = "allowed_domains"
 )
 
 // The limits of the values, in bytes. The management API shows them in its
@@ -58,6 +75,20 @@ const (
 	DomainPattern = `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`
 	// MaxDomain is the longest domain.
 	MaxDomain = 253
+	// MaxGenericProviders is how many generic providers a tenant may have.
+	MaxGenericProviders = 10
+	// MaxScopes is how many extra scopes a generic provider may ask for.
+	MaxScopes = 10
+	// MaxIssuer is the longest issuer, in bytes.
+	MaxIssuer = 512
+	// MaxButtonLabel is the longest button label, in characters.
+	MaxButtonLabel = 40
+	// SlugPattern is what the key of a generic provider is made of: 3 to 32
+	// lower case letters, digits and hyphens, a letter first, no hyphen last.
+	// Two hyphens in a row, and the reserved words, are refused besides (Slug).
+	SlugPattern = `^[a-z][a-z0-9-]{1,30}[a-z0-9]$`
+	// ScopePattern is a scope token (RFC 6749, 3.3).
+	ScopePattern = `^[\x21\x23-\x5b\x5d-\x7e]{1,100}$`
 )
 
 var (
@@ -65,7 +96,27 @@ var (
 	clientID = regexp.MustCompile(ClientIDPattern)
 	domain   = regexp.MustCompile(DomainPattern)
 	roleID   = regexp.MustCompile(directory.RoleIDPattern)
+	slug     = regexp.MustCompile(SlugPattern)
+	scope    = regexp.MustCompile(ScopePattern)
 )
+
+// reserved are the words that no generic provider may be called: the fixed
+// providers, and the path segments and type names that a slug could be taken
+// for.
+var reserved = []string{Google, Apple, OIDC, "social", "callback", "test"}
+
+// Slug reports whether key is a valid slug of a generic provider.
+func Slug(key string) bool {
+	return slug.MatchString(key) && !strings.Contains(key, "--") && !slices.Contains(reserved, key)
+}
+
+// TypeOf returns the type of a provider key: google, apple or oidc.
+func TypeOf(key string) string {
+	if key == Google || key == Apple {
+		return key
+	}
+	return OIDC
+}
 
 // Config are the settings of one provider of one tenant, with the secrets in
 // clear. It is what the sign-in flow reads (Effective) and what a write takes.
@@ -85,11 +136,27 @@ type Config struct {
 	// AllowedDomains, if there are any, limit every sign-in with the provider
 	// to verified addresses of these domains, see Config.CheckDomain.
 	AllowedDomains []string
-	// ClientSecret is the Google client secret. Empty for Apple.
+	// ClientSecret is the client secret of Google or of a generic provider.
+	// Empty for Apple.
 	ClientSecret []byte
-	// TeamID, KeyID and PrivateKey (the PEM of the .p8 file) are Apple's. Empty for Google.
+	// TeamID, KeyID and PrivateKey (the PEM of the .p8 file) are Apple's. Empty for the others.
 	TeamID, KeyID string
 	PrivateKey    []byte
+
+	// The settings of a generic provider; they are empty for Google and Apple.
+	//
+	// Issuer is the issuer URL: the discovery document is at its
+	// /.well-known/openid-configuration, and the iss of every ID token equals it.
+	Issuer string
+	// Scopes are asked for besides openid, email and profile.
+	Scopes []string
+	// ButtonLabel is the text of the button of the sign-in page. Empty means the slug.
+	ButtonLabel string
+	// LinkByEmail lets a sign-in link its new identity to the existing user
+	// that has the verified address. Off by default; it needs AllowedDomains.
+	LinkByEmail bool
+	// EmailTrust is TrustClaim (also when empty) or TrustDomains.
+	EmailTrust string
 }
 
 // Stored are the settings as they can be shown: no secret is part of them.
@@ -104,6 +171,15 @@ type Stored struct {
 	AdditionalClientIDs []string
 	// DefaultRoles and AllowedDomains see Config. Never nil.
 	DefaultRoles, AllowedDomains []string
+	// Type is google, apple or oidc.
+	Type string
+	// Issuer, Scopes, ButtonLabel, LinkByEmail and EmailTrust see Config. Scopes
+	// is never nil, EmailTrust never empty.
+	Issuer      string
+	Scopes      []string
+	ButtonLabel string
+	LinkByEmail bool
+	EmailTrust  string
 	// ClientSecretSet and PrivateKeySet say that the secret is there.
 	ClientSecretSet bool
 	PrivateKeySet   bool
@@ -116,15 +192,27 @@ type Ref struct{ Tenant, Provider string }
 
 // Store keeps the settings in the database, secrets encrypted.
 type Store struct {
-	pool *pgxpool.Pool
-	box  *encrypt.Box
+	pool     *pgxpool.Pool
+	box      *encrypt.Box
+	outbound *egress.Policy
+}
+
+// WithOutbound gives the store the installation rule for outgoing requests, so
+// that an issuer that no request could reach is refused when it is saved.
+func (s *Store) WithOutbound(p *egress.Policy) *Store {
+	s.outbound = p
+	return s
 }
 
 // NewStore returns a Store that encrypts secrets with box.
 func NewStore(pool *pgxpool.Pool, box *encrypt.Box) *Store { return &Store{pool: pool, box: box} }
 
-// Valid reports whether name is a provider.
+// Valid reports whether name is one of the fixed providers, Google or Apple.
 func Valid(name string) bool { return name == Google || name == Apple }
+
+// ValidKey reports whether name can be the key of a provider: google, apple or
+// a slug.
+func ValidKey(name string) bool { return Valid(name) || Slug(name) }
 
 // use binds an encrypted secret to its row.
 func use(tenant, provider string) string { return "idp_secret/" + tenant + "/" + provider }
@@ -137,6 +225,7 @@ type row = dbgen.GetIdentityProviderRow
 
 func stored(r row) Stored {
 	return Stored{
+		Type: TypeOf(r.Provider), Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust,
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
@@ -147,7 +236,7 @@ func stored(r row) Stored {
 // Get returns the settings of the provider of the tenant, or
 // directory.ErrNotFound.
 func (s *Store) Get(ctx context.Context, tenant, provider string) (Stored, error) {
-	if !Valid(provider) {
+	if !ValidKey(provider) {
 		return Stored{}, directory.ErrNotFound
 	}
 	r, err := dbgen.New(s.pool).GetIdentityProvider(ctx, dbgen.GetIdentityProviderParams{TenantID: tenant, Provider: provider})
@@ -185,7 +274,7 @@ func (s *Store) Enabled(ctx context.Context, tenant string) ([]string, error) {
 // does not say whether the provider is enabled: the caller checks Enabled. A
 // secret that cannot be read is an error that does not repeat it.
 func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config, error) {
-	if !Valid(provider) {
+	if !ValidKey(provider) {
 		return Config{}, directory.ErrNotFound
 	}
 	r, err := dbgen.New(s.pool).GetIdentityProvider(ctx, dbgen.GetIdentityProviderParams{TenantID: tenant, Provider: provider})
@@ -199,6 +288,7 @@ func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config,
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
+		Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust,
 	}
 	if c.ClientSecret, err = s.open(r.ClientSecret, tenant, provider); err != nil {
 		return Config{}, err
@@ -231,8 +321,8 @@ func (s *Store) open(sealed []byte, tenant, provider string) ([]byte, error) {
 // not an error here: whether it can stay depends on what is stored. No error
 // repeats a secret.
 func validate(c Config) error {
-	if !Valid(c.Provider) {
-		return invalid("provider is google or apple")
+	if !ValidKey(c.Provider) {
+		return invalid("provider is google, apple or a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not %s", strings.Join(reserved, ", "))
 	}
 	if !clientID.MatchString(c.ClientID) {
 		return invalid("client_id is required: printable ASCII without spaces, at most %d characters", MaxClientID)
@@ -242,6 +332,21 @@ func validate(c Config) error {
 	}
 	if err := checkPolicy(c); err != nil {
 		return err
+	}
+	if TypeOf(c.Provider) == OIDC {
+		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
+			return invalid("team_id, key_id and private_key are for apple")
+		}
+		if len(c.AdditionalClientIDs) > 0 {
+			return invalid("additional_client_ids is for google and apple")
+		}
+		if err := checkGeneric(c); err != nil {
+			return err
+		}
+		return checkSecret(c.ClientSecret)
+	}
+	if c.Issuer != "" || len(c.Scopes) > 0 || c.ButtonLabel != "" || c.LinkByEmail || (c.EmailTrust != "" && c.EmailTrust != TrustClaim) {
+		return invalid("issuer, scopes, button_label, link_by_email and email_trust are for generic providers")
 	}
 	if c.Provider == Google {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
@@ -256,6 +361,80 @@ func validate(c Config) error {
 		return invalid("team_id and key_id are required, letters and digits")
 	}
 	return checkKey(c.PrivateKey)
+}
+
+// checkGeneric checks the settings that only a generic provider has.
+func checkGeneric(c Config) error {
+	if err := CheckIssuer(c.Issuer); err != nil {
+		return err
+	}
+	if len(c.Scopes) > MaxScopes {
+		return invalid("scopes has at most %d entries", MaxScopes)
+	}
+	for i, sc := range c.Scopes {
+		if !scope.MatchString(sc) {
+			return invalid("scopes entries are scope tokens: printable ASCII without space, quote and backslash")
+		}
+		if slices.Contains(c.Scopes[:i], sc) {
+			return invalid("scopes has an entry twice")
+		}
+	}
+	if utf8.RuneCountInString(c.ButtonLabel) > MaxButtonLabel || !utf8.ValidString(c.ButtonLabel) ||
+		strings.ContainsFunc(c.ButtonLabel, unicode.IsControl) || c.ButtonLabel != strings.TrimSpace(c.ButtonLabel) {
+		return invalid("button_label is at most %d characters, without control characters and without space at the ends", MaxButtonLabel)
+	}
+	if c.EmailTrust != "" && c.EmailTrust != TrustClaim && c.EmailTrust != TrustDomains {
+		return invalid("email_trust is %s or %s", TrustClaim, TrustDomains)
+	}
+	if c.EmailTrust == TrustDomains && len(c.AllowedDomains) == 0 {
+		return invalid("email_trust %s needs allowed_domains", TrustDomains)
+	}
+	if c.LinkByEmail && len(c.AllowedDomains) == 0 {
+		return invalid("link_by_email needs allowed_domains")
+	}
+	return nil
+}
+
+// microsoftMultiTenant are the first path segments of the Microsoft identity
+// platform that stand for every tenant at once.
+var microsoftMultiTenant = []string{"common", "organizations", "consumers"}
+
+// CheckIssuer checks the form of an issuer: an https URL (http is allowed here
+// and left to the egress rule, which allows it for a loopback address in tests
+// only), a host, no user info, query or fragment, no trailing slash, no
+// template such as {tenantid}. The multi-tenant issuers of Microsoft are
+// refused with a message that says what to use. The error repeats nothing.
+func CheckIssuer(raw string) error {
+	const form = "issuer is an https URL without query, fragment, user info and trailing slash, at most %d bytes"
+	u, err := url.Parse(raw)
+	if err != nil || raw == "" || len(raw) > MaxIssuer || strings.HasSuffix(raw, "/") || strings.Contains(raw, "#") ||
+		(u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
+		strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f || r > 0x7e }) {
+		return invalid(form, MaxIssuer)
+	}
+	if strings.ContainsAny(raw, "{}") {
+		return invalid("issuer is a template: use the issuer itself")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "login.microsoftonline.com" || host == "login.microsoft.com" || host == "sts.windows.net" {
+		first, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+		if slices.Contains(microsoftMultiTenant, strings.ToLower(first)) {
+			return invalid("the multi-tenant Microsoft issuers (common, organizations, consumers) are not supported: use the issuer of one tenant, https://login.microsoftonline.com/<tenant id>/v2.0")
+		}
+	}
+	return nil
+}
+
+// checkReachable applies the egress rules that need no network: the scheme, the
+// port and the host name of the issuer, with the installation policy.
+func (s *Store) checkReachable(c Config) error {
+	if TypeOf(c.Provider) != OIDC {
+		return nil
+	}
+	if err := egress.CheckURL(c.Issuer, egress.Options{Policy: s.outbound}); err != nil {
+		return invalid("issuer is not allowed: it has to be https on port 443 at a public host name (the operator can allow others)")
+	}
+	return nil
 }
 
 // checkAudiences checks the additional client ids: few, well formed and each
@@ -364,7 +543,7 @@ func checkKey(key []byte) error {
 // sameIdentity says whether a stored row is the same application at the
 // provider as c: the secret may then stay when the write leaves it out.
 func sameIdentity(old *dbgen.LockIdentityProviderRow, c Config) bool {
-	return old != nil && old.ClientID == c.ClientID && old.AppleTeamID == c.TeamID && old.AppleKeyID == c.KeyID
+	return old != nil && old.ClientID == c.ClientID && old.AppleTeamID == c.TeamID && old.AppleKeyID == c.KeyID && old.Issuer == c.Issuer
 }
 
 // seal returns the encrypted secrets to store: the ones that c gives, or the
@@ -374,15 +553,15 @@ func sameIdentity(old *dbgen.LockIdentityProviderRow, c Config) bool {
 func (s *Store) seal(tenant string, c Config, old *dbgen.LockIdentityProviderRow) (secret, key []byte, err error) {
 	secret, key = []byte{}, []byte{}
 	switch {
-	case c.Provider == Google && len(c.ClientSecret) > 0:
+	case c.Provider != Apple && len(c.ClientSecret) > 0:
 		secret = s.box.Seal(c.ClientSecret, use(tenant, c.Provider))
 	case c.Provider == Apple && len(c.PrivateKey) > 0:
 		key = s.box.Seal(c.PrivateKey, use(tenant, c.Provider))
-	case sameIdentity(old, c) && c.Provider == Google && len(old.ClientSecret) > 0:
+	case sameIdentity(old, c) && c.Provider != Apple && len(old.ClientSecret) > 0:
 		secret = old.ClientSecret
 	case sameIdentity(old, c) && c.Provider == Apple && len(old.AppleKey) > 0:
 		key = old.AppleKey
-	case c.Provider == Google:
+	case c.Provider != Apple:
 		return nil, nil, invalid("client_secret is required, and again when client_id changes")
 	default:
 		return nil, nil, invalid("private_key is required, and again when client_id, team_id or key_id changes")
@@ -410,6 +589,9 @@ func (s *Store) Put(ctx context.Context, tenant string, c Config) error {
 	if err := validate(c); err != nil {
 		return err
 	}
+	if err := s.checkReachable(c); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		if err := q.LockConfigShared(ctx); err != nil {
@@ -425,8 +607,42 @@ func (s *Store) Put(ctx context.Context, tenant string, c Config) error {
 		if err := RolesExist(ctx, q, tenant, c.DefaultRoles); err != nil {
 			return err
 		}
+		if err := checkGenericLimits(ctx, q, tenant, c, old); err != nil {
+			return err
+		}
 		return s.write(ctx, q, tenant, c, old, false)
 	})
+}
+
+// checkGenericLimits applies the rules that need the database: a tenant has at
+// most MaxGenericProviders generic providers, and the issuer of a provider that
+// people have signed in with does not change (an identity belongs to the issuer
+// that vouched for its subject).
+func checkGenericLimits(ctx context.Context, q *dbgen.Queries, tenant string, c Config, old *dbgen.LockIdentityProviderRow) error {
+	if TypeOf(c.Provider) != OIDC {
+		return nil
+	}
+	if old == nil {
+		n, err := q.CountGenericIdentityProviders(ctx, tenant)
+		if err != nil {
+			return err
+		}
+		if n >= MaxGenericProviders {
+			return invalid("a tenant has at most %d generic providers", MaxGenericProviders)
+		}
+		return nil
+	}
+	if old.Issuer == c.Issuer {
+		return nil
+	}
+	n, err := q.CountProviderIdentities(ctx, dbgen.CountProviderIdentitiesParams{TenantID: tenant, Provider: c.Provider})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: the issuer cannot change while people have identities at the provider; create a provider with another slug", directory.ErrExists)
+	}
+	return nil
 }
 
 // RolesExist returns ErrInvalid for the first role that the tenant does not have.
@@ -451,12 +667,21 @@ func (s *Store) write(ctx context.Context, q *dbgen.Queries, tenant string, c Co
 		ClientSecret: secret, AppleTeamID: c.TeamID, AppleKeyID: c.KeyID, AppleKey: key,
 		AllowSignUp: c.AllowSignUp, ConfigLocked: locked, AdditionalClientIds: nonNil(c.AdditionalClientIDs),
 		DefaultRoles: nonNil(c.DefaultRoles), AllowedDomains: nonNil(c.AllowedDomains),
+		Issuer: c.Issuer, Scopes: nonNil(c.Scopes), ButtonLabel: c.ButtonLabel, LinkByEmail: c.LinkByEmail, EmailTrust: trust(c),
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: no such tenant
 		return directory.ErrNotFound
 	}
 	return err
+}
+
+// trust is the email_trust to store: claim if the write leaves it out.
+func trust(c Config) string {
+	if c.EmailTrust == "" {
+		return TrustClaim
+	}
+	return c.EmailTrust
 }
 
 func lock(ctx context.Context, q *dbgen.Queries, tenant, provider string) (*dbgen.LockIdentityProviderRow, error) {
@@ -474,7 +699,7 @@ func lock(ctx context.Context, q *dbgen.Queries, tenant, provider string) (*dbge
 // directory.ErrNotFound if there are none and directory.ErrManaged if the
 // configuration file defines them.
 func (s *Store) Delete(ctx context.Context, tenant, provider string) error {
-	if !Valid(provider) {
+	if !ValidKey(provider) {
 		return directory.ErrNotFound
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -508,12 +733,18 @@ func (s *Store) Define(ctx context.Context, q *dbgen.Queries, tenant string, c C
 	if err := validate(c); err != nil {
 		return "", err
 	}
+	if err := s.checkReachable(c); err != nil {
+		return "", err
+	}
 	if len(c.ClientSecret) == 0 && len(c.PrivateKey) == 0 {
 		return "", invalid("the secret is required in the configuration file")
 	}
 	action := "created"
 	old, err := lock(ctx, q, tenant, c.Provider)
 	if err != nil {
+		return "", err
+	}
+	if err := checkGenericLimits(ctx, q, tenant, c, old); err != nil {
 		return "", err
 	}
 	if old != nil {
@@ -534,7 +765,9 @@ func (s *Store) same(tenant string, old *dbgen.LockIdentityProviderRow, c Config
 	if old.ClientID != c.ClientID || old.Enabled != c.Enabled || old.AllowSignUp != c.AllowSignUp ||
 		old.AppleTeamID != c.TeamID || old.AppleKeyID != c.KeyID ||
 		!slices.Equal(nonNil(old.AdditionalClientIds), nonNil(c.AdditionalClientIDs)) ||
-		!slices.Equal(nonNil(old.DefaultRoles), nonNil(c.DefaultRoles)) || !slices.Equal(nonNil(old.AllowedDomains), nonNil(c.AllowedDomains)) {
+		!slices.Equal(nonNil(old.DefaultRoles), nonNil(c.DefaultRoles)) || !slices.Equal(nonNil(old.AllowedDomains), nonNil(c.AllowedDomains)) ||
+		old.Issuer != c.Issuer || !slices.Equal(nonNil(old.Scopes), nonNil(c.Scopes)) || old.ButtonLabel != c.ButtonLabel ||
+		old.LinkByEmail != c.LinkByEmail || old.EmailTrust != trust(c) {
 		return false
 	}
 	secret, err := s.open(old.ClientSecret, tenant, c.Provider)

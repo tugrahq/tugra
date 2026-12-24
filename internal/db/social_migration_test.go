@@ -85,13 +85,15 @@ func TestSocialMigrationConstraints(t *testing.T) {
 		}
 	}
 	for name, q := range map[string]string{
-		"unknown provider":           "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', '00000000-0000-0000-0000-000000000001', 'github', 's')",
+		"unknown provider":           "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', '00000000-0000-0000-0000-000000000001', 'GitHub', 's')",
 		"same subject twice":         "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', '00000000-0000-0000-0000-000000000001', 'google', 's1')",
 		"empty subject":              "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', '00000000-0000-0000-0000-000000000001', 'apple', '')",
 		"long subject":               "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', '00000000-0000-0000-0000-000000000001', 'apple', repeat('s', 256))",
 		"user of another tenant":     "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('globex', '00000000-0000-0000-0000-000000000001', 'apple', 's')",
 		"provider of unknown tenant": "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('nobody', 'google', 'id')",
-		"unknown provider settings":  "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('acme', 'github', 'id')",
+		"unknown provider settings":  "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('acme', 'GitHub', 'id')",
+		"reserved slug":              "INSERT INTO identity_providers (tenant_id, provider, client_id, issuer) VALUES ('acme', 'oidc', 'id', 'https://x.example')",
+		"slug without issuer":        "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('acme', 'github', 'id')",
 		"apple without team":         "INSERT INTO identity_providers (tenant_id, provider, client_id, apple_key_id) VALUES ('acme', 'apple', 'id', 'k')",
 		"apple without key id":       "INSERT INTO identity_providers (tenant_id, provider, client_id, apple_team_id) VALUES ('acme', 'apple', 'id', 't')",
 	} {
