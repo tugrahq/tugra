@@ -708,8 +708,9 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		if int(s.PersonalAccessTokenMaxDays) != directory.DefaultPersonalTokenMaxDays {
 			field("personal_access_token_max_days", s.PersonalAccessTokenMaxDays)
 		}
+		// A constant, not the value: only "keep" differs from the default.
 		if s.PersonalAccessTokenPasswordChange != string(directory.PersonalTokenRevoke) {
-			field("personal_access_token_password_change", s.PersonalAccessTokenPasswordChange)
+			field("personal_access_token_revocation", "keep")
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {
