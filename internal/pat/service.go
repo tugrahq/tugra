@@ -87,14 +87,14 @@ func (s *Service) Authenticate(ctx context.Context, realm string, r *http.Reques
 	}
 	id, secret, ok := Parse(bearer)
 	if !ok {
-		return Token{}, s.fail(ctx, ip, "", "", pgtype.UUID{}, ResultInvalid)
+		return Token{}, s.fail(ctx, ip, "", nil, ResultInvalid)
 	}
 	hash := Hash(secret)
 	found, err := directory.LookupPersonalToken(ctx, s.o.Pool, id)
 	if errors.Is(err, directory.ErrNotFound) {
 		// The same work as for a wrong secret, so that the time tells nothing.
 		subtle.ConstantTimeCompare(hash, make([]byte, len(hash)))
-		return Token{}, s.fail(ctx, ip, id, "", pgtype.UUID{}, ResultInvalid)
+		return Token{}, s.fail(ctx, ip, id, nil, ResultInvalid)
 	}
 	if err != nil {
 		return Token{}, err
@@ -103,15 +103,15 @@ func (s *Service) Authenticate(ctx context.Context, realm string, r *http.Reques
 	case subtle.ConstantTimeCompare(hash, found.SecretHash) != 1,
 		realm != "" && found.Tenant != realm,
 		found.Tenant == directory.SystemTenant:
-		return Token{}, s.fail(ctx, ip, id, found.Tenant, found.UserID, ResultInvalid)
+		return Token{}, s.fail(ctx, ip, id, &found, ResultInvalid)
 	case found.Expired(s.o.Now()):
-		return Token{}, s.fail(ctx, ip, id, found.Tenant, found.UserID, ResultExpired)
+		return Token{}, s.fail(ctx, ip, id, &found, ResultExpired)
 	case !found.Enabled, !found.IsActive():
-		return Token{}, s.fail(ctx, ip, id, found.Tenant, found.UserID, ResultDisabled)
+		return Token{}, s.fail(ctx, ip, id, &found, ResultDisabled)
 	}
 	s.touch(ctx, found, ip)
 	s.observe(ResultSuccess)
-	return Token{ID: id, Tenant: found.Tenant, UserID: found.UserID, Scopes: found.Scopes}, nil
+	return Token{ID: found.ID, Tenant: found.Tenant, UserID: found.UserID, Scopes: found.Scopes}, nil
 }
 
 // touch records the use. A failure to write must not refuse a token that is
@@ -140,7 +140,15 @@ func (s *Service) observe(result string) {
 // fail counts a failure against the address and the token, and answers. Beyond
 // the limit it returns the limit error and writes nothing; otherwise it writes
 // an event if the token is a known one, which is the only case that names a user.
-func (s *Service) fail(ctx context.Context, ip netip.Addr, id, tenant string, user pgtype.UUID, result string) error {
+//
+// The id that came from the request only keys the counters. The audit event
+// names the token by what the database returned (known), never by the text of
+// the Authorization header, so that no part of the header reaches the log.
+func (s *Service) fail(ctx context.Context, ip netip.Addr, id string, known *directory.PersonalTokenLookup, result string) error {
+	tenant := ""
+	if known != nil {
+		tenant = known.Tenant
+	}
 	if s.o.Limiter != nil {
 		// A token that no tenant has is counted with the system realm, as the
 		// counters have a tenant.
@@ -156,11 +164,11 @@ func (s *Service) fail(ctx context.Context, ip netip.Addr, id, tenant string, us
 		}
 	}
 	s.observe(result)
-	if tenant != "" && s.o.Audit != nil {
+	if known != nil && s.o.Audit != nil {
 		s.o.Audit.Record(ctx, audit.Event{
-			Tenant: tenant, Action: "pat.use", Outcome: audit.Failure,
-			Actor:  audit.Actor{Type: audit.User, ID: directory.UUIDString(user), Realm: tenant},
-			Target: audit.Target{Type: "token", ID: id}, Details: map[string]any{"reason": result},
+			Tenant: known.Tenant, Action: "pat.use", Outcome: audit.Failure,
+			Actor:  audit.Actor{Type: audit.User, ID: directory.UUIDString(known.UserID), Realm: known.Tenant},
+			Target: audit.Target{Type: "token", ID: known.ID}, Details: map[string]any{"reason": result},
 		})
 	}
 	return ErrInvalid
