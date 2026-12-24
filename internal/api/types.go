@@ -131,6 +131,8 @@ type identityProviderBody struct {
 	Locked          bool `json:"locked" doc:"defined by the configuration file, so it cannot be changed here"`
 
 	RedirectURI string `json:"redirect_uri" doc:"read only: the address to register at the provider as the redirect or return URL; it is built from the public URL of Tugra"`
+
+	NotificationURL string `json:"notification_url,omitempty" doc:"read only, Apple only: the address to enter as the server-to-server notification endpoint at Apple; it is built from the public URL of Tugra"`
 }
 
 type identityProviderList struct {

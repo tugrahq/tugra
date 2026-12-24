@@ -95,6 +95,43 @@ func (q *Queries) EndUserClientSession(ctx context.Context, arg EndUserClientSes
 	return result.RowsAffected(), nil
 }
 
+const endUserProviderSSOSessions = `-- name: EndUserProviderSSOSessions :exec
+UPDATE sso_sessions SET ended_at = now()
+WHERE tenant_id = $1 AND user_id = $2 AND idp = $3::text AND ended_at IS NULL
+`
+
+type EndUserProviderSSOSessionsParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	Idp      string
+}
+
+// The browser sessions that an identity provider signed in.
+func (q *Queries) EndUserProviderSSOSessions(ctx context.Context, arg EndUserProviderSSOSessionsParams) error {
+	_, err := q.db.Exec(ctx, endUserProviderSSOSessions, arg.TenantID, arg.UserID, arg.Idp)
+	return err
+}
+
+const endUserProviderSessions = `-- name: EndUserProviderSessions :exec
+UPDATE sessions SET ended_at = now()
+WHERE sessions.tenant_id = $1 AND sessions.user_id = $2 AND sessions.ended_at IS NULL
+  AND (sessions.idp = $3::text OR sessions.sso_session_id IN (
+      SELECT o.id FROM sso_sessions o WHERE o.tenant_id = sessions.tenant_id AND o.user_id = sessions.user_id AND o.idp = $3::text))
+`
+
+type EndUserProviderSessionsParams struct {
+	TenantID string
+	UserID   pgtype.UUID
+	Idp      string
+}
+
+// The sessions of the clients that an identity provider signed in, directly or
+// through a browser session of the provider. Their refresh tokens end with them.
+func (q *Queries) EndUserProviderSessions(ctx context.Context, arg EndUserProviderSessionsParams) error {
+	_, err := q.db.Exec(ctx, endUserProviderSessions, arg.TenantID, arg.UserID, arg.Idp)
+	return err
+}
+
 const endUserSSOSession = `-- name: EndUserSSOSession :execrows
 UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND ended_at IS NULL
 `

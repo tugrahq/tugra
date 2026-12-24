@@ -46,37 +46,47 @@ type rawClaims struct {
 	verifiedSet, xmsEdov bool
 }
 
-// decodeClaims reads the payload of a token. It is strict: the payload must be
-// one JSON object without repeated keys, and every claim that Tugra reads must
-// have its type (strings are strings, times are numbers). email_verified and
-// is_private_email are the exception: they are true for the boolean true and
-// for the string "true", and false for everything else.
-func decodeClaims(payload []byte) (rawClaims, error) {
+// readObject reads the payload of a token as one JSON object without repeated
+// keys and without data after it, and returns the raw value of every key.
+func readObject(payload []byte) (map[string]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return rawClaims{}, invalid("claims are not an object")
+		return nil, invalid("claims are not an object")
 	}
 	fields := map[string]json.RawMessage{}
 	for dec.More() {
 		kt, err := dec.Token()
 		key, ok := kt.(string)
 		if err != nil || !ok {
-			return rawClaims{}, invalid("claims are not valid")
+			return nil, invalid("claims are not valid")
 		}
 		if _, dup := fields[key]; dup {
-			return rawClaims{}, invalid("a claim is repeated")
+			return nil, invalid("a claim is repeated")
 		}
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
-			return rawClaims{}, invalid("claims are not valid")
+			return nil, invalid("claims are not valid")
 		}
 		fields[key] = v
 	}
 	if _, err := dec.Token(); err != nil { // the closing brace
-		return rawClaims{}, invalid("claims are not valid")
+		return nil, invalid("claims are not valid")
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return rawClaims{}, invalid("data after the claims")
+		return nil, invalid("data after the claims")
+	}
+	return fields, nil
+}
+
+// decodeClaims reads the payload of a token. It is strict: the payload must be
+// one JSON object without repeated keys, and every claim that Tugra reads must
+// have its type (strings are strings, times are numbers). email_verified and
+// is_private_email are the exception: they are true for the boolean true and
+// for the string "true", and false for everything else.
+func decodeClaims(payload []byte) (rawClaims, error) {
+	fields, err := readObject(payload)
+	if err != nil {
+		return rawClaims{}, err
 	}
 
 	var c rawClaims
@@ -260,32 +270,9 @@ func (v *verifier) verify(ctx context.Context, raw, audience, nonce string) (Cla
 // verifyWith is verify with the audience and nonce rules of the caller. The
 // issuers are the ones of the provider.
 func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules) (Claims, error) {
-	if raw == "" || len(raw) > maxIDToken {
-		return Claims{}, invalid("no token or token too large")
-	}
-	algs := v.algs
-	if algs == nil {
-		algs = rs256
-	}
-	sig, err := jose.ParseSignedCompact(raw, algs)
-	if err != nil || len(sig.Signatures) != 1 {
-		return Claims{}, invalid("token is not a JWS with an accepted algorithm")
-	}
-	kid := sig.Signatures[0].Header.KeyID
-	if kid == "" {
-		return Claims{}, invalid("no key id")
-	}
-	key, err := v.keys.key(ctx, kid)
+	payload, err := v.payload(ctx, raw)
 	if err != nil {
 		return Claims{}, err
-	}
-	// A key that names an algorithm is used for that one only.
-	if key.alg != "" && string(key.alg) != sig.Signatures[0].Header.Algorithm {
-		return Claims{}, invalid("key and algorithm do not fit")
-	}
-	payload, err := sig.Verify(key.key)
-	if err != nil {
-		return Claims{}, invalid("signature")
 	}
 	rc, err := decodeClaims(payload)
 	if err != nil {
@@ -300,4 +287,37 @@ func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules)
 		claims.EmailVerified = true
 	}
 	return claims, nil
+}
+
+// payload checks the signature of a token (RS256 only, key by kid) and returns
+// the payload. Nothing in it is checked yet.
+func (v *verifier) payload(ctx context.Context, raw string) ([]byte, error) {
+	if raw == "" || len(raw) > maxIDToken {
+		return nil, invalid("no token or token too large")
+	}
+	algs := v.algs
+	if algs == nil {
+		algs = rs256
+	}
+	sig, err := jose.ParseSignedCompact(raw, algs)
+	if err != nil || len(sig.Signatures) != 1 {
+		return nil, invalid("token is not a JWS with an accepted algorithm")
+	}
+	kid := sig.Signatures[0].Header.KeyID
+	if kid == "" {
+		return nil, invalid("no key id")
+	}
+	key, err := v.keys.key(ctx, kid)
+	if err != nil {
+		return nil, err
+	}
+	// A key that names an algorithm is used for that one only.
+	if key.alg != "" && string(key.alg) != sig.Signatures[0].Header.Algorithm {
+		return nil, invalid("key and algorithm do not fit")
+	}
+	payload, err := sig.Verify(key.key)
+	if err != nil {
+		return nil, invalid("signature")
+	}
+	return payload, nil
 }

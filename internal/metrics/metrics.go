@@ -28,6 +28,7 @@ type Metrics struct {
 	emails   *prometheus.CounterVec
 	idp      *prometheus.HistogramVec
 	social   *prometheus.CounterVec
+	notify   *prometheus.CounterVec
 	native   *prometheus.CounterVec
 	egress   *prometheus.CounterVec
 	scim     *prometheus.CounterVec
@@ -59,6 +60,9 @@ func New(pool *pgxpool.Pool) *Metrics {
 		social: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_social_sign_ins_total", Help: "Sign-ins with Google and Apple by provider and result."},
 			[]string{"provider", "result"}),
+		notify: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_social_notifications_total", Help: "Server-to-server notifications of Apple by event and result."},
+			[]string{"event", "result"}),
 		native: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_social_native_sign_ins_total", Help: "Native sign-ins with an ID token of Google and Apple by provider and result."},
 			[]string{"provider", "result"}),
@@ -75,7 +79,7 @@ func New(pool *pgxpool.Pool) *Metrics {
 			Name: "tugra_personal_access_token_uses_total", Help: "Requests with a personal access token by result."},
 			[]string{"result"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress, m.scim, m.logouts, m.pats,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.notify, m.native, m.egress, m.scim, m.logouts, m.pats,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -156,6 +160,22 @@ func (m *Metrics) SocialNativeSignIn(provider, result string) {
 	}
 	m.native.WithLabelValues(provider, result).Inc()
 }
+
+// SocialNotification counts a server-to-server notification of Apple. event is
+// one of the types that Apple sends, unknown, or empty for a request that was
+// not a valid event; result is one of socialNotificationResults. Anything else
+// is counted as "other", so the labels stay a fixed set.
+func (m *Metrics) SocialNotification(event, result string) {
+	if !slices.Contains([]string{"consent-revoked", "account-delete", "email-disabled", "email-enabled", "unknown"}, event) {
+		event = "none"
+	}
+	if !slices.Contains(socialNotificationResults, result) {
+		result = "other"
+	}
+	m.notify.WithLabelValues(event, result).Inc()
+}
+
+var socialNotificationResults = []string{"handled", "replayed", "stale", "invalid", "rate_limited", "provider_unavailable", "error"}
 
 var socialNativeResults = []string{
 	"success", "mfa_required", "nonce_invalid", "token_invalid", "token_replayed", "provider_unavailable", "provider_disabled",

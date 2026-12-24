@@ -92,6 +92,8 @@ export interface Provider {
   locked: boolean;
   /** The address to register at the provider, as the server builds it from the public URL. */
   redirectUri: string;
+  /** Apple only: the address of the server-to-server notifications, as the server builds it. Empty for Google. */
+  notificationUrl: string;
 }
 
 function strings(v: unknown): string[] {
@@ -124,6 +126,7 @@ export function readProvider(o: Raw): Provider | null {
     secretSet: o.client_secret_set === true || o.private_key_set === true,
     locked: o.locked === true,
     redirectUri: text(o, "redirect_uri"),
+    notificationUrl: text(o, "notification_url"),
   };
 }
 
@@ -258,6 +261,11 @@ export function providerBody(name: string, form: ProviderForm): Record<string, u
  */
 export function expectedRedirectUri(origin: string, tenant: string, name: string): string {
   return `${origin}/t/${enc(tenant)}/login/social/${name}/callback`;
+}
+
+/** The address of the server-to-server notifications of Apple, as expected before the provider is saved. */
+export function expectedNotificationUrl(origin: string, tenant: string): string {
+  return `${origin}/t/${enc(tenant)}/login/social/apple/notifications`;
 }
 
 /** The providers that have settings in a tenant. A tenant that cannot have any (the system realm) has none. */

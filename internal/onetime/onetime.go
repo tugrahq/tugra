@@ -182,6 +182,18 @@ func (s *Store) Seen(ctx context.Context, tenant, purpose, value string, ttl tim
 	return true, nil
 }
 
+// Forget takes back a Seen: the value is new again. It is for the work that
+// failed after Seen said it was the first, when the sender will try again. It
+// says whether there was something to forget.
+func (s *Store) Forget(ctx context.Context, tenant, purpose, value string) (bool, error) {
+	sum := sha256.Sum256([]byte(purpose + "\x00" + value))
+	n, err := dbgen.New(s.pool).DeleteOneTimeToken(ctx, dbgen.DeleteOneTimeTokenParams{TenantID: tenant, Hash: sum[:], Purpose: purpose})
+	if err != nil {
+		return false, fmt.Errorf("onetime: forget: %w", err)
+	}
+	return n > 0, nil
+}
+
 // Purge deletes tokens that are expired or used.
 func Purge(ctx context.Context, pool *pgxpool.Pool) error {
 	_, err := dbgen.New(pool).PurgeOneTimeTokens(ctx)

@@ -581,7 +581,23 @@ Everything above is listed in [versioning.md](versioning.md#what-is-covered) as 
 | Other providers (Microsoft, GitHub) and a generic OpenID Connect provider | A generic provider needs administrator-supplied URLs and therefore a real SSRF design (allowed schemes and ports, no private networks, DNS rebinding). That is a decision of its own. Providers with fixed hosts fit the same layer. |
 | Roles or a default role for users created at sign-up | A `default_roles` list per provider. |
 | Restricting by domain (`hd` of Google) | `allowed_domains` per provider. |
-| Apple server-to-server notifications (consent revoked, account deleted) | An endpoint per tenant that verifies Apple's signed event, then unlinks or ends sessions. |
+| Apple server-to-server notifications (consent revoked, account deleted) | Done, see [Apple server-to-server notifications](#apple-server-to-server-notifications). |
+
+### Apple server-to-server notifications
+
+Apple posts a signed token to an address that the owner enters at the primary App ID (`<public url>/t/<tenant>/login/social/apple/notifications`). It says that a person stopped using Sign in with Apple with the app (`consent-revoked`), deleted the Apple account (`account-delete`), or turned the private email relay off or on (`email-disabled`, `email-enabled`).
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Trust | Only the signature counts. The token is checked like an ID token (RS256 with a key of Apple, `iss`, `aud` = the Services ID or one of the additional client ids), without a nonce, and its `iat` must be at most 24 hours old and not in the future. The body is `{"payload": "<token>"}` as Apple sends it, or a form with `payload`, at most 16 KB. | A call from anybody else must change nothing. A day covers the retries of Apple. |
+| Replay | The `jti` is stored in PostgreSQL (`onetime.Seen`, purpose `social_notification`, per tenant) for as long as the event could be accepted. The check comes before the work, so concurrent copies and other replicas do one. If the work fails, the entry is taken back (`onetime.Forget`) so that the retry of Apple is not taken for a replay. A replay is answered `200` and does nothing. | A replayed old event must not unlink an identity that the person linked again since. |
+| Stale events | An identity that was linked more than 2 minutes after the `event_time` of the event is not touched. | The person consented again. An event that arrives late is not about that. |
+| Answers | `200` for a well-formed signed event, also when the person or the event type is not known. `400` for everything else (not signed, wrong audience or age, bad body, a tenant without Apple), with no body. `429` over the limit (`social_notification`: 600 per 5 minutes per address, 3000 per tenant). `503` with `Retry-After` when the keys of Apple cannot be had, `500` when Tugra fails: Apple retries both. | Nobody learns who has an account. |
+| `consent-revoked`, `account-delete` | The identity is removed. The sessions and refresh tokens that Apple signed in (`sessions.idp`, `sso_sessions.idp` = `apple`, and the sessions of clients that were opened in such a browser session) end. Sessions of a password sign-in stay. | What Apple vouched for is gone. |
+| Last way to sign in | `RequireOtherSignInMethod` is not asked, because the way in is gone whatever Tugra does. If the identity was the last way to sign in (no password, no other identity), the user is **suspended, not deleted**, and all their sessions end. An administrator can restore access, or delete the user. | Deleting data on a message from outside is not reversible. Suspension is, and it keeps the audit trail attached to a user. |
+| `email-disabled`, `email-enabled` | Audited only. The address that Tugra holds is not changed. | The address of an account is changed by the person or an administrator. |
+| Provider turned off | Events are still handled when the provider is set up but turned off. | A person who left must be unlinked whatever the sign-in page offers. |
+| Notice and audit | `idp.notification` for every accepted event (details: `idp`, `event`, `user_found`, `stale`), a `failure` of it for a refused request (anonymous failures are capped like other anonymous failures), `identity.revoke` for the user that lost the identity, and `user.state_set` when the user was suspended. The security notice follows `identity.revoke`. No subject of Apple, address or token is stored. | The user learns that a way into the account is gone. |
 
 ### Self-service link and unlink
 
