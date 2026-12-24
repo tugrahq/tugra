@@ -209,7 +209,7 @@ func (o *OIDC) fault(w http.ResponseWriter, r *http.Request, f string) bool {
 	case "500":
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 	case "redirect":
-		http.Redirect(w, r, "http://10.0.0.1/moved", http.StatusFound)
+		http.Redirect(w, r, "//10.0.0.1/moved", http.StatusFound)
 	case "huge":
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"pad":"`+strings.Repeat("x", 2<<20)+`"}`)
@@ -274,15 +274,17 @@ func (o *OIDC) keys(w http.ResponseWriter, r *http.Request) {
 
 func oidcRSAKid(i int) string { return fmt.Sprintf("oidc-rsa-%d", i) }
 
-func (o *OIDC) registered(uri string) bool {
+// registered returns the registered redirect address that equals uri, or "".
+// The caller uses the stored value, never the text of the request.
+func (o *OIDC) registered(uri string) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for _, r := range o.redirects {
 		if r == uri {
-			return true
+			return r
 		}
 	}
-	return false
+	return ""
 }
 
 func (o *OIDC) userFor(redirect string) User {
@@ -304,6 +306,7 @@ func (o *OIDC) auth(w http.ResponseWriter, r *http.Request) {
 	o.lastQuery = q
 	o.mu.Unlock()
 	fail := func(msg string) { http.Error(w, "fake provider: "+msg, http.StatusBadRequest) }
+	target := o.registered(q.Get("redirect_uri"))
 	switch {
 	case q.Get("client_id") != OIDCClientID:
 		fail("unknown client_id")
@@ -311,7 +314,7 @@ func (o *OIDC) auth(w http.ResponseWriter, r *http.Request) {
 	case q.Get("response_type") != "code":
 		fail("response_type must be code")
 		return
-	case !o.registered(q.Get("redirect_uri")):
+	case target == "":
 		fail("redirect_uri is not registered (OIDC.RegisterRedirect)")
 		return
 	case q.Get("state") == "" || q.Get("nonce") == "":
@@ -326,9 +329,9 @@ func (o *OIDC) auth(w http.ResponseWriter, r *http.Request) {
 	}
 	value := randomToken()
 	o.mu.Lock()
-	o.codes[value] = &oidcCode{clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), user: o.userFor(q.Get("redirect_uri"))}
+	o.codes[value] = &oidcCode{clientID: q.Get("client_id"), redirect: target, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), user: o.userFor(target)}
 	o.mu.Unlock()
-	redirect, err := url.Parse(q.Get("redirect_uri"))
+	redirect, err := url.Parse(target)
 	if err != nil {
 		fail("bad redirect_uri")
 		return
