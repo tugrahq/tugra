@@ -13,6 +13,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/metrics"
 )
 
@@ -173,6 +174,25 @@ func TestSocialNativeSignInsHaveFixedLabels(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+}
+
+func TestEgressRequestsHaveFixedLabels(t *testing.T) {
+	m := metrics.New(nil)
+	m.EgressRequest("logout", "")
+	m.EgressRequest("logout", egress.BlockedAddress)
+	for i := range 20 { // names and classes that a caller invents are one series
+		m.EgressRequest(fmt.Sprintf("tenant-%d", i), egress.Class(fmt.Sprintf("c%d", i)))
+	}
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_outbound_requests_total{class="ok",purpose="logout"} 1`,
+		`tugra_outbound_requests_total{class="blocked_address",purpose="logout"} 1`,
+		`tugra_outbound_requests_total{class="other",purpose="other"} 20`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
 		}
 	}
 }

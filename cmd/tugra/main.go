@@ -119,6 +119,10 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	logger.Info("trusted proxies", "count", len(cfg.TrustedProxies))
+	logger.Info("outbound requests to administrator URLs are limited to public addresses", "allowed_entries", cfg.OutboundAllowedHosts)
+	if cfg.Outbound.LoopbackHTTP() {
+		logger.Warn("TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP is on: requests to loopback addresses over plain http are allowed, for tests and local development only")
+	}
 	if cfg.AuditRetention > 0 {
 		logger.Info("audit events are deleted after the retention", "days", int(cfg.AuditRetention.Hours()/24))
 	} else {
