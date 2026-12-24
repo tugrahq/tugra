@@ -108,6 +108,8 @@ type Options struct {
 	AdvertiseCodeFlow bool
 	// API serves the management API below /api/v1/. It may be nil.
 	API http.Handler
+	// SCIM serves SCIM 2.0 below /t/{tenant}/scim/v2/. It may be nil.
+	SCIM http.Handler
 	// Metrics serves /metrics. It may be nil.
 	Metrics http.Handler
 	// Panel serves the admin panel below /admin/. It may be nil, and then the
@@ -194,6 +196,9 @@ func routes(o Options, logger *slog.Logger) http.Handler {
 	issuers(mux, o, logger)
 	if o.API != nil {
 		mux.Handle("/api/v1/", o.API)
+	}
+	if o.SCIM != nil {
+		mux.Handle("/t/{tenant}/scim/v2/", o.SCIM)
 	}
 	if o.Panel != nil {
 		mux.Handle(panel.Path, o.Panel)

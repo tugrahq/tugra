@@ -295,6 +295,7 @@ type User struct {
 	Name          string
 	Metadata      []byte
 	EmailVerified bool
+	ExternalID    pgtype.Text
 }
 
 type UserIdentity struct {

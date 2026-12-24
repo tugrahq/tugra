@@ -203,6 +203,9 @@ jobs:
           ./internal/api FuzzDecode
           ./internal/api FuzzSearchText
           ./internal/api FuzzAuditFilter
+          ./internal/scim FuzzParseFilter
+          ./internal/scim FuzzParsePath
+          ./internal/scim FuzzPatchOps
           ./internal/totp FuzzParseCode
           ./internal/totp FuzzParseRecoveryCode
           ./internal/password FuzzHashAndVerify

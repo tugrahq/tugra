@@ -76,7 +76,6 @@ External identity providers, with Google and Apple social login first, are the f
 - Back-channel logout
 - External identity providers (Google, Azure AD, LDAP) and social login
 - Passkeys
-- SCIM provisioning
 - Personal access tokens (long-lived keys that end users create)
 - MFA recovery codes, phone verification
 - Suspicious sign-in detection

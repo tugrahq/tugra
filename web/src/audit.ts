@@ -192,6 +192,7 @@ export function objectPath(p: Party, action: string, tenant: string, tenantParam
     case "role":
       return rolePath(p.id, tenantParam);
     case "client":
+    case "scim": // the client that provisions users
       return clientPath(p.id, tenantParam);
     default:
       return undefined;

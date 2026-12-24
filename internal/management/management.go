@@ -280,6 +280,27 @@ func (a *Authenticator) userAccess(ctx context.Context, realm string, claims tok
 	return directory.UserAccess(ctx, a.pool, realm, id)
 }
 
+// AuthorizeSCIM authenticates a request to the SCIM endpoint of tenant. Only the
+// access token of a client of the tenant itself is accepted, with the audience
+// tugra: not a token of a user, of the system realm or of another tenant, and
+// not the cookie of the admin panel. The client must hold permission now, which
+// is read from the database, and no permission of the system realm counts.
+// It returns ErrUnauthenticated or ErrForbidden, or another error for a failure
+// that is not the caller's. The credential is checked in Authenticate, which is
+// the one place that decides what a bearer token stands for.
+func (a *Authenticator) AuthorizeSCIM(r *http.Request, tenant, publicURL, permission string) (Principal, error) {
+	p, err := a.Authenticate(r.Context(), tenant, publicURL+"/t/"+tenant, r)
+	switch {
+	case err != nil:
+		return Principal{}, err
+	case !p.Client || p.Realm != tenant:
+		return Principal{}, ErrUnauthenticated
+	case !slices.Contains(p.Permissions, permission):
+		return Principal{}, ErrForbidden
+	}
+	return p, nil
+}
+
 // Authorize authenticates the caller and requires permission. If it returns
 // false it has answered the request: 401 or 403 as {"error": code}.
 func (a *Authenticator) Authorize(w http.ResponseWriter, r *http.Request, realm, issuerURL, permission string) (Principal, bool) {

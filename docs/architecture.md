@@ -99,6 +99,7 @@ System credentials are never given to tenant applications or customers.
 | `tugra:clients:read` / `write` | clients |
 | `tugra:settings:read` / `write` | tenant settings and [SMTP](management-api.md#smtp) |
 | `tugra:audit:read` | the audit log |
+| `tugra:scim:read` / `write` | the [SCIM](guides/scim.md) endpoint of the tenant, and nothing else |
 
 Escalation rules:
 

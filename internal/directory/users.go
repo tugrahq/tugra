@@ -62,6 +62,9 @@ type User struct {
 	State string
 	// EmailVerified says that the email address is verified.
 	EmailVerified bool
+	// ExternalID is the identifier that an identity source (SCIM) gave the user.
+	ExternalID           string
+	CreatedAt, UpdatedAt time.Time
 }
 
 // CreateUser adds a user to a tenant.
@@ -422,6 +425,7 @@ func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 func toUser(row dbgen.User) (User, error) {
 	u := User{
 		ID: row.ID, State: row.State, EmailVerified: row.EmailVerified,
+		ExternalID: row.ExternalID.String, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		Profile: Profile{Email: row.Email.String, Username: row.Username.String, Name: row.Name},
 	}
 	if err := json.Unmarshal(row.Metadata, &u.Metadata); err != nil {
