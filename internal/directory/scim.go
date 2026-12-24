@@ -48,6 +48,12 @@ func ListSCIMUsers(ctx context.Context, pool *pgxpool.Pool, tenantID string, f S
 	if f.Active != nil {
 		active = pgtype.Bool{Bool: *f.Active, Valid: true}
 	}
+	maxRows := int32(0)
+	if limit > 0 && limit <= math.MaxInt32 {
+		maxRows = int32(limit)
+	} else if limit > math.MaxInt32 {
+		maxRows = math.MaxInt32
+	}
 	var (
 		rows  []dbgen.User
 		total int64
@@ -64,7 +70,7 @@ func ListSCIMUsers(ctx context.Context, pool *pgxpool.Pool, tenantID string, f S
 		}
 		rows, err = q.ListSCIMUsers(ctx, dbgen.ListSCIMUsersParams{
 			TenantID: tenantID, ID: id, UserName: f.text(f.UserName), ExternalID: f.text(f.ExternalID), Email: f.text(f.Email), Active: active,
-			Skip: skip, MaxRows: int32(min(limit, math.MaxInt32)),
+			Skip: skip, MaxRows: maxRows,
 		})
 		return err
 	})
