@@ -179,6 +179,8 @@ jobs:
           ./internal/idp FuzzParseAppleUser
           ./internal/egress FuzzParseAllowList
           ./internal/egress FuzzCheckURL
+          ./internal/idpstore FuzzCheckIssuer
+          ./internal/idpstore FuzzSlug
           ./internal/social FuzzCallbackParams
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID

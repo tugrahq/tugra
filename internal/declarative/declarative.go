@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -59,7 +60,8 @@ type SMTP struct {
 	Password Secret
 }
 
-// IdentityProvider is a block of identity_providers: Google or Apple. The
+// IdentityProvider is a block of identity_providers: Google, Apple or a generic
+// OpenID Connect provider (Provider is its slug). The
 // secret is apart, so that it does not show up when the block is printed: the
 // client secret of Google, or the private key of Apple.
 type IdentityProvider struct {
@@ -73,7 +75,14 @@ type IdentityProvider struct {
 	DefaultRoles, AllowedDomains []string
 	// TeamID and KeyID are Apple's.
 	TeamID, KeyID string
-	Secret        Secret
+	// Issuer, Scopes, ButtonLabel, LinkByEmail and EmailTrust are those of a
+	// generic provider, see idpstore.Config.
+	Issuer      string
+	Scopes      []string
+	ButtonLabel string
+	LinkByEmail bool
+	EmailTrust  string
+	Secret      Secret
 }
 
 // Tenant is a tenant and the objects the file defines in it.
@@ -241,7 +250,7 @@ type rawTenant struct {
 	Adopt    bool         `yaml:"adopt"`
 	Settings *rawSettings `yaml:"settings"`
 	SMTP     *rawSMTP     `yaml:"smtp"`
-	// IdentityProviders is a mapping of google and apple only.
+	// IdentityProviders is a mapping of google, apple and oidc (a mapping of slugs).
 	IdentityProviders *rawProviders   `yaml:"identity_providers"`
 	Permissions       []rawPermission `yaml:"permissions"`
 	Roles             []rawRole       `yaml:"roles"`
@@ -283,6 +292,23 @@ type rawSMTP struct {
 type rawProviders struct {
 	Google *rawProvider `yaml:"google"`
 	Apple  *rawApple    `yaml:"apple"`
+	// OIDC maps the slug of each generic provider to its block.
+	OIDC map[string]*rawOIDC `yaml:"oidc"`
+}
+
+// rawOIDC is the block of a generic OpenID Connect provider.
+type rawOIDC struct {
+	Enabled        *bool    `yaml:"enabled"`
+	Issuer         string   `yaml:"issuer"`
+	ClientID       string   `yaml:"client_id"`
+	ClientSecret   string   `yaml:"client_secret"`
+	Scopes         []string `yaml:"scopes"`
+	ButtonLabel    string   `yaml:"button_label"`
+	AllowSignUp    bool     `yaml:"allow_sign_up"`
+	LinkByEmail    bool     `yaml:"link_by_email"`
+	EmailTrust     string   `yaml:"email_trust"`
+	DefaultRoles   []string `yaml:"default_roles"`
+	AllowedDomains []string `yaml:"allowed_domains"`
 }
 
 // rawProvider is the block of Google.
@@ -588,6 +614,30 @@ func (v *validator) identityProviders(path string, raw *rawProviders) []Identity
 			v.add(apath, "private_key is required")
 		}
 		out = append(out, IdentityProvider{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: cfg.Enabled, AllowSignUp: a.AllowSignUp, AdditionalClientIDs: a.AdditionalClientIDs, DefaultRoles: a.DefaultRoles, AllowedDomains: a.AllowedDomains, TeamID: a.TeamID, KeyID: a.KeyID, Secret: Secret(a.PrivateKey)})
+	}
+	for _, slug := range slices.Sorted(maps.Keys(raw.OIDC)) {
+		o := raw.OIDC[slug]
+		opath := path + ".oidc." + slug
+		if o == nil {
+			v.add(opath, "the block is empty")
+			continue
+		}
+		cfg := idpstore.Config{
+			Provider: slug, ClientID: o.ClientID, Enabled: enabled(o.Enabled), AllowSignUp: o.AllowSignUp, DefaultRoles: o.DefaultRoles, AllowedDomains: o.AllowedDomains,
+			ClientSecret: []byte(o.ClientSecret), Issuer: o.Issuer, Scopes: o.Scopes, ButtonLabel: o.ButtonLabel, LinkByEmail: o.LinkByEmail, EmailTrust: o.EmailTrust,
+		}
+		if !idpstore.Slug(slug) {
+			v.add(opath, "the key is not a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not a reserved word")
+			continue
+		}
+		v.check(opath, idpstore.Validate(cfg))
+		if o.ClientSecret == "" {
+			v.add(opath, "client_secret is required")
+		}
+		out = append(out, IdentityProvider{
+			Provider: slug, ClientID: o.ClientID, Enabled: cfg.Enabled, AllowSignUp: o.AllowSignUp, DefaultRoles: o.DefaultRoles, AllowedDomains: o.AllowedDomains,
+			Issuer: o.Issuer, Scopes: o.Scopes, ButtonLabel: o.ButtonLabel, LinkByEmail: o.LinkByEmail, EmailTrust: o.EmailTrust, Secret: Secret(o.ClientSecret),
+		})
 	}
 	return out
 }

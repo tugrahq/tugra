@@ -130,6 +130,12 @@ type IdentityProvider struct {
 	AdditionalClientIds []string
 	DefaultRoles        []string
 	AllowedDomains      []string
+	Type                pgtype.Text
+	Issuer              string
+	Scopes              []string
+	ButtonLabel         string
+	LinkByEmail         bool
+	EmailTrust          string
 }
 
 type LoginRequest struct {
@@ -324,6 +330,7 @@ type UserIdentity struct {
 	Email        pgtype.Text
 	CreatedAt    pgtype.Timestamptz
 	LastSignInAt pgtype.Timestamptz
+	Issuer       string
 }
 
 type UserRole struct {

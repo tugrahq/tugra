@@ -174,7 +174,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	enrolStore := enrolcode.NewStore(pool, box.Derive("enrolment-code"))
 	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
 	// Every stored secret is in this list, so that a key rotation moves it.
-	idps := idpstore.NewStore(pool, box)
+	idps := idpstore.NewStore(pool, box).WithOutbound(cfg.Outbound)
 	secrets := []secretStore{signingKeys, smtp, emails, factors, idps}
 	// Before anything is written: a key that does not fit the database must not
 	// show up later, at the first sign-in that needs a stored secret.

@@ -526,10 +526,7 @@
             "type": "string"
           },
           "provider": {
-            "enum": [
-              "google",
-              "apple"
-            ],
+            "description": "google, apple, or the slug of a generic provider",
             "type": "string"
           }
         },
@@ -577,11 +574,15 @@
             },
             "type": "array"
           },
+          "button_label": {
+            "description": "generic providers only",
+            "type": "string"
+          },
           "client_id": {
             "type": "string"
           },
           "client_secret_set": {
-            "description": "a Google client secret is stored; it is never returned",
+            "description": "a client secret of Google or of a generic provider is stored; it is never returned",
             "type": "boolean"
           },
           "default_roles": {
@@ -591,12 +592,28 @@
             },
             "type": "array"
           },
+          "email_trust": {
+            "description": "generic providers only",
+            "enum": [
+              "claim",
+              "allowed_domains"
+            ],
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "issuer": {
+            "description": "generic providers only",
+            "type": "string"
           },
           "key_id": {
             "description": "Apple only",
             "type": "string"
+          },
+          "link_by_email": {
+            "description": "generic providers only",
+            "type": "boolean"
           },
           "locked": {
             "description": "defined by the configuration file, so it cannot be changed here",
@@ -607,23 +624,36 @@
             "type": "boolean"
           },
           "provider": {
-            "enum": [
-              "google",
-              "apple"
-            ],
+            "description": "google, apple, or the slug of a generic provider",
             "type": "string"
           },
           "redirect_uri": {
             "description": "read only: the address to register at the provider as the redirect or return URL; it is built from the public URL of Tugra",
             "type": "string"
           },
+          "scopes": {
+            "description": "generic providers only",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "team_id": {
             "description": "Apple only",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "google",
+              "apple",
+              "oidc"
+            ],
             "type": "string"
           }
         },
         "required": [
           "provider",
+          "type",
           "enabled",
           "client_id",
           "allow_sign_up",
@@ -670,15 +700,22 @@
             "type": "array",
             "uniqueItems": true
           },
+          "button_label": {
+            "description": "generic providers only: the text of the button of the sign-in page, at most 40 characters; the slug if left out",
+            "maxLength": 160,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
           "client_id": {
-            "description": "the client id of the application at Google, or the Services ID of Apple",
+            "description": "the client id of the application at Google or at a generic provider, or the Services ID of Apple",
             "maxLength": 255,
             "minLength": 1,
             "pattern": "^[\\x21-\\x7e]{1,255}$",
             "type": "string"
           },
           "client_secret": {
-            "description": "Google only, write only; left out, the stored secret stays if client_id does, and a changed client_id needs a new one",
+            "description": "Google and generic providers, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one",
             "maxLength": 1024,
             "nullable": true,
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
@@ -695,10 +732,28 @@
             "type": "array",
             "uniqueItems": true
           },
+          "email_trust": {
+            "description": "generic providers only: how an address counts as verified. claim (default): the email_verified claim of the ID token, or xms_edov of Microsoft. allowed_domains: any address of allowed_domains, which then has to be set; for a provider that sends no such claim, and it says that the directory of the provider is authoritative for those domains",
+            "enum": [
+              "claim",
+              "allowed_domains",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "enabled": {
             "description": "whether the sign-in page and idp_hint offer the provider; false if left out",
             "nullable": true,
             "type": "boolean"
+          },
+          "issuer": {
+            "description": "generic providers only, required for them: the issuer URL, https, no query, fragment or trailing slash; its /.well-known/openid-configuration is the discovery document, and the iss of every ID token has to equal it. The multi-tenant issuers of Microsoft (common, organizations, consumers) are refused: use https://login.microsoftonline.com/\u003ctenant id\u003e/v2.0. It cannot change while people have identities at the provider",
+            "maxLength": 512,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
           },
           "key_id": {
             "description": "Apple only: the id of the key, letters and digits",
@@ -707,12 +762,30 @@
             "pattern": "^([A-Za-z0-9]{1,64})?$",
             "type": "string"
           },
+          "link_by_email": {
+            "description": "generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way",
+            "nullable": true,
+            "type": "boolean"
+          },
           "private_key": {
             "description": "Apple only, write only: the .p8 key, a PKCS#8 PEM of an EC P-256 key; left out, the stored key stays if client_id, team_id and key_id do, and a change of one needs a new one. It is checked on save and never returned",
             "maxLength": 4096,
             "nullable": true,
             "pattern": "^[\\x09\\x0a\\x0d\\x20-\\x7e]*$",
             "type": "string"
+          },
+          "scopes": {
+            "description": "generic providers only: scopes to ask for besides openid, email and profile; at most 10",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,100}$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
           },
           "team_id": {
             "description": "Apple only: the team id, letters and digits",
@@ -2714,7 +2787,7 @@
             "bearer": []
           }
         ],
-        "summary": "List the identity providers (Google, Apple) that have settings in a tenant; the system realm has none",
+        "summary": "List the identity providers (Google, Apple and generic OpenID Connect) that have settings in a tenant; the system realm has none",
         "tags": [
           "Identity providers"
         ],

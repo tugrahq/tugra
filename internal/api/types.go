@@ -73,7 +73,7 @@ type smtpTestBody struct {
 
 type identityProviderInput struct {
 	Enabled     bool   `json:"enabled,omitempty" doc:"whether the sign-in page and idp_hint offer the provider; false if left out"`
-	ClientID    string `json:"client_id" doc:"the client id of the application at Google, or the Services ID of Apple" rule:"idp_client_id"`
+	ClientID    string `json:"client_id" doc:"the client id of the application at Google or at a generic provider, or the Services ID of Apple" rule:"idp_client_id"`
 	AllowSignUp bool   `json:"allow_sign_up,omitempty" doc:"whether a person who has no account may sign in with the provider and so get one; false if left out"`
 
 	AdditionalClientIDs []string `json:"additional_client_ids,omitempty" doc:"more audiences that the ID token of a native app may have: the Android and iOS client ids of Google, the bundle id of an iOS app for Apple; at most 10, used by the native sign-in only (POST /sign-in/social)" rule:"idp_client_ids" item:"idp_client_id"`
@@ -81,7 +81,13 @@ type identityProviderInput struct {
 	DefaultRoles   []string `json:"default_roles,omitempty" doc:"ids of roles that a user gets when a sign-in with the provider creates it, and no other user; at most 20; each has to exist, and the caller has to be allowed to assign it (a role with a tugra: permission needs the same permission)" rule:"idp_roles" item:"role_id"`
 	AllowedDomains []string `json:"allowed_domains,omitempty" doc:"if there are any, only a verified address of one of these domains may sign in with the provider, new users and existing ones alike; lower case, no subdomain of a listed domain matches; for Google the hd claim of the token has to be in the list too, so a consumer Google account is refused; at most 50" rule:"idp_domains" item:"idp_domain"`
 
-	ClientSecret string `json:"client_secret,omitempty" doc:"Google only, write only; left out, the stored secret stays if client_id does, and a changed client_id needs a new one" rule:"idp_client_secret"`
+	ClientSecret string `json:"client_secret,omitempty" doc:"Google and generic providers, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one" rule:"idp_client_secret"`
+
+	Issuer      string   `json:"issuer,omitempty" doc:"generic providers only, required for them: the issuer URL, https, no query, fragment or trailing slash; its /.well-known/openid-configuration is the discovery document, and the iss of every ID token has to equal it. The multi-tenant issuers of Microsoft (common, organizations, consumers) are refused: use https://login.microsoftonline.com/<tenant id>/v2.0. It cannot change while people have identities at the provider" rule:"idp_issuer"`
+	Scopes      []string `json:"scopes,omitempty" doc:"generic providers only: scopes to ask for besides openid, email and profile; at most 10" rule:"idp_scopes" item:"idp_scope"`
+	ButtonLabel string   `json:"button_label,omitempty" doc:"generic providers only: the text of the button of the sign-in page, at most 40 characters; the slug if left out" rule:"idp_button_label"`
+	LinkByEmail bool     `json:"link_by_email,omitempty" doc:"generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way"`
+	EmailTrust  string   `json:"email_trust,omitempty" enum:"claim,allowed_domains" doc:"generic providers only: how an address counts as verified. claim (default): the email_verified claim of the ID token, or xms_edov of Microsoft. allowed_domains: any address of allowed_domains, which then has to be set; for a provider that sends no such claim, and it says that the directory of the provider is authoritative for those domains"`
 
 	TeamID     string `json:"team_id,omitempty" doc:"Apple only: the team id, letters and digits" rule:"idp_apple_id"`
 	KeyID      string `json:"key_id,omitempty" doc:"Apple only: the id of the key, letters and digits" rule:"idp_apple_id"`
@@ -89,7 +95,8 @@ type identityProviderInput struct {
 }
 
 type identityProviderBody struct {
-	Provider    string `json:"provider" enum:"google,apple"`
+	Provider    string `json:"provider" doc:"google, apple, or the slug of a generic provider"`
+	Type        string `json:"type" enum:"google,apple,oidc"`
 	Enabled     bool   `json:"enabled"`
 	ClientID    string `json:"client_id"`
 	AllowSignUp bool   `json:"allow_sign_up"`
@@ -102,7 +109,13 @@ type identityProviderBody struct {
 	TeamID string `json:"team_id,omitempty" doc:"Apple only"`
 	KeyID  string `json:"key_id,omitempty" doc:"Apple only"`
 
-	ClientSecretSet bool `json:"client_secret_set" doc:"a Google client secret is stored; it is never returned"`
+	Issuer      string   `json:"issuer,omitempty" doc:"generic providers only"`
+	Scopes      []string `json:"scopes,omitempty" doc:"generic providers only"`
+	ButtonLabel string   `json:"button_label,omitempty" doc:"generic providers only"`
+	LinkByEmail bool     `json:"link_by_email,omitempty" doc:"generic providers only"`
+	EmailTrust  string   `json:"email_trust,omitempty" enum:"claim,allowed_domains" doc:"generic providers only"`
+
+	ClientSecretSet bool `json:"client_secret_set" doc:"a client secret of Google or of a generic provider is stored; it is never returned"`
 	PrivateKeySet   bool `json:"private_key_set" doc:"an Apple private key is stored; it is never returned"`
 	Locked          bool `json:"locked" doc:"defined by the configuration file, so it cannot be changed here"`
 
@@ -115,7 +128,7 @@ type identityProviderList struct {
 
 type identityBody struct {
 	ID           string `json:"id"`
-	Provider     string `json:"provider" enum:"google,apple"`
+	Provider     string `json:"provider" doc:"google, apple, or the slug of a generic provider"`
 	Email        string `json:"email,omitempty" doc:"the address that the provider gave at the last sign-in; for information only"`
 	CreatedAt    string `json:"created_at" doc:"RFC 3339: when the identity was linked"`
 	LastSignInAt string `json:"last_sign_in_at" doc:"RFC 3339"`

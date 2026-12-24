@@ -9,6 +9,17 @@ import (
 	"context"
 )
 
+const countGenericIdentityProviders = `-- name: CountGenericIdentityProviders :one
+SELECT count(*) FROM identity_providers WHERE tenant_id = $1 AND type = 'oidc'
+`
+
+func (q *Queries) CountGenericIdentityProviders(ctx context.Context, tenantID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countGenericIdentityProviders, tenantID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countIdentityProviderSecretsToReencrypt = `-- name: CountIdentityProviderSecretsToReencrypt :one
 SELECT (count(*) FILTER (WHERE client_secret <> ''::bytea AND substring(client_secret FROM 1 FOR octet_length($1::bytea)) <> $1::bytea)
       + count(*) FILTER (WHERE apple_key <> ''::bytea AND substring(apple_key FROM 1 FOR octet_length($1::bytea)) <> $1::bytea))::bigint
@@ -40,6 +51,23 @@ func (q *Queries) CountIdentityProviderSecretsUnderUnknownKey(ctx context.Contex
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countProviderIdentities = `-- name: CountProviderIdentities :one
+SELECT count(*) FROM user_identities WHERE tenant_id = $1 AND provider = $2
+`
+
+type CountProviderIdentitiesParams struct {
+	TenantID string
+	Provider string
+}
+
+// The identities that people have linked at one provider of the tenant.
+func (q *Queries) CountProviderIdentities(ctx context.Context, arg CountProviderIdentitiesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProviderIdentities, arg.TenantID, arg.Provider)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteIdentityProvider = `-- name: DeleteIdentityProvider :execrows
@@ -89,7 +117,7 @@ func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string)
 }
 
 const getIdentityProvider = `-- name: GetIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2
 `
 
@@ -111,6 +139,11 @@ type GetIdentityProviderRow struct {
 	AdditionalClientIds []string
 	DefaultRoles        []string
 	AllowedDomains      []string
+	Issuer              string
+	Scopes              []string
+	ButtonLabel         string
+	LinkByEmail         bool
+	EmailTrust          string
 }
 
 func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProviderParams) (GetIdentityProviderRow, error) {
@@ -129,6 +162,11 @@ func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProvid
 		&i.AdditionalClientIds,
 		&i.DefaultRoles,
 		&i.AllowedDomains,
+		&i.Issuer,
+		&i.Scopes,
+		&i.ButtonLabel,
+		&i.LinkByEmail,
+		&i.EmailTrust,
 	)
 	return i, err
 }
@@ -175,7 +213,7 @@ func (q *Queries) IdentityProviderSecretsToReencrypt(ctx context.Context, curren
 }
 
 const listIdentityProviders = `-- name: ListIdentityProviders :many
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
 FROM identity_providers WHERE tenant_id = $1 ORDER BY provider
 `
 
@@ -192,6 +230,11 @@ type ListIdentityProvidersRow struct {
 	AdditionalClientIds []string
 	DefaultRoles        []string
 	AllowedDomains      []string
+	Issuer              string
+	Scopes              []string
+	ButtonLabel         string
+	LinkByEmail         bool
+	EmailTrust          string
 }
 
 func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([]ListIdentityProvidersRow, error) {
@@ -216,6 +259,11 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 			&i.AdditionalClientIds,
 			&i.DefaultRoles,
 			&i.AllowedDomains,
+			&i.Issuer,
+			&i.Scopes,
+			&i.ButtonLabel,
+			&i.LinkByEmail,
+			&i.EmailTrust,
 		); err != nil {
 			return nil, err
 		}
@@ -228,7 +276,7 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 }
 
 const lockIdentityProvider = `-- name: LockIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2 FOR UPDATE
 `
 
@@ -250,6 +298,11 @@ type LockIdentityProviderRow struct {
 	AdditionalClientIds []string
 	DefaultRoles        []string
 	AllowedDomains      []string
+	Issuer              string
+	Scopes              []string
+	ButtonLabel         string
+	LinkByEmail         bool
+	EmailTrust          string
 }
 
 // Like GetIdentityProvider, and holds the row until the change is written.
@@ -269,6 +322,11 @@ func (q *Queries) LockIdentityProvider(ctx context.Context, arg LockIdentityProv
 		&i.AdditionalClientIds,
 		&i.DefaultRoles,
 		&i.AllowedDomains,
+		&i.Issuer,
+		&i.Scopes,
+		&i.ButtonLabel,
+		&i.LinkByEmail,
+		&i.EmailTrust,
 	)
 	return i, err
 }
@@ -336,12 +394,14 @@ func (q *Queries) ReencryptIdentityProviderSecrets(ctx context.Context, arg Reen
 }
 
 const setIdentityProvider = `-- name: SetIdentityProvider :exec
-INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13::text[])
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13::text[], $14, $15::text[], $16, $17, $18)
 ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
     client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
     apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked, additional_client_ids = excluded.additional_client_ids,
     default_roles = excluded.default_roles, allowed_domains = excluded.allowed_domains,
+    issuer = excluded.issuer, scopes = excluded.scopes, button_label = excluded.button_label,
+    link_by_email = excluded.link_by_email, email_trust = excluded.email_trust,
     updated_at = now()
 `
 
@@ -359,6 +419,11 @@ type SetIdentityProviderParams struct {
 	AdditionalClientIds []string
 	DefaultRoles        []string
 	AllowedDomains      []string
+	Issuer              string
+	Scopes              []string
+	ButtonLabel         string
+	LinkByEmail         bool
+	EmailTrust          string
 }
 
 func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProviderParams) error {
@@ -376,6 +441,11 @@ func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProvid
 		arg.AdditionalClientIds,
 		arg.DefaultRoles,
 		arg.AllowedDomains,
+		arg.Issuer,
+		arg.Scopes,
+		arg.ButtonLabel,
+		arg.LinkByEmail,
+		arg.EmailTrust,
 	)
 	return err
 }

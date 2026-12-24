@@ -59,8 +59,8 @@ func TestIdentityProviders(t *testing.T) {
 		t.Errorf("list: %s", r.raw)
 	}
 	f.expectError(t, 404, "not_found", f.root, "GET", base+"/google", nil)
-	f.expectError(t, 404, "not_found", f.root, "GET", base+"/github", nil)
-	f.expectError(t, 404, "not_found", f.root, "PUT", base+"/github", google(googleSecret))
+	f.expectError(t, 404, "not_found", f.root, "GET", base+"/Github", nil)
+	f.expectError(t, 404, "not_found", f.root, "PUT", base+"/Github", google(googleSecret))
 	f.expectError(t, 404, "not_found", f.root, "DELETE", base+"/google", nil)
 
 	// Permissions: settings read and write, nothing less, and only the own tenant.
@@ -452,5 +452,117 @@ func TestIdentityProviderPolicy(t *testing.T) {
 		bad["allowed_domains"] = domains
 		f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/google", bad)
 		_ = name
+	}
+}
+
+const entraIssuer = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+
+func entra(secret string) map[string]any {
+	body := map[string]any{
+		"enabled": true, "client_id": "entra-app", "issuer": entraIssuer, "scopes": []string{"offline_access"},
+		"button_label": "Acme staff", "allow_sign_up": true,
+	}
+	if secret != "" {
+		body["client_secret"] = secret
+	}
+	return body
+}
+
+func TestGenericIdentityProviders(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers"
+	const secret = "entra-client-secret-that-must-not-leak"
+
+	put := f.expect(t, 200, f.root, "PUT", base+"/corp-entra", entra(secret))
+	got := f.expect(t, 200, f.root, "GET", base+"/corp-entra", nil)
+	for _, r := range []reply{put, got} {
+		if r.body["provider"] != "corp-entra" || r.body["type"] != "oidc" || r.body["issuer"] != entraIssuer || r.body["client_id"] != "entra-app" ||
+			r.body["button_label"] != "Acme staff" || r.body["email_trust"] != "claim" || r.body["client_secret_set"] != true || r.body["locked"] != false ||
+			r.body["redirect_uri"] != publicURL+"/t/acme/login/social/corp-entra/callback" || strings.Contains(r.raw, secret) || r.body["link_by_email"] == true {
+			t.Errorf("generic provider: %s", r.raw)
+		}
+	}
+	// Google and Apple show their type, and none of the generic settings.
+	g := f.expect(t, 200, f.root, "PUT", base+"/google", google(googleSecret))
+	if g.body["type"] != "google" || g.body["issuer"] != nil || g.body["email_trust"] != nil {
+		t.Errorf("google: %s", g.raw)
+	}
+	if list := items(f.expect(t, 200, f.root, "GET", base, nil)); len(list) != 2 || list[0]["provider"] != "corp-entra" {
+		t.Errorf("list: %v", list)
+	}
+	// The secret stays when it is left out; a new issuer needs a new one.
+	f.expect(t, 200, f.root, "PUT", base+"/corp-entra", entra(""))
+	if cfg, err := f.idps.Effective(ctx, "acme", "corp-entra"); err != nil || string(cfg.ClientSecret) != secret {
+		t.Errorf("kept secret: %v", err)
+	}
+	moved := entra("")
+	moved["issuer"] = "https://login.microsoftonline.com/99999999-2222-3333-4444-555555555555/v2.0"
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/corp-entra", moved)
+
+	// Slugs that are not one are not found; values that are not valid are refused.
+	for _, slug := range []string{"Corp", "ab", "a--b", "oidc", "test", "a.b"} {
+		f.expectError(t, 404, "not_found", f.root, "PUT", base+"/"+slug, entra(secret))
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"no issuer":      func(b map[string]any) { delete(b, "issuer") },
+		"http":           func(b map[string]any) { b["issuer"] = "http://idp.example.com" },
+		"trailing slash": func(b map[string]any) { b["issuer"] = "https://idp.example.com/" },
+		"common":         func(b map[string]any) { b["issuer"] = "https://login.microsoftonline.com/common/v2.0" },
+		"private host":   func(b map[string]any) { b["issuer"] = "https://localhost" },
+		"bad scope":      func(b map[string]any) { b["scopes"] = []string{"a b"} },
+		"bad trust":      func(b map[string]any) { b["email_trust"] = "always" },
+		"trust no list":  func(b map[string]any) { b["email_trust"] = "allowed_domains" },
+		"unknown field":  func(b map[string]any) { b["userinfo"] = true },
+	} {
+		body := entra(secret)
+		mutate(body)
+		if r := f.do(t, f.root, "PUT", base+"/other-idp", body); r.status != 400 || strings.Contains(r.raw, secret) {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	if r := f.do(t, f.root, "PUT", base+"/google", map[string]any{"client_id": "a.b", "client_secret": "s", "issuer": entraIssuer}); r.status != 400 {
+		t.Errorf("issuer on google: %d", r.status)
+	}
+	f.expect(t, 204, f.root, "DELETE", base+"/corp-entra", nil)
+	f.expectError(t, 404, "not_found", f.root, "GET", base+"/corp-entra", nil)
+}
+
+// A write that turns link_by_email on can take over any user of the tenant, so
+// it needs every tugra: permission, and allowed_domains.
+func TestLinkByEmailNeedsEveryManagementPermission(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers/corp-entra"
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "settings-role", Permissions: []string{"tugra:settings:read", "tugra:settings:write"}}))
+	must(directory.CreateClient(ctx, f.pool, "acme", directory.Client{ID: "settings-admin", Grants: []string{directory.GrantClientCredentials}, ManagementAPI: true}))
+	must(directory.AssignClientRole(ctx, f.pool, "acme", "settings-admin", "settings-role"))
+	settings := f.token(t, "acme", "settings-admin")
+
+	link := entra("secret-value")
+	link["link_by_email"] = true
+	// Without a domain list, nobody may turn it on.
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", base, link)
+	link["allowed_domains"] = []string{"acme.example"}
+	f.expectError(t, 403, "escalation", settings, "PUT", base, link)
+	if r := f.expect(t, 200, f.root, "PUT", base, link); r.body["link_by_email"] != true {
+		t.Errorf("root: %s", r.raw)
+	}
+	// With it on, the caller who lacks the permissions cannot keep it on while
+	// changing the domains, but can turn it off.
+	link["allowed_domains"] = []string{"attacker.example"}
+	f.expectError(t, 403, "escalation", settings, "PUT", base, link)
+	delete(link, "link_by_email")
+	if r := f.expect(t, 200, settings, "PUT", base, link); r.body["link_by_email"] == true {
+		t.Errorf("turned off: %s", r.raw)
+	}
+	// And the audit event says what the setting was, without a secret.
+	events := f.expect(t, 200, f.root, "GET", "/tenants/acme/audit-events?action=idp.update", nil)
+	if strings.Contains(events.raw, "secret-value") || !strings.Contains(events.raw, `"link_by_email":true`) {
+		t.Errorf("audit: %s", events.raw)
 	}
 }

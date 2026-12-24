@@ -574,8 +574,9 @@ func (a *applier) releaseSMTP() error {
 func (a *applier) defineIdentityProviders(t Tenant) error {
 	for _, p := range t.IdentityProviders {
 		a.want[object{t.ID, kindIdentityProvider, p.Provider}] = true
-		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, AdditionalClientIDs: p.AdditionalClientIDs, DefaultRoles: p.DefaultRoles, AllowedDomains: p.AllowedDomains, TeamID: p.TeamID, KeyID: p.KeyID}
-		if p.Provider == idpstore.Google {
+		cfg := idpstore.Config{Provider: p.Provider, ClientID: p.ClientID, Enabled: p.Enabled, AllowSignUp: p.AllowSignUp, AdditionalClientIDs: p.AdditionalClientIDs, DefaultRoles: p.DefaultRoles, AllowedDomains: p.AllowedDomains, TeamID: p.TeamID, KeyID: p.KeyID,
+			Issuer: p.Issuer, Scopes: p.Scopes, ButtonLabel: p.ButtonLabel, LinkByEmail: p.LinkByEmail, EmailTrust: p.EmailTrust}
+		if p.Provider != idpstore.Apple {
 			cfg.ClientSecret = []byte(p.Secret.Reveal())
 		} else {
 			cfg.PrivateKey = []byte(p.Secret.Reveal())

@@ -28,7 +28,7 @@ The API answers `409 managed_by_configuration` to a change of a config-owned obj
 |---|---|---|
 | Tenant and tenant settings | yes | yes |
 | SMTP | yes | yes |
-| Identity providers (Google, Apple) | yes | yes |
+| Identity providers (Google, Apple, generic OpenID Connect) | yes | yes |
 | Client | yes | yes |
 | Permission | yes | yes |
 | Role and its permissions | yes | yes |
@@ -180,10 +180,22 @@ tenants:
         key_id: FGHIJ67890
         private_key: ${file:/secrets/apple-key.p8}   # the .p8 file
         additional_client_ids: [com.acme.app]        # bundle id of the iOS app, optional
+      oidc:                             # generic OpenID Connect providers, by slug
+        corp-entra:
+          issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+          client_id: 00000000-0000-0000-0000-000000000000
+          client_secret: ${ENTRA_CLIENT_SECRET}
+          scopes: []                    # besides openid, email and profile, optional
+          button_label: Acme staff      # optional
+          allow_sign_up: false
+          allowed_domains: [acme.example]
+          link_by_email: false          # false if left out; true needs allowed_domains
+          email_trust: claim            # or allowed_domains
 ```
 
 - `client_secret` (Google) and `private_key` (Apple) are required and take `${NAME}` and `${file:path}` references like the SMTP password. They are never printed. Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`. A key that is not an EC P-256 key in PKCS#8 PEM, or a value that is not allowed (see [the API](management-api.md#identity-providers)), is an error at the line of the block.
-- Any other key is an error. In particular, no key names a URL: the endpoints of the providers are part of the code.
+- A generic provider is a key of `oidc`, its slug (3 to 32 lower case letters, digits and hyphens; not a reserved word). It needs `issuer`, `client_id` and `client_secret`, and takes `scopes`, `button_label`, `link_by_email`, `email_trust`, `allow_sign_up`, `default_roles` and `allowed_domains` as the [API](management-api.md#identity-providers) describes them. The file may turn on `link_by_email` (it is the operator), but the rule that it needs `allowed_domains` holds.
+- Any other key is an error. In particular, no key names an endpoint: the endpoints of Google and Apple are part of the code, and those of a generic provider come from its discovery document.
 - A block replaces the settings of that provider and locks them, so the API and the panel cannot change or remove them. When it leaves the file, the settings stay and can be changed through the API again. No `adopt` is needed. A changed secret updates the stored one on the next start.
 - The file records `config.create`, `config.update`, `config.claim` and `config.release` events with the target type `idp` and the provider as its id.
 - `tugra config check` validates the blocks and lists them as `tenant/provider`.

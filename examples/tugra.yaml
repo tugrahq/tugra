@@ -59,6 +59,13 @@ tenants:
     #     key_id: FGHIJ67890
     #     private_key: ${file:/secrets/apple-key.p8}
     #     additional_client_ids: [com.acme.app]   # the bundle id of the iOS app (native sign-in)
+    #   oidc:                                    # generic OpenID Connect providers, by slug
+    #     corp-entra:
+    #       issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+    #       client_id: 00000000-0000-0000-0000-000000000000
+    #       client_secret: ${ENTRA_CLIENT_SECRET}
+    #       allowed_domains: [acme.example]
+    #       link_by_email: false               # false unless you mean it: true links by address
 
     permissions:
       - invoice:read
