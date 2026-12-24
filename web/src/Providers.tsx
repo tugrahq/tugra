@@ -228,7 +228,7 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
         </span>
       </div>
       <Field
-        label="Client IDs of native apps"
+        label="Native app audiences"
         id={id("additional-client-ids")}
         help={`One per line, optional. The ID tokens of your mobile apps may name these besides the ${name === "apple" ? "services ID" : "client ID"}: ${name === "apple" ? "the bundle ID of the iOS app" : "the Android and iOS client IDs"}. Used by the native sign-in of your backend only.`}
       >
