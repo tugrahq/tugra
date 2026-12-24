@@ -37,7 +37,7 @@ not part of the binary and are not listed.
 | [github.com/prometheus/common](https://github.com/prometheus/common/blob/v0.72.0/LICENSE) | v0.72.0 | Apache-2.0 |
 | [github.com/prometheus/procfs](https://github.com/prometheus/procfs/blob/v0.23.0/LICENSE) | v0.23.0 | Apache-2.0 |
 | [github.com/rs/cors](https://github.com/rs/cors/blob/v1.11.1/LICENSE) | v1.11.1 | MIT |
-| [github.com/zitadel/oidc/v3](https://github.com/zitadel/oidc/blob/v3.55.1/LICENSE) | v3.55.1 | Apache-2.0 |
+| [github.com/zitadel/oidc/v3](https://github.com/zitadel/oidc/blob/v3.56.0/LICENSE) | v3.56.0 | Apache-2.0 |
 | [github.com/zitadel/schema](https://github.com/zitadel/schema/blob/v1.3.2/LICENSE) | v1.3.2 | BSD-3-Clause |
 | [go.opentelemetry.io/auto/sdk](https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE) | v1.2.1 | Apache-2.0 |
 | [go.opentelemetry.io/otel/log](https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.47.0/log/LICENSE) | v1.47.0 | Apache-2.0 |
