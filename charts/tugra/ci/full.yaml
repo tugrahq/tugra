@@ -7,6 +7,7 @@ encryption:
   existingSecret: tugra-encryption
   decryptKeysKey: old-keys
 trustedProxies: ["10.0.0.0/8", "2001:db8::1"]
+outboundAllowedHosts: ["idp.corp.example", "ldap.corp.example:636", "10.20.0.0/16"]
 auditRetentionDays: 365
 panel:
   enabled: false

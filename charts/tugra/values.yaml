@@ -41,6 +41,8 @@ encryption:
 # Reverse proxies whose X-Forwarded-For is believed, CIDR ranges or addresses,
 # such as the range of your ingress controller. Empty trusts no proxy.
 trustedProxies: []
+# Hosts, host:port pairs, addresses or CIDR ranges on a private network that Tugra may call (TUGRA_OUTBOUND_ALLOWED_HOSTS).
+outboundAllowedHosts: []
 
 # Days that audit events are kept, 30 to 36500. Unset keeps them without limit.
 auditRetentionDays: null

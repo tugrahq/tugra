@@ -15,6 +15,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/tugrahq/tugra/internal/egress"
 )
 
 // Metrics holds the collectors of one service.
@@ -26,6 +28,7 @@ type Metrics struct {
 	emails   *prometheus.CounterVec
 	idp      *prometheus.HistogramVec
 	social   *prometheus.CounterVec
+	egress   *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -52,8 +55,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 		social: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_social_sign_ins_total", Help: "Sign-ins with Google and Apple by provider and result."},
 			[]string{"provider", "result"}),
+		egress: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_outbound_requests_total", Help: "Requests to URLs that administrators supplied, by purpose and class."},
+			[]string{"purpose", "class"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.egress,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -105,6 +111,29 @@ func (m *Metrics) SocialSignIn(provider, result string) {
 	}
 	m.social.WithLabelValues(provider, result).Inc()
 }
+
+// EgressRequest counts a request that internal/egress sent, or refused. class
+// is "ok" when "" is given, or one of the classes of that package; purpose is
+// one of egressPurposes. Anything else is counted as "other", so the labels
+// stay a fixed set. Its signature is that of egress.Options.Observe.
+func (m *Metrics) EgressRequest(purpose string, class egress.Class) {
+	if !slices.Contains(egressPurposes, purpose) {
+		purpose = "other"
+	}
+	c := string(class)
+	switch class {
+	case "":
+		c = "ok"
+	case egress.BlockedAddress, egress.BlockedScheme, egress.TooLarge, egress.Timeout, egress.Unreachable, egress.BadResponse:
+	default:
+		c = "other"
+	}
+	m.egress.WithLabelValues(purpose, c).Inc()
+}
+
+// egressPurposes are the callers of internal/egress. A new caller adds its
+// name here.
+var egressPurposes = []string{"logout", "oidc", "saml", "ldap", "sms"}
 
 var socialResults = []string{
 	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",

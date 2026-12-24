@@ -152,6 +152,8 @@ Your application can build its own user and role screens in two ways:
 | `TUGRA_PUBLIC_URL` | External URL, used in token issuers, and for the `Secure` flag of cookies and every link that Tugra sends. Never taken from the request or the `Host` header |
 | `TUGRA_AUDIT_RETENTION_DAYS` | Days that [audit events](audit.md#retention) are kept, from 30 to 36500, for all tenants. Unset keeps them without limit |
 | `TUGRA_TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` header is believed: comma separated CIDR ranges or addresses. Empty by default, see [Client IP address](installation.md#client-ip-address) |
+| `TUGRA_OUTBOUND_ALLOWED_HOSTS` | Hosts that Tugra may contact although they are on a private network: comma separated host names, `host:port`, addresses or CIDR ranges. Empty by default. Environment only, see [Outgoing requests](installation.md#outgoing-requests) |
+| `TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP` | `true` lets outgoing requests go to loopback addresses over plain `http`. For tests and local development only, off by default, logged at startup |
 | `TUGRA_ENCRYPTION_KEY` | Encrypts stored secrets: 32 random bytes in base64 (`openssl rand -base64 32`) |
 | `TUGRA_ENCRYPTION_DECRYPT_KEYS` | Further keys that only decrypt, separated by commas. Empty by default, used to [rotate the key](installation.md#rotating-the-encryption-key) |
 | `TUGRA_PANEL_ENABLED` | `false` turns the [admin panel](#admin-panel) at `/admin/` off, for an installation that uses only the API. On by default |
