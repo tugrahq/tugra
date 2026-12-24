@@ -25,6 +25,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/identity"
@@ -69,6 +70,7 @@ type API struct {
 	mail      Mail
 	factors   *totp.Store
 	idps      *idpstore.Store
+	outbound  *egress.Policy
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so
 	// without a limit enough waiting changes would take every connection and

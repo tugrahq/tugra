@@ -40,22 +40,37 @@ type AuthorizationCode struct {
 	ReusedAt      pgtype.Timestamptz
 }
 
+type BackchannelLogoutQueue struct {
+	TenantID      string
+	ID            pgtype.UUID
+	ClientID      string
+	UserID        pgtype.UUID
+	SessionID     pgtype.UUID
+	Host          string
+	Attempts      int32
+	CreatedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+}
+
 type Client struct {
-	TenantID               string
-	ID                     string
-	Name                   string
-	Public                 bool
-	Grants                 []string
-	ManagementApi          bool
-	Audience               string
-	Disabled               bool
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	RedirectUris           []string
-	PostLogoutRedirectUris []string
-	Scopes                 []string
-	LoginUrl               string
-	LoginClient            string
+	TenantID                         string
+	ID                               string
+	Name                             string
+	Public                           bool
+	Grants                           []string
+	ManagementApi                    bool
+	Audience                         string
+	Disabled                         bool
+	CreatedAt                        pgtype.Timestamptz
+	UpdatedAt                        pgtype.Timestamptz
+	RedirectUris                     []string
+	PostLogoutRedirectUris           []string
+	Scopes                           []string
+	LoginUrl                         string
+	LoginClient                      string
+	BackchannelLogoutUri             string
+	BackchannelLogoutSessionRequired bool
 }
 
 type ClientRole struct {

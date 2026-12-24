@@ -202,3 +202,33 @@ func TestDiscoveryNamesTheEndSessionEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoveryAdvertisesBackchannelLogoutOnlyWhenItIsSent(t *testing.T) {
+	handler := func(w http.ResponseWriter, _ *http.Request, _, _ string) { w.WriteHeader(http.StatusNoContent) }
+	for _, tc := range []struct {
+		name, path string
+		flow, sent bool
+		want       bool
+	}{
+		{"tenant that sends", "/t/acme", true, true, true},
+		{"tenant that does not send", "/t/acme", true, false, false},
+		{"no code flow", "/t/acme", false, true, false},
+		{"system realm has no clients that sign in", "/system", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Handler(Options{PublicURL: publicURL, PublicKeys: fakeKeys(t), AdvertiseCodeFlow: tc.flow, BackchannelLogout: tc.sent, Authorize: handler}, slog.New(slog.DiscardHandler))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path+"/.well-known/openid-configuration", nil))
+			var doc map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"backchannel_logout_supported", "backchannel_logout_session_supported"} {
+				got, has := doc[key]
+				if has != tc.want || (has && got != true) {
+					t.Errorf("%s = %v (present %v), want present %v", key, got, has, tc.want)
+				}
+			}
+		})
+	}
+}

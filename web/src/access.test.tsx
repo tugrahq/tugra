@@ -72,10 +72,11 @@ test("a new client sends only what was filled in, and a replacement names every 
     redirect_uris: ["https://a.example/cb"],
     post_logout_redirect_uris: [],
     scopes: ["openid"],
+    backchannel_logout_session_required: false,
   });
   const replaced = clientBody({ ...form, redirectUris: "" }, "replace");
   expect(Object.keys(replaced).sort()).toEqual(
-    ["audience", "disabled", "grants", "login_client", "login_url", "management_api", "name", "post_logout_redirect_uris", "public", "redirect_uris", "scopes"],
+    ["audience", "backchannel_logout_session_required", "backchannel_logout_uri", "disabled", "grants", "login_client", "login_url", "management_api", "name", "post_logout_redirect_uris", "public", "redirect_uris", "scopes"],
   );
   expect(replaced.redirect_uris).toEqual([]);
   expect(replaced.login_url).toBe("");
@@ -86,6 +87,18 @@ test("the form of a client round-trips through its body", () => {
   const c = client({ redirect_uris: ["https://a.example/cb", "https://b.example/cb"], scopes: ["openid"], grants: ["authorization_code"], login_url: "https://l.example/in", login_client: "login" });
   const body = clientBody(formOf(c), "replace");
   expect(body).toMatchObject({ redirect_uris: ["https://a.example/cb", "https://b.example/cb"], login_url: "https://l.example/in", login_client: "login", scopes: ["openid"] });
+});
+
+test("back-channel logout settings are read, shown in the form and sent", () => {
+  const c = client({ grants: ["authorization_code"], backchannel_logout_uri: "https://a.example/out", backchannel_logout_session_required: true });
+  expect(c).toMatchObject({ backchannelLogoutUri: "https://a.example/out", backchannelLogoutSessionRequired: true });
+  expect(formOf(c)).toMatchObject({ backchannelLogoutUri: "https://a.example/out", backchannelLogoutSessionRequired: true });
+  expect(clientBody({ ...formOf(c), backchannelLogoutUri: " https://a.example/out " }, "replace")).toMatchObject({
+    backchannel_logout_uri: "https://a.example/out",
+    backchannel_logout_session_required: true,
+  });
+  expect(clientBody(emptyClientForm(), "create")).not.toHaveProperty("backchannel_logout_uri");
+  expect(client({})).toMatchObject({ backchannelLogoutUri: "", backchannelLogoutSessionRequired: false });
 });
 
 test("saving a client replaces it with the cookie and the CSRF-protected PUT", async () => {

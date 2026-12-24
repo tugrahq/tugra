@@ -196,3 +196,34 @@ func TestEgressRequestsHaveFixedLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestBackchannelLogoutMetrics(t *testing.T) {
+	m := metrics.New(nil)
+	m.Backchannel("sent", 2)
+	m.Backchannel("failed", 1)
+	m.Backchannel("evil-"+"outcome", 5) // an outcome that a caller invents is one series
+	if out := scrape(t, m); strings.Contains(out, "tugra_backchannel_logout_queue_depth") {
+		t.Error("the depth is reported before it is wired")
+	}
+	m.ReportBackchannelQueue(func(context.Context) (int64, error) { return 7, nil })
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_backchannel_logouts_total{outcome="sent"} 2`,
+		`tugra_backchannel_logouts_total{outcome="failed"} 1`,
+		`tugra_backchannel_logouts_total{outcome="other"} 5`,
+		`tugra_backchannel_logout_queue_depth 7`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(out, "evil") {
+		t.Error("a caller value became a label")
+	}
+	// Without the database there is no number.
+	down := metrics.New(nil)
+	down.ReportBackchannelQueue(func(context.Context) (int64, error) { return 0, errors.New("down") })
+	if strings.Contains(scrape(t, down), "tugra_backchannel_logout_queue_depth") {
+		t.Error("a zero is reported while the database does not answer")
+	}
+}

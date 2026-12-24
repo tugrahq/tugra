@@ -64,6 +64,19 @@ export function ClientFormView(props: {
       <Field label="Post-logout redirect URIs" id="client-post-logout" help="One address per line. Where the end session endpoint may send the browser.">
         <textarea id="client-post-logout" rows={2} spellCheck={false} value={f.postLogoutRedirectUris} onChange={(e) => set({ postLogoutRedirectUris: e.target.value })} />
       </Field>
+      {!inSystemRealm && (
+        <>
+          <Field label="Back-channel logout URI (optional)" id="client-backchannel-uri" help="Tugra sends a signed logout token here when a session of this client ends. It must be an https address that Tugra may reach.">
+            <input id="client-backchannel-uri" autoComplete="off" spellCheck={false} value={f.backchannelLogoutUri} onChange={(e) => set({ backchannelLogoutUri: e.target.value })} />
+          </Field>
+          <Check
+            id="client-backchannel-session"
+            label="The logout token must carry the session id (sid)"
+            checked={f.backchannelLogoutSessionRequired}
+            onChange={(on) => set({ backchannelLogoutSessionRequired: on })}
+          />
+        </>
+      )}
       <Field label="Audience (optional)" id="client-audience" help="The aud of its access tokens. The client id if empty.">
         <input id="client-audience" autoComplete="off" value={f.audience} onChange={(e) => set({ audience: e.target.value })} />
       </Field>

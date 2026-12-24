@@ -17,6 +17,7 @@ import (
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/declarative"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -868,5 +869,79 @@ func TestTokenClaimsOfATenantAreAppliedAndLocked(t *testing.T) {
 	// A key that the file leaves out is the default.
 	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || rolesOnly() {
 		t.Errorf("%v %v", actions(r), rolesOnly())
+	}
+}
+
+func TestBackchannelLogoutOfTheFile(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	file := func(extra string) string {
+		return `version: 1
+tenants:
+  - id: acme
+    clients:
+      - id: web
+        secret: ${S1}
+        grants: [authorization_code]
+        redirect_uris: [https://web.example/cb]
+` + extra
+	}
+	with := file("        backchannel_logout_uri: https://web.example/backchannel\n        backchannel_logout_session_required: true\n")
+	if r := mustApply(t, pool, with); !has(r, "created client web") {
+		t.Fatalf("%v", actions(r))
+	}
+	got, err := directory.GetClient(ctx, pool, "acme", "web")
+	if err != nil || got.BackchannelLogoutURI != "https://web.example/backchannel" || !got.BackchannelLogoutSessionRequired {
+		t.Errorf("%+v %v", got, err)
+	}
+	if r := mustApply(t, pool, with); len(r.Changes) != 0 {
+		t.Errorf("the same file changed %v", actions(r))
+	}
+	// A change, and its removal, are updates of what the file owns.
+	for name, changed := range map[string]string{
+		"another address": strings.Replace(with, "/backchannel", "/other", 1),
+		"flag off":        strings.Replace(with, "session_required: true", "session_required: false", 1),
+		"removed":         file(""),
+	} {
+		if r := mustApply(t, pool, changed); !has(r, "updated client web") {
+			t.Errorf("%s: %v", name, actions(r))
+		}
+		mustApply(t, pool, with)
+	}
+	// The API cannot change it.
+	if err := directory.UpdateClient(ctx, pool, "acme", got); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("%v", err)
+	}
+	// A file that Parse accepts is checked against the rule for outgoing requests
+	// when it is applied, and nothing is written for a refused address.
+	bad := file("        backchannel_logout_uri: http://127.0.0.1:9000/out\n")
+	bad = strings.Replace(bad, "id: web", "id: loopback", 1)
+	if _, err := apply(t, pool, bad); err == nil || !strings.Contains(err.Error(), "not allowed for outgoing requests") {
+		t.Fatalf("plain http to loopback: %v", err)
+	}
+	if _, err := directory.GetClient(ctx, pool, "acme", "loopback"); !errors.Is(err, directory.ErrNotFound) {
+		t.Errorf("a refused address changed something: %v", err)
+	}
+	f, err := declarative.Parse([]byte(bad), applyEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := egress.ParsePolicy(nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := declarative.Apply(ctx, pool, f, mailStore(t, pool), idpStore(t, pool), nil, quiet, declarative.WithOutbound(policy)); err != nil {
+		t.Errorf("the operator allows loopback: %v", err)
+	}
+	// Parse refuses what is wrong whatever the policy says.
+	for name, line := range map[string]string{
+		"fragment": "https://web.example/out#x", "user info": "https://u:p@web.example/out", "ftp": "ftp://web.example/out",
+	} {
+		if _, err := declarative.Parse([]byte(file("        backchannel_logout_uri: "+line+"\n")), applyEnv); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	if _, err := declarative.Parse([]byte(file("        backchannel_logout_session_required: true\n")), applyEnv); err == nil {
+		t.Error("the flag without an address parsed")
 	}
 }

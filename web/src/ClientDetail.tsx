@@ -129,6 +129,12 @@ function SettingsSection(props: SectionProps & { onChanged: () => void }) {
       <Values label="Scopes:" values={c.scopes} empty="none, so the client can request no scope." />
       <Values label="Redirect URIs:" values={c.redirectUris} empty="none." />
       <Values label="Post-logout redirect URIs:" values={c.postLogoutRedirectUris} empty="none." />
+      {c.backchannelLogoutUri !== "" && (
+        <div>
+          Back-channel logout URI <span className="mono">{c.backchannelLogoutUri}</span>
+          {c.backchannelLogoutSessionRequired && <>, session id required</>}
+        </div>
+      )}
       <div>Audience {c.audience !== "" ? <span className="mono">{c.audience}</span> : "is the client id"}</div>
       {c.loginUrl !== "" && (
         <div>

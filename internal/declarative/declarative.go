@@ -341,6 +341,9 @@ type rawClient struct {
 	Scopes                 []string `yaml:"scopes"`
 	LoginURL               string   `yaml:"login_url"`
 	LoginClient            string   `yaml:"login_client"`
+
+	BackchannelLogoutURI             string `yaml:"backchannel_logout_uri"`
+	BackchannelLogoutSessionRequired bool   `yaml:"backchannel_logout_session_required"`
 }
 
 // rawPermission is a name, or a mapping with a name and adopt.
@@ -652,6 +655,7 @@ func (v *validator) clients(path, tenant string, raws []rawClient) []Client {
 			Public: c.Public, ManagementAPI: c.ManagementAPI, Disabled: c.Disabled,
 			RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 			LoginURL: c.LoginURL, LoginClient: c.LoginClient,
+			BackchannelLogoutURI: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 		}
 		if err := client.ValidateIn(tenant); err != nil {
 			v.check(cpath, err)

@@ -31,6 +31,7 @@ type Metrics struct {
 	native   *prometheus.CounterVec
 	egress   *prometheus.CounterVec
 	scim     *prometheus.CounterVec
+	logouts  *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -66,8 +67,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 		scim: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_scim_operations_total", Help: "SCIM requests by resource, operation and result."},
 			[]string{"resource", "operation", "result"}),
+		logouts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_backchannel_logouts_total", Help: "Back-channel logout tokens by what happened to them."},
+			[]string{"outcome"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress, m.scim,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.native, m.egress, m.scim, m.logouts,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -81,6 +85,12 @@ func (m *Metrics) ReportPendingReencryption(pending func(context.Context) (int64
 	m.registry.MustRegister(pendingCollector(pending))
 }
 
+// ReportBackchannelQueue adds the number of back-channel logouts that wait to be
+// sent. depth is asked at every scrape.
+func (m *Metrics) ReportBackchannelQueue(depth func(context.Context) (int64, error)) {
+	m.registry.MustRegister(queueCollector(depth))
+}
+
 // Handler serves the metrics.
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
@@ -92,6 +102,16 @@ func (m *Metrics) Event(action, outcome string) { m.events.WithLabelValues(actio
 // Email counts n queued emails with an outcome.
 func (m *Metrics) Email(outcome string, n int) {
 	m.emails.WithLabelValues(outcome).Add(float64(n))
+}
+
+// Backchannel counts n back-channel logouts with an outcome: sent, retried,
+// failed, expired or dropped. Anything else is counted as "other", so the labels
+// stay a fixed set.
+func (m *Metrics) Backchannel(outcome string, n int) {
+	if !slices.Contains([]string{"sent", "retried", "failed", "expired", "dropped"}, outcome) {
+		outcome = "other"
+	}
+	m.logouts.WithLabelValues(outcome).Add(float64(n))
 }
 
 // IDPRequest times a request to an identity provider. provider is google or
@@ -263,5 +283,23 @@ func (c pendingCollector) Collect(ch chan<- prometheus.Metric) {
 	// nobody reads a zero and removes a key that is still needed.
 	if n, err := c(ctx); err == nil {
 		ch <- prometheus.MustNewConstMetric(pendingDesc, prometheus.GaugeValue, float64(n))
+	}
+}
+
+// queueCollector reports how many back-channel logouts wait.
+type queueCollector func(context.Context) (int64, error)
+
+var queueDesc = prometheus.NewDesc("tugra_backchannel_logout_queue_depth",
+	"Back-channel logout tokens that wait to be sent, in all tenants.", nil, nil)
+
+func (queueCollector) Describe(ch chan<- *prometheus.Desc) { ch <- queueDesc }
+
+func (c queueCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// Without the database there is no number: leave the series out, so that an
+	// empty queue is not read from a zero.
+	if n, err := c(ctx); err == nil {
+		ch <- prometheus.MustNewConstMetric(queueDesc, prometheus.GaugeValue, float64(n))
 	}
 }

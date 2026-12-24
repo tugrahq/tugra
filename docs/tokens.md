@@ -358,7 +358,7 @@ Signing out, suspending or deleting a user and changing or resetting the passwor
   - **Another user** signs in: all client sessions of the earlier sign-in end.
 - A sign-in that already ran out is not touched by a new sign-in. So a later sign-out of the new sign-in does not end the `offline_access` sessions of the old one.
 
-OpenID Connect RP-initiated logout is supported (see [End session endpoint](#end-session-endpoint)); back-channel logout comes later. The maintenance task ends a session that ran out, which is not recorded in the audit log, and leaves `offline_access` client sessions open. It deletes a session, with its refresh tokens, 30 days after it ended or passed the longest refresh lifetime of its tenant. A single sign-on session is deleted 30 days after it ended, but not while a client session of it is open.
+OpenID Connect RP-initiated logout is supported (see [End session endpoint](#end-session-endpoint)); back-channel logout tells the clients (see [Back-channel logout](#back-channel-logout)). The maintenance task ends a session that ran out, which is not recorded in the audit log, and leaves `offline_access` client sessions open. It deletes a session, with its refresh tokens, 30 days after it ended or passed the longest refresh lifetime of its tenant. A single sign-on session is deleted 30 days after it ended, but not while a client session of it is open.
 
 ## Tokens
 
@@ -579,6 +579,18 @@ Every sign-out through the endpoint is recorded as `session.end` with `via: logo
 https://auth.example.com/t/acme/logout?id_token_hint=$ID_TOKEN&post_logout_redirect_uri=https%3A%2F%2Fgrafana.example.com%2Flogin&state=abc
 ```
 
+### Back-channel logout
+
+[OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html) lets Tugra tell an application that a session of it ended, without the browser. Set `backchannel_logout_uri` on the client, and optionally `backchannel_logout_session_required`. Discovery then says `backchannel_logout_supported` and `backchannel_logout_session_supported`, both `true`.
+
+**When.** A logout token is queued for every client session that ended and that had the `openid` scope, whatever ended it: the end session endpoint, the account page, an administrator, a password change, a user who is suspended or deleted, a refresh token that was used twice, a new sign-in that replaced the old one, and a sign-in that ran out. A session without `openid` has no ID token and so no `sid`, and a client session with `offline_access` stays open when the sign-in runs out: neither sends anything. The maintenance task finds a sign-in that ran out (idle or longest lifetime), so the token goes out up to one maintenance run (about a minute) late. There is one token per ended session, so one per client in the sign-in, and the client that started an RP-initiated logout gets one too.
+
+**The request.** `POST` to the address, `Content-Type: application/x-www-form-urlencoded`, one field `logout_token`, `Cache-Control: no-store`. The token is a JWT signed with the keys of the tenant, with `typ` `logout+jwt` in its header and these claims: `iss`, `aud` (the client id), `iat`, `exp` (two minutes later), `jti`, `sub`, `sid` (the `sid` of the ID token of that session) and `events` with `http://schemas.openid.net/event/backchannel-logout` as an empty object. There is no `nonce`. Answer with any `2xx`. Check the signature, `iss`, `aud`, `typ`, `events`, that there is no `nonce`, and that `jti` is new.
+
+**Delivery.** The queue is in PostgreSQL, so a restart loses nothing, and every replica works on it. Each attempt signs a new token (new `jti` and `iat`). The request goes through [outgoing requests](installation.md#outgoing-requests): the address is checked when it is saved and again at every call, a redirect is not followed, the answer is limited in size and time, and at most two requests per host run at once on a replica. A `2xx` is success. `408`, `429`, `5xx`, a timeout or a connection error is tried again after 10 s, 30 s, 1 min, 2 min and 4 min, but never later than 10 minutes after the session ended. Any other `4xx`, a redirect, a blocked address or an answer that is too large is final. Each result is recorded as `session.backchannel_logout_sent` or `_failed`, see [audit.md](audit.md). Each tenant holds at most 10000 waiting tokens; after that the oldest are dropped.
+
+An application must treat the logout as best effort: a token can be lost after the retry window, so also let its own session run out.
+
 ### Revocation endpoint
 
 `POST <issuer>/revoke` is token revocation (RFC 7009). Discovery names it as `revocation_endpoint`, with `revocation_endpoint_auth_methods_supported`. The system realm has one too. The body is `application/x-www-form-urlencoded` with `token` and, optionally, `token_type_hint`. The client authenticates as at the token endpoint: a confidential client with HTTP Basic or `client_secret` in the body, a public client with `client_id` only. Parameters in the URL are refused.
@@ -640,6 +652,8 @@ Each client lists what it may do. These are protocol capabilities, not an author
 | `redirect_uris` | where the authorization endpoint may send the browser back |
 | `post_logout_redirect_uris` | where the end session endpoint may send the browser |
 | `scopes` | the scopes the client may request |
+| `backchannel_logout_uri` | where Tugra sends a logout token when a session of the client ends, see [Back-channel logout](#back-channel-logout) |
+| `backchannel_logout_session_required` | the token must carry the `sid` (it always does; the flag is advertised to the application and needs the address) |
 | `login_url`, `login_client` | sign in at your own application, see [OpenID Connect](#openid-connect) |
 
 The settings for OpenID Connect need the `authorization_code` grant. Their rules:

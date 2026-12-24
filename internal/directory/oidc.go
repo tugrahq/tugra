@@ -119,7 +119,7 @@ func (c Client) RequiresPKCE() bool { return c.Public }
 
 // HasOpenIDSettings reports whether any setting for OpenID Connect is in use.
 func (c Client) HasOpenIDSettings() bool {
-	return len(c.RedirectURIs) > 0 || len(c.PostLogoutRedirectURIs) > 0 || len(c.Scopes) > 0 || c.LoginURL != ""
+	return len(c.RedirectURIs) > 0 || len(c.PostLogoutRedirectURIs) > 0 || len(c.Scopes) > 0 || c.LoginURL != "" || c.BackchannelLogoutURI != ""
 }
 
 // uriList sorts and de-duplicates a list of URIs and checks each one.
@@ -164,7 +164,14 @@ func (c Client) normalizeOpenID() (Client, error) {
 		return c, fmt.Errorf("%w: offline_access needs the refresh_token grant", ErrInvalid)
 	}
 	if c.HasOpenIDSettings() && !slices.Contains(c.Grants, GrantAuthorizationCode) {
-		return c, fmt.Errorf("%w: redirect_uris, post_logout_redirect_uris, scopes and login_url need the authorization_code grant", ErrInvalid)
+		return c, fmt.Errorf("%w: redirect_uris, post_logout_redirect_uris, scopes, login_url and backchannel_logout_uri need the authorization_code grant", ErrInvalid)
+	}
+	if c.BackchannelLogoutURI != "" {
+		if err := ValidateRedirectURI(c.BackchannelLogoutURI); err != nil {
+			return c, fmt.Errorf("%w: backchannel_logout_uri: %v", ErrInvalid, err)
+		}
+	} else if c.BackchannelLogoutSessionRequired {
+		return c, fmt.Errorf("%w: backchannel_logout_session_required needs backchannel_logout_uri", ErrInvalid)
 	}
 	if (c.LoginURL == "") != (c.LoginClient == "") {
 		return c, fmt.Errorf("%w: login_url and login_client are set together", ErrInvalid)

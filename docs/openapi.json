@@ -202,6 +202,14 @@
             "description": "the aud claim of access tokens; the client id if empty",
             "type": "string"
           },
+          "backchannel_logout_session_required": {
+            "description": "the client needs the sid claim in the logout token; the token has it in any case; needs backchannel_logout_uri",
+            "type": "boolean"
+          },
+          "backchannel_logout_uri": {
+            "description": "where Tugra posts a logout token (OpenID Connect Back-Channel Logout 1.0) when a session of the client ends; https, or http for a loopback host if the operator allows it; only for addresses of the public network unless the operator allows the host; needs the authorization_code grant",
+            "type": "string"
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -279,6 +287,7 @@
           "redirect_uris",
           "post_logout_redirect_uris",
           "scopes",
+          "backchannel_logout_session_required",
           "pkce_required",
           "locked"
         ],
@@ -309,6 +318,16 @@
             "maxLength": 255,
             "nullable": true,
             "pattern": "^[\\x21-\\x7e]*$",
+            "type": "string"
+          },
+          "backchannel_logout_session_required": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "backchannel_logout_uri": {
+            "maxLength": 2048,
+            "nullable": true,
+            "pattern": "^(https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?)?$",
             "type": "string"
           },
           "disabled": {
@@ -1470,6 +1489,16 @@
             "maxLength": 255,
             "nullable": true,
             "pattern": "^[\\x21-\\x7e]*$",
+            "type": "string"
+          },
+          "backchannel_logout_session_required": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "backchannel_logout_uri": {
+            "maxLength": 2048,
+            "nullable": true,
+            "pattern": "^(https://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?){0,3}(:[1-9][0-9]{0,3})?(/[A-Za-z0-9._~/-]{0,200})?)?$",
             "type": "string"
           },
           "disabled": {

@@ -73,7 +73,6 @@ The sign-in API is designed for additional challenge steps from Phase 1, so MFA 
 External identity providers, with Google and Apple social login first, are the first item after v1.0.
 
 - SAML
-- Back-channel logout
 - External identity providers (Google, Azure AD, LDAP) and social login
 - Passkeys
 - Personal access tokens (long-lived keys that end users create)
