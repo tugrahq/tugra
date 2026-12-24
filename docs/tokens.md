@@ -416,8 +416,21 @@ Access tokens follow the JWT profile of RFC 9068.
 - `metadata` contains only the keys of the user's metadata that the tenant setting `token_metadata_claims` lists, and it is left out if none of them is set. A tenant that lists no keys puts no metadata into tokens. The setting is a list of at most 50 keys of at most 128 characters. A key holds its whole value, so keep values small. Changes apply to the next token, also on a refresh.
 - `scope` is in tokens of the authorization code flow only, and lists the granted scopes.
 - `email_verified` is not in access tokens. The ID token and UserInfo carry it, and it is `true` only for an address that is verified, see [Email verification](#email-verification). Treat an address with `false` as not proven.
-- Planned, not available yet: a tenant setting to include only roles, to keep tokens small for tenants with many permissions.
+- `permissions` is the list of the permissions of the user's roles, without the `tugra:` ones. The tenant setting `token_claims` can leave it out, see [Roles only](#roles-only).
 - For machine tokens, `sub` equals `client_id` and there is no `sid` or user claim.
+
+### Roles only
+
+A user with many roles can have a long list of permissions, and the list is in every access token and ID token. The tenant setting `token_claims` has two values:
+
+- `roles_and_permissions` (the default): tokens carry `roles` and `permissions`, as in the examples above.
+- `roles_only`: tokens carry `roles` and no `permissions` claim at all. The claim is left out, not empty, so an application cannot mistake "not in the token" for "the user has none". The application maps role names to what they allow, in its own code or configuration, or reads the permissions from its own store.
+
+It applies to every token of the tenant that carries roles: access tokens, ID tokens (with the `profile` scope), UserInfo, and the access tokens of the `client_credentials` grant, for the code flow, the direct API and refreshes alike. Roles and the setting are read again on every refresh, so a change applies within one access token lifetime, and a token that was issued before the change keeps the claims it has.
+
+Access tokens for the management audience (`aud` is `tugra`) always keep their `tugra:` permissions. The management API checks the permissions that the caller holds now, not the claim, but a client that reads the claim would otherwise find it gone, so the setting leaves these tokens alone. Nothing changes for a tenant that does not set it.
+
+The setting is in the [settings API](management-api.md#settings-and-the-mfa-policy), the [configuration file](declarative-config.md#token-claims) and the admin panel (Settings, "Permissions in tokens"). See [decisions](decisions.md#roles-only-token-claims).
 
 ### Email verification
 
@@ -484,7 +497,7 @@ Sending needs [SMTP settings](installation.md#email-smtp). At most 3 invitations
 | Scope | Claims in the ID token and UserInfo |
 |---|---|
 | `openid` | `sub` |
-| `profile` | `name`, `preferred_username`, `roles`, `permissions`, `metadata` |
+| `profile` | `name`, `preferred_username`, `roles`, `permissions` (not with [roles only](#roles-only)), `metadata` |
 | `email` | `email`, `email_verified` |
 | `offline_access` | none; required to receive a refresh token through OpenID Connect. The session outlives the single sign-on session, see [Sessions and sign-out](#sessions-and-sign-out) |
 

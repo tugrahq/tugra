@@ -24,11 +24,11 @@ UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND client
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL;
 
 -- name: TenantSettings :one
-SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds, mfa_policy, security_notices, account_page FROM tenants WHERE id = $1;
+SELECT refresh_idle_seconds, refresh_max_seconds, sso_idle_seconds, sso_max_seconds, token_metadata_claims, invitation_ttl_seconds, mfa_policy, security_notices, account_page, token_claims FROM tenants WHERE id = $1;
 
 -- name: UpdateTenantSettings :one
--- An empty mfa_policy keeps the MFA policy, and so do an empty security_notices and an empty account_page. The previous policy comes back, for the audit log.
-UPDATE tenants t SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, mfa_policy = COALESCE(NULLIF(sqlc.arg(mfa_policy)::text, ''), t.mfa_policy), security_notices = COALESCE(NULLIF(sqlc.arg(security_notices)::text, ''), t.security_notices), account_page = COALESCE(NULLIF(sqlc.arg(account_page)::text, ''), t.account_page), updated_at = now()
+-- An empty mfa_policy keeps the MFA policy, and so do an empty security_notices an empty account_page and an empty token_claims. The previous policy comes back, for the audit log.
+UPDATE tenants t SET refresh_idle_seconds = $2, refresh_max_seconds = $3, sso_idle_seconds = $4, sso_max_seconds = $5, token_metadata_claims = $6, page_title = $7, logo = $8, invitation_ttl_seconds = $9, mfa_policy = COALESCE(NULLIF(sqlc.arg(mfa_policy)::text, ''), t.mfa_policy), security_notices = COALESCE(NULLIF(sqlc.arg(security_notices)::text, ''), t.security_notices), account_page = COALESCE(NULLIF(sqlc.arg(account_page)::text, ''), t.account_page), token_claims = COALESCE(NULLIF(sqlc.arg(token_claims)::text, ''), t.token_claims), updated_at = now()
 FROM (SELECT o.id, o.mfa_policy FROM tenants o WHERE o.id = $1) old
 WHERE t.id = old.id AND t.id = $1
 RETURNING old.mfa_policy AS previous_mfa_policy;

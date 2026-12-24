@@ -26,7 +26,7 @@ import {
   splitDuration,
   toSeconds,
 } from "./settings";
-import { accountSwitch, BrandingSection, noticesSwitch, PolicyQuestion, SwitchSection } from "./TenantSettings";
+import { accountSwitch, BrandingSection, noticesSwitch, permissionsSwitch, PolicyQuestion, SwitchSection } from "./TenantSettings";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -80,6 +80,7 @@ test("a change puts the settings as they are under it, so no other field changes
     mfa: "optional",
     security_notices: "off",
     account_page: "on",
+    token_claims: "roles_and_permissions",
     token_metadata_claims: ["plan", "team"],
     page_title: "New",
     logo: stored.logo,
@@ -300,6 +301,18 @@ test("the notices and account page settings are read, default to on, and are sen
   expect(sent(second, 1).body).toMatchObject({ security_notices: "on", account_page: "on", mfa: "optional" });
 });
 
+test("the permissions switch maps roles_only to off and is sent back unchanged", async () => {
+  expect(readSettings(stored).tokenPermissions).toBe("on");
+  expect(readSettings({ ...stored, token_claims: "roles_only" }).tokenPermissions).toBe("off");
+  expect(readSettings({ ...stored, token_claims: "weird" }).tokenPermissions).toBe("on");
+  const fetchMock = stub(answer(200, { ...stored, token_claims: "roles_only" }), answer(200, { ...stored, token_claims: "roles_only", mfa: "required" }));
+  await saveSettings("acme", { mfa: "required" });
+  expect(sent(fetchMock, 1).body).toMatchObject({ mfa: "required", token_claims: "roles_only" });
+  const second = stub(answer(200, stored), answer(200, { ...stored, token_claims: "roles_only" }));
+  await saveSettings("acme", { tokenPermissions: "off" });
+  expect(sent(second, 1).body).toMatchObject({ token_claims: "roles_only", account_page: "on" });
+});
+
 test("the two switches show their value and an Edit button only when they can be changed", () => {
   const ctx = contextOf(admin, "acme");
   const settings = readSettings(stored);
@@ -312,6 +325,9 @@ test("the two switches show their value and an Edit button only when they can be
   const page = renderToString(<SwitchSection {...noop} editable {...accountSwitch} />).replaceAll("<!-- -->", "");
   expect(words(page)).toContain("on. Users can change their password");
   expect(renderToString(<SwitchSection {...noop} editable={false} {...accountSwitch} />)).not.toContain("<button");
+  const roles = renderToString(<SwitchSection {...noop} settings={readSettings({ ...stored, token_claims: "roles_only" })} editable {...permissionsSwitch} />).replaceAll("<!-- -->", "");
+  expect(words(roles)).toContain("off. Tokens carry the roles only");
+  expect(roles).toContain("Edit permissions in tokens");
 });
 
 test("a locked setting is read only with the reason, and the system realm is told the page has no effect", () => {

@@ -294,7 +294,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 	accessToken, err := s.issuer.Access(ctx, tenant, issuerURL, token.Access{
 		Subject: user.Subject(), Audience: audience, ClientID: client.ID, SessionID: directory.UUIDString(sid),
 		Email: user.Email, Username: user.Username, Name: user.Name,
-		Roles: access.Roles, Permissions: access.Permissions, Scope: strings.Join(scopes, " "), Metadata: settings.SelectMetadata(user.Metadata),
+		Roles: access.Roles, Permissions: access.Permissions, RolesOnly: settings.RolesOnly(), Scope: strings.Join(scopes, " "), Metadata: settings.SelectMetadata(user.Metadata),
 		AMR: amr, IDP: idp,
 	})
 	if err != nil {
@@ -316,7 +316,7 @@ func (s *Service) tokens(ctx context.Context, tenant, issuerURL string, client d
 func Profile(user directory.User, access directory.Access, settings directory.Settings) token.Profile {
 	return token.Profile{
 		Subject: user.Subject(), Email: user.Email, Username: user.Username, Name: user.Name, EmailVerified: user.EmailVerified,
-		Roles: access.Roles, Permissions: access.Permissions, Metadata: settings.SelectMetadata(user.Metadata),
+		Roles: access.Roles, Permissions: access.Permissions, RolesOnly: settings.RolesOnly(), Metadata: settings.SelectMetadata(user.Metadata),
 	}
 }
 

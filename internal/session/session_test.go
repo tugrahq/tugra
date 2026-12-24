@@ -508,6 +508,65 @@ func TestAccessTokenCarriesOnlyTheListedMetadata(t *testing.T) {
 	}
 }
 
+func TestRolesOnlyLeavesThePermissionsOutOfAccessTokens(t *testing.T) {
+	f := newFixture(t)
+	for _, step := range []func() error{
+		func() error { return directory.CreatePermission(ctx, f.pool, "acme", "invoice:read") },
+		func() error {
+			return directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "accountant", Permissions: []string{"invoice:read"}})
+		},
+		func() error { return directory.AssignRole(ctx, f.pool, "acme", f.user.ID, "accountant") },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The default has both claims.
+	first := f.start(t, f.backend)
+	if c := claims(t, first.Access); !reflect.DeepEqual(c["roles"], []any{"accountant"}) || !reflect.DeepEqual(c["permissions"], []any{"invoice:read"}) {
+		t.Fatalf("default claims %v", c)
+	}
+	s := directory.DefaultSettings
+	s.TokenClaims = directory.TokenClaimsRolesOnly
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", s); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := directory.GetSettings(ctx, f.pool, "acme"); err != nil || got.TokenClaims != directory.TokenClaimsRolesOnly || !got.RolesOnly() {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// A new sign-in and a refresh of the older session both read the setting.
+	refreshed, err := f.refresh(f.backend, first.Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, access := range map[string]string{"sign-in": f.start(t, f.backend).Access, "refresh": refreshed.Access} {
+		c := claims(t, access)
+		if _, ok := c["permissions"]; ok || !reflect.DeepEqual(c["roles"], []any{"accountant"}) {
+			t.Errorf("%s: claims %v", name, c)
+		}
+	}
+	// An empty value keeps the setting, and an unknown one is refused.
+	s.TokenClaims = ""
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", s); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := directory.GetSettings(ctx, f.pool, "acme"); got.TokenClaims != directory.TokenClaimsRolesOnly {
+		t.Errorf("an empty value changed the setting to %q", got.TokenClaims)
+	}
+	s.TokenClaims = "none"
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", s); !errors.Is(err, directory.ErrInvalid) {
+		t.Errorf("unknown value: %v", err)
+	}
+	// Back to both.
+	s.TokenClaims = directory.TokenClaimsFull
+	if err := directory.UpdateSettings(ctx, f.pool, "acme", s); err != nil {
+		t.Fatal(err)
+	}
+	if c := claims(t, f.start(t, f.backend).Access); !reflect.DeepEqual(c["permissions"], []any{"invoice:read"}) {
+		t.Errorf("claims %v", c)
+	}
+}
+
 // While the encryption key is rotated, one replica may rotate a refresh token
 // and another, with the other key first, answer the repeat.
 func TestRepeatInGraceAcrossEncryptionKeys(t *testing.T) {

@@ -215,6 +215,43 @@ func TestMachineToken(t *testing.T) {
 	}
 }
 
+func TestRolesOnlyMachineTokens(t *testing.T) {
+	f := newFixture(t)
+	s := directory.DefaultSettings
+	s.TokenClaims = directory.TokenClaimsRolesOnly
+	if err := directory.UpdateSettings(context.Background(), f.pool, "acme", s); err != nil {
+		t.Fatal(err)
+	}
+	claimsOf := func(client string, extra ...string) map[string]any {
+		t.Helper()
+		res := f.post(t, "/t/acme/oauth/token", client, f.secrets["acme/"+client], machine(extra...))
+		token, _ := res.body["access_token"].(string)
+		c, err := verify(token, f.jwks(t, "/t/acme"), jwt.Expected{})
+		if err != nil {
+			t.Fatalf("%d %v: %v", res.status, res.body, err)
+		}
+		return c
+	}
+	// An application token has the roles and no permissions claim.
+	worker := claimsOf("worker")
+	if _, ok := worker["permissions"]; ok || !slices.Equal(worker["roles"].([]any), []any{"accountant"}) {
+		t.Errorf("application token: %v", worker)
+	}
+	if own := claimsOf("ops"); own["permissions"] != nil || !slices.Equal(own["roles"].([]any), []any{"operator"}) {
+		t.Errorf("application token of ops: %v", own)
+	}
+	// A token for the management audience keeps its tugra: permissions.
+	if managed := claimsOf("ops", "audience", "tugra"); !slices.Equal(managed["permissions"].([]any), []any{"tugra:users:read"}) {
+		t.Errorf("management token: %v", managed)
+	}
+	// Another tenant is not touched.
+	res := f.post(t, "/t/globex/oauth/token", "worker", f.secrets["globex/worker"], machine())
+	other, err := verify(res.body["access_token"].(string), f.jwks(t, "/t/globex"), jwt.Expected{})
+	if err != nil || other["permissions"] == nil {
+		t.Errorf("globex: %v %v", other, err)
+	}
+}
+
 func TestSecretInTheFormAndDefaultAudience(t *testing.T) {
 	f := newFixture(t)
 	for realm, tenant := range map[string]string{"/t/globex": "globex", "/system": directory.SystemTenant} {

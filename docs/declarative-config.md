@@ -106,6 +106,17 @@ tenants:
       account_page: off
 ```
 
+## Token claims
+
+`token_claims` is `roles_and_permissions` (the default) or `roles_only`. It is a setting of a tenant, and of the system realm in `system.settings`. With `roles_only`, tokens carry the roles and no `permissions` claim, see [Roles only](tokens.md#roles-only). Like `mfa`, the API cannot change the value while the tenant is in the file, a key that is left out is `roles_and_permissions`, and any other value stops startup.
+
+```yaml
+tenants:
+  - id: acme
+    settings:
+      token_claims: roles_only
+```
+
 ## MFA policy and system settings
 
 `mfa` is `off` (the default), `optional` or `required`. It is a setting of a tenant, and of the system realm in `system.settings`, which takes the same keys as the settings of a tenant. [Turn on MFA](installation.md#turn-on-mfa) says what each value does and how to roll out `required`.

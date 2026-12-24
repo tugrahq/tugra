@@ -31,6 +31,8 @@ type settingsBody struct {
 
 	AccountPage string `json:"account_page,omitempty" enum:"on,off" doc:"whether the built-in account page <issuer>/account is served, where users change their password, end their sessions and manage their second factor: on or off; on for a new tenant, and a request that leaves it out keeps the current value"`
 
+	TokenClaims string `json:"token_claims,omitempty" enum:"roles_and_permissions,roles_only" doc:"which authorization claims go into access tokens, ID tokens and UserInfo: roles_and_permissions, or roles_only to leave the permissions claim out and keep tokens small; roles_and_permissions for a new tenant, and a request that leaves it out keeps the current value. Tokens for the management audience always keep their tugra: permissions"`
+
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list" rule:"claim_keys" item:"claim_key"`
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out" rule:"page_title"`
