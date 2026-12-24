@@ -72,7 +72,15 @@ Two limits remain. A password sign-in that checked the old password a moment bef
 
 **"Hide My Email" of Apple.** A person can give Apple's relay address (`...@privaterelay.appleid.com`) instead of their own. It matches nobody, so Tugra makes a separate account for it, if `allow_sign_up` is on. This is by design and nothing is merged. Tell people to share their real address if they want one account.
 
-**Unlinking.** A user can have one account of each provider, or both. An administrator unlinks one in the panel (the user page, "Linked accounts") or with the [API](management-api.md#linked-identities). The last way to sign in cannot be unlinked: a user with no password and no other linked account gets the error `last_sign_in_method`, so set a password first. Unlinking does not end sessions: end them on the same page if needed. There is no call that links: it only happens at a sign-in.
+**Linking and unlinking by the user.** A user who is signed in links an account at a provider on the built-in account page (`<issuer>/account`, "Linked accounts"), and unlinks one there too. The page is the one of the [account page setting](management-api.md): where it is off, there is no self-service. The rules:
+
+- **Proof first.** A user with a password types it with each change. A user without a password needs a sign-in that is not older than 10 minutes. Whoever has only the session of a browser that was left open cannot link or unlink.
+- **Link.** The button starts the flow of the provider in link mode. Tugra asks the provider to make the person sign in again (Google `prompt=login`; Apple has no such parameter). The address at the provider does not have to be the address of the user. The account at the provider must not be linked to another user: then the page says so, without saying whom. Linking does not touch the password, the sessions or the second factor, and it starts no session.
+- **Same browser, same session.** The flow is bound to the browser by the cookie of the sign-in flow and to the single sign-on session that started it. Apple answers with a cross-site POST that carries no session cookie, so the session is checked at the last step, the same-site redirect, and only then is the account linked. If the session ended or is another one by then, nothing is linked.
+- **Unlink.** The last way to sign in cannot be unlinked: a user with no password and no other linked account is told to link another account first. One shared function decides this, `directory.RequireOtherSignInMethod`, which counts the password and the linked accounts (other ways to sign in are counted there as they are added).
+- **Notice.** Both changes send the user the security notice by email (no link in it, and nothing of the account at the provider), if the tenant sends notices. The audit events are `identity.link` and `identity.unlink` with `self: true`.
+
+An administrator unlinks one in the panel (the user page, "Linked accounts") or with the [API](management-api.md#linked-identities). Unlinking does not end sessions: end them on the same page if needed. There is no management call that links.
 
 ## Sign-up
 
@@ -269,7 +277,7 @@ Tugra makes the client secret that Apple wants as a short-lived token from the `
 - The secrets are encrypted at rest, never shown again and never in the logs or the audit log. Audit events of a sign-in have no address or subject of the person.
 - The endpoints of Google and Apple are part of the code. No setting, API field or file key can point Tugra at another host, so a tenant administrator cannot make Tugra call an address of their choice.
 - Rate limits protect the start, the callback and the last step: each allows 120 requests in 5 minutes per address, as the password page does (the start also has a limit for the whole tenant). A limited request gets a page with `429` (or `temporarily_unavailable` at your application).
-- Audit: `user.sign_in` with `via: social`, `identity.link`, `identity.unlink`, `idp.update`, see [audit.md](audit.md). Metrics: `tugra_social_sign_ins_total` and `tugra_idp_request_duration_seconds` ([installation.md](installation.md#metrics)).
+- Audit: `user.sign_in` with `via: social`, `identity.link`, `identity.unlink` (also `self: true`, by the user), `idp.update`, see [audit.md](audit.md). Metrics: `tugra_social_sign_ins_total` and `tugra_idp_request_duration_seconds` ([installation.md](installation.md#metrics)).
 
 ## Troubleshooting
 
@@ -304,7 +312,7 @@ Test with real accounts. The automated tests use a fake provider and prove the b
 6. **Sign-up on.** Turn `allow_sign_up` on, sign in with another real account, and see the new user (no roles).
 7. **Apple**, the same, with a real Apple ID. Check both choices on Apple's page: sharing the real address and "Hide My Email". The second makes a separate account, as described above.
 8. **Second factor.** If the tenant uses one, sign in again with a person that has a factor: the page asks for the code after the provider.
-9. **Unlink.** Unlink the account on the user page. A user that has no password and no other account is refused with a clear message. Then sign in again: the account is linked again.
+9. **Link and unlink.** Sign in with a user that has a password, open `<issuer>/account`, link the other provider with the password, and sign in with it. Unlink it on the same page. A user that has no password and no other account is refused with a clear message. Then sign in again with the first provider: the account is linked again.
 10. Check the metrics and the audit log: `tugra_social_sign_ins_total{result="success"}` rose, and there are no `provider_unavailable` or `token_invalid`.
 11. Remove the test users, or keep them with no roles.
 

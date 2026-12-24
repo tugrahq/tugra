@@ -52,6 +52,8 @@ const (
 	OriginPage = "page"
 	// OriginApp is the idp_hint of an authorization request.
 	OriginApp = "app"
+	// OriginLink is the account page of a user who links an identity.
+	OriginLink = "link"
 )
 
 const (
@@ -129,6 +131,9 @@ type stateData struct {
 	// Cookie names the binding cookie, Binding is the hash of its value.
 	Cookie  string `json:"cookie"`
 	Binding []byte `json:"binding"`
+	// Link is set for a flow that links an identity to a user who is signed in
+	// (see StartLink). Such a flow has no sign-in request.
+	Link *linkRef `json:"link,omitempty"`
 }
 
 // secrets is what is sealed in the state.
@@ -147,6 +152,10 @@ type ticketData struct {
 	// Proved says that the provider vouched for the address of the user, which
 	// is what an enrolment code proves under the policy required.
 	Proved bool `json:"proved,omitempty"`
+	// Link is set for a flow that links an identity; Claims holds what the
+	// provider said, sealed. The subject of the ticket is the user.
+	Link   *linkRef `json:"link,omitempty"`
+	Claims []byte   `json:"claims,omitempty"`
 }
 
 // passage is the payload of the second step.

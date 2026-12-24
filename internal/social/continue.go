@@ -60,6 +60,10 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 		return
 	}
 	http.SetCookie(w, e.o.SSO.Cookies().Binding(tenant, data.Cookie, "", 0))
+	if data.Link != nil {
+		e.finishLink(w, r, tenant, issuerURL, pending.Subject, data)
+		return
+	}
 	var inside secrets
 	if err := e.open(tenant, "social_ticket", data.Sealed, &inside); err != nil {
 		e.serverError(w, "cannot read the ticket of a sign-in", tenant, err)
