@@ -320,6 +320,18 @@ func TestSetUpAtSignInInTheBrowserFlow(t *testing.T) {
 	for _, c := range step.cookies {
 		req.AddCookie(c)
 	}
+	shown2 := send(t, req)
+	// The recovery codes of the new factor come first, once, before any session.
+	if shown2.StatusCode != http.StatusOK || !strings.Contains(shown2.body, "Save your recovery codes") || shown2.Header.Get("Cache-Control") != "no-store" || f.ssoCount(t) != 0 {
+		t.Fatalf("%d\n%s", shown2.StatusCode, shown2.body)
+	}
+	form = formOf(t, shown2.body)
+	req, _ = http.NewRequest(http.MethodPost, f.url+u.Path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	sameSite(req)
+	for _, c := range step.cookies {
+		req.AddCookie(c)
+	}
 	done := send(t, req)
 	if !strings.HasPrefix(done.location(t).String(), callback+"?code=") || ssoCookie(done) == nil || !slices.Equal(f.ssoAMR(t), []string{"pwd", "otp", "mfa"}) {
 		t.Fatalf("%d %s %v", done.StatusCode, done.Header.Get("Location"), f.ssoAMR(t))

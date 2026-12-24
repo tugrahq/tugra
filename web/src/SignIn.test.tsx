@@ -64,3 +64,16 @@ test("the proof step asks for the enrolment code, offers one by email and shows 
   expect(page).not.toContain("<svg");
   expect(page).not.toContain("secret");
 });
+
+test("the codes step shows the recovery codes once and goes on", () => {
+  const page = html({ kind: "codes", codes: ["abcde-fghjk", "mnpqr-stuvw"] });
+  expect(page).toContain("abcde-fghjk");
+  expect(page).toContain("mnpqr-stuvw");
+  expect(page).toContain("only now");
+  expect(page).toContain("I saved them");
+  expect(page).not.toContain("Start again");
+});
+
+test("the code step takes a recovery code", () => {
+  expect(html({ kind: "code", challenge: "c" })).toContain("recovery code");
+});

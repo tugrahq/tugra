@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { startMailSink } from "./mailsink";
-import { admin, api, asAdmin, codeFor, enrolmentSecret, inspect, issueCode, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, proveEnrolment, tabStops, totp } from "./support";
+import { admin, api, asAdmin, codeFor, enrolmentSecret, inspect, issueCode, keepPageRecoveryCodes, keepPanelRecoveryCodes, newPassword, panelSignIn, panelSignInWithEnrolment, panelSignOut, proveEnrolment, tabStops, totp } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
@@ -388,6 +388,8 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   expect(secret.replace(/\s/g, "")).toMatch(/^[A-Z2-7]{16,}$/);
   await page.getByLabel(/code/i).fill(totp(secret));
   await page.getByRole("button", { name: "Confirm" }).click();
+  await inspect(page, info, "builtin-mfa-codes");
+  await keepPageRecoveryCodes(page);
   await page.waitForURL(/\/cb\?/);
 
   await page.goto(`/t/${tenant}/account/mfa`);
@@ -447,6 +449,7 @@ test("the code for the first second factor comes by email, in the panel and on t
     await expect(dee.getByRole("button", { name: "Turn on and sign in" })).toBeEnabled();
     await dee.getByLabel("Code", { exact: true }).fill(totp(await enrolmentSecret(dee)));
     await dee.getByRole("button", { name: "Turn on and sign in" }).click();
+    await keepPanelRecoveryCodes(dee);
     await expect(dee.getByRole("navigation", { name: "Main" })).toBeVisible();
     await panelSignOut(dee);
 
@@ -477,6 +480,7 @@ test("the code for the first second factor comes by email, in the panel and on t
     await eve.getByRole("button", { name: "Set up" }).click();
     await eve.getByLabel(/code/i).fill(totp(await enrolmentSecret(eve)));
     await eve.getByRole("button", { name: "Confirm" }).click();
+    await keepPageRecoveryCodes(eve);
     await eve.waitForURL(/\/cb\?/);
   } finally {
     await context.close();

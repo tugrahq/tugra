@@ -166,7 +166,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	recorder.Notify = notices.Observe
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	recorder.Limiter = limiter
-	factors := totp.NewStore(pool, box, limiter, logger)
+	factors := totp.NewStore(pool, box, limiter, logger).WithRecoveryAudit(recorder)
 	// The second proof for the first second factor under the required policy.
 	enrolStore := enrolcode.NewStore(pool, box.Derive("enrolment-code"))
 	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
@@ -367,7 +367,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		ChangePassword: direct.ChangePassword,
 		SignInMFA:      direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
 		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
-		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove,
+		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove, MFARecoveryCodes: direct.SelfRecoveryCodes,
 		LoginChallenge: authorize.LoginChallenge,
 		AcceptLogin:    authorize.AcceptLogin,
 		RejectLogin:    authorize.RejectLogin,

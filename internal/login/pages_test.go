@@ -112,9 +112,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	f.auth = signin.NewAuthenticator(pool, limiter, logger)
-	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now)
 	recorder := audit.NewRecorder(pool, logger)
 	recorder.Limiter = limiter
+	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now).WithRecoveryAudit(recorder)
 	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	f.kit = enrolcodetest.New(t, pool, box, limiter, logger)
 	f.second = login.NewSecondFactor(login.SecondOptions{

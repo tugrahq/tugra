@@ -241,16 +241,21 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		// that changed in that time only makes the open codes useless.
 		"mfa_enrolment_codes.code_hash":  plain,
 		"mfa_enrolment_codes.proved_for": plain,
-		"login_requests.data":            plain,
-		"one_time_tokens.data":           plain,
-		"sso_sessions.token_hash":        plain,
-		"panel_sessions.token_hash":      plain,
-		"refresh_tokens.hash":            plain,
-		"login_requests.id_hash":         plain,
-		"authorization_codes.hash":       plain,
-		"client_secrets.hash":            plain,
-		"config_objects.digest":          plain,
-		"one_time_tokens.hash":           plain,
+		// Keyed hashes that the encryption key makes (HMAC-SHA-256, with a key
+		// derived from each configured key). They are checked under every
+		// configured key, so a rotation keeps them working, and a key that is
+		// dropped makes the codes made under it useless: users make new ones.
+		"mfa_recovery_codes.code_hash": plain,
+		"login_requests.data":          plain,
+		"one_time_tokens.data":         plain,
+		"sso_sessions.token_hash":      plain,
+		"panel_sessions.token_hash":    plain,
+		"refresh_tokens.hash":          plain,
+		"login_requests.id_hash":       plain,
+		"authorization_codes.hash":     plain,
+		"client_secrets.hash":          plain,
+		"config_objects.digest":        plain,
+		"one_time_tokens.hash":         plain,
 	}
 	rows, err := pool.Query(ctx, `SELECT table_name || '.' || column_name FROM information_schema.columns
 		WHERE table_schema = 'public' AND data_type = 'bytea' ORDER BY 1`)

@@ -100,7 +100,12 @@ func TestSecondFactorAfterSocialSignIn(t *testing.T) {
 		loc2 := loc.RequestURI()
 		form := formOf(t, setup.body)
 		form.Set("code", code)
-		done := b.do(http.MethodPost, publicURL+loc2, visit{form: form, header: sameSiteHeaders()})
+		shown := b.do(http.MethodPost, publicURL+loc2, visit{form: form, header: sameSiteHeaders()})
+		// The recovery codes of the new factor come first, once.
+		if shown.StatusCode != http.StatusOK || !strings.Contains(shown.body, "Save your recovery codes") || f.ssoCount() != 0 {
+			t.Fatalf("%d\n%s", shown.StatusCode, shown.body)
+		}
+		done := b.do(http.MethodPost, publicURL+loc2, visit{form: formOf(t, shown.body), header: sameSiteHeaders()})
 		tok := wantTokens(t, f, done)
 		if !slices.Equal(strs(claimsOf(t, tok.body["access_token"].(string))["amr"]), []string{"fed", "otp", "mfa"}) {
 			t.Errorf("amr %v", claimsOf(t, tok.body["access_token"].(string))["amr"])

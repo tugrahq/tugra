@@ -53,6 +53,14 @@ The challenge is 256 random bits, only its hash is stored, and it works once. It
 
 **Checking a code.** `POST <issuer>/sign-in/mfa` with `challenge` and `code` answers like a sign-in that worked, with `"status": "authenticated"`. A wrong code answers `401 invalid_code` and leaves the challenge as it is. A user is locked out of codes after 5 wrong ones for an hour (`429 too_many_attempts`, with `Retry-After`), also for the right code. This limit counts per user across challenges and all endpoints here, and a right password does not lift it. Anybody who has the password can therefore use up the codes of a user and block their sign-in for an hour, but cannot sign in. A code works once: a replayed code is refused. The lock shows only on the request that checks a code: the password step still answers `mfa_required` while a user is locked, and the `429` comes with the first code. A client should show the `Retry-After` of that answer to the user. The counter of wrong codes is cleared by a right one, so a user who has the device is not locked by their own earlier typing mistakes.
 
+**Recovery codes.** A user who has a factor has up to 10 recovery codes, each of the form `xxxxx-xxxxx` (50 random bits, lower case letters and digits without `i`, `l`, `o`, `0`, `1`). A code works once, in place of the 6-digit code, at every place that asks for a code: the second step of a sign-in, `remove`, `change-password`, the account pages and the admin panel. A recovery code counts against the same limit as a code of the app (5 wrong ones lock the user out for an hour). It does not change `amr`, which stays `["pwd", "otp", "mfa"]`. A recovery code does not prove who sets up the first factor: it is not an enrolment code. Only a keyed hash of each code is stored, so nobody can read the codes, and they exist only while the factor exists: removing or resetting the factor, an administrator's reset and deleting the user delete them.
+
+- **Checking.** `POST <issuer>/sign-in/mfa` takes `recovery_code` in place of `code` (not both; `400 invalid_request`). A wrong one answers `401 invalid_code`, like a wrong code. A used one is refused. Using a code writes `user.mfa_recovery_use` (with how many are left) and queues a [security notice](#security-notices) to the user.
+- **First codes.** The first 10 codes are shown once, when the factor is confirmed. `POST <issuer>/sign-in/mfa/confirm` has them in the answer with the tokens, as the new field `recovery_codes`. `POST <issuer>/mfa/confirm` keeps answering `204` unless the request has `"recovery_codes": true`: then it answers `200` with `{"recovery_codes": [...]}`. A client that leaves the flag out gets no codes, and the user makes them later with the call below.
+- **New codes.** `POST <issuer>/mfa/recovery-codes` with `login`, `password`, `session_id` and the current `code` (or `recovery_code`) makes 10 new codes, which void the old ones, and answers `200` with `{"recovery_codes": [...]}`. It answers `409 mfa_not_enrolled` without a factor, `401 invalid_credentials`, `401 invalid_session` and `401 invalid_code` as the other calls do. The event is `user.mfa_recovery_regenerate`.
+- **Browser and panel.** The browser step has a link "Use a recovery code". The first factor set up at the browser sign-in or at the admin panel shows the 10 codes once, before the sign-in goes on (the panel's answer has `recovery_codes` next to the session). The page `<issuer>/account/mfa` shows how many codes are left, warns at 2 or fewer, shows the codes of a new factor once, and makes new ones with the password and a code.
+- **Encryption key.** The hash is keyed from `TUGRA_ENCRYPTION_KEY`. After a [key rotation](installation.md#rotating-the-encryption-key) that drops the old key, codes made under it stop working, and users make new ones. Codes cannot be re-keyed, because Tugra does not know them.
+
 **Setting up a factor at sign-in.** After `mfa_enrollment_required` (the answer also has `"proof": "enrolment_code"`, see [Setting up the first factor](#setting-up-the-first-factor-under-required)):
 
 1. `POST <issuer>/sign-in/mfa/enroll` with `challenge` and `enrolment_code` answers `{"secret": "...", "uri": "otpauth://..."}`: the key in base32 and the URI for a QR code. The label has the page title of the tenant (`Tugra` in the system realm) and the email address or username of the user. A second call makes a new secret and ends the first, as long as no code was confirmed. Neither value is stored in a form that can be read back, so show them once. Without a right `enrolment_code` the answer is `401` and nothing is set up.
@@ -92,7 +100,7 @@ The session is the proof that the person is signed in: the backend vouches for i
 
 **Errors.** `invalid_challenge` (400), `invalid_code` (401), `invalid_session` (401), `enrolment_code_required` and `invalid_enrolment_code` (401), `enrolment_code_unavailable` and `enrolment_code_not_needed` (409), `mfa_required` (401, change-password without a code), `mfa_disabled`, `mfa_mandatory`, `mfa_already_enrolled` and `mfa_not_enrolled` (409), `too_many_attempts` (429). A client that does not know the statuses treats them as a failure.
 
-**Audit.** `user.mfa_enroll`, `user.mfa_remove`, `user.mfa_verify` for wrong codes, and `user.sign_in` with the methods in `amr`, see [audit.md](audit.md).
+**Audit.** `user.mfa_enroll`, `user.mfa_remove`, `user.mfa_verify` for wrong codes, `user.mfa_recovery_use`, `user.mfa_recovery_regenerate`, and `user.sign_in` with the methods in `amr`, see [audit.md](audit.md).
 
 ### Audience
 
@@ -466,6 +474,7 @@ A person should hear when something important about their account changes, so th
 
 - the password is changed (the direct API, the account pages), reset with a link, or set by an administrator,
 - a second factor is added, removed, or reset by an administrator or on the command line,
+- a recovery code is used, new recovery codes are made, or an administrator deletes them,
 - the email address is changed: this message goes to the **old** address, and does not name the new one,
 - all sessions of the user are ended by someone else (the management API). A user who ends their own sessions, and the end of a single session, send nothing.
 

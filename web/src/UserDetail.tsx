@@ -12,6 +12,7 @@ import {
   markVerified,
   parseMetadata,
   resetMfa,
+  resetRecoveryCodes,
   roleIds,
   saveProfile,
   sendVerification,
@@ -501,6 +502,7 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
   // Nor is it kept for another user.
   useEffect(() => setIssued(null), [user.id]);
   let actions: ReactNode;
+  let codesAction: ReactNode = null;
   if (editable && user.mfaEnabled && !system) {
     actions = (
       <ConfirmButton
@@ -508,6 +510,14 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
         question="Reset the second factor? The sessions of the user end, and they set up a new one at the next sign-in."
         confirm="Reset"
         onConfirm={() => action.run(() => resetMfa(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
+      />
+    );
+    codesAction = user.recoveryCodesLeft > 0 && (
+      <ConfirmButton
+        label="Reset recovery codes"
+        question="Delete the recovery codes of the user? The second factor stays. The user makes new codes on their account page."
+        confirm="Reset codes"
+        onConfirm={() => action.run(() => resetRecoveryCodes(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
       />
     );
   } else if (editable && !user.mfaEnabled && !system) {
@@ -523,6 +533,12 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
   }
   return (
     <Section title="Second factor" value={<Status tone={user.mfaEnabled ? "ok" : "off"}>{user.mfaEnabled ? "Set up" : "Not set up"}</Status>} actions={actions}>
+      {user.mfaEnabled && (
+        <p className="muted">
+          {user.recoveryCodesLeft === 0 ? "No recovery codes." : `${user.recoveryCodesLeft} recovery ${user.recoveryCodesLeft === 1 ? "code" : "codes"} left.`}
+        </p>
+      )}
+      {codesAction}
       {system && user.mfaEnabled && <p className="muted">A system administrator is reset from the command line. See the installation guide.</p>}
       {system && !user.mfaEnabled && <p className="muted">A system administrator gets an enrolment code from the command line: tugra mfa enrol-code. See the installation guide.</p>}
       {issued !== null && <CodeOnce issued={issued} onDone={() => setIssued(null)} />}

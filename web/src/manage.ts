@@ -20,6 +20,8 @@ export interface User {
   state: "invited" | "active" | "suspended" | "deleted";
   emailVerified: boolean;
   mfaEnabled: boolean;
+  /** How many recovery codes are left. Only the count: nobody can read the codes. */
+  recoveryCodesLeft: number;
   /** Only when a single user is read. */
   roles: string[];
 }
@@ -83,6 +85,7 @@ export function readUser(o: Raw): User {
     state: state === "invited" || state === "suspended" || state === "deleted" ? state : "active",
     emailVerified: o.email_verified === true,
     mfaEnabled: o.mfa_enabled === true,
+    recoveryCodesLeft: typeof o.recovery_codes_left === "number" ? o.recovery_codes_left : 0,
     roles: strings(o, "roles"),
   };
 }
@@ -199,6 +202,10 @@ export async function sendVerification(tenant: string, id: string): Promise<void
 
 export async function resetMfa(tenant: string, id: string): Promise<void> {
   await send("DELETE", `${user(tenant, id)}/mfa`);
+}
+
+export async function resetRecoveryCodes(tenant: string, id: string): Promise<void> {
+  await send("DELETE", `${user(tenant, id)}/mfa/recovery-codes`);
 }
 
 /** A one-time code that lets a user without a second factor set up the first one. The server shows it this once. */

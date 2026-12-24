@@ -53,6 +53,8 @@ li:last-child{border-bottom:0}
 .after{margin:1rem 0 0;text-align:center}
 .qr{text-align:center}
 .qr img{width:100%;max-width:14rem;height:auto;border:1px solid var(--line);border-radius:.5rem}
+.codes{list-style:none;padding:0;margin:1rem 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem}
+.codes li{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9375rem;letter-spacing:.05em;padding:.4rem .6rem;border:1px solid var(--line);border-radius:.5rem}
 .secret{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9375rem;letter-spacing:.05em}
 .wordmark{margin:0 0 2rem;font-size:1.25rem;line-height:1.5rem;font-weight:500}
 .brand{margin:0 0 2rem;font-weight:500}

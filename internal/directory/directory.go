@@ -120,6 +120,9 @@ func SetState(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID p
 			}
 		}
 		if state == stateDeleted {
+			if _, err := q.DeleteRecoveryCodes(ctx, dbgen.DeleteRecoveryCodesParams{TenantID: tenantID, UserID: userID}); err != nil {
+				return err
+			}
 			if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenantID, UserID: userID}); err != nil {
 				return err
 			}

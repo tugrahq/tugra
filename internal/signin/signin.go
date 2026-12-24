@@ -100,6 +100,9 @@ type signInResponse struct {
 	RefreshToken string `json:"refresh_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int    `json:"expires_in"`
+	// RecoveryCodes are the recovery codes of a user who set up the first
+	// factor with this sign-in. They are shown once.
+	RecoveryCodes []string `json:"recovery_codes,omitempty"`
 }
 
 // Serve signs a user of tenant in. The client authenticates with HTTP Basic
