@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/idp"
@@ -48,6 +49,7 @@ import (
 )
 
 const (
+	corpSlug  = "corp"
 	publicURL = "https://id.example.com"
 	appBack   = "https://app.example.com/callback"
 	appVerify = "a-verifier-of-at-least-43-characters-0123456789"
@@ -78,6 +80,7 @@ type fixture struct {
 	url     string
 	pool    *pgxpool.Pool
 	fake    *idptest.Fake
+	oidc    *idptest.OIDC
 	idps    *idpstore.Store
 	logs    *syncBuffer
 	sso     *sso.Service
@@ -150,8 +153,14 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 	f.factors = totp.NewStore(pool, box, f.limiter, discard).WithClock(totptest.Now)
 	f.kit = enrolcodetest.OnInbox(pool, box, f.limiter, f.inbox)
 	f.tokens = onetime.New(pool)
-	f.idps = idpstore.NewStore(pool, box)
+	loopback, err := egress.ParsePolicy(nil, true) // the fake of the generic provider is plain http on loopback
+	must(err)
+	f.idps = idpstore.NewStore(pool, box).WithOutbound(loopback)
 	f.fake = idptest.New(t)
+	f.oidc = idptest.NewOIDC(t)
+	for _, tenant := range []string{"acme", "globex"} {
+		f.oidc.RegisterRedirect(publicURL + "/t/" + tenant + "/login/social/" + corpSlug + "/callback")
+	}
 	for _, tenant := range []string{"acme", "globex"} {
 		for _, p := range []string{"google", "apple"} {
 			f.fake.RegisterRedirect(publicURL + "/t/" + tenant + "/login/social/" + p + "/callback")
@@ -171,9 +180,13 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 	pages := login.NewPages(login.Options{
 		Pool: pool, Second: second, Store: logins, Authenticator: signin.NewAuthenticator(pool, f.limiter, f.logger), SSO: f.sso, Audit: recorder,
 		ClientIP: resolver, PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: f.logger, Continue: authorize.Continue,
-		Providers: func(ctx context.Context, tenant string) []string {
-			names, _ := f.idps.Enabled(ctx, tenant)
-			return names
+		Providers: func(ctx context.Context, tenant string) []login.Button {
+			buttons, _ := f.idps.Buttons(ctx, tenant)
+			out := make([]login.Button, len(buttons))
+			for i, b := range buttons {
+				out[i] = login.Button{Key: b.Key, Label: b.Label}
+			}
+			return out
 		},
 	})
 	registry := registryFunc(func(name string) (idp.Provider, bool) {
@@ -183,7 +196,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 		return f.fake.Registry().Provider(name)
 	})
 	flow := social.New(social.Options{
-		Pool: pool, Providers: registry, Store: f.idps, Logins: logins, Tokens: f.tokens, SSO: f.sso, Second: second, Box: box,
+		Pool: pool, Providers: registry, OIDC: idp.NewOIDC(idp.OIDCOptions{Policy: loopback}), Store: f.idps, Logins: logins, Tokens: f.tokens, SSO: f.sso, Second: second, Box: box,
 		Audit: recorder, Limiter: f.limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
 		Observe: func(provider, result string) {
 			f.mu.Lock()
@@ -373,7 +386,12 @@ func (b *browser) throughProvider(start reply) walk {
 	if start.StatusCode != http.StatusSeeOther {
 		b.f.t.Fatalf("start: %d\n%s", start.StatusCode, start.body)
 	}
-	cb, err := b.f.fake.Authorize(start.Header.Get("Location"))
+	to := start.Header.Get("Location")
+	authorize := b.f.fake.Authorize
+	if strings.HasPrefix(to, b.f.oidc.Issuer()+"/") {
+		authorize = b.f.oidc.Authorize
+	}
+	cb, err := authorize(to)
 	if err != nil {
 		b.f.t.Fatal(err)
 	}

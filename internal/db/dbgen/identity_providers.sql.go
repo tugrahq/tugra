@@ -88,27 +88,34 @@ func (q *Queries) DeleteIdentityProvider(ctx context.Context, arg DeleteIdentity
 }
 
 const enabledIdentityProviders = `-- name: EnabledIdentityProviders :many
-SELECT provider FROM identity_providers
+SELECT provider, button_label FROM identity_providers
 WHERE tenant_id = $1 AND enabled AND client_id <> ''
-  AND ((provider = 'google' AND client_secret <> ''::bytea) OR (provider = 'apple' AND apple_key <> ''::bytea))
+  AND ((provider = 'google' AND client_secret <> ''::bytea)
+    OR (provider = 'apple' AND apple_key <> ''::bytea)
+    OR (type = 'oidc' AND client_secret <> ''::bytea AND issuer <> ''))
 ORDER BY provider
 `
 
+type EnabledIdentityProvidersRow struct {
+	Provider    string
+	ButtonLabel string
+}
+
 // The providers that the tenant offers: enabled and complete, so that the
 // sign-in page never shows a button that cannot work.
-func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string) ([]string, error) {
+func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string) ([]EnabledIdentityProvidersRow, error) {
 	rows, err := q.db.Query(ctx, enabledIdentityProviders, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []EnabledIdentityProvidersRow
 	for rows.Next() {
-		var provider string
-		if err := rows.Scan(&provider); err != nil {
+		var i EnabledIdentityProvidersRow
+		if err := rows.Scan(&i.Provider, &i.ButtonLabel); err != nil {
 			return nil, err
 		}
-		items = append(items, provider)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

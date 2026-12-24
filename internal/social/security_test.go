@@ -126,7 +126,17 @@ func TestCallbackMethods(t *testing.T) {
 			t.Errorf("%s: %d allow %q", name, res.StatusCode, res.Header.Get("Allow"))
 		}
 	}
-	for _, p := range []string{"github", "GOOGLE", "google%2Fapple"} {
+	// A slug that no tenant set up is a request that cannot start, like a provider
+	// that is turned off.
+	for _, p := range []string{"github", "okta-eu"} {
+		if res := b.get(publicURL + "/t/acme/login/social/" + p + "/callback?state=x"); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("provider %q: %d", p, res.StatusCode)
+		}
+		if res := b.get(publicURL + "/t/acme/login/social/" + p + "?request=x&origin=app"); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("start provider %q: %d", p, res.StatusCode)
+		}
+	}
+	for _, p := range []string{"GOOGLE", "google%2Fapple", "Git_Hub", "oidc", "x"} {
 		if res := b.get(publicURL + "/t/acme/login/social/" + p + "/callback?state=x"); res.StatusCode != http.StatusNotFound {
 			t.Errorf("provider %q: %d", p, res.StatusCode)
 		}

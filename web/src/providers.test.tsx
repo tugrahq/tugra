@@ -6,6 +6,8 @@ import { describeAction, type Caller } from "./manage";
 import { ProviderFormView, ProviderSections } from "./Providers";
 import {
   expectedRedirectUri,
+  isSlug,
+  kindOf,
   listIdentities,
   listProviders,
   providerBody,
@@ -17,6 +19,7 @@ import {
   removeProvider,
   saveProvider,
   secretNeeded,
+  testProvider,
   unlinkIdentity,
   type Provider,
 } from "./providers";
@@ -91,7 +94,22 @@ test("a stored secret is asked for again only when the application at the provid
 });
 
 test("a new provider starts on and with sign-up off", () => {
-  expect(providerFormOf(null)).toEqual({ enabled: true, clientId: "", secret: "", teamId: "", keyId: "", allowSignUp: false, additionalClientIds: "", defaultRoles: "", allowedDomains: "" });
+  expect(providerFormOf(null)).toEqual({
+    enabled: true,
+    clientId: "",
+    secret: "",
+    teamId: "",
+    keyId: "",
+    allowSignUp: false,
+    additionalClientIds: "",
+    defaultRoles: "",
+    allowedDomains: "",
+    issuer: "",
+    scopes: "",
+    buttonLabel: "",
+    linkByEmail: false,
+    trustDomains: false,
+  });
 });
 
 test("the body names only what the provider has, and a blank secret is left out", () => {
@@ -240,4 +258,93 @@ test("a setting that the configuration owns is a plain notice and not an error",
   const html = renderToString(<ProviderSections ctx={ctx} providers={[owned]} origin="https://id.example" canWrite reload={() => {}} />);
   expect(html).toContain("configuration file manages");
   expect(html).not.toMatch(/<p class="error"[^>]*>[^<]*configuration file manages/);
+});
+
+const entra = readProvider({
+  provider: "entra",
+  type: "oidc",
+  enabled: true,
+  client_id: "app-id",
+  issuer: "https://login.microsoftonline.com/tenant-id/v2.0",
+  scopes: ["offline_access"],
+  button_label: "Contoso staff",
+  link_by_email: false,
+  email_trust: "allowed_domains",
+  allow_sign_up: false,
+  client_secret_set: true,
+  locked: false,
+  redirect_uri: "https://id.example/t/acme/login/social/entra/callback",
+}) as Provider;
+
+test("a generic provider is read when the server says it is one, and its key is a slug", () => {
+  expect(entra).toMatchObject({ provider: "entra", kind: "oidc", issuer: "https://login.microsoftonline.com/tenant-id/v2.0", scopes: ["offline_access"], buttonLabel: "Contoso staff", linkByEmail: false, emailTrust: "allowed_domains", secretSet: true });
+  expect(readProvider({ provider: "entra", client_id: "x" })).toBeNull();
+  expect(readProvider({ provider: "Bad Key", type: "oidc" })).toBeNull();
+  expect(readProvider({ provider: "oidc", type: "oidc" })).toBeNull();
+  expect(readProvider({ provider: "okta", type: "oidc", email_trust: "anything" })).toMatchObject({ emailTrust: "claim", linkByEmail: false });
+  expect([kindOf("google"), kindOf("apple"), kindOf("entra")]).toEqual(["google", "apple", "oidc"]);
+  for (const ok of ["entra", "my-idp", "okta2"]) expect(isSlug(ok)).toBe(true);
+  for (const bad of ["", "ab", "Entra", "a--b", "oidc", "test", "google", "1abc", "abc-"]) expect(isSlug(bad)).toBe(false);
+});
+
+test("the body of a generic provider has the issuer and only the settings that are on", () => {
+  const form = { ...providerFormOf(entra), secret: "s3", additionalClientIds: "ignored" };
+  expect(providerBody("entra", form)).toEqual({
+    enabled: true,
+    client_id: "app-id",
+    allow_sign_up: false,
+    issuer: "https://login.microsoftonline.com/tenant-id/v2.0",
+    scopes: ["offline_access"],
+    button_label: "Contoso staff",
+    email_trust: "allowed_domains",
+    client_secret: "s3",
+  });
+  const on = providerBody("entra", { ...form, scopes: "", buttonLabel: " ", trustDomains: false, linkByEmail: true, allowedDomains: "Example.com" });
+  expect(on).toMatchObject({ link_by_email: true, allowed_domains: ["example.com"] });
+  expect(on).not.toHaveProperty("scopes");
+  expect(on).not.toHaveProperty("button_label");
+  expect(on).not.toHaveProperty("email_trust");
+});
+
+test("the secret of a generic provider is asked for again when the issuer changes", () => {
+  const form = providerFormOf(entra);
+  expect(secretNeeded("entra", entra, form)).toBe(false);
+  expect(secretNeeded("entra", entra, { ...form, issuer: "https://other.example/realms/x" })).toBe(true);
+  expect(secretNeeded("entra", entra, { ...form, clientId: "another" })).toBe(true);
+  expect(secretNeeded("entra", null, form)).toBe(true);
+});
+
+test("the test of a generic provider says ok or a class, and nothing else", async () => {
+  const fetchMock = stub(answer(200, { ok: true }), answer(200, { ok: false, error: "blocked_address" }));
+  expect(await testProvider("acme", "entra")).toEqual({ ok: true, error: "" });
+  expect(await testProvider("acme", "entra")).toEqual({ ok: false, error: "blocked_address" });
+  expect(sent(fetchMock, 0).method).toBe("POST");
+  expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/tenants/acme/identity-providers/entra/test");
+});
+
+test("the screen lists a generic provider with its issuer, a test button and the redirect address", () => {
+  const html = renderToString(<ProviderSections ctx={ctx} providers={[google, entra]} origin="https://id.example" canWrite reload={() => {}} />);
+  expect(html).toContain("Contoso staff");
+  expect(html).toContain("https://login.microsoftonline.com/tenant-id/v2.0");
+  expect(html).toContain(">Test<");
+  expect(html).toContain("https://id.example/t/acme/login/social/entra/callback");
+  expect(html).toContain("Add provider");
+  expect(html).not.toContain("client_secret");
+  const reader = renderToString(<ProviderSections ctx={ctx} providers={[entra]} origin="https://id.example" canWrite={false} reload={() => {}} />);
+  expect(reader).not.toContain(">Test<");
+  expect(reader).not.toContain("Add provider");
+});
+
+test("the form of a generic provider has the issuer, the label and the linking rules and no native audiences", () => {
+  const html = renderToString(<ProviderFormView ctx={ctx} name="entra" stored={entra} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  for (const text of ["Issuer", "Button text", "More scopes", "Count addresses of the allowed domains as verified", "Link a sign-in to the user that has the same address", "client ID and issuer"]) {
+    expect(html).toContain(text);
+  }
+  expect(html).not.toContain("Native app audiences");
+  const described = [...html.matchAll(/aria-describedby="([^"]+)"/g)].map((m) => m[1] as string);
+  expect(described).toEqual(expect.arrayContaining(["entra-issuer-help", "entra-link-by-email-help", "entra-trust-domains-help"]));
+  for (const id of described) expect(html).toContain(`id="${id}"`);
+  const fixed = renderToString(<ProviderFormView ctx={ctx} name="google" stored={google} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  expect(fixed).not.toContain("Link a sign-in to the user");
+  expect(fixed).toContain("Native app audiences");
 });

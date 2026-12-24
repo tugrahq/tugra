@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tugrahq/tugra/internal/egress"
 )
 
 // Limits of the requests to a provider.
@@ -60,10 +62,20 @@ type fetcher struct {
 	provider string
 	hosts    []string
 	observe  Observer
+	// egress, if set, makes the fetcher check URLs by the rules of package
+	// egress and not by hosts. The client is then one of egress.NewClient, which
+	// checks the address of every connection.
+	egress *egress.Options
 }
 
 func newFetcher(c *http.Client, provider string, hosts []string, o Observer) *fetcher {
 	return &fetcher{client: hardened(c), provider: provider, hosts: hosts, observe: o}
+}
+
+// newEgressFetcher is the fetcher of a provider that an administrator named:
+// every URL and every connection goes through package egress.
+func newEgressFetcher(c *http.Client, o egress.Options, observe Observer) *fetcher {
+	return &fetcher{client: c, provider: "oidc", observe: observe, egress: &o}
 }
 
 type response struct {
@@ -76,8 +88,20 @@ func unavailable(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrUnavailable, fmt.Sprintf(format, a...))
 }
 
+// unavailableClass is unavailable with the class of the failure, which
+// egress.ClassOf reads. Only the class is kept, never the text of the cause.
+func unavailableClass(c egress.Class, format string, a ...any) error {
+	return fmt.Errorf("%w: %s: %w", ErrUnavailable, fmt.Sprintf(format, a...), &egress.Error{Class: c})
+}
+
 // allowed checks the URL before any request goes out.
 func (f *fetcher) allowed(raw string) (*url.URL, error) {
+	if f.egress != nil {
+		if err := egress.CheckURL(raw, *f.egress); err != nil {
+			return nil, unavailableClass(egress.ClassOf(err), "URL is not allowed")
+		}
+		return url.Parse(raw)
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return nil, unavailable("bad URL")
@@ -106,22 +130,22 @@ func (f *fetcher) do(ctx context.Context, endpoint string, req *http.Request, ma
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, unavailable("request failed")
+		return nil, unavailableClass(egress.ClassOf(err), "request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, unavailable("redirect")
+		return nil, unavailableClass(egress.BadResponse, "redirect")
 	}
 	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || (mt != "application/json" && !strings.HasSuffix(mt, "+json")) {
-		return nil, unavailable("answer is not JSON")
+		return nil, unavailableClass(egress.BadResponse, "answer is not JSON")
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return nil, unavailable("reading the answer failed")
+		return nil, unavailableClass(egress.ClassOf(err), "reading the answer failed")
 	}
 	if int64(len(body)) > max {
-		return nil, unavailable("answer is too large")
+		return nil, unavailableClass(egress.TooLarge, "answer is too large")
 	}
 	return &response{status: resp.StatusCode, header: resp.Header, body: body}, nil
 }
@@ -141,7 +165,7 @@ func (f *fetcher) get(ctx context.Context, endpoint, raw string, max int64) (*re
 		return nil, err
 	}
 	if r.status != http.StatusOK {
-		return nil, unavailable("status %d", r.status)
+		return nil, unavailableClass(egress.BadResponse, "status %d", r.status)
 	}
 	return r, nil
 }

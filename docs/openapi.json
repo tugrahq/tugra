@@ -816,6 +816,31 @@
         ],
         "type": "object"
       },
+      "identityProviderTest": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "description": "what went wrong, as a class: blocked_address and blocked_scheme (the egress rules of the installation do not allow it), too_large, timeout, unreachable, bad_response (not valid, or another issuer). Never a status, a body or an address",
+            "enum": [
+              "blocked_address",
+              "blocked_scheme",
+              "too_large",
+              "timeout",
+              "unreachable",
+              "bad_response"
+            ],
+            "type": "string"
+          },
+          "ok": {
+            "description": "true if the discovery document and the keys of the issuer can be read and are valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "invitationBody": {
         "additionalProperties": false,
         "properties": {
@@ -3318,6 +3343,76 @@
           }
         ],
         "summary": "Create or replace the settings of an identity provider of a tenant",
+        "tags": [
+          "Identity providers"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/identity-providers/{provider}/test": {
+      "post": {
+        "operationId": "testIdentityProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "google",
+                "apple"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/identityProviderTest"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch the discovery document and the keys of a generic OpenID Connect provider and say whether they are usable",
         "tags": [
           "Identity providers"
         ],

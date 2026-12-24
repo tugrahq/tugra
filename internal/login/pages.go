@@ -72,9 +72,9 @@ type Options struct {
 	// ResetAvailable says whether users of the tenant can reset their password
 	// by email, so that the page links to it. It may be nil.
 	ResetAvailable func(ctx context.Context, tenant string) bool
-	// Providers returns the names of the identity providers that the tenant
-	// offers, in the order of the buttons. It may be nil: no buttons.
-	Providers func(ctx context.Context, tenant string) []string
+	// Providers returns the identity providers that the tenant offers, in the
+	// order of the buttons. It may be nil: no buttons.
+	Providers func(ctx context.Context, tenant string) []Button
 	// Second is the second step of a sign-in. Pages registers itself as the
 	// source of its sign-ins.
 	Second *SecondFactor
@@ -125,15 +125,38 @@ type form struct {
 // socialLink is the button of a provider.
 type socialLink struct{ Name, Href string }
 
-// socialNames are the names of the providers for people. A provider that is not
-// here gets no button.
+// Button is an identity provider that the tenant offers. Key is google, apple
+// or the slug of a generic provider. Label is the text that the administrator
+// chose for a generic provider; it may be empty.
+type Button struct{ Key, Label string }
+
+// socialNames are the names of Google and Apple for people.
 var socialNames = map[string]string{"google": "Google", "apple": "Apple"}
 
+// Text is the name of the provider on a button: the label, or the name of
+// Google or Apple, or the key.
+func (b Button) Text() string {
+	if b.Label != "" {
+		return b.Label
+	}
+	if n, ok := socialNames[b.Key]; ok {
+		return n
+	}
+	return b.Key
+}
+
 // socialError is the alert of a sign-in with a provider that did not work. It
-// names the provider and nothing else.
-func socialError(provider string) string {
-	if name, ok := socialNames[provider]; ok {
-		return "Sign-in with " + name + " did not work. Try again or use another way."
+// names the provider and nothing else, and only one that the tenant offers: the
+// query is not trusted.
+func (p *Pages) socialError(r *http.Request, tenant string) string {
+	provider := r.URL.Query().Get("social_error")
+	if provider == "" || p.o.Providers == nil {
+		return ""
+	}
+	for _, b := range p.o.Providers(r.Context(), tenant) {
+		if b.Key == provider {
+			return "Sign-in with " + b.Text() + " did not work. Try again or use another way."
+		}
 	}
 	return ""
 }
@@ -151,7 +174,7 @@ func (p *Pages) Show(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	case err != nil:
 		p.serverError(w, "cannot read the sign-in request", tenant, err)
 	default:
-		p.render(w, r, http.StatusOK, tenant, id, req.LoginHint, socialError(r.URL.Query().Get("social_error")))
+		p.render(w, r, http.StatusOK, tenant, id, req.LoginHint, p.socialError(r, tenant))
 	}
 }
 
@@ -312,10 +335,8 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenan
 	reset := p.o.ResetAvailable != nil && p.o.ResetAvailable(r.Context(), tenant)
 	var social []socialLink
 	if p.o.Providers != nil {
-		for _, name := range p.o.Providers(r.Context(), tenant) {
-			if label, ok := socialNames[name]; ok {
-				social = append(social, socialLink{Name: label, Href: "login/social/" + name + "?" + url.Values{"request": {id}, "origin": {"page"}}.Encode()})
-			}
+		for _, b := range p.o.Providers(r.Context(), tenant) {
+			social = append(social, socialLink{Name: b.Text(), Href: "login/social/" + b.Key + "?" + url.Values{"request": {id}, "origin": {"page"}}.Encode()})
 		}
 	}
 	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset, Social: social})

@@ -3,7 +3,10 @@ import { lockedReason } from "./access";
 import type { Context } from "./context";
 import {
   expectedRedirectUri,
+  isSlug,
+  kindOf,
   listProviders,
+  maxGenericProviders,
   providerFormOf,
   providerNames,
   providerTitle,
@@ -11,13 +14,23 @@ import {
   saveProvider,
   secretNeeded,
   socialGuideUrl,
+  testFailures,
+  testProvider,
   type Provider,
   type ProviderForm,
-  type ProviderName,
+  type ProbeResult,
 } from "./providers";
 import { Check, ConfirmButton, Field, Gate, Notice, Pill, Section, useAction, useLoad } from "./ui";
 
-/** The sign-in providers of a tenant: Google and Apple, each with its settings and the address to register. */
+/** The name of a provider on the screen: Google, Apple, or the label (else the slug) of a generic one. */
+function titleOf(name: string, stored: Provider | null): string {
+  if (name === "google" || name === "apple") {
+    return providerTitle[name];
+  }
+  return stored !== null && stored.buttonLabel !== "" ? stored.buttonLabel : name;
+}
+
+/** The sign-in providers of a tenant: Google and Apple, and generic OpenID Connect providers, each with its settings and the address to register. */
 export function ProvidersView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
   const { state, reload } = useLoad(() => listProviders(ctx.tenant), [ctx.tenant]);
@@ -30,10 +43,11 @@ export function ProvidersView(props: { ctx: Context; canWrite: boolean }) {
 
 /** `origin` is the address the panel is served from, which is the public address of Tugra. */
 export function ProviderSections(props: { ctx: Context; providers: Provider[]; origin: string; canWrite: boolean; reload: () => void }) {
+  const generic = props.providers.filter((p) => p.kind === "oidc");
   return (
     <>
       <p className="muted">
-        Let people sign in with their Google or Apple account. Register the redirect address of each provider at Google or Apple first, then enter what they give you. The{" "}
+        Let people sign in with their Google or Apple account, or with an OpenID Connect provider such as Microsoft Entra ID, Okta or Keycloak. Register the redirect address of each provider first, then enter what they give you. The{" "}
         <a href={socialGuideUrl} rel="noreferrer">
           guide
         </a>{" "}
@@ -42,13 +56,79 @@ export function ProviderSections(props: { ctx: Context; providers: Provider[]; o
       {providerNames.map((name) => (
         <ProviderSection key={name} ctx={props.ctx} origin={props.origin} name={name} stored={props.providers.find((p) => p.provider === name) ?? null} canWrite={props.canWrite} reload={props.reload} />
       ))}
+      {generic.map((p) => (
+        <ProviderSection key={p.provider} ctx={props.ctx} origin={props.origin} name={p.provider} stored={p} canWrite={props.canWrite} reload={props.reload} />
+      ))}
+      {props.canWrite && <AddGeneric ctx={props.ctx} origin={props.origin} taken={props.providers.map((p) => p.provider)} full={generic.length >= maxGenericProviders} reload={props.reload} />}
     </>
   );
 }
 
-function ProviderSection(props: { ctx: Context; origin: string; name: ProviderName; stored: Provider | null; canWrite: boolean; reload: () => void }) {
+/** The form that adds a generic provider: first its slug, then the settings. */
+function AddGeneric(props: { ctx: Context; origin: string; taken: string[]; full: boolean; reload: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [slug, setSlug] = useState("");
+  const [lockedNow, setLockedNow] = useState(false);
+  if (props.full) {
+    return <p className="muted">{`A tenant has at most ${maxGenericProviders} OpenID Connect providers.`}</p>;
+  }
+  if (!open) {
+    return (
+      <Section title="Add an OpenID Connect provider" value="For Microsoft Entra ID, Okta, Keycloak and others.">
+        <div className="form-actions">
+          <button type="button" onClick={() => setOpen(true)}>
+            Add provider
+          </button>
+        </div>
+      </Section>
+    );
+  }
+  const valid = isSlug(slug);
+  const taken = props.taken.includes(slug);
+  return (
+    <Section title="Add an OpenID Connect provider">
+      <div className="field">
+        <label htmlFor="new-provider-slug">Key</label>
+        <input id="new-provider-slug" aria-describedby="new-provider-slug-help" autoComplete="off" spellCheck={false} autoCapitalize="none" value={slug} onChange={(e) => setSlug(e.target.value.trim())} />
+        <span className="muted" id="new-provider-slug-help">
+          3 to 32 lower case letters, digits and hyphens, a letter first, for example entra. It is in the redirect address and in idp_hint, and you cannot change it later.
+        </span>
+      </div>
+      {slug !== "" && !valid && <Notice kind="error">That is not a valid key.</Notice>}
+      {taken && <Notice kind="error">A provider with that key exists.</Notice>}
+      {lockedNow && <p className="muted">{lockedReason("OpenID Connect sign-in")}</p>}
+      {valid && !taken && (
+        <>
+          <RedirectAddress name={slug} title={slug} address={expectedRedirectUri(props.origin, props.ctx.tenant, slug)} />
+          <ProviderFormView
+            ctx={props.ctx}
+            name={slug}
+            stored={null}
+            onCancel={() => setOpen(false)}
+            onLocked={() => setLockedNow(true)}
+            onSaved={() => {
+              setOpen(false);
+              setSlug("");
+              props.reload();
+            }}
+          />
+        </>
+      )}
+      {!valid && (
+        <div className="form-actions">
+          <button type="button" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function ProviderSection(props: { ctx: Context; origin: string; name: string; stored: Provider | null; canWrite: boolean; reload: () => void }) {
   const { ctx, name, stored } = props;
-  const title = providerTitle[name];
+  const title = titleOf(name, stored);
+  const generic = kindOf(name) === "oidc";
   const [editing, setEditing] = useState(false);
   const [lockedNow, setLockedNow] = useState(false);
   const locked = (stored?.locked ?? false) || lockedNow;
@@ -58,7 +138,7 @@ function ProviderSection(props: { ctx: Context; origin: string; name: ProviderNa
   return (
     <Section
       title={title}
-      value={stored === null ? `Not set up. People cannot sign in with ${title}.` : <ProviderValue name={name} stored={stored} />}
+      value={stored === null ? `Not set up. People cannot sign in with ${title}.` : <ProviderValue name={name} title={title} stored={stored} />}
       actions={
         <>
           {editable && !editing && (
@@ -79,7 +159,8 @@ function ProviderSection(props: { ctx: Context; origin: string; name: ProviderNa
     >
       {props.canWrite && locked && <p className="muted">{lockedReason(`${title} sign-in`)}</p>}
       {remove.error !== "" && <Notice kind="error">{remove.error}</Notice>}
-      <RedirectAddress name={name} address={redirect} />
+      {generic && stored !== null && props.canWrite && !editing && <ProbeButton tenant={ctx.tenant} name={name} />}
+      <RedirectAddress name={name} title={title} address={redirect} />
       {editing && (
         <ProviderFormView
           ctx={ctx}
@@ -97,9 +178,34 @@ function ProviderSection(props: { ctx: Context; origin: string; name: ProviderNa
   );
 }
 
-function ProviderValue(props: { name: ProviderName; stored: Provider }) {
-  const { name, stored } = props;
-  const title = providerTitle[name];
+/** Fetches the discovery document of the issuer and says whether it works. The answer is a class, never a detail of the server. */
+function ProbeButton(props: { tenant: string; name: string }) {
+  const [result, setResult] = useState<ProbeResult | null>(null);
+  const action = useAction();
+  return (
+    <>
+      <div className="form-actions">
+        <button
+          type="button"
+          disabled={action.busy}
+          onClick={() => {
+            setResult(null);
+            void action.run(async () => setResult(await testProvider(props.tenant, props.name)));
+          }}
+        >
+          Test
+        </button>
+      </div>
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+      {result?.ok === true && <Notice kind="ok">The issuer answers and its keys are usable.</Notice>}
+      {result !== null && !result.ok && <Notice kind="error">{testFailures[result.error] ?? "The test failed."}</Notice>}
+    </>
+  );
+}
+
+function ProviderValue(props: { name: string; title: string; stored: Provider }) {
+  const { name, title, stored } = props;
+  const generic = kindOf(name) === "oidc";
   return (
     <>
       <div>
@@ -107,6 +213,12 @@ function ProviderValue(props: { name: ProviderName; stored: Provider }) {
         {stored.enabled ? `People can sign in with ${title}.` : `${title} is set up but turned off, so the sign-in page and idp_hint do not offer it.`}
       </div>
       <dl className="kv">
+        {generic && (
+          <div>
+            <dt>Issuer</dt>
+            <dd>{stored.issuer}</dd>
+          </div>
+        )}
         <div>
           <dt>{name === "apple" ? "Services ID" : "Client ID"}</dt>
           <dd>{stored.clientId}</dd>
@@ -131,15 +243,21 @@ function ProviderValue(props: { name: ProviderName; stored: Provider }) {
           <dt>Sign-up</dt>
           <dd>{stored.allowSignUp ? "Anyone gets an account" : "Existing accounts only"}</dd>
         </div>
+        {generic && (
+          <div>
+            <dt>Link by email</dt>
+            <dd>{stored.linkByEmail ? "On: an address links to the user that has it" : "Off: the person links on the account page"}</dd>
+          </div>
+        )}
       </dl>
     </>
   );
 }
 
 /** The address that is registered at the provider, ready to copy. */
-function RedirectAddress(props: { name: ProviderName; address: string }) {
+function RedirectAddress(props: { name: string; title: string; address: string }) {
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
-  const title = providerTitle[props.name];
+  const title = props.title;
   const id = `redirect-${props.name}`;
   const copy = () => {
     const write = navigator.clipboard?.writeText(props.address);
@@ -166,7 +284,9 @@ function RedirectAddress(props: { name: ProviderName; address: string }) {
       <p className="muted">
         {props.name === "google"
           ? "Add this address to the authorized redirect URIs of the OAuth client at Google."
-          : "Add this address to the return URLs of the Services ID at Apple. Apple accepts https only."}
+          : props.name === "apple"
+            ? "Add this address to the return URLs of the Services ID at Apple. Apple accepts https only."
+            : "Add this address to the redirect URIs of the client at the provider."}
       </p>
       {copied === "yes" && <Notice kind="ok">Copied.</Notice>}
       {copied === "no" && <Notice kind="error">The browser did not copy it. Select the text and copy it yourself.</Notice>}
@@ -174,18 +294,20 @@ function RedirectAddress(props: { name: ProviderName; address: string }) {
   );
 }
 
-export function ProviderFormView(props: { ctx: Context; name: ProviderName; stored: Provider | null; onCancel: () => void; onSaved: () => void; onLocked: () => void }) {
+export function ProviderFormView(props: { ctx: Context; name: string; stored: Provider | null; onCancel: () => void; onSaved: () => void; onLocked: () => void }) {
   const { ctx, name, stored } = props;
-  const title = providerTitle[name];
+  const title = titleOf(name, stored);
+  const generic = kindOf(name) === "oidc";
   const [f, setF] = useState<ProviderForm>(() => providerFormOf(stored));
   const set = (patch: Partial<ProviderForm>) => setF({ ...f, ...patch });
   const action = useAction(props.onLocked);
   const needed = secretNeeded(name, stored, f);
   const changed = needed && stored !== null && stored.secretSet;
   const secretLabel = name === "apple" ? "Private key (.p8 file)" : "Client secret";
+  const what = name === "apple" ? "services ID, team ID and key ID" : generic ? "client ID and issuer" : "client ID";
   const secretHelp =
     stored !== null && stored.secretSet
-      ? `${name === "apple" ? "A key" : "A secret"} is stored and is never shown. Leave this empty to keep it. It is kept only if the ${name === "apple" ? "services ID, team ID and key ID stay as they are" : "client ID stays as it is"}.`
+      ? `${name === "apple" ? "A key" : "A secret"} is stored and is never shown. Leave this empty to keep it. It is kept only if the ${what} stay as they are.`
       : `Never shown after you save it.${name === "apple" ? " Paste the whole text of the .p8 file, from BEGIN to END." : ""}`;
   const id = (field: string) => `${name}-${field}`;
   return (
@@ -196,6 +318,16 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
         void action.run(() => saveProvider(ctx.tenant, name, f)).then((ok) => ok && props.onSaved());
       }}
     >
+      {generic && (
+        <>
+          <Field label="Issuer" id={id("issuer")} help="The issuer URL of the provider, https, without a trailing slash. For Microsoft Entra ID it is https://login.microsoftonline.com/<directory id>/v2.0. The multi-tenant issuers (common, organizations) are not supported.">
+            <input id={id("issuer")} required aria-describedby={`${id("issuer")}-help`} type="url" autoComplete="off" spellCheck={false} value={f.issuer} onChange={(e) => set({ issuer: e.target.value })} />
+          </Field>
+          <Field label="Button text" id={id("button-label")} help="The text on the sign-in button after Continue with. The key if empty.">
+            <input id={id("button-label")} maxLength={40} aria-describedby={`${id("button-label")}-help`} autoComplete="off" value={f.buttonLabel} onChange={(e) => set({ buttonLabel: e.target.value })} />
+          </Field>
+        </>
+      )}
       <Field label={name === "apple" ? "Services ID" : "Client ID"} id={id("client-id")} help={name === "apple" ? "The identifier of the Services ID at Apple, such as com.example.signin." : undefined}>
         <input id={id("client-id")} required aria-describedby={name === "apple" ? `${id("client-id")}-help` : undefined} autoComplete="off" spellCheck={false} value={f.clientId} onChange={(e) => set({ clientId: e.target.value })} />
       </Field>
@@ -216,7 +348,7 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
           <input id={id("secret")} aria-describedby={`${id("secret")}-help`} type="password" required={needed} autoComplete="new-password" value={f.secret} onChange={(e) => set({ secret: e.target.value })} />
         )}
       </Field>
-      {changed && <p className="error" role="alert">{`Enter the ${name === "apple" ? "key" : "secret"} again. The stored one is not used for a changed ${name === "apple" ? "services ID, team ID or key ID" : "client ID"}.`}</p>}
+      {changed && <p className="error" role="alert">{`Enter the ${name === "apple" ? "key" : "secret"} again. The stored one is not used for a changed ${what}.`}</p>}
       <div className="field">
         <Check id={id("enabled")} label={`Offer Sign in with ${title}`} checked={f.enabled} describedBy={`${id("enabled")}-help`} onChange={(on) => set({ enabled: on })} />
         <span className="muted" id={`${id("enabled")}-help`}>{`The sign-in page shows the button, and an application may send people here with idp_hint=${name}.`}</span>
@@ -227,6 +359,12 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
           {`Off: only people who already have an account here, with the same verified email address, can sign in. On: anyone who signs in with ${title} gets an account, with no roles. This is the first self-registration of Tugra, so turn it on only if you want that.`}
         </span>
       </div>
+      {generic && (
+        <Field label="More scopes" id={id("scopes")} help="One per line, optional, at most 10. Tugra asks for openid, email and profile in any case.">
+          <textarea id={id("scopes")} rows={2} aria-describedby={`${id("scopes")}-help`} autoComplete="off" spellCheck={false} value={f.scopes} onChange={(e) => set({ scopes: e.target.value })} />
+        </Field>
+      )}
+      {!generic && (
       <Field
         label="Native app audiences"
         id={id("additional-client-ids")}
@@ -234,6 +372,7 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
       >
         <textarea id={id("additional-client-ids")} rows={3} aria-describedby={`${id("additional-client-ids")}-help`} autoComplete="off" spellCheck={false} value={f.additionalClientIds} onChange={(e) => set({ additionalClientIds: e.target.value })} />
       </Field>
+      )}
       <Field
         label="Roles of new users"
         id={id("default-roles")}
@@ -248,6 +387,22 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
       >
         <textarea id={id("allowed-domains")} rows={2} aria-describedby={`${id("allowed-domains")}-help`} autoComplete="off" spellCheck={false} value={f.allowedDomains} onChange={(e) => set({ allowedDomains: e.target.value })} />
       </Field>
+      {generic && (
+        <>
+          <div className="field">
+            <Check id={id("trust-domains")} label="Count addresses of the allowed domains as verified" checked={f.trustDomains} describedBy={`${id("trust-domains")}-help`} onChange={(on) => set({ trustDomains: on })} />
+            <span className="muted" id={`${id("trust-domains")}-help`}>
+              For a provider that does not say whether an address is verified. It says that the provider is the authority for the allowed domains, so list only domains that the provider controls. Needs allowed domains.
+            </span>
+          </div>
+          <div className="field">
+            <Check id={id("link-by-email")} label="Link a sign-in to the user that has the same address" checked={f.linkByEmail} describedBy={`${id("link-by-email")}-help`} onChange={(on) => set({ linkByEmail: on })} />
+            <span className="muted" id={`${id("link-by-email")}-help`}>
+              Off (recommended): a person whose address belongs to a user here signs in as before and links the account on the account page. On: the provider can sign in as any user of the allowed domains, so you need every management permission to turn it on, and trust the provider as much as your own directory. Users with management permissions are never linked this way.
+            </span>
+          </div>
+        </>
+      )}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>

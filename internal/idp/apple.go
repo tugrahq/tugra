@@ -35,7 +35,7 @@ func NewApple(ep Endpoints, client *http.Client, opts ...Option) Provider {
 	p.hashedNonce = true
 	o := collect(opts)
 	maker := newAppleSecretMaker()
-	p.clientAuth = func(cfg ClientConfig, form url.Values) error {
+	p.clientAuth = func(cfg ClientConfig, form url.Values, _ http.Header) error {
 		s, err := maker.secret(cfg, o.now())
 		if err != nil {
 			return err

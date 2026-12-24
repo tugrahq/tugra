@@ -26,6 +26,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/idp"
 	"github.com/tugrahq/tugra/internal/idpstore"
@@ -75,6 +76,9 @@ const (
 	reasonNoSignUp    = "sign_up_disabled"
 	reasonNotUsable   = "user_not_usable"
 	reasonDomain      = "domain_not_allowed"
+	reasonExists      = "account_exists"
+	reasonPrivileged  = "account_privileged"
+	reasonIssuer      = "issuer_changed"
 	reasonRate        = "rate_limited"
 	reasonMFA         = "mfa_failed"
 	reasonOther       = "other"
@@ -83,8 +87,11 @@ const (
 // Options are what the flow needs.
 type Options struct {
 	Pool *pgxpool.Pool
-	// Providers finds Google and Apple. Store has the settings of the tenant.
+	// Providers finds Google and Apple. OIDC makes the generic providers; it may
+	// be nil, and then they are not offered. Store has the settings of the
+	// tenant.
 	Providers idp.Registry
+	OIDC      *idp.OIDC
 	Store     *idpstore.Store
 	// Logins keeps the requests that wait for a sign-in. Tokens keeps the state
 	// and the ticket.
@@ -202,7 +209,7 @@ func redirectURI(issuerURL, provider string) string {
 // Start serves GET <issuer>/login/social/<provider>?request=<id>&origin=page|app.
 func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	provider := r.PathValue("provider")
-	if !idpstore.Valid(provider) {
+	if !idpstore.ValidKey(provider) {
 		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
 		return
 	}
@@ -226,8 +233,13 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	}
 	stored, _ := url.ParseQuery(string(pending.Data))
 	reauth := stored.Get(login.ReauthParam) == "1"
-	prov, cfg, ok := e.provider(w, r, tenant, provider)
+	cfg, ok := e.lookup(w, r, tenant, provider)
 	if !ok {
+		return
+	}
+	prov, fail := e.build(r, provider, cfg)
+	if fail != nil {
+		e.end(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: origin, request: id}, *fail)
 		return
 	}
 	verifier, nonce := random(32), random(16)
@@ -256,25 +268,55 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-// provider finds the provider and the settings of the tenant, if the tenant
-// offers it. It answers with a page and returns false otherwise.
-func (e *Endpoint) provider(w http.ResponseWriter, r *http.Request, tenant, name string) (idp.Provider, idpstore.Config, bool) {
-	prov, ok := e.o.Providers.Provider(name)
+// lookup finds the settings of the provider of the tenant, if the tenant offers
+// it. It answers with a page and returns false otherwise.
+func (e *Endpoint) lookup(w http.ResponseWriter, r *http.Request, tenant, name string) (idpstore.Config, bool) {
 	offered, err := e.o.Store.Enabled(r.Context(), tenant)
 	if err != nil {
 		e.serverError(w, "cannot read the identity providers", tenant, err)
-		return nil, idpstore.Config{}, false
+		return idpstore.Config{}, false
 	}
-	if !ok || !contains(offered, name) {
+	if !contains(offered, name) || !e.canBuild(name) {
 		unusable(w)
-		return nil, idpstore.Config{}, false
+		return idpstore.Config{}, false
 	}
 	cfg, err := e.o.Store.Effective(r.Context(), tenant, name)
 	if err != nil {
 		e.serverError(w, "cannot read the settings of an identity provider", tenant, err)
-		return nil, idpstore.Config{}, false
+		return idpstore.Config{}, false
 	}
-	return prov, cfg, true
+	return cfg, true
+}
+
+// canBuild says whether this server has the provider at all.
+func (e *Endpoint) canBuild(name string) bool {
+	if idpstore.Valid(name) {
+		_, ok := e.o.Providers.Provider(name)
+		return ok
+	}
+	return e.o.OIDC != nil
+}
+
+// build makes the provider. Google and Apple are fixed. A generic provider
+// needs the document of its issuer, which may not be reachable: that is a
+// failure of the provider, not of the request.
+func (e *Endpoint) build(r *http.Request, name string, cfg idpstore.Config) (idp.Provider, *failure) {
+	if idpstore.Valid(name) {
+		prov, ok := e.o.Providers.Provider(name)
+		if !ok {
+			return nil, &misconfig
+		}
+		return prov, nil
+	}
+	if e.o.OIDC == nil {
+		return nil, &misconfig
+	}
+	prov, err := e.o.OIDC.Provider(r.Context(), name, cfg.Issuer, cfg.Scopes)
+	if err != nil {
+		e.o.Logger.Warn("cannot reach the identity provider", "provider", logsafe.Clean(name), "class", string(egress.ClassOf(err)))
+		return nil, &unavailable
+	}
+	return prov, nil
 }
 
 func contains(list []string, s string) bool {
@@ -303,9 +345,11 @@ func (e *Endpoint) allow(w http.ResponseWriter, r *http.Request, tenant string, 
 	return false
 }
 
+// count reports a result. The label is the type of the provider, so that the
+// metric has a fixed set of labels however many generic providers there are.
 func (e *Endpoint) count(provider, result string) {
 	if e.o.Observe != nil {
-		e.o.Observe(provider, result)
+		e.o.Observe(idpstore.TypeOf(provider), result)
 	}
 }
 

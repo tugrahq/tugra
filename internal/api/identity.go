@@ -8,13 +8,23 @@ import (
 	"time"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
+	"github.com/tugrahq/tugra/internal/idp"
 	"github.com/tugrahq/tugra/internal/idpstore"
+	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
 // WithIdentityProviders gives the API the store of the identity providers of the
 // tenants. Without it the routes of the providers answer not found.
 func (a *API) WithIdentityProviders(s *idpstore.Store) *API {
 	a.idps = s
+	return a
+}
+
+// WithIdentityProbe gives the API what it needs to test the discovery of a
+// generic OpenID Connect provider. Without it the test answers not found.
+func (a *API) WithIdentityProbe(o *idp.OIDC) *API {
+	a.oidc = o
 	return a
 }
 
@@ -181,4 +191,42 @@ func unlinkIdentity(c *call) (any, error) {
 	}
 	c.details = map[string]any{"idp": identities[at].Provider, "user": directory.UUIDString(user)}
 	return nil, directory.UnlinkIdentity(c.ctx(), c.pool, c.tenant, user, identityID)
+}
+
+// testIdentityProvider fetches the discovery document and the keys of the
+// issuer that is stored for a generic provider, and says whether they are
+// usable. The address is the stored one, never one of the request. The answer
+// names a class of failure of internal/egress and nothing else: no body, no
+// status and no address of the server, so that the call cannot be used to look
+// at the network of the installation.
+func testIdentityProvider(c *call) (any, error) {
+	store, err := c.providers()
+	if err != nil {
+		return nil, err
+	}
+	if c.oidc == nil {
+		return nil, directory.ErrNotFound
+	}
+	provider := c.param("provider")
+	s, err := store.Get(c.ctx(), c.tenant, provider)
+	if err != nil {
+		return nil, err
+	}
+	if s.Type != idpstore.OIDC {
+		return nil, invalid("only a generic OpenID Connect provider has a discovery document to test")
+	}
+	if c.mail.Limiter != nil {
+		if _, err := c.mail.Limiter.Allow(c.ctx(), ratelimit.IDPTest, c.tenant, ratelimit.Subjects{User: c.p.Realm + "/" + c.p.Subject}); err != nil {
+			return nil, err
+		}
+	}
+	out := identityProviderTest{OK: true}
+	if err := c.oidc.Test(c.ctx(), s.Issuer); err != nil {
+		out = identityProviderTest{Error: string(egress.ClassOf(err))}
+	}
+	c.details = map[string]any{"provider": provider, "ok": out.OK}
+	if !out.OK {
+		c.details["error"] = out.Error
+	}
+	return out, nil
 }

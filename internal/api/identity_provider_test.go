@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -564,5 +565,71 @@ func TestLinkByEmailNeedsEveryManagementPermission(t *testing.T) {
 	events := f.expect(t, 200, f.root, "GET", "/tenants/acme/audit-events?action=idp.update", nil)
 	if strings.Contains(events.raw, "secret-value") || !strings.Contains(events.raw, `"link_by_email":true`) {
 		t.Errorf("audit: %s", events.raw)
+	}
+}
+
+func TestIdentityProviderDiscoveryTest(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers/corp"
+	f.expect(t, 200, f.root, "PUT", base, entra("secret-value"))
+	// The stored issuer is https, as the rules say; the fake is plain http on
+	// loopback, which only this test installation allows.
+	if _, err := f.pool.Exec(context.Background(), `UPDATE identity_providers SET issuer = $1 WHERE provider = 'corp'`, f.oidc.Issuer()); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.expect(t, 200, f.root, "POST", base+"/test", nil); r.body["ok"] != true || r.body["error"] != nil || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("a good issuer: %s", r.raw)
+	}
+	for fault, want := range map[string]string{"500": "bad_response", "notjson": "bad_response", "redirect": "bad_response", "huge": "too_large"} {
+		for _, endpoint := range []string{"discovery", "jwks"} {
+			f.oidc.SetFault(endpoint, fault)
+			r := f.expect(t, 200, f.root, "POST", base+"/test", nil)
+			if r.body["ok"] != false || r.body["error"] != want {
+				t.Errorf("%s %s: %s", endpoint, fault, r.raw)
+			}
+			// Nothing of the server is in the answer.
+			if strings.Contains(r.raw, "127.0.0.1") || strings.Contains(r.raw, "realms") || len(r.body) != 2 {
+				t.Errorf("%s %s leaks: %s", endpoint, fault, r.raw)
+			}
+			f.oidc.SetFault(endpoint, "")
+		}
+	}
+	f.oidc.SetDocumentIssuer("https://other.example/realms/x")
+	if r := f.expect(t, 200, f.root, "POST", base+"/test", nil); r.body["error"] != "bad_response" {
+		t.Errorf("another issuer: %s", r.raw)
+	}
+	f.oidc.SetDocumentIssuer("")
+
+	// What the installation does not allow is a class, not a try. The policy of
+	// this fixture allows loopback only: a private address is refused.
+	if _, err := f.pool.Exec(context.Background(), `UPDATE identity_providers SET issuer = 'https://10.0.0.5/realms/x' WHERE provider = 'corp'`); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.expect(t, 200, f.root, "POST", base+"/test", nil); r.body["error"] != "blocked_address" || strings.Contains(r.raw, "10.0.0.5") {
+		t.Errorf("private address: %s", r.raw)
+	}
+
+	// Who and what may be tested.
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "POST", base+"/test", nil)
+	f.expectError(t, 404, "not_found", f.root, "POST", "/tenants/acme/identity-providers/other-idp/test", nil)
+	f.expectError(t, 404, "not_found", f.system, "POST", "/tenants/system/identity-providers/corp/test", nil)
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/identity-providers/google", google("g-secret"))
+	f.expectError(t, 400, "invalid_request", f.root, "POST", "/tenants/acme/identity-providers/google/test", nil)
+
+	// Each test is audited without the issuer.
+	events := f.expect(t, 200, f.root, "GET", "/tenants/acme/audit-events?action=idp.test", nil)
+	if !strings.Contains(events.raw, `"action":"idp.test"`) || !strings.Contains(events.raw, `"error":"blocked_address"`) || strings.Contains(events.raw, "10.0.0.5") || strings.Contains(events.raw, "127.0.0.1") {
+		t.Errorf("audit: %s", events.raw)
+	}
+
+	// And the number of tests is limited.
+	limited := 0
+	for range 12 {
+		if r := f.do(t, f.root, "POST", base+"/test", nil); r.status == 429 {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Error("tests are not rate limited")
 	}
 }

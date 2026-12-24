@@ -29,6 +29,7 @@ import (
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/identity"
+	"github.com/tugrahq/tugra/internal/idp"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
@@ -70,6 +71,7 @@ type API struct {
 	mail      Mail
 	factors   *totp.Store
 	idps      *idpstore.Store
+	oidc      *idp.OIDC
 	outbound  *egress.Policy
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so

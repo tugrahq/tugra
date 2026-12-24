@@ -124,6 +124,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Backup, restore and a lost encryption key](docs/guides/backup-and-restore.md)
 - Provisioning: [SCIM for Microsoft Entra ID and Okta](docs/guides/scim.md)
 - Single sign-on: [Grafana](docs/guides/grafana.md), [Gitea](docs/guides/gitea.md), [oauth2-proxy](docs/guides/oauth2-proxy.md), [Argo CD](docs/guides/argocd.md)
+- Sign in with: [Google and Apple](docs/social-login.md), [Microsoft Entra ID](docs/guides/entra-id.md), [Keycloak and other OpenID Connect providers](docs/guides/keycloak.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)
 - [Sign in with Google and Apple](docs/social-login.md)

@@ -1,4 +1,4 @@
-# Sign in with Google and Apple
+# Sign in with Google, Apple and other OpenID Connect providers
 
 A tenant can let people sign in with their Google or Apple account. Tugra is the OpenID Connect client of Google and of Apple. Your application never talks to them: it sends the browser to Tugra, and it gets a normal authorization code back, as for a password sign-in. This guide says how to set it up, how it behaves, and how to test it before you tell anybody.
 
@@ -12,6 +12,7 @@ The reasons behind the rules are in [decisions.md](decisions.md#sign-in-with-goo
 - [Set it up in Tugra](#set-it-up-in-tugra)
 - [Google Cloud Console](#google-cloud-console)
 - [Apple Developer](#apple-developer)
+- [Generic OpenID Connect providers](#generic-openid-connect-providers)
 - [Security notes](#security-notes)
 - [Troubleshooting](#troubleshooting)
 - [Smoke test before you announce it](#smoke-test-before-you-announce-it)
@@ -278,6 +279,22 @@ You need an [Apple Developer Program](https://developer.apple.com/programs/) mem
 6. **Mail to relay addresses.** A person who chose "Hide My Email" gets mail through Apple's relay, and Apple forwards only mail from senders that you registered. If your tenant sends mail (invitations, password resets, security notices), register the sending domain or address: **Certificates, Identifiers & Profiles, Services, Sign in with Apple for Email Communication, Configure**. Add the domain of the sender address that your SMTP settings use, and set up SPF for it as the page asks. Without this, mail to such a person is dropped by Apple, and Tugra does not see it.
 
 Tugra makes the client secret that Apple wants as a short-lived token from the `.p8` key each time it is needed. There is nothing to renew. If you revoke the key at Apple, sign-ins fail until you give Tugra a new key.
+
+## Generic OpenID Connect providers
+
+Besides Google and Apple a tenant can offer up to 10 providers that speak OpenID Connect: Microsoft Entra ID, Okta, Keycloak and others. Each has a **slug** of the administrator's choice, for example `entra`, which takes the place of `google` in the redirect address, in `idp_hint` and in the `idp` claim. Step-by-step guides: [Entra ID](guides/entra-id.md) and [Keycloak](guides/keycloak.md).
+
+You give Tugra the `issuer`, the `client_id` and the `client_secret`. Tugra reads the endpoints from `<issuer>/.well-known/openid-configuration`: the document has to name exactly the issuer that you set. No setting names an endpoint. A tenant administrator cannot make Tugra call a private address: every request goes through the [egress rules](installation.md#outgoing-requests), and the operator can allow more hosts with `TUGRA_OUTBOUND_ALLOWED_HOSTS`. The panel and `POST .../identity-providers/{provider}/test` try the issuer and answer with a class of failure only.
+
+What is the same as for Google and Apple: PKCE and a nonce on every flow, the sign-in page button, `idp_hint`, sign-up (`allow_sign_up`, `default_roles`), `allowed_domains`, the second factor, linking on the account page. What is different:
+
+- **Browser only.** The [native sign-in](#native-apps-sign-in-with-an-id-token) takes Google and Apple only.
+- **Signatures.** RS256, ES256 and PS256. Any other algorithm, `none` included, is refused. The keys are cached for 15 minutes (the `Cache-Control` of the provider counts, between 1 minute and 1 hour). A token with an unknown `kid` makes one new request a minute at most.
+- **Verified address.** The ID token has to say `email_verified: true`, or `xms_edov: true` (Entra ID) where `email_verified` is missing. With `email_trust: allowed_domains` an address of one of the `allowed_domains` counts as verified, for a provider that says neither. That setting says that the directory of the provider is authoritative for those domains.
+- **The button** has the `button_label` of the provider, or its slug.
+- **Linking by address is off.** If the verified address of the person belongs to a user that exists (active, or invited), the sign-in is refused with the reason `account_exists`: an administrator of a tenant can point a provider at any server, so the address alone proves nothing. The person signs in the usual way and links the account on the account page, which proves the account. With `link_by_email` the provider links by address instead. It needs `allowed_domains` and a caller that holds every `tugra:` permission. A user who holds any `tugra:` permission through a role is never linked by address, whatever the setting (`account_privileged`). A person who has linked once always signs in with that identity.
+- **The issuer is part of the identity.** A link keeps the issuer it was made at. If the issuer of the provider changes later, for example because the provider was deleted and created again under the same slug, a sign-in with such an identity is refused (`issuer_changed`). The API refuses to change the issuer of a provider that has identities.
+- **Metrics** count all generic providers as `oidc`.
 
 ## Security notes
 

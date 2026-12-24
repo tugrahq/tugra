@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -41,12 +43,36 @@ const (
 
 const (
 	maxSubject = 255
-	// providerGoogle and providerApple are the providers that can be linked.
+	// providerGoogle and providerApple are the fixed providers. Any other
+	// provider key is the slug of a generic OpenID Connect provider.
 	providerGoogle = "google"
 	providerApple  = "apple"
+	// ProviderSlugPattern is what the key of a generic provider is made of: 3 to
+	// 32 lower case letters, digits and hyphens, a letter first, no hyphen last.
+	// Two hyphens in a row, and the reserved keys, are refused besides.
+	ProviderSlugPattern = `^[a-z][a-z0-9-]{1,30}[a-z0-9]$`
 	// resolveAttempts bounds the repeats of a resolution that lost a race.
 	resolveAttempts = 3
 )
+
+var providerSlug = regexp.MustCompile(ProviderSlugPattern)
+
+// reservedProviderKeys are the words that no generic provider may be called:
+// the fixed providers, and the path segments and type names that a slug could
+// be taken for.
+var reservedProviderKeys = []string{providerGoogle, providerApple, "oidc", "social", "callback", "test"}
+
+// ReservedProviderKeys returns the words that are not valid as the slug of a
+// generic provider.
+func ReservedProviderKeys() []string { return slices.Clone(reservedProviderKeys) }
+
+// IsProviderSlug reports whether key is a valid slug of a generic provider.
+func IsProviderSlug(key string) bool {
+	return providerSlug.MatchString(key) && !strings.Contains(key, "--") && !slices.Contains(reservedProviderKeys, key)
+}
+
+// isGeneric says that a provider key is a generic provider's.
+func isGeneric(key string) bool { return key != providerGoogle && key != providerApple }
 
 var (
 	// ErrSocialEmailMissing reports a sign-in whose provider gave no usable address.
@@ -57,6 +83,16 @@ var (
 	ErrSocialSignUpDisabled = errors.New("sign-up with the provider is not allowed")
 	// ErrSocialUserNotUsable reports a sign-in of a user who cannot sign in: suspended or deleted.
 	ErrSocialUserNotUsable = errors.New("the user cannot sign in")
+	// ErrSocialAccountExists reports a sign-in of a person at a generic provider
+	// whose verified address belongs to a user already, where the provider may not
+	// link by address. The person links the account on the account page.
+	ErrSocialAccountExists = errors.New("an account with this address exists and the provider may not link to it")
+	// ErrSocialAccountPrivileged reports the same for a user who holds a
+	// permission of Tugra itself: such a user is never linked by address.
+	ErrSocialAccountPrivileged = errors.New("the account holds permissions of Tugra and is not linked by address")
+	// ErrSocialIssuerChanged reports an identity that was linked when the provider
+	// had another issuer than it has now.
+	ErrSocialIssuerChanged = errors.New("the issuer of the provider is not the one of the identity")
 	// ErrLastSignInMethod reports a removal that would leave the user with no way to sign in.
 	ErrLastSignInMethod = errors.New("the last way to sign in cannot be removed")
 	// ErrIdentityTaken reports an identity at a provider that another user has
@@ -71,8 +107,13 @@ var (
 // SocialClaims is what a provider said about a person, after Tugra validated
 // the ID token. Nothing here is trusted before that.
 type SocialClaims struct {
-	// Provider is google or apple. Subject is the "sub" of the provider.
+	// Provider is google, apple or the slug of a generic provider. Subject is the
+	// "sub" of the provider.
 	Provider, Subject string
+	// Issuer is the issuer of a generic provider as it is configured now, and
+	// empty for google and apple. An identity keeps the issuer that it was linked
+	// at, and a sign-in at another one is refused.
+	Issuer string
 	// Email is the address as the provider gave it, Name the display name if any.
 	Email, Name string
 	// EmailVerified says that the provider verified Email.
@@ -133,6 +174,10 @@ func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c Soc
 // account yet.
 type SocialPolicy struct {
 	AllowSignUp bool
+	// LinkByEmail lets a generic provider link a new identity to the existing
+	// user that has the verified address. Google and Apple always do. A user who
+	// holds a permission of Tugra is never linked this way.
+	LinkByEmail bool
 	// DefaultRoles are given to a user that this sign-in creates, in the same
 	// transaction, and to nobody else. A role that does not exist any more is
 	// skipped.
@@ -165,8 +210,11 @@ func ResolveSocialPolicy(ctx context.Context, pool *pgxpool.Pool, tenant string,
 }
 
 func (c SocialClaims) check() error {
-	if c.Provider != providerGoogle && c.Provider != providerApple {
-		return fmt.Errorf("%w: provider is google or apple", ErrInvalid)
+	if isGeneric(c.Provider) && !IsProviderSlug(c.Provider) {
+		return fmt.Errorf("%w: provider is google, apple or the slug of a generic provider", ErrInvalid)
+	}
+	if isGeneric(c.Provider) != (c.Issuer != "") {
+		return fmt.Errorf("%w: a generic provider has an issuer, google and apple have none", ErrInvalid)
 	}
 	if c.Subject == "" || len(c.Subject) > maxSubject || !utf8.ValidString(c.Subject) || strings.ContainsFunc(c.Subject, unicode.IsControl) {
 		return fmt.Errorf("%w: the subject of the provider is 1 to %d bytes without control characters", ErrInvalid, maxSubject)
@@ -179,6 +227,11 @@ func resolveSocial(ctx context.Context, q *dbgen.Queries, tenant string, c Socia
 	known, err := q.IdentityBySubject(ctx, dbgen.IdentityBySubjectParams{TenantID: tenant, Provider: c.Provider, Subject: c.Subject})
 	switch {
 	case err == nil:
+		if known.Issuer != c.Issuer {
+			// The provider was deleted and made again under the slug, at another
+			// issuer: its subjects are other people's.
+			return SocialResult{}, ErrSocialIssuerChanged
+		}
 		res, err := signInKnown(ctx, q, tenant, known, email, emailErr)
 		if errors.Is(err, errIdentityOfDeleted) {
 			// The identity is of no use to anybody: the person is new.
@@ -205,6 +258,11 @@ func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialCl
 	row, err := q.UserByEmailForUpdate(ctx, dbgen.UserByEmailForUpdateParams{TenantID: tenant, Email: text(email)})
 	switch {
 	case err == nil:
+		if isGeneric(c.Provider) {
+			if err := mayLinkByEmail(ctx, q, tenant, row, policy); err != nil {
+				return SocialResult{}, err
+			}
+		}
 		return linkExisting(ctx, q, tenant, row, c, email)
 	case !errors.Is(err, pgx.ErrNoRows):
 		return SocialResult{}, err
@@ -227,6 +285,24 @@ func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialCl
 	}
 	user, err := toUser(created)
 	return SocialResult{User: user, IdentityID: id, Outcome: OutcomeCreated, How: HowSignUp}, err
+}
+
+// mayLinkByEmail applies the account takeover rule of the generic provider: it
+// links by address only if its settings say so, and never to a user who holds a
+// permission of Tugra itself, because the administrator of a tenant can point a
+// generic provider at a server that says anything about any address. row is locked.
+func mayLinkByEmail(ctx context.Context, q *dbgen.Queries, tenant string, row dbgen.User, policy SocialPolicy) error {
+	if !policy.LinkByEmail {
+		return ErrSocialAccountExists
+	}
+	held, err := q.UserPermissions(ctx, dbgen.UserPermissionsParams{TenantID: tenant, UserID: row.ID})
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(held, func(p string) bool { return strings.HasPrefix(p, ManagementPrefix) }) {
+		return ErrSocialAccountPrivileged
+	}
+	return nil
 }
 
 // errIdentityOfDeleted says that the identity belongs to a deleted user. The
@@ -336,7 +412,7 @@ func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 }
 
 func insertParams(tenant string, user pgtype.UUID, c SocialClaims, email string) dbgen.InsertIdentityParams {
-	return dbgen.InsertIdentityParams{TenantID: tenant, UserID: user, Provider: c.Provider, Subject: c.Subject, Email: text(email)}
+	return dbgen.InsertIdentityParams{TenantID: tenant, UserID: user, Provider: c.Provider, Subject: c.Subject, Issuer: c.Issuer, Email: text(email)}
 }
 
 // displayName makes the name that a provider gave fit the profile of a user:
@@ -537,7 +613,7 @@ func linkIdentity(ctx context.Context, q *dbgen.Queries, tenant string, user pgt
 	if emailErr == nil {
 		seen = text(email)
 	}
-	id, err := q.InsertIdentity(ctx, dbgen.InsertIdentityParams{TenantID: tenant, UserID: user, Provider: c.Provider, Subject: c.Subject, Email: seen})
+	id, err := q.InsertIdentity(ctx, dbgen.InsertIdentityParams{TenantID: tenant, UserID: user, Provider: c.Provider, Subject: c.Subject, Issuer: c.Issuer, Email: seen})
 	if err != nil {
 		return Identity{}, err
 	}

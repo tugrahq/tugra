@@ -77,6 +77,11 @@ type smtpTestBody struct {
 	To string `json:"to" doc:"the one address the test message goes to" rule:"address"`
 }
 
+type identityProviderTest struct {
+	OK    bool   `json:"ok" doc:"true if the discovery document and the keys of the issuer can be read and are valid"`
+	Error string `json:"error,omitempty" enum:"blocked_address,blocked_scheme,too_large,timeout,unreachable,bad_response" doc:"what went wrong, as a class: blocked_address and blocked_scheme (the egress rules of the installation do not allow it), too_large, timeout, unreachable, bad_response (not valid, or another issuer). Never a status, a body or an address"`
+}
+
 type identityProviderInput struct {
 	Enabled     bool   `json:"enabled,omitempty" doc:"whether the sign-in page and idp_hint offer the provider; false if left out"`
 	ClientID    string `json:"client_id" doc:"the client id of the application at Google or at a generic provider, or the Services ID of Apple" rule:"idp_client_id"`

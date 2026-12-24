@@ -86,7 +86,7 @@ const (
 	// SlugPattern is what the key of a generic provider is made of: 3 to 32
 	// lower case letters, digits and hyphens, a letter first, no hyphen last.
 	// Two hyphens in a row, and the reserved words, are refused besides (Slug).
-	SlugPattern = `^[a-z][a-z0-9-]{1,30}[a-z0-9]$`
+	SlugPattern = directory.ProviderSlugPattern
 	// ScopePattern is a scope token (RFC 6749, 3.3).
 	ScopePattern = `^[\x21\x23-\x5b\x5d-\x7e]{1,100}$`
 )
@@ -96,19 +96,11 @@ var (
 	clientID = regexp.MustCompile(ClientIDPattern)
 	domain   = regexp.MustCompile(DomainPattern)
 	roleID   = regexp.MustCompile(directory.RoleIDPattern)
-	slug     = regexp.MustCompile(SlugPattern)
 	scope    = regexp.MustCompile(ScopePattern)
 )
 
-// reserved are the words that no generic provider may be called: the fixed
-// providers, and the path segments and type names that a slug could be taken
-// for.
-var reserved = []string{Google, Apple, OIDC, "social", "callback", "test"}
-
 // Slug reports whether key is a valid slug of a generic provider.
-func Slug(key string) bool {
-	return slug.MatchString(key) && !strings.Contains(key, "--") && !slices.Contains(reserved, key)
-}
+func Slug(key string) bool { return directory.IsProviderSlug(key) }
 
 // TypeOf returns the type of a provider key: google, apple or oidc.
 func TypeOf(key string) string {
@@ -266,7 +258,37 @@ func (s *Store) List(ctx context.Context, tenant string) ([]Stored, error) {
 // Enabled returns the names of the providers that the tenant offers: enabled
 // and complete, in the order of their names. It is what the sign-in page shows.
 func (s *Store) Enabled(ctx context.Context, tenant string) ([]string, error) {
-	return dbgen.New(s.pool).EnabledIdentityProviders(ctx, tenant)
+	rows, err := dbgen.New(s.pool).EnabledIdentityProviders(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, len(rows))
+	for i, r := range rows {
+		keys[i] = r.Provider
+	}
+	return keys, nil
+}
+
+// Button is a provider as the sign-in page shows it.
+type Button struct {
+	// Key is google, apple or the slug.
+	Key string
+	// Label is the text that the administrator chose for a generic provider. It
+	// is empty for Google and Apple and for a provider without a label.
+	Label string
+}
+
+// Buttons returns what Enabled does, with the label of each provider.
+func (s *Store) Buttons(ctx context.Context, tenant string) ([]Button, error) {
+	rows, err := dbgen.New(s.pool).EnabledIdentityProviders(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Button, len(rows))
+	for i, r := range rows {
+		out[i] = Button{Key: r.Provider, Label: r.ButtonLabel}
+	}
+	return out, nil
 }
 
 // Effective returns the settings of the provider of the tenant with the
@@ -322,7 +344,7 @@ func (s *Store) open(sealed []byte, tenant, provider string) ([]byte, error) {
 // repeats a secret.
 func validate(c Config) error {
 	if !ValidKey(c.Provider) {
-		return invalid("provider is google, apple or a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not %s", strings.Join(reserved, ", "))
+		return invalid("provider is google, apple or a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not %s", strings.Join(directory.ReservedProviderKeys(), ", "))
 	}
 	if !clientID.MatchString(c.ClientID) {
 		return invalid("client_id is required: printable ASCII without spaces, at most %d characters", MaxClientID)
@@ -491,6 +513,7 @@ func checkPolicy(c Config) error {
 // has to be in the list too, and a token without it (a consumer account) is
 // refused: the address alone does not say who controls the domain.
 func (c Config) DomainAllowed(email string, verified bool, hostedDomain string) bool {
+	verified = c.Verified(email, verified)
 	if len(c.AllowedDomains) == 0 {
 		return true
 	}
@@ -499,6 +522,19 @@ func (c Config) DomainAllowed(email string, verified bool, hostedDomain string) 
 		return false
 	}
 	return c.Provider != Google || (hostedDomain != "" && slices.Contains(c.AllowedDomains, hostedDomain))
+}
+
+// Verified says whether an address counts as verified under the settings. A
+// generic provider with email_trust allowed_domains vouches for the addresses
+// of its own domains: the administrator who lists a domain says that the
+// provider is the authority for it, which is what an identity provider that
+// has no email_verified claim needs. The other providers say it themselves.
+func (c Config) Verified(email string, claimed bool) bool {
+	if claimed || c.EmailTrust != TrustDomains {
+		return claimed
+	}
+	at := strings.LastIndexByte(email, '@')
+	return at > 0 && slices.Contains(c.AllowedDomains, strings.ToLower(email[at+1:]))
 }
 
 // Validate checks settings that are to be written, as Put and Define do. A
