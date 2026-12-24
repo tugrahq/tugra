@@ -234,6 +234,20 @@ export function ProviderFormView(props: { ctx: Context; name: ProviderName; stor
       >
         <textarea id={id("additional-client-ids")} rows={3} aria-describedby={`${id("additional-client-ids")}-help`} autoComplete="off" spellCheck={false} value={f.additionalClientIds} onChange={(e) => set({ additionalClientIds: e.target.value })} />
       </Field>
+      <Field
+        label="Roles of new users"
+        id={id("default-roles")}
+        help="One role ID per line, optional. A user that this sign-in creates gets these roles. Users that exist already do not. Needs sign-up to be on. You can name only roles that you may assign yourself."
+      >
+        <textarea id={id("default-roles")} rows={2} aria-describedby={`${id("default-roles")}-help`} autoComplete="off" spellCheck={false} value={f.defaultRoles} onChange={(e) => set({ defaultRoles: e.target.value })} />
+      </Field>
+      <Field
+        label="Allowed domains"
+        id={id("allowed-domains")}
+        help={`One per line, optional. If there are any, only a verified address of one of these domains may sign in, new people and existing ones alike. A subdomain does not match its parent.${name === "google" ? " The Google account has to belong to the Workspace of the domain: a private Google account is refused." : ""}`}
+      >
+        <textarea id={id("allowed-domains")} rows={2} aria-describedby={`${id("allowed-domains")}-help`} autoComplete="off" spellCheck={false} value={f.allowedDomains} onChange={(e) => set({ allowedDomains: e.target.value })} />
+      </Field>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>

@@ -171,6 +171,8 @@ tenants:
         client_secret: ${GOOGLE_CLIENT_SECRET}
         allow_sign_up: false            # false if left out
         additional_client_ids: []       # audiences of native apps, optional
+        default_roles: [member]         # roles of a user that a sign-in creates, optional
+        allowed_domains: [acme.example] # only these domains may sign in, optional
       apple:
         client_id: com.acme.services    # the Services ID
         team_id: ABCDE12345

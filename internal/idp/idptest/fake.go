@@ -40,6 +40,8 @@ type User struct {
 	EmailVerified        bool
 	// PrivateEmail sets is_private_email (Apple).
 	PrivateEmail bool
+	// HostedDomain sets hd (Google).
+	HostedDomain string
 }
 
 // Fake is the fake provider.

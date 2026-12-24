@@ -527,7 +527,7 @@ A refused request answers the error page (`429` with `Retry-After`) or, when the
 | `idp.update` | Management API: a provider was written or removed. |
 | `user.create` | with `via: social` for a user created at sign-up. |
 
-Reasons of a failed social sign-in (the same set is the label of the metric): `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `mfa_failed`, and in the metric only `rate_limited` (a refused request writes no audit event, so a flood cannot fill the log). Failures before the state is known are anonymous failures and fall under the cap of [Failures of anonymous callers](audit.md#failures-of-anonymous-callers).
+Reasons of a failed social sign-in (the same set is the label of the metric): `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `domain_not_allowed`, `user_not_usable`, `mfa_failed`, and in the metric only `rate_limited` (a refused request writes no audit event, so a flood cannot fill the log). Failures before the state is known are anonymous failures and fall under the cap of [Failures of anonymous callers](audit.md#failures-of-anonymous-callers).
 
 ### Failure modes
 
@@ -572,6 +572,17 @@ The account page (`/account`) lists the linked accounts and offers the providers
 | Last way to sign in | `directory.RequireOtherSignInMethod(ctx, q, tenant, user, SignInMethod{Kind, ID})`, inside a transaction that holds the lock of the user row. It counts the password and the linked accounts. Passkeys, LDAP, OIDC and SAML identities add their count there. | One rule, one place. |
 | Notice and audit | `identity.link` and `identity.unlink` with `self: true`; the security notice mail follows both. | The user learns of a new way into the account. |
 | Second factor | Not asked at the link. The policy and the factors of the user still apply when the linked account signs in. | The new identity is one more first factor. |
+
+### Default roles and allowed domains
+
+| Question | Decision |
+|---|---|
+| Who gets `default_roles`? | Only a user that the sign-in creates, in the transaction that creates it. Not a user that exists, not one that the sign-in links to, never at a later sign-in. A role that was deleted is skipped. |
+| Who may name a role? | The API applies the escalation rule of role assignment: the role has to exist, and the caller needs every `tugra:` permission that it holds. Without it a settings writer could make every sign-up an administrator. The configuration file is the owner's authority: it checks only that the role exists. |
+| Where do `allowed_domains` apply? | At every sign-in with the provider, browser and native, before the user is looked up or created, so a list that is set later also locks out users that exist. Not at the self-service link, which is not a sign-in. |
+| How is a domain matched? | Exact match of the lower-case domain of the verified address. No subdomains, no wildcards, no case folding in the list (a list with upper case is refused). |
+| Google `hd`? | With a list, the `hd` claim has to be there and in the list, besides the address. A consumer account has none and is refused. |
+| Apple? | The address only. The relay address matches nothing unless its domain is listed. |
 
 ### Native ID token exchange
 

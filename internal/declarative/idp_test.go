@@ -262,3 +262,48 @@ func TestAnIdentityProviderThatFailsAppliesNothing(t *testing.T) {
 		t.Errorf("a failed apply left %v", got)
 	}
 }
+
+func TestIdentityProviderPolicyInTheFile(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	store := idpStore(t, pool)
+	e := providerEnv(t)
+	file := func(roles, domains string) string {
+		return "version: 1\ntenants:\n  - id: acme\n    name: Acme\n    roles:\n      - id: member\n        name: Member\n    identity_providers:\n      google:\n        client_id: acme.apps.example\n        client_secret: ${G}\n        allow_sign_up: true\n" +
+			"        default_roles: " + roles + "\n        allowed_domains: " + domains + "\n"
+	}
+	apply := func(yaml string) error {
+		t.Helper()
+		f, err := declarative.Parse([]byte(yaml), e)
+		if err != nil {
+			return err
+		}
+		_, err = declarative.Apply(ctx, pool, f, mailStore(t, pool), store, audit.NewRecorder(pool, quiet), quiet)
+		return err
+	}
+	// A role of the same file counts, and the lists are stored.
+	if err := apply(file("[member]", "[acme.example]")); err != nil {
+		t.Fatal(err)
+	}
+	g, err := store.Effective(ctx, "acme", "google")
+	if err != nil || !slices.Equal(g.DefaultRoles, []string{"member"}) || !slices.Equal(g.AllowedDomains, []string{"acme.example"}) {
+		t.Fatalf("google: %+v %v", g, err)
+	}
+	// A change of a list is a change.
+	if err := apply(file("[member]", "[acme.example, other.example]")); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = store.Effective(ctx, "acme", "google"); len(g.AllowedDomains) != 2 {
+		t.Errorf("allowed_domains = %v", g.AllowedDomains)
+	}
+	// A role that does not exist stops the apply, and so does a wrong domain.
+	if err := apply(file("[ghost]", "[acme.example]")); err == nil || !strings.Contains(err.Error(), `the role "ghost" does not exist`) {
+		t.Errorf("unknown role: %v", err)
+	}
+	if err := apply(file("[member]", "[Acme.Example]")); err == nil || !strings.Contains(err.Error(), "allowed_domains") {
+		t.Errorf("upper case domain: %v", err)
+	}
+	if g, _ = store.Effective(ctx, "acme", "google"); !slices.Equal(g.DefaultRoles, []string{"member"}) || len(g.AllowedDomains) != 2 {
+		t.Errorf("a refused file changed the settings: %+v", g)
+	}
+}

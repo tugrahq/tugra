@@ -101,7 +101,7 @@ func TestPutAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := idpstore.Stored{Provider: "google", ClientID: "id.apps.example", Enabled: true, AllowSignUp: true, ClientSecretSet: true, AdditionalClientIDs: []string{}}
+	want := idpstore.Stored{Provider: "google", ClientID: "id.apps.example", Enabled: true, AllowSignUp: true, ClientSecretSet: true, AdditionalClientIDs: []string{}, DefaultRoles: []string{}, AllowedDomains: []string{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Get google = %+v, want %+v", got, want)
 	}
@@ -109,7 +109,7 @@ func TestPutAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = idpstore.Stored{Provider: "apple", ClientID: "com.example.web", Enabled: true, TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKeySet: true, AdditionalClientIDs: []string{}}
+	want = idpstore.Stored{Provider: "apple", ClientID: "com.example.web", Enabled: true, TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKeySet: true, AdditionalClientIDs: []string{}, DefaultRoles: []string{}, AllowedDomains: []string{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Get apple = %+v, want %+v", got, want)
 	}
@@ -638,6 +638,88 @@ func TestAdditionalClientIDs(t *testing.T) {
 		bad.AdditionalClientIDs = ids
 		if err := s.Put(ctx, "acme", bad); !errors.Is(err, directory.ErrInvalid) {
 			t.Errorf("%s: Put = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func TestPolicyIsStoredAndChecked(t *testing.T) {
+	pool := newPool(t)
+	s := idpstore.NewStore(pool, box(t, 0))
+	if err := directory.CreateRole(ctx, pool, "acme", directory.Role{ID: "member", Name: "Member"}); err != nil {
+		t.Fatal(err)
+	}
+	g := google()
+	g.DefaultRoles = []string{"member"}
+	g.AllowedDomains = []string{"acme.example", "mail.acme.example"}
+	if err := s.Put(ctx, "acme", g); err != nil {
+		t.Fatal(err)
+	}
+	eff, err := s.Effective(ctx, "acme", "google")
+	if err != nil || !slices.Equal(eff.DefaultRoles, g.DefaultRoles) || !slices.Equal(eff.AllowedDomains, g.AllowedDomains) {
+		t.Fatalf("Effective = %+v, %v", eff, err)
+	}
+	for name, mutate := range map[string]func(*idpstore.Config){
+		"unknown role": func(c *idpstore.Config) { c.DefaultRoles = []string{"nobody"} },
+		"bad role id":  func(c *idpstore.Config) { c.DefaultRoles = []string{"Not A Role"} },
+		"role twice":   func(c *idpstore.Config) { c.DefaultRoles = []string{"member", "member"} },
+		"too many roles": func(c *idpstore.Config) {
+			c.DefaultRoles = slices.Repeat([]string{"member"}, idpstore.MaxDefaultRoles+1)
+		},
+		"upper case domain": func(c *idpstore.Config) { c.AllowedDomains = []string{"Acme.example"} },
+		"one label":         func(c *idpstore.Config) { c.AllowedDomains = []string{"localhost"} },
+		"wildcard":          func(c *idpstore.Config) { c.AllowedDomains = []string{"*.acme.example"} },
+		"address":           func(c *idpstore.Config) { c.AllowedDomains = []string{"a@acme.example"} },
+		"domain twice":      func(c *idpstore.Config) { c.AllowedDomains = []string{"acme.example", "acme.example"} },
+		"too many domains": func(c *idpstore.Config) {
+			c.AllowedDomains = slices.Repeat([]string{"acme.example"}, idpstore.MaxAllowedDomains+1)
+		},
+	} {
+		c := google()
+		mutate(&c)
+		if err := s.Put(ctx, "acme", c); !errors.Is(err, directory.ErrInvalid) {
+			t.Errorf("%s: Put = %v, want ErrInvalid", name, err)
+		}
+	}
+	// A change of the policy is a change for the configuration file too.
+	if _, err := s.Define(ctx, dbgen.New(pool), "acme", g); err != nil {
+		t.Fatal(err)
+	}
+	g.AllowedDomains = []string{"acme.example"}
+	if action, err := s.Define(ctx, dbgen.New(pool), "acme", g); err != nil || action != "updated" {
+		t.Errorf("Define with another list = %q, %v", action, err)
+	}
+}
+
+func TestDomainAllowed(t *testing.T) {
+	list := []string{"acme.example"}
+	cases := []struct {
+		name     string
+		provider string
+		domains  []string
+		email    string
+		verified bool
+		hd       string
+		want     bool
+	}{
+		{"no list", idpstore.Google, nil, "a@anywhere.example", false, "", true},
+		{"google workspace", idpstore.Google, list, "a@acme.example", true, "acme.example", true},
+		{"google without hd", idpstore.Google, list, "a@acme.example", true, "", false},
+		{"google hd of another domain", idpstore.Google, list, "a@acme.example", true, "other.example", false},
+		{"google hd in list but address not", idpstore.Google, list, "a@other.example", true, "acme.example", false},
+		{"not verified", idpstore.Google, list, "a@acme.example", false, "acme.example", false},
+		{"subdomain", idpstore.Apple, list, "a@mail.acme.example", true, "", false},
+		{"parent of a listed subdomain", idpstore.Apple, []string{"mail.acme.example"}, "a@acme.example", true, "", false},
+		{"suffix trick", idpstore.Apple, list, "a@evilacme.example", true, "", false},
+		{"apple exact", idpstore.Apple, list, "a@acme.example", true, "", true},
+		{"apple relay", idpstore.Apple, list, "x@privaterelay.appleid.com", true, "", false},
+		{"no address", idpstore.Apple, list, "", true, "", false},
+		{"no domain", idpstore.Apple, list, "a@", true, "", false},
+		{"upper case address", idpstore.Apple, list, "a@ACME.example", true, "", true},
+	}
+	for _, c := range cases {
+		cfg := idpstore.Config{Provider: c.provider, AllowedDomains: c.domains}
+		if got := cfg.DomainAllowed(c.email, c.verified, c.hd); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

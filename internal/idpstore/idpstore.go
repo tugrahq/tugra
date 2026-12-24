@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -41,6 +42,10 @@ const (
 	MaxPrivateKey   = 4096
 	// MaxAdditionalClientIDs is how many more audiences a provider may have.
 	MaxAdditionalClientIDs = 10
+	// MaxDefaultRoles and MaxAllowedDomains are how many roles and domains a
+	// provider may list.
+	MaxDefaultRoles   = 20
+	MaxAllowedDomains = 50
 	// MaxAppleID is the longest team id or key id.
 	MaxAppleID = 64
 	// ClientIDPattern is what a client id of Google or a Services ID of Apple
@@ -48,11 +53,18 @@ const (
 	ClientIDPattern = `^[\x21-\x7e]{1,255}$`
 	// AppleIDPattern is what a team id and a key id of Apple are made of.
 	AppleIDPattern = `^[A-Za-z0-9]{1,64}$`
+	// DomainPattern is a domain of allowed_domains: lower-case ASCII labels
+	// (an internationalized name is written in punycode), at least two of them.
+	DomainPattern = `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`
+	// MaxDomain is the longest domain.
+	MaxDomain = 253
 )
 
 var (
 	appleID  = regexp.MustCompile(AppleIDPattern)
 	clientID = regexp.MustCompile(ClientIDPattern)
+	domain   = regexp.MustCompile(DomainPattern)
+	roleID   = regexp.MustCompile(directory.RoleIDPattern)
 )
 
 // Config are the settings of one provider of one tenant, with the secrets in
@@ -67,6 +79,12 @@ type Config struct {
 	// app may have: the Android and iOS client ids of Google, the bundle id of
 	// an iOS app for Apple. They are used by the native sign-in only.
 	AdditionalClientIDs []string
+	// DefaultRoles are the ids of the roles that a user gets when a sign-in
+	// with the provider creates it. They are not given to a user that exists.
+	DefaultRoles []string
+	// AllowedDomains, if there are any, limit every sign-in with the provider
+	// to verified addresses of these domains, see Config.CheckDomain.
+	AllowedDomains []string
 	// ClientSecret is the Google client secret. Empty for Apple.
 	ClientSecret []byte
 	// TeamID, KeyID and PrivateKey (the PEM of the .p8 file) are Apple's. Empty for Google.
@@ -84,6 +102,8 @@ type Stored struct {
 	KeyID       string
 	// AdditionalClientIDs see Config. Never nil.
 	AdditionalClientIDs []string
+	// DefaultRoles and AllowedDomains see Config. Never nil.
+	DefaultRoles, AllowedDomains []string
 	// ClientSecretSet and PrivateKeySet say that the secret is there.
 	ClientSecretSet bool
 	PrivateKeySet   bool
@@ -119,6 +139,7 @@ func stored(r row) Stored {
 	return Stored{
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
+		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
 		ClientSecretSet: len(r.ClientSecret) > 0, PrivateKeySet: len(r.AppleKey) > 0, Locked: r.ConfigLocked,
 	}
 }
@@ -177,6 +198,7 @@ func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config,
 	c := Config{
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
+		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
 	}
 	if c.ClientSecret, err = s.open(r.ClientSecret, tenant, provider); err != nil {
 		return Config{}, err
@@ -218,6 +240,9 @@ func validate(c Config) error {
 	if err := checkAudiences(c); err != nil {
 		return err
 	}
+	if err := checkPolicy(c); err != nil {
+		return err
+	}
 	if c.Provider == Google {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
 			return invalid("team_id, key_id and private_key are for apple")
@@ -250,6 +275,51 @@ func checkAudiences(c Config) error {
 		seen[id] = true
 	}
 	return nil
+}
+
+// checkPolicy checks the roles and the domains: well formed, few, each once.
+// That a role exists is checked where it can be (Put).
+func checkPolicy(c Config) error {
+	if len(c.DefaultRoles) > MaxDefaultRoles {
+		return invalid("default_roles has at most %d entries", MaxDefaultRoles)
+	}
+	for i, r := range c.DefaultRoles {
+		if !roleID.MatchString(r) {
+			return invalid("default_roles entries are role ids")
+		}
+		if slices.Contains(c.DefaultRoles[:i], r) {
+			return invalid("default_roles has an entry twice")
+		}
+	}
+	if len(c.AllowedDomains) > MaxAllowedDomains {
+		return invalid("allowed_domains has at most %d entries", MaxAllowedDomains)
+	}
+	for i, d := range c.AllowedDomains {
+		if len(d) > MaxDomain || !domain.MatchString(d) {
+			return invalid("allowed_domains entries are domains in lower case, such as example.com")
+		}
+		if slices.Contains(c.AllowedDomains[:i], d) {
+			return invalid("allowed_domains has an entry twice")
+		}
+	}
+	return nil
+}
+
+// DomainAllowed says whether a sign-in with these claims passes the domain
+// list. With no list everyone passes. With a list the address has to be
+// verified and its domain has to be in the list as it is: no subdomain matches
+// its parent. For Google the hd claim, the Workspace domain of the account,
+// has to be in the list too, and a token without it (a consumer account) is
+// refused: the address alone does not say who controls the domain.
+func (c Config) DomainAllowed(email string, verified bool, hostedDomain string) bool {
+	if len(c.AllowedDomains) == 0 {
+		return true
+	}
+	at := strings.LastIndexByte(email, '@')
+	if !verified || at < 0 || !slices.Contains(c.AllowedDomains, strings.ToLower(email[at+1:])) {
+		return false
+	}
+	return c.Provider != Google || (hostedDomain != "" && slices.Contains(c.AllowedDomains, hostedDomain))
 }
 
 // Validate checks settings that are to be written, as Put and Define do. A
@@ -352,8 +422,23 @@ func (s *Store) Put(ctx context.Context, tenant string, c Config) error {
 		if old != nil && old.ConfigLocked {
 			return directory.ErrManaged
 		}
+		if err := RolesExist(ctx, q, tenant, c.DefaultRoles); err != nil {
+			return err
+		}
 		return s.write(ctx, q, tenant, c, old, false)
 	})
+}
+
+// RolesExist returns ErrInvalid for the first role that the tenant does not have.
+func RolesExist(ctx context.Context, q *dbgen.Queries, tenant string, roles []string) error {
+	for _, r := range roles {
+		if _, err := q.GetRole(ctx, dbgen.GetRoleParams{TenantID: tenant, ID: r}); errors.Is(err, pgx.ErrNoRows) {
+			return invalid("default_roles: the role %q does not exist", r)
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) write(ctx context.Context, q *dbgen.Queries, tenant string, c Config, old *dbgen.LockIdentityProviderRow, locked bool) error {
@@ -365,6 +450,7 @@ func (s *Store) write(ctx context.Context, q *dbgen.Queries, tenant string, c Co
 		TenantID: tenant, Provider: c.Provider, Enabled: c.Enabled, ClientID: c.ClientID,
 		ClientSecret: secret, AppleTeamID: c.TeamID, AppleKeyID: c.KeyID, AppleKey: key,
 		AllowSignUp: c.AllowSignUp, ConfigLocked: locked, AdditionalClientIds: nonNil(c.AdditionalClientIDs),
+		DefaultRoles: nonNil(c.DefaultRoles), AllowedDomains: nonNil(c.AllowedDomains),
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: no such tenant
@@ -447,7 +533,8 @@ func (s *Store) Define(ctx context.Context, q *dbgen.Queries, tenant string, c C
 func (s *Store) same(tenant string, old *dbgen.LockIdentityProviderRow, c Config) bool {
 	if old.ClientID != c.ClientID || old.Enabled != c.Enabled || old.AllowSignUp != c.AllowSignUp ||
 		old.AppleTeamID != c.TeamID || old.AppleKeyID != c.KeyID ||
-		!slices.Equal(nonNil(old.AdditionalClientIds), nonNil(c.AdditionalClientIDs)) {
+		!slices.Equal(nonNil(old.AdditionalClientIds), nonNil(c.AdditionalClientIDs)) ||
+		!slices.Equal(nonNil(old.DefaultRoles), nonNil(c.DefaultRoles)) || !slices.Equal(nonNil(old.AllowedDomains), nonNil(c.AllowedDomains)) {
 		return false
 	}
 	secret, err := s.open(old.ClientSecret, tenant, c.Provider)

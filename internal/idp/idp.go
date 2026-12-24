@@ -100,6 +100,9 @@ type Claims struct {
 	EmailVerified bool
 	// PrivateEmail is Apple's is_private_email, read the same way.
 	PrivateEmail bool
+	// HostedDomain is the hd claim of Google: the Google Workspace domain of the
+	// account, lower case. It is empty for a consumer account and for Apple.
+	HostedDomain string
 	// Expires is the exp of the token: when it stops being valid, before the
 	// clock skew that the checks allow.
 	Expires time.Time

@@ -36,10 +36,10 @@ func invalid(format string, a ...any) error {
 // rawClaims are the claims of a token as read, before the rules are applied.
 // A zero time means the claim is absent.
 type rawClaims struct {
-	iss, sub, azp, nonce, email, name string
-	aud                               []string
-	exp, iat, nbf                     time.Time
-	emailVerified, privateEmail       bool
+	iss, sub, azp, nonce, email, name, hd string
+	aud                                   []string
+	exp, iat, nbf                         time.Time
+	emailVerified, privateEmail           bool
 }
 
 // decodeClaims reads the payload of a token. It is strict: the payload must be
@@ -76,7 +76,7 @@ func decodeClaims(payload []byte) (rawClaims, error) {
 	}
 
 	var c rawClaims
-	for name, dst := range map[string]*string{"iss": &c.iss, "sub": &c.sub, "azp": &c.azp, "nonce": &c.nonce, "email": &c.email, "name": &c.name} {
+	for name, dst := range map[string]*string{"iss": &c.iss, "sub": &c.sub, "azp": &c.azp, "nonce": &c.nonce, "email": &c.email, "name": &c.name, "hd": &c.hd} {
 		if raw, ok := fields[name]; ok && !isNull(raw) {
 			if err := json.Unmarshal(raw, dst); err != nil {
 				return rawClaims{}, invalid("claim %s is not a string", name)
@@ -192,7 +192,8 @@ func validSubject(s string) bool {
 
 // claims turns checked raw claims into the claims of the layer.
 func (c rawClaims) claims() Claims {
-	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail, Expires: c.exp}
+	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail, Expires: c.exp,
+		HostedDomain: strings.ToLower(strings.TrimSpace(c.hd))}
 	if strings.TrimSpace(c.email) != "" {
 		out.Email = identity.Normalize(c.email)
 	}

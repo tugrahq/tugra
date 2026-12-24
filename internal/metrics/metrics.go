@@ -135,7 +135,7 @@ func (m *Metrics) SocialNativeSignIn(provider, result string) {
 
 var socialNativeResults = []string{
 	"success", "mfa_required", "nonce_invalid", "token_invalid", "token_replayed", "provider_unavailable", "provider_disabled",
-	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "rate_limited",
+	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "domain_not_allowed", "rate_limited",
 }
 
 // EgressRequest counts a request that internal/egress sent, or refused. class
@@ -179,7 +179,7 @@ func (m *Metrics) SCIMOperation(resource, operation, result string) {
 
 var socialResults = []string{
 	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",
-	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable",
+	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "domain_not_allowed",
 	"rate_limited", "mfa_failed",
 }
 

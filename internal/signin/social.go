@@ -292,10 +292,14 @@ func (e *Endpoint) SocialSignIn(w http.ResponseWriter, r *http.Request, tenant, 
 	if req.Provider == idpstore.Apple {
 		claims.Name = idp.CleanName(req.Name)
 	}
-	result, err := directory.ResolveSocial(r.Context(), e.pool, tenant, directory.SocialClaims{
+	if !cfg.DomainAllowed(claims.Email, claims.EmailVerified, claims.HostedDomain) {
+		failed(http.StatusForbidden, "domain_not_allowed", "domain_not_allowed")
+		return
+	}
+	result, err := directory.ResolveSocialPolicy(r.Context(), e.pool, tenant, directory.SocialClaims{
 		Provider: req.Provider, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
 		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail,
-	}, cfg.AllowSignUp)
+	}, directory.SocialPolicy{AllowSignUp: cfg.AllowSignUp, DefaultRoles: cfg.DefaultRoles})
 	switch {
 	case err == nil:
 	case errors.Is(err, directory.ErrSocialEmailMissing):

@@ -401,3 +401,56 @@ func TestIdentityProviderAdditionalClientIDs(t *testing.T) {
 		_ = name
 	}
 }
+
+func TestIdentityProviderPolicy(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers"
+	for _, r := range []directory.Role{
+		{ID: "member", Name: "Member"},
+		{ID: "operator", Name: "Operator", Permissions: []string{"tugra:users:write"}},
+		{ID: "idp-admin-role", Permissions: []string{"tugra:settings:read", "tugra:settings:write"}},
+	} {
+		if err := directory.CreateRole(ctx, f.pool, "acme", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := directory.CreateClient(ctx, f.pool, "acme", directory.Client{ID: "idp-admin", Grants: []string{directory.GrantClientCredentials}, ManagementAPI: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.AssignClientRole(ctx, f.pool, "acme", "idp-admin", "idp-admin-role"); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.token(t, "acme", "idp-admin")
+
+	body := google(googleSecret)
+	body["default_roles"] = []string{"member"}
+	body["allowed_domains"] = []string{"acme.example"}
+	put := f.expect(t, 200, admin, "PUT", base+"/google", body)
+	if got, _ := put.body["default_roles"].([]any); len(got) != 1 || got[0] != "member" {
+		t.Errorf("default_roles: %s", put.raw)
+	}
+	if got, _ := put.body["allowed_domains"].([]any); len(got) != 1 || got[0] != "acme.example" {
+		t.Errorf("allowed_domains: %s", put.raw)
+	}
+	// A provider without them says so with empty lists, not with null.
+	f.expect(t, 200, f.root, "PUT", base+"/apple", apple(appleKey(t)))
+	if r := f.expect(t, 200, f.root, "GET", base+"/apple", nil); r.body["default_roles"] == nil || r.body["allowed_domains"] == nil {
+		t.Errorf("apple: %s", r.raw)
+	}
+
+	// The roles go to whoever signs up: the caller may name only roles that the caller could assign.
+	body["default_roles"] = []string{"operator"}
+	f.expectError(t, 403, "escalation", admin, "PUT", base+"/google", body)
+	f.expect(t, 200, f.root, "PUT", base+"/google", body)
+	body["default_roles"] = []string{"nobody"}
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/google", body)
+	delete(body, "default_roles")
+	for name, domains := range map[string]any{
+		"upper case": []string{"Acme.example"}, "wildcard": []string{"*.acme.example"}, "twice": []string{"a.example", "a.example"},
+	} {
+		bad := google(googleSecret)
+		bad["allowed_domains"] = domains
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/google", bad)
+		_ = name
+	}
+}

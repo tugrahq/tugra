@@ -51,6 +51,8 @@ tenants:
     #     allow_sign_up: false     # true lets a person without an account get one
     #     additional_client_ids:   # audiences of the native sign-in (Android and iOS client ids)
     #       - 1234-ios.apps.googleusercontent.com
+    #     default_roles: [member]  # roles of a user that this sign-in creates (needs allow_sign_up)
+    #     allowed_domains: [acme.example]  # only these verified domains may sign in; Google also needs the hd claim
     #   apple:
     #     client_id: com.acme.services          # the Services ID
     #     team_id: ABCDE12345

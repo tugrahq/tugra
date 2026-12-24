@@ -42,6 +42,10 @@ export interface Provider {
   allowSignUp: boolean;
   /** More audiences of the native sign-in: the Android and iOS client ids, the bundle id of an iOS app. */
   additionalClientIds: string[];
+  /** The ids of the roles of a user that a sign-in with the provider creates. */
+  defaultRoles: string[];
+  /** Only these domains may sign in. Empty: every address may. */
+  allowedDomains: string[];
   teamId: string;
   keyId: string;
   /** A client secret (Google) or a private key (Apple) is stored. It is never sent to the panel. */
@@ -50,6 +54,10 @@ export interface Provider {
   locked: boolean;
   /** The address to register at the provider, as the server builds it from the public URL. */
   redirectUri: string;
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
 }
 
 export function readProvider(o: Raw): Provider | null {
@@ -62,7 +70,9 @@ export function readProvider(o: Raw): Provider | null {
     enabled: o.enabled === true,
     clientId: text(o, "client_id"),
     allowSignUp: o.allow_sign_up === true,
-    additionalClientIds: Array.isArray(o.additional_client_ids) ? o.additional_client_ids.filter((v): v is string => typeof v === "string") : [],
+    additionalClientIds: strings(o.additional_client_ids),
+    defaultRoles: strings(o.default_roles),
+    allowedDomains: strings(o.allowed_domains),
     teamId: text(o, "team_id"),
     keyId: text(o, "key_id"),
     secretSet: o.client_secret_set === true || o.private_key_set === true,
@@ -82,6 +92,10 @@ export interface ProviderForm {
   allowSignUp: boolean;
   /** One client id per line. */
   additionalClientIds: string;
+  /** One role id per line. */
+  defaultRoles: string;
+  /** One domain per line. */
+  allowedDomains: string;
 }
 
 /** The ids of a text with one per line: trimmed, no empty lines. */
@@ -101,6 +115,8 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
     keyId: stored?.keyId ?? "",
     allowSignUp: stored?.allowSignUp ?? false,
     additionalClientIds: (stored?.additionalClientIds ?? []).join("\n"),
+    defaultRoles: (stored?.defaultRoles ?? []).join("\n"),
+    allowedDomains: (stored?.allowedDomains ?? []).join("\n"),
   };
 }
 
@@ -129,6 +145,15 @@ export function providerBody(name: ProviderName, form: ProviderForm): Record<str
   const audiences = clientIdLines(form.additionalClientIds);
   if (audiences.length > 0) {
     body.additional_client_ids = audiences;
+  }
+  const roles = clientIdLines(form.defaultRoles);
+  if (roles.length > 0) {
+    body.default_roles = roles;
+  }
+  // Domains are lower case: the server compares them as they are.
+  const domains = clientIdLines(form.allowedDomains.toLowerCase());
+  if (domains.length > 0) {
+    body.allowed_domains = domains;
   }
   const secret = form.secret.trim();
   if (name === "google") {
