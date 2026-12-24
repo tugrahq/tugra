@@ -10,7 +10,7 @@ Say which version you ran, what you did and what happened, and what you think th
 
 ## Supported versions
 
-The latest release, that is the latest minor line of the latest major version, receives security fixes. A fix is a new patch release, announced in the release notes and in a security advisory. Until release branches exist (https://github.com/tugrahq/tugra/issues/292), you get a fix by upgrading to the latest 1.x; once they exist, the previous minor is added. Older releases get no fixes. The releases of the `0.x` series are not supported after `1.0.0`.
+The latest minor line of the latest major version and the minor line before it receive security fixes. A fix is a new patch release, announced in the release notes and in a security advisory; the fix for the previous line is made on its branch `release/X.Y` and signed with the identity of that branch (see [Verify what you pull](docs/installation.md#verify-what-you-pull)). Older releases get no fixes. The releases of the `0.x` series are not supported after `1.0.0`.
 
 [Versioning, compatibility and upgrades](docs/versioning.md#support) has the policy, says what the version number covers, and how to upgrade. You can see the running version with `tugra --version` and in the first log line.
 

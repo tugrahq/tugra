@@ -77,7 +77,7 @@ The checks of `ci.yml` also run every week, and a failure opens an issue.
 | --- | --- | --- | --- | --- |
 | Pull request | `ci.yml` | every pull request and push to `main` | fast and deterministic checks: lint, tests, build, fuzz seeds, upgrade, restore, chart, compose, browser tests | yes (the list above) |
 | Nightly | `nightly.yml` | every night on `main`, and by hand | large or slow checks: the OpenID conformance suite, the failure tests, the load trend, the soak test, the browser tests in Firefox and WebKit, the visual baselines, the runnable documentation and the fresh-install journey | no |
-| Release | `release-please.yml` | when a release pull request is merged | the multi-architecture image, with provenance and SBOM attestations | no |
+| Release | `release-please.yml` | when a release pull request is merged, on `main` and on `release/X.Y` | the multi-architecture image, with provenance and SBOM attestations | no |
 | Verify release | `release-verify.yml` | when a release is published, and by hand | the published image and chart, as a user pulls them | no |
 
 A check that is slow, or that can flake, does not belong in the first layer: a flaky required check blocks every merge. It runs nightly instead. A failed nightly job opens one issue labelled `nightly-failure`, with the job, the link to the run and the names of the failed tests; later failures add a comment, and the next green run closes it. Start the workflow by hand with `gh workflow run nightly.yml --ref <branch>` (add `-f report=true` to see the issue for a run that is not on `main`). To add a nightly job, follow the comment at the top of `.github/workflows/nightly.yml`.
@@ -155,7 +155,7 @@ Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto 
 - Pull requests are squash merged, so the title becomes the commit on `main`.
 - Versions follow [Semantic Versioning](https://semver.org/). `fix` raises the patch number, `feat` the minor number, and a breaking change (`!`) the major number. The major number is 1 from `1.0.0` (before it, a breaking change raised the minor number). `1.0.0` itself was a decision of the maintainers, set with `release-as` in `release-please-config.json`, which is removed after it.
 - Because the title becomes the commit, it must be unique and say what changed. Two pull requests must not both be called "feat: record audit events"; name the thing, for example `feat(audit): record sign-in events`. The titles become the lines of the release notes.
-- A hotfix is an ordinary `fix` pull request. A `release/x.y` branch is created only when `main` holds changes that must not ship yet.
+- A hotfix is an ordinary `fix` pull request. A `release/X.Y` branch exists only for the security fixes of the previous minor line, see [Release branches](#release-branches).
 
 ### Releases
 
@@ -164,10 +164,36 @@ Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto 
 - **A maintainer merges the release pull request**, by hand, when it is time to release. This is the only pull request that is not merged by auto-merge. The merge creates the tag `vX.Y.Z` and the GitHub release with the notes. The workflow `Release` then builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/tugrahq/tugra` as `X.Y.Z`, `X.Y` and `latest`, with provenance and SBOM attestations. The binary gets its version from the tag (`tugra --version`).
 - **The checks run on the release pull request**, including the title check. Pull requests that the default `GITHUB_TOKEN` opens do not start other workflows, so the workflow uses the repository secret `RELEASE_PLEASE_TOKEN` (a fine-grained personal access token with Contents and Pull requests write, or a token of a GitHub App). Without the secret, the workflow logs a warning and the checks do not run until the secret is set. The `dco` check is skipped for this pull request.
 - **The configuration file can be checked offline.** `tugra config check <file>` uses the code of the startup check, so keep every rule of the file in `internal/declarative` and not in `apply.go` when it needs no database. The `chart` job runs it on the file of `charts/tugra/ci/full.yaml` with the image.
+- **Release branches** make the patch releases of the previous minor line, see [Release branches](#release-branches).
 - **Versioning is written down** in [docs/versioning.md](docs/versioning.md): what is covered by the version number, how a name is deprecated, and which versions can be upgraded from. A change that touches a covered surface follows it from 1.0 on.
 - **1.x does not break what is covered.** A change that breaks the API, the token claims, the configuration file or another covered surface of [docs/versioning.md](docs/versioning.md) can only be merged for the next major version. Such a commit is marked `!` or has a `BREAKING CHANGE:` footer. Before `1.0` this could happen in any minor version.
 - **Upgrades are tested.** The `upgrade` job starts a release on an empty database, creates data through the management API, stops it, and starts the code of the pull request on the same database. It runs twice, from the latest release and from the last release of the minor version before it. It checks that the signing keys, the users, the old access and refresh tokens and the configuration still work, runs a smoke test of the discovery document and the keys, and starts the old release again on the upgraded database, as a rollback does. Run it locally with `TUGRA_UPGRADE_DATABASE_URL=postgres://... scripts/upgrade-test.sh` (the database must be empty; `TUGRA_UPGRADE_FROM=previous-minor` upgrades from the minor version before; `TUGRA_PREVIOUS_REF` picks another tag or commit). Because of it, a migration must keep working with the previous release's data, and a change must not make the tokens of the previous release invalid. Without a tag the job passes with "No previous release". Once the first tag exists, `upgrade` becomes a required check.
 - **Restores are tested.** The `restore` job makes data of every kind, takes a dump with `pg_dump`, restores it into empty databases, starts Tugra on them and checks sign-in, the second factor, refresh tokens and the audit log. It also checks that a wrong encryption key stops the start, and that the steps of [the backup guide](docs/guides/backup-and-restore.md) for a lost key work. Run it locally with `TUGRA_RESTORE_DATABASE_URL=postgres://... scripts/restore-test.sh` (Docker runs `pg_dump`). A new value that is encrypted with the encryption key needs three things: a `Reencrypt`, a `Pending` and an `Unreadable` method in its store, listed in `main.go`, and a value of its kind in the restore test. `TestEveryBinaryColumnIsAccountedFor` fails for a new column of bytes until you say which kind it is.
+
+### Release branches
+
+The previous minor line gets security fixes ([docs/versioning.md](docs/versioning.md#support)). They are made on a branch `release/X.Y` and released as patches of that line by the same workflow, `release-please.yml`, which runs on `main` and on `release/[0-9]+.[0-9]+`. On a branch it makes patch releases only, signs the image and the chart with the identity `release-please.yml@refs/heads/release/X.Y`, pushes the tags `X.Y.Z` and `X.Y`, does not move the tag `latest`, and marks its GitHub release as not the latest one. `release-verify.yml` checks such a release like any other, with the commands of the documentation, which accept both identities. Before it runs release-please, the workflow runs `scripts/release-branch/check.sh`, which stops it on any other ref, and on a branch whose config does not say `"versioning": "always-bump-patch"`, whose release pull request title would fail the `pr-title` check, or whose manifest is not of its own line. A run by hand on another branch stops there too.
+
+**Before the first branch, once (owner):** protect the branches. Whoever can push `release/*` can sign with its identity, so make a ruleset for `release/**` in the repository settings: only maintainers create the branch, no deletion and no force push, a pull request with the checks of `main` (`lint`, `test`, `image`, `govulncheck`, `sonar`, `pr-title`, `upgrade`, `dco`) before a merge, and the secret `RELEASE_PLEASE_TOKEN` as for `main`. Renovate only works on `main`: a vulnerable dependency of an older line is updated by hand in the same way as any other backport.
+
+**Make the branch** when the next minor version has been released, so that `main` makes no more versions of the line (the script refuses before that). For the line 1.1, after `1.2.0`:
+
+```sh
+git fetch --tags origin
+scripts/release-branch/create.sh 1.1   # a local release/1.1 from the last tag v1.1.N
+git push origin release/1.1            # the script prints this command
+```
+
+The script starts at the last release tag of the line. If that release is older than the release branch tooling, it cherry-picks the commit that added `scripts/release-branch/check.sh` (the workflow, the verification scripts and the documentation of the identity must be of the branch, because `release-verify.yml` and the documented commands are read from the tag), then sets the config for patches only and commits it. Resolve conflicts of the cherry-pick by hand if there are any, and run `scripts/release-branch/test.sh` and `scripts/release-branch/check.sh release/1.1`.
+
+**Backport a fix:**
+
+1. Make the fix on `main` as a `fix` pull request, with the test that fails without it. It is released there as usual.
+2. Cherry-pick the squash commit onto a branch from `release/X.Y` (`git cherry-pick -x -s <sha>`), and open a pull request into `release/X.Y` with the title of the fix. Do not backport a migration: its number would clash with the migrations of `main` when a user goes on to the next minor line. A fix that needs one is released on `main` only, and the advisory tells the user of the previous line to upgrade. The checks of `ci.yml` run on the pull request; its `upgrade` job starts the last release of the line and upgrades it to the code of the branch (and from the last release of the minor line before). Run it on your machine as before with `TUGRA_UPGRADE_DATABASE_URL=... scripts/upgrade-test.sh`.
+3. The pull request is merged like any other (auto-merge). release-please opens the pull request `chore(release): release X.Y.Z` into `release/X.Y`. **A maintainer merges it by hand**, which makes the tag, the image and the chart. `release-verify.yml` then verifies the release and opens an issue if it fails.
+4. Publish the advisory for the patch, as for `main`. The `CHANGELOG.md` of a branch lists its own releases and is not merged back into `main`.
+
+A feature never goes onto a branch: a `feat` or a breaking change that lands there still makes a patch version, so do not backport one.
 
 ## Sign-off
 
