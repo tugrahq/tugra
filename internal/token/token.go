@@ -195,6 +195,43 @@ func (i *Issuer) ID(ctx context.Context, tenant, issuerURL string, id ID) (strin
 	return i.sign(ctx, tenant, "JWT", claims)
 }
 
+// LogoutLifetime is how long a logout token is valid. A relying party that
+// checks exp refuses an older one, so a token that was captured cannot be
+// replayed later.
+const LogoutLifetime = 2 * time.Minute
+
+// Logout describes a logout token of OpenID Connect Back-Channel Logout 1.0.
+type Logout struct {
+	// ClientID is the audience: the relying party that is told.
+	ClientID string
+	// Subject is the user whose session ended and SessionID the id of that
+	// session, which is the sid claim of the ID tokens of the client.
+	Subject, SessionID string
+}
+
+// LogoutEvent is the key of the events claim of a logout token.
+const LogoutEvent = "http://schemas.openid.net/event/backchannel-logout" // NOSONAR: a fixed identifier that the specification defines, not an address that is called
+
+// Logout returns a signed logout token for tenant, issued by issuerURL. Its
+// type is logout+jwt and it has no nonce (the specification forbids one). Every
+// call makes a new jti and iat, so each attempt to deliver is a new token.
+func (i *Issuer) Logout(ctx context.Context, tenant, issuerURL string, l Logout) (string, error) {
+	now := time.Now()
+	claims := map[string]any{
+		"iss":    issuerURL,
+		"aud":    l.ClientID,
+		"iat":    now.Unix(),
+		"exp":    now.Add(LogoutLifetime).Unix(),
+		"jti":    rand.Text(),
+		"sub":    l.Subject,
+		"events": map[string]any{LogoutEvent: map[string]any{}},
+	}
+	if l.SessionID != "" {
+		claims["sid"] = l.SessionID
+	}
+	return i.sign(ctx, tenant, "logout+jwt", claims)
+}
+
 // AccessTokenHash returns at_hash of OpenID Connect Core section 3.1.3.6: the
 // left half of the SHA-256 hash of the access token, which is what an RS256
 // ID token uses, as base64url.

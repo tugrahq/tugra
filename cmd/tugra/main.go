@@ -20,11 +20,13 @@ import (
 
 	"github.com/tugrahq/tugra/internal/api"
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/backchannel"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/config"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/declarative"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/enrolcode"
@@ -184,12 +186,19 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		return err
 	}
 	if file != nil {
-		if _, err := declarative.Apply(ctx, pool, *file, smtp, idps, recorder, logger); err != nil {
+		if _, err := declarative.Apply(ctx, pool, *file, smtp, idps, recorder, logger, declarative.WithOutbound(cfg.Outbound)); err != nil {
 			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
 		}
 	}
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	issuer := token.NewIssuer(signingKeys)
+	// Tells the applications of a client when its sessions end. The address is an
+	// administrator's, so the requests go through the guard of internal/egress.
+	logouts := backchannel.New(backchannel.Options{
+		Pool: pool, Issuer: issuer, PublicURL: cfg.PublicURL, Audit: recorder, Logger: logger, Observe: meter.Backchannel,
+		Client: egress.NewClient(egress.Options{Purpose: "logout", Policy: cfg.Outbound, Observe: meter.EgressRequest}),
+	})
+	meter.ReportBackchannelQueue(logouts.Depth)
 	sessions := session.NewService(pool, box, issuer)
 	providers := idp.Default(idp.NewClient(), idp.WithObserver(meter.IDPRequest))
 	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment).
@@ -279,6 +288,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	maintained := make(chan struct{})
 	var background sync.WaitGroup
 	background.Go(func() { emails.Run(maintenanceCtx) })
+	background.Go(func() { logouts.Run(maintenanceCtx) })
 	go func() {
 		defer close(maintained)
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
@@ -289,6 +299,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "authorization codes", Run: func(ctx context.Context) error { return oauth.PurgeCodes(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
+			maintenance.Task{Name: "back-channel logouts", Run: logouts.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
 			maintenance.Task{Name: "enrolment codes", Run: enrolStore.Purge},
 			maintenance.Task{Name: "identities of deleted users", Run: func(ctx context.Context) error { return directory.PurgeDeletedUserIdentities(ctx, pool) }},
@@ -351,7 +362,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			},
 		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -370,6 +381,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		},
 		// The code flow works end to end: the token endpoint issues an ID token.
 		AdvertiseCodeFlow: true,
+		BackchannelLogout: true,
 		SignIn:            direct.Serve,
 		SignOut:           direct.SignOut,
 

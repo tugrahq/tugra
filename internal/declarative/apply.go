@@ -17,6 +17,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 )
@@ -32,6 +33,16 @@ const kindSMTP = "smtp"
 // Like SMTP settings they are not in the ownership table: a block in the file
 // replaces what is there and locks it. The id is the provider.
 const kindIdentityProvider = "idp"
+
+// Option changes how Apply works.
+type Option func(*options)
+
+type options struct{ outbound *egress.Policy }
+
+// WithOutbound sets the installation rule for requests to addresses that the
+// file names, such as the backchannel_logout_uri of a client (internal/egress).
+// Without it the default holds: https only, no address of a private network.
+func WithOutbound(p *egress.Policy) Option { return func(o *options) { o.outbound = p } }
 
 // Change is something that applying the file did to an object.
 type Change struct {
@@ -55,10 +66,14 @@ type Result struct {
 // transaction is rolled back and nothing changes. Objects that were removed from
 // the file are released, never deleted. Changes are written to the audit log
 // after the commit; recorder may be nil. smtp and idps encrypt the SMTP passwords and the secrets of the identity providers.
-func Apply(ctx context.Context, pool *pgxpool.Pool, file File, smtp *mail.Store, idps *idpstore.Store, recorder *audit.Recorder, logger *slog.Logger) (Result, error) {
+func Apply(ctx context.Context, pool *pgxpool.Pool, file File, smtp *mail.Store, idps *idpstore.Store, recorder *audit.Recorder, logger *slog.Logger, opts ...Option) (Result, error) {
 	var result Result
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, smtp: smtp, idps: idps, want: map[object]bool{}}
+		a := &applier{ctx: ctx, q: dbgen.New(tx), file: file, smtp: smtp, idps: idps, outbound: o.outbound, want: map[object]bool{}}
 		var err error
 		result, err = a.run()
 		return err
@@ -98,6 +113,7 @@ type applier struct {
 	file     File
 	smtp     *mail.Store
 	idps     *idpstore.Store
+	outbound *egress.Policy
 	want     map[object]bool
 	changes  []Change
 	problems []error
@@ -364,6 +380,11 @@ func (a *applier) client(tenant string, c Client) error {
 	if err != nil {
 		return err
 	}
+	if c.BackchannelLogoutURI != "" {
+		if err := egress.CheckURL(c.BackchannelLogoutURI, egress.Options{Policy: a.outbound}); err != nil {
+			a.problem("client %s in %s: backchannel_logout_uri is not allowed for outgoing requests (%s): it needs https and a public host, or an entry in TUGRA_OUTBOUND_ALLOWED_HOSTS", c.ID, tenant, egress.ClassOf(err))
+		}
+	}
 	c.Client = normal
 	grants := c.Grants
 	if err := a.loginClient(tenant, c); err != nil {
@@ -382,6 +403,7 @@ func (a *applier) client(tenant string, c Client) error {
 				ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
 				RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 				LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
+				BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 			})
 			if err != nil {
 				return err
@@ -392,6 +414,7 @@ func (a *applier) client(tenant string, c Client) error {
 				ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
 				RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 				LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
+				BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 			})
 			if err != nil {
 				return err
@@ -708,6 +731,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		field(c.Name, c.Public, grants, c.ManagementApi, c.Audience, c.Disabled, hashes, roles,
 			slices.Sorted(slices.Values(c.RedirectUris)), slices.Sorted(slices.Values(c.PostLogoutRedirectUris)),
 			slices.Sorted(slices.Values(c.Scopes)), c.LoginUrl, c.LoginClient)
+		// Left out when not set, so the digests of clients without it stay.
+		if c.BackchannelLogoutUri != "" || c.BackchannelLogoutSessionRequired {
+			field("backchannel_logout", c.BackchannelLogoutUri, c.BackchannelLogoutSessionRequired)
+		}
 	}
 	return h.Sum(nil), true, nil
 }

@@ -203,24 +203,27 @@ func (q *Queries) ClientSecrets(ctx context.Context, arg ClientSecretsParams) ([
 
 const createClient = `-- name: CreateClient :exec
 INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audience, disabled,
-    redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client,
+    backchannel_logout_uri, backchannel_logout_session_required)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 `
 
 type CreateClientParams struct {
-	TenantID               string
-	ID                     string
-	Name                   string
-	Public                 bool
-	Grants                 []string
-	ManagementApi          bool
-	Audience               string
-	Disabled               bool
-	RedirectUris           []string
-	PostLogoutRedirectUris []string
-	Scopes                 []string
-	LoginUrl               string
-	LoginClient            string
+	TenantID                         string
+	ID                               string
+	Name                             string
+	Public                           bool
+	Grants                           []string
+	ManagementApi                    bool
+	Audience                         string
+	Disabled                         bool
+	RedirectUris                     []string
+	PostLogoutRedirectUris           []string
+	Scopes                           []string
+	LoginUrl                         string
+	LoginClient                      string
+	BackchannelLogoutUri             string
+	BackchannelLogoutSessionRequired bool
 }
 
 func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) error {
@@ -238,6 +241,8 @@ func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) erro
 		arg.Scopes,
 		arg.LoginUrl,
 		arg.LoginClient,
+		arg.BackchannelLogoutUri,
+		arg.BackchannelLogoutSessionRequired,
 	)
 	return err
 }
@@ -260,7 +265,7 @@ func (q *Queries) DeleteClient(ctx context.Context, arg DeleteClientParams) (int
 }
 
 const getClient = `-- name: GetClient :one
-SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client FROM clients WHERE tenant_id = $1 AND id = $2
+SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client, backchannel_logout_uri, backchannel_logout_session_required FROM clients WHERE tenant_id = $1 AND id = $2
 `
 
 type GetClientParams struct {
@@ -287,6 +292,8 @@ func (q *Queries) GetClient(ctx context.Context, arg GetClientParams) (Client, e
 		&i.Scopes,
 		&i.LoginUrl,
 		&i.LoginClient,
+		&i.BackchannelLogoutUri,
+		&i.BackchannelLogoutSessionRequired,
 	)
 	return i, err
 }
@@ -359,24 +366,26 @@ func (q *Queries) RemoveClientSecret(ctx context.Context, arg RemoveClientSecret
 const updateClient = `-- name: UpdateClient :execrows
 UPDATE clients SET name = $3, public = $4, grants = $5, management_api = $6, audience = $7,
     disabled = $8, redirect_uris = $9, post_logout_redirect_uris = $10, scopes = $11,
-    login_url = $12, login_client = $13, updated_at = now()
+    login_url = $12, login_client = $13, backchannel_logout_uri = $14, backchannel_logout_session_required = $15, updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 `
 
 type UpdateClientParams struct {
-	TenantID               string
-	ID                     string
-	Name                   string
-	Public                 bool
-	Grants                 []string
-	ManagementApi          bool
-	Audience               string
-	Disabled               bool
-	RedirectUris           []string
-	PostLogoutRedirectUris []string
-	Scopes                 []string
-	LoginUrl               string
-	LoginClient            string
+	TenantID                         string
+	ID                               string
+	Name                             string
+	Public                           bool
+	Grants                           []string
+	ManagementApi                    bool
+	Audience                         string
+	Disabled                         bool
+	RedirectUris                     []string
+	PostLogoutRedirectUris           []string
+	Scopes                           []string
+	LoginUrl                         string
+	LoginClient                      string
+	BackchannelLogoutUri             string
+	BackchannelLogoutSessionRequired bool
 }
 
 func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int64, error) {
@@ -394,6 +403,8 @@ func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int
 		arg.Scopes,
 		arg.LoginUrl,
 		arg.LoginClient,
+		arg.BackchannelLogoutUri,
+		arg.BackchannelLogoutSessionRequired,
 	)
 	if err != nil {
 		return 0, err

@@ -60,6 +60,13 @@ type Client struct {
 	// confidential client of the same tenant that completes the sign-in.
 	RedirectURIs, PostLogoutRedirectURIs, Scopes []string
 	LoginURL, LoginClient                        string
+	// BackchannelLogoutURI is where Tugra posts a logout token when a session of
+	// the client ends (OpenID Connect Back-Channel Logout 1.0). Empty means the
+	// client is not told. BackchannelLogoutSessionRequired is the flag of the same
+	// name in the specification, which the client's library may need; the token
+	// carries the sid claim in any case.
+	BackchannelLogoutURI             string
+	BackchannelLogoutSessionRequired bool
 }
 
 func clientOf(row dbgen.Client) Client {
@@ -68,6 +75,7 @@ func clientOf(row dbgen.Client) Client {
 		Public: row.Public, ManagementAPI: row.ManagementApi, Disabled: row.Disabled,
 		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris, Scopes: row.Scopes,
 		LoginURL: row.LoginUrl, LoginClient: row.LoginClient,
+		BackchannelLogoutURI: row.BackchannelLogoutUri, BackchannelLogoutSessionRequired: row.BackchannelLogoutSessionRequired,
 	}
 }
 
@@ -122,6 +130,7 @@ func createParams(tenantID string, c Client) dbgen.CreateClientParams {
 		ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
 		RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 		LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
+		BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 	}
 }
 
@@ -174,6 +183,7 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 			ManagementApi: c.ManagementAPI, Audience: c.Audience, Disabled: c.Disabled,
 			RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 			LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
+			BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 		}))
 	})
 	var pgErr *pgconn.PgError

@@ -68,9 +68,12 @@ type discoveryDocument struct {
 	CodeChallengeMethods  []string `json:"code_challenge_methods_supported,omitempty"`
 	PromptValues          []string `json:"prompt_values_supported,omitempty"`
 	ClaimTypes            []string `json:"claim_types_supported,omitempty"`
-	RequestParameter      *bool    `json:"request_parameter_supported,omitempty"`
-	RequestURIParameter   *bool    `json:"request_uri_parameter_supported,omitempty"`
-	ClaimsParameter       *bool    `json:"claims_parameter_supported,omitempty"`
+	// OpenID Connect Back-Channel Logout 1.0, section 2.1.
+	BackchannelLogoutSupported        *bool `json:"backchannel_logout_supported,omitempty"`
+	BackchannelLogoutSessionSupported *bool `json:"backchannel_logout_session_supported,omitempty"`
+	RequestParameter                  *bool `json:"request_parameter_supported,omitempty"`
+	RequestURIParameter               *bool `json:"request_uri_parameter_supported,omitempty"`
+	ClaimsParameter                   *bool `json:"claims_parameter_supported,omitempty"`
 }
 
 // allowOrigin lets a page read the public documents of a tenant if it is at the
@@ -206,6 +209,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 				doc.EndSessionEndpoint = issuerURL + oauth.LogoutPath
 			}
 			doc.RequestParameter, doc.RequestURIParameter, doc.ClaimsParameter = &no, &no, &no
+			if o.BackchannelLogout {
+				yes := true
+				doc.BackchannelLogoutSupported, doc.BackchannelLogoutSessionSupported = &yes, &yes
+			}
 		}
 		if o.Revoke != nil {
 			doc.RevocationEndpoint = issuerURL + oauth.RevokePath

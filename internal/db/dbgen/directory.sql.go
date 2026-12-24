@@ -341,7 +341,7 @@ func (q *Queries) HasUsers(ctx context.Context, tenantID string) (bool, error) {
 }
 
 const listClients = `-- name: ListClients :many
-SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client FROM clients WHERE tenant_id = $1 AND id COLLATE "C" > $2::text ORDER BY id COLLATE "C" LIMIT $3::int
+SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client, backchannel_logout_uri, backchannel_logout_session_required FROM clients WHERE tenant_id = $1 AND id COLLATE "C" > $2::text ORDER BY id COLLATE "C" LIMIT $3::int
 `
 
 type ListClientsParams struct {
@@ -375,6 +375,8 @@ func (q *Queries) ListClients(ctx context.Context, arg ListClientsParams) ([]Cli
 			&i.Scopes,
 			&i.LoginUrl,
 			&i.LoginClient,
+			&i.BackchannelLogoutUri,
+			&i.BackchannelLogoutSessionRequired,
 		); err != nil {
 			return nil, err
 		}

@@ -880,6 +880,7 @@ func toClientBody(cl directory.Client) clientBody {
 		Public: cl.Public, ManagementAPI: cl.ManagementAPI, Disabled: cl.Disabled,
 		RedirectURIs: nonNil(cl.RedirectURIs), PostLogoutRedirectURIs: nonNil(cl.PostLogoutRedirectURIs), Scopes: nonNil(cl.Scopes),
 		LoginURL: cl.LoginURL, LoginClient: cl.LoginClient, PKCERequired: cl.RequiresPKCE(),
+		BackchannelLogoutURI: cl.BackchannelLogoutURI, BackchannelLogoutSessionRequired: cl.BackchannelLogoutSessionRequired,
 	}
 }
 
@@ -935,11 +936,15 @@ func createClient(c *call) (any, error) {
 	cl := directory.Client{
 		ID: in.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled,
 		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
+		BackchannelLogoutURI: in.BackchannelLogoutURI, BackchannelLogoutSessionRequired: in.BackchannelLogoutSessionRequired,
 	}
 	c.target, c.details = in.ID, clientDetails(cl)
 	// The checks of the input come before any query: a NUL byte in the id would
 	// fail in the database.
 	if err := cl.ValidateIn(c.tenant); err != nil {
+		return nil, err
+	}
+	if err := c.checkBackchannelURI(cl); err != nil {
 		return nil, err
 	}
 	// Another client may name this id already, although it does not exist.
@@ -993,10 +998,14 @@ func putClient(c *call) (any, error) {
 	update := directory.Client{
 		ID: cl.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled,
 		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
+		BackchannelLogoutURI: in.BackchannelLogoutURI, BackchannelLogoutSessionRequired: in.BackchannelLogoutSessionRequired,
 	}
 	c.details = clientDetails(update)
 	after := management.ClientState{ManagementAPI: in.ManagementAPI, LoginURL: in.LoginURL != "", Permissions: before.Permissions}
 	if err := c.p.MayChangeClient(before, after); err != nil {
+		return nil, err
+	}
+	if err := c.checkBackchannelURI(update); err != nil {
 		return nil, err
 	}
 	if err := directory.UpdateClient(c.ctx(), c.pool, c.tenant, update); err != nil {
@@ -1083,6 +1092,7 @@ func clientDetails(cl directory.Client) map[string]any {
 		"grants": normalised(cl.Grants), "public": cl.Public, "management_api": cl.ManagementAPI, "disabled": cl.Disabled,
 		"redirect_uris": len(cl.RedirectURIs), "post_logout_redirect_uris": len(cl.PostLogoutRedirectURIs),
 		"scopes": normalised(cl.Scopes), "login_url": cl.LoginURL != "",
+		"backchannel_logout": cl.BackchannelLogoutURI != "", "backchannel_logout_session_required": cl.BackchannelLogoutSessionRequired,
 	}
 }
 

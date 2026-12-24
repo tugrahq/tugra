@@ -106,6 +106,10 @@ type Options struct {
 	// documents of tenants. Set it only when the token endpoint can finish the
 	// flow. Authorize has to be set as well.
 	AdvertiseCodeFlow bool
+	// BackchannelLogout adds backchannel_logout_supported and
+	// backchannel_logout_session_supported to the discovery document of the
+	// tenants. Set it only while the process sends logout tokens.
+	BackchannelLogout bool
 	// API serves the management API below /api/v1/. It may be nil.
 	API http.Handler
 	// SCIM serves SCIM 2.0 below /t/{tenant}/scim/v2/. It may be nil.

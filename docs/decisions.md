@@ -127,8 +127,20 @@ Phase 2 added these. Details are in [tokens.md](tokens.md).
 - The built-in pages cannot be framed, so `prompt=none` in a hidden frame does not work. CORS is limited to the origins of the redirect URIs of the client.
 - Cookies and every link in redirects and emails come from `TUGRA_PUBLIC_URL`, never from the request.
 - A refresh issues a new ID token without a `nonce`. `argocd login --sso` needs it.
-- Sign-out is RP-initiated logout only. Back-channel logout comes later.
+- Sign-out is RP-initiated logout, and back-channel logout tells the clients, see [Back-channel logout](tokens.md#back-channel-logout) and the [conformance notes](#back-channel-logout).
 - A password reset link also goes to an unverified address, see [Password reset](tokens.md#password-reset).
+
+## Back-channel logout
+
+Conformance notes for [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html). How it works is in [tokens.md](tokens.md#back-channel-logout).
+
+- A database trigger on `sessions` queues one entry when a client session gets `ended_at` and had the `openid` scope and its client has an address. Every way to end a session passes there, in the same transaction, so a new way cannot forget it, and deleting or disabling a user (which ends the sessions first) is covered before any row is removed. The queue has no foreign key to users, so an entry survives a purge of the user.
+- `sub` and `sid` are always in the token, so `backchannel_logout_session_required` changes only what discovery and the client record say. The token has `exp` (two minutes), which the specification allows. It has no `nonce`.
+- One token per ended client session, with the `sid` of that session. Sessions with `offline_access` are not ended when the sign-in runs out, so they send nothing then.
+- A sign-in that ran out is found by the maintenance task, which does not audit it. Delivery there is late by up to one run (about a minute). RP-initiated logout, administrators and password changes queue at once.
+- `4xx` is final except `408` and `429`; `5xx`, timeouts and connection errors are retried, up to six attempts and 10 minutes. A redirect is a failure, not followed. The audit event gives a class as the reason and never the answer of the application, so the log cannot be used to read internal services.
+- The address is an `https` URL (or `http` for loopback, where the operator allows it), without user information or fragment. It is checked when saved (management API, declarative file) with the rules of `internal/egress`, and at each request.
+- An application that misses a token (after the window, or while it was down) still holds its session until it ends by itself. This is the usual limit of back-channel logout.
 
 ## What v1.0 promises
 

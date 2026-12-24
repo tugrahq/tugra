@@ -229,13 +229,15 @@ type clientBody struct {
 	Disabled      bool     `json:"disabled"`
 	Roles         []string `json:"roles,omitempty" doc:"only when a single client is read"`
 
-	RedirectURIs           []string `json:"redirect_uris" doc:"where the authorization endpoint may send the browser back; https, or http for a loopback host; compared exactly, a loopback URI with any port"`
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris" doc:"where the end session endpoint may send the browser; same rules as redirect_uris"`
-	Scopes                 []string `json:"scopes" doc:"scopes the client may request: openid, profile, email, offline_access; openid is required, offline_access needs the refresh_token grant"`
-	LoginURL               string   `json:"login_url,omitempty" doc:"sends the browser to this application to sign in instead of the built-in page; needs login_client; only a system administrator can change it"`
-	LoginClient            string   `json:"login_client,omitempty" doc:"the confidential client of the tenant that completes a sign-in started at login_url"`
-	PKCERequired           bool     `json:"pkce_required" doc:"true for a public client: its authorization code needs a PKCE code challenge"`
-	Locked                 bool     `json:"locked" doc:"the configuration file defines the client, so it cannot be changed or deleted here"`
+	RedirectURIs                     []string `json:"redirect_uris" doc:"where the authorization endpoint may send the browser back; https, or http for a loopback host; compared exactly, a loopback URI with any port"`
+	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris" doc:"where the end session endpoint may send the browser; same rules as redirect_uris"`
+	Scopes                           []string `json:"scopes" doc:"scopes the client may request: openid, profile, email, offline_access; openid is required, offline_access needs the refresh_token grant"`
+	LoginURL                         string   `json:"login_url,omitempty" doc:"sends the browser to this application to sign in instead of the built-in page; needs login_client; only a system administrator can change it"`
+	LoginClient                      string   `json:"login_client,omitempty" doc:"the confidential client of the tenant that completes a sign-in started at login_url"`
+	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty" doc:"where Tugra posts a logout token (OpenID Connect Back-Channel Logout 1.0) when a session of the client ends; https, or http for a loopback host if the operator allows it; only for addresses of the public network unless the operator allows the host; needs the authorization_code grant"`
+	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required" doc:"the client needs the sid claim in the logout token; the token has it in any case; needs backchannel_logout_uri"`
+	PKCERequired                     bool     `json:"pkce_required" doc:"true for a public client: its authorization code needs a PKCE code challenge"`
+	Locked                           bool     `json:"locked" doc:"the configuration file defines the client, so it cannot be changed or deleted here"`
 }
 
 type clientList struct {
@@ -252,11 +254,13 @@ type createClientBody struct {
 	ManagementAPI bool     `json:"management_api,omitempty"`
 	Disabled      bool     `json:"disabled,omitempty"`
 
-	RedirectURIs           []string `json:"redirect_uris,omitempty" rule:"uris" item:"uri"`
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty" rule:"uris" item:"uri"`
-	Scopes                 []string `json:"scopes,omitempty" item:"scope"`
-	LoginURL               string   `json:"login_url,omitempty" rule:"uri_or_empty"`
-	LoginClient            string   `json:"login_client,omitempty" rule:"role_id_or_empty"`
+	RedirectURIs                     []string `json:"redirect_uris,omitempty" rule:"uris" item:"uri"`
+	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris,omitempty" rule:"uris" item:"uri"`
+	Scopes                           []string `json:"scopes,omitempty" item:"scope"`
+	LoginURL                         string   `json:"login_url,omitempty" rule:"uri_or_empty"`
+	LoginClient                      string   `json:"login_client,omitempty" rule:"role_id_or_empty"`
+	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty" rule:"uri_or_empty"`
+	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required,omitempty"`
 }
 
 type updateClientBody struct {
@@ -267,11 +271,13 @@ type updateClientBody struct {
 	ManagementAPI bool     `json:"management_api" optional:"yes"`
 	Disabled      bool     `json:"disabled" optional:"yes"`
 
-	RedirectURIs           []string `json:"redirect_uris" rule:"uris" item:"uri" optional:"yes"`
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris" rule:"uris" item:"uri" optional:"yes"`
-	Scopes                 []string `json:"scopes" item:"scope" optional:"yes"`
-	LoginURL               string   `json:"login_url" rule:"uri_or_empty" optional:"yes"`
-	LoginClient            string   `json:"login_client" rule:"role_id_or_empty" optional:"yes"`
+	RedirectURIs                     []string `json:"redirect_uris" rule:"uris" item:"uri" optional:"yes"`
+	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris" rule:"uris" item:"uri" optional:"yes"`
+	Scopes                           []string `json:"scopes" item:"scope" optional:"yes"`
+	LoginURL                         string   `json:"login_url" rule:"uri_or_empty" optional:"yes"`
+	LoginClient                      string   `json:"login_client" rule:"role_id_or_empty" optional:"yes"`
+	BackchannelLogoutURI             string   `json:"backchannel_logout_uri" rule:"uri_or_empty" optional:"yes"`
+	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required" optional:"yes"`
 }
 
 type secretBody struct {

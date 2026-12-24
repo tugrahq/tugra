@@ -131,6 +131,8 @@ export interface Client {
   scopes: string[];
   loginUrl: string;
   loginClient: string;
+  backchannelLogoutUri: string;
+  backchannelLogoutSessionRequired: boolean;
   pkceRequired: boolean;
   locked: boolean;
   /** Only when a single client is read. */
@@ -151,6 +153,8 @@ export function readClient(o: Raw): Client {
     scopes: strings(o, "scopes"),
     loginUrl: text(o, "login_url"),
     loginClient: text(o, "login_client"),
+    backchannelLogoutUri: text(o, "backchannel_logout_uri"),
+    backchannelLogoutSessionRequired: o.backchannel_logout_session_required === true,
     pkceRequired: o.pkce_required === true,
     locked: o.locked === true,
     roles: strings(o, "roles"),
@@ -175,6 +179,8 @@ export interface ClientForm {
   scopes: string[];
   loginUrl: string;
   loginClient: string;
+  backchannelLogoutUri: string;
+  backchannelLogoutSessionRequired: boolean;
   managementApi: boolean;
   disabled: boolean;
 }
@@ -191,6 +197,8 @@ export function emptyClientForm(): ClientForm {
     scopes: ["openid"],
     loginUrl: "",
     loginClient: "",
+    backchannelLogoutUri: "",
+    backchannelLogoutSessionRequired: false,
     managementApi: false,
     disabled: false,
   };
@@ -208,6 +216,8 @@ export function formOf(c: Client): ClientForm {
     scopes: c.scopes,
     loginUrl: c.loginUrl,
     loginClient: c.loginClient,
+    backchannelLogoutUri: c.backchannelLogoutUri,
+    backchannelLogoutSessionRequired: c.backchannelLogoutSessionRequired,
     managementApi: c.managementApi,
     disabled: c.disabled,
   };
@@ -236,6 +246,8 @@ export function clientBody(f: ClientForm, mode: "create" | "replace"): Record<st
     scopes: f.scopes,
     login_url: f.loginUrl.trim(),
     login_client: f.loginClient.trim(),
+    backchannel_logout_uri: f.backchannelLogoutUri.trim(),
+    backchannel_logout_session_required: f.backchannelLogoutSessionRequired,
     audience: f.audience.trim(),
     name: f.name.trim(),
   };
