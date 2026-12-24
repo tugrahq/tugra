@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -63,7 +64,7 @@ func ListSCIMUsers(ctx context.Context, pool *pgxpool.Pool, tenantID string, f S
 		}
 		rows, err = q.ListSCIMUsers(ctx, dbgen.ListSCIMUsersParams{
 			TenantID: tenantID, ID: id, UserName: f.text(f.UserName), ExternalID: f.text(f.ExternalID), Email: f.text(f.Email), Active: active,
-			Skip: skip, MaxRows: int32(limit),
+			Skip: skip, MaxRows: int32(min(limit, math.MaxInt32)),
 		})
 		return err
 	})
