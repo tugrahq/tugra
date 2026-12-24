@@ -166,3 +166,16 @@ UPDATE sso_sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 A
 
 -- name: EndUserClientSession :execrows
 UPDATE sessions SET ended_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND ended_at IS NULL;
+
+-- name: EndUserProviderSSOSessions :exec
+-- The browser sessions that an identity provider signed in.
+UPDATE sso_sessions SET ended_at = now()
+WHERE tenant_id = @tenant_id AND user_id = @user_id AND idp = @idp::text AND ended_at IS NULL;
+
+-- name: EndUserProviderSessions :exec
+-- The sessions of the clients that an identity provider signed in, directly or
+-- through a browser session of the provider. Their refresh tokens end with them.
+UPDATE sessions SET ended_at = now()
+WHERE sessions.tenant_id = @tenant_id AND sessions.user_id = @user_id AND sessions.ended_at IS NULL
+  AND (sessions.idp = @idp::text OR sessions.sso_session_id IN (
+      SELECT o.id FROM sso_sessions o WHERE o.tenant_id = sessions.tenant_id AND o.user_id = sessions.user_id AND o.idp = @idp::text));

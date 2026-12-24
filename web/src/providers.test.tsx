@@ -5,6 +5,7 @@ import { contextOf } from "./context";
 import { describeAction, type Caller } from "./manage";
 import { ProviderFormView, ProviderSections } from "./Providers";
 import {
+  expectedNotificationUrl,
   expectedRedirectUri,
   isSlug,
   kindOf,
@@ -65,6 +66,7 @@ const apple = readProvider({
   private_key_set: true,
   locked: false,
   redirect_uri: "https://id.example/t/acme/login/social/apple/callback",
+  notification_url: "https://id.example/t/acme/login/social/apple/notifications",
 }) as Provider;
 
 test("a provider is read as plain values and an unknown one is dropped", () => {
@@ -76,6 +78,12 @@ test("a provider is read as plain values and an unknown one is dropped", () => {
   expect(providerOf("github")).toBeNull();
   expect(providerLabel("google")).toBe("Google");
   expect(providerLabel("github")).toBe("github");
+});
+
+test("only Apple has an address for server-to-server notifications", () => {
+  expect(apple.notificationUrl).toBe("https://id.example/t/acme/login/social/apple/notifications");
+  expect(google.notificationUrl).toBe("");
+  expect(expectedNotificationUrl("https://id.example", "a b")).toBe("https://id.example/t/a%20b/login/social/apple/notifications");
 });
 
 test("a stored secret is asked for again only when the application at the provider changes", () => {

@@ -67,6 +67,26 @@ func (q *Queries) ConsumeOneTimeToken(ctx context.Context, arg ConsumeOneTimeTok
 	return i, err
 }
 
+const deleteOneTimeToken = `-- name: DeleteOneTimeToken :execrows
+DELETE FROM one_time_tokens WHERE tenant_id = $1 AND hash = $2 AND purpose = $3
+`
+
+type DeleteOneTimeTokenParams struct {
+	TenantID string
+	Hash     []byte
+	Purpose  string
+}
+
+// Takes back a token of Seen, for an event whose work failed and that its sender
+// may deliver again.
+func (q *Queries) DeleteOneTimeToken(ctx context.Context, arg DeleteOneTimeTokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOneTimeToken, arg.TenantID, arg.Hash, arg.Purpose)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSubjectOneTimeTokens = `-- name: DeleteSubjectOneTimeTokens :execrows
 DELETE FROM one_time_tokens
 WHERE tenant_id = $1 AND subject = $2

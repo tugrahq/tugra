@@ -262,7 +262,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Pool: pool, Providers: providers, OIDC: oidcProviders, Store: idps,
 		Logins: logins, Tokens: oneTime, SSO: ssoSessions, Second: secondFactor, Box: box, Audit: recorder,
 		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
-		Observe: meter.SocialSignIn, Logger: logger,
+		Observe: meter.SocialSignIn, ObserveNotification: meter.SocialNotification, Logger: logger,
 	})
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Limiter: limiter, Enrol: enrolment,
@@ -407,6 +407,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
 		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue,
+		SocialNotify: socialSignIn.Notify,
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,

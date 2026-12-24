@@ -125,6 +125,7 @@ var byAction = map[string]what{
 	"user.mfa_recovery_reset":      {"notice_mfa_recovery_reset", "Your recovery codes were reset", "An administrator reset your recovery codes. They no longer work, and you can make new ones on your account page."},
 	"identity.link":                {"notice_identity_linked", "An account was linked to your account", "An account at an identity provider (Google or Apple) was linked to your account. It can be used to sign in."},
 	"identity.unlink":              {"notice_identity_unlinked", "An account was unlinked from your account", "An account at an identity provider (Google or Apple) was unlinked from your account. It can no longer be used to sign in."},
+	"identity.revoke":              {"notice_identity_revoked", "An account was unlinked from your account", "Apple told us that you stopped using Apple ID with this site or deleted your Apple account. The Apple account was unlinked from your account here and can no longer be used to sign in, and the sessions that it signed in were ended."},
 	"session.end":                  {"notice_sessions_ended", "Your sessions were ended", "All your sessions were ended by someone else. You have to sign in again everywhere."},
 }
 

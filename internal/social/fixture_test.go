@@ -97,6 +97,8 @@ type fixture struct {
 	// observed are the results that were counted.
 	mu       sync.Mutex
 	observed []string
+	// notified are the results of the notifications that were counted.
+	notified []string
 	// status of what the flow was told, for the Apple name test.
 	logger *slog.Logger
 	// override of the continuation, for tests of a failing app.
@@ -203,6 +205,11 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 			f.observed = append(f.observed, provider+"/"+result)
 			f.mu.Unlock()
 		},
+		ObserveNotification: func(event, result string) {
+			f.mu.Lock()
+			f.notified = append(f.notified, event+"/"+result)
+			f.mu.Unlock()
+		},
 		Logger: f.logger,
 	})
 	account := login.NewAccount(login.AccountOptions{
@@ -217,7 +224,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 	opts := server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
 		Token: tokenEndpoint.Serve, LoginPage: pages.Show, LoginSubmit: pages.Submit, LoginMFAPage: second.Show, LoginMFASubmit: second.Submit,
-		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue,
+		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue, SocialNotify: flow.Notify,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
 		AllowOrigin: func(context.Context, string, string) (bool, error) { return false, nil },
 	}

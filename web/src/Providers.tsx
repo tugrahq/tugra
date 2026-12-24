@@ -2,6 +2,7 @@ import { useState } from "react";
 import { lockedReason } from "./access";
 import type { Context } from "./context";
 import {
+  expectedNotificationUrl,
   expectedRedirectUri,
   isSlug,
   kindOf,
@@ -161,6 +162,7 @@ function ProviderSection(props: { ctx: Context; origin: string; name: string; st
       {remove.error !== "" && <Notice kind="error">{remove.error}</Notice>}
       {generic && stored !== null && props.canWrite && !editing && <ProbeButton tenant={ctx.tenant} name={name} />}
       <RedirectAddress name={name} title={title} address={redirect} />
+      {name === "apple" && <RedirectAddress name={name} title={title} kind="notification" address={stored?.notificationUrl || expectedNotificationUrl(props.origin, ctx.tenant)} />}
       {editing && (
         <ProviderFormView
           ctx={ctx}
@@ -255,10 +257,11 @@ function ProviderValue(props: { name: string; title: string; stored: Provider })
 }
 
 /** The address that is registered at the provider, ready to copy. */
-function RedirectAddress(props: { name: string; title: string; address: string }) {
+function RedirectAddress(props: { name: string; title: string; address: string; kind?: "notification" }) {
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   const title = props.title;
-  const id = `redirect-${props.name}`;
+  const notification = props.kind === "notification";
+  const id = notification ? `notification-${props.name}` : `redirect-${props.name}`;
   const copy = () => {
     const write = navigator.clipboard?.writeText(props.address);
     if (write === undefined) {
@@ -274,15 +277,17 @@ function RedirectAddress(props: { name: string; title: string; address: string }
     <>
       <div className="inline-form address">
         <label htmlFor={id} className="visually-hidden">
-          Redirect address for {title}
+          {notification ? "Notification address" : "Redirect address"} for {title}
         </label>
         <input id={id} className="mono" readOnly autoComplete="off" spellCheck={false} value={props.address} onFocus={(e) => e.currentTarget.select()} />
-        <button type="button" aria-label={`Copy the redirect address for ${title}`} onClick={copy}>
+        <button type="button" aria-label={`Copy the ${notification ? "notification" : "redirect"} address for ${title}`} onClick={copy}>
           Copy
         </button>
       </div>
       <p className="muted">
-        {props.name === "google"
+        {notification
+          ? "Enter this address as the Server-to-Server Notification Endpoint of the primary App ID at Apple. Apple tells Tugra there when a person stops using Sign in with Apple or deletes the Apple account."
+          : props.name === "google"
           ? "Add this address to the authorized redirect URIs of the OAuth client at Google."
           : props.name === "apple"
             ? "Add this address to the return URLs of the Services ID at Apple. Apple accepts https only."

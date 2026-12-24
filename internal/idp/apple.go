@@ -43,7 +43,7 @@ func NewApple(ep Endpoints, client *http.Client, opts ...Option) Provider {
 		form.Set("client_secret", s)
 		return nil
 	}
-	return p
+	return appleProvider{p}
 }
 
 // ValidatePrivateKey checks the content of an Apple .p8 file: one PKCS#8 PEM

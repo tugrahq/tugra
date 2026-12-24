@@ -619,6 +619,10 @@
             "description": "defined by the configuration file, so it cannot be changed here",
             "type": "boolean"
           },
+          "notification_url": {
+            "description": "read only, Apple only: the address to enter as the server-to-server notification endpoint at Apple; it is built from the public URL of Tugra",
+            "type": "string"
+          },
           "private_key_set": {
             "description": "an Apple private key is stored; it is never returned",
             "type": "boolean"

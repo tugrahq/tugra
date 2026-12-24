@@ -326,3 +326,29 @@ func TestSeenIsTrueOnce(t *testing.T) {
 		t.Errorf("rows after the purge: %d, %v", n, err)
 	}
 }
+
+func TestForgetMakesAValueNewAgain(t *testing.T) {
+	f := newFixture(t)
+	s := f.store
+	if first, err := s.Seen(ctx, "acme", "event", "e-1", time.Minute); err != nil || !first {
+		t.Fatalf("first = %v, %v", first, err)
+	}
+	// Another purpose and another tenant do not take it back.
+	for _, c := range [][2]string{{"acme", "other"}, {"globex", "event"}} {
+		if gone, err := s.Forget(ctx, c[0], c[1], "e-1"); err != nil || gone {
+			t.Errorf("%v: %v, %v", c, gone, err)
+		}
+	}
+	if first, _ := s.Seen(ctx, "acme", "event", "e-1", time.Minute); first {
+		t.Fatal("a value of another purpose or tenant was forgotten")
+	}
+	if gone, err := s.Forget(ctx, "acme", "event", "e-1"); err != nil || !gone {
+		t.Fatalf("forget = %v, %v", gone, err)
+	}
+	if first, err := s.Seen(ctx, "acme", "event", "e-1", time.Minute); err != nil || !first {
+		t.Errorf("after forget = %v, %v", first, err)
+	}
+	if gone, err := s.Forget(ctx, "acme", "event", "never"); err != nil || gone {
+		t.Errorf("a value that was never seen: %v, %v", gone, err)
+	}
+}

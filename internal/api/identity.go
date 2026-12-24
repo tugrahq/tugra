@@ -42,6 +42,15 @@ func (c *call) redirectURI(provider string) string {
 	return c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/social/" + provider + "/callback"
 }
 
+// notificationURL is the address that the owner enters at Apple for the
+// server-to-server notifications. Google has none.
+func (c *call) notificationURL(provider string) string {
+	if provider != idpstore.Apple {
+		return ""
+	}
+	return c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/social/apple/notifications"
+}
+
 func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 	return identityProviderBody{
 		Provider: s.Provider, Type: s.Type, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: s.AdditionalClientIDs,
@@ -49,7 +58,7 @@ func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 		TeamID: s.TeamID, KeyID: s.KeyID,
 		Issuer: s.Issuer, Scopes: s.Scopes, ButtonLabel: s.ButtonLabel, LinkByEmail: s.LinkByEmail, EmailTrust: genericTrust(s),
 		ClientSecretSet: s.ClientSecretSet, PrivateKeySet: s.PrivateKeySet, Locked: s.Locked,
-		RedirectURI: c.redirectURI(s.Provider),
+		RedirectURI: c.redirectURI(s.Provider), NotificationURL: c.notificationURL(s.Provider),
 	}
 }
 
