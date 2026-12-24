@@ -6,17 +6,26 @@ name: Release
 # was created. Both are signed with the keyless identity of this workflow, and
 # each job verifies what it signed, so a release without a valid signature
 # fails. See "Verify what you pull" in docs/installation.md.
+#
+# The same workflow runs on the branches release/X.Y, which carry the security
+# fixes of a minor line that main has left (docs/versioning.md#support). There it
+# makes patch releases only (scripts/release-branch/check.sh stops it if the
+# branch is not set up for that), signs with the identity of its own branch, and
+# does not move the tags latest or the "latest release" of GitHub. The branches
+# have to be protected: whoever can push one can sign with its identity.
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/[0-9]+.[0-9]+"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-please
+  # One run at a time for a branch, and never one run that cancels the release
+  # of another branch. A newer run waits for the one before it.
+  group: release-please-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -32,6 +41,17 @@ jobs:
       major: ${{ steps.release.outputs.major }}
       minor: ${{ steps.release.outputs.minor }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref != 'refs/heads/main'
+        with:
+          persist-credentials: false
+      - name: Check the release branch
+        # Only main and release/X.Y release. A run by hand on any other branch
+        # stops here, and so does a branch that could make a minor release.
+        if: github.ref != 'refs/heads/main'
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: scripts/release-branch/check.sh "$BRANCH"
       - name: Choose the token
         # Pull requests that the default token opens do not start other
         # workflows, so the required checks would never run on the release pull
@@ -50,8 +70,17 @@ jobs:
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: ${{ github.ref_name }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      - name: A release of a branch is not the latest release
+        # GitHub marks a new release as the latest one. A patch of an older
+        # minor line must not be the one that "Latest" points to.
+        if: steps.release.outputs.release_created == 'true' && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false
 
   image:
     needs: release-please
@@ -65,8 +94,8 @@ jobs:
     env:
       IMAGE: ghcr.io/tugrahq/tugra
       # What a verifier must see in the certificate. It is the workflow file
-      # and the ref that started the run, which for a release is main.
-      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/release-please.yml@refs/heads/main
+      # and the ref that started the run: refs/heads/main, or refs/heads/release/X.Y.
+      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/release-please.yml@${{ github.ref }}
       OIDC_ISSUER: https://token.actions.githubusercontent.com
       VERSION: ${{ needs.release-please.outputs.version }}
       TAG: ${{ needs.release-please.outputs.tag_name }}
@@ -90,10 +119,11 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           # Only the release creates tags; a pre-release would not get latest.
+          # Only main moves latest: a patch of an older line must not.
           tags: |
             type=raw,value=${{ env.VERSION }}
             type=raw,value=${{ env.MAJOR_MINOR }}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
           labels: |
             org.opencontainers.image.title=Tugra
             org.opencontainers.image.description=A lightweight, self-hosted identity and access management service
@@ -198,7 +228,7 @@ jobs:
       CHART_REPO: oci://ghcr.io/tugrahq/charts
       CHART: ghcr.io/tugrahq/charts/tugra
       VERSION: ${{ needs.release-please.outputs.version }}
-      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/release-please.yml@refs/heads/main
+      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/release-please.yml@${{ github.ref }}
       OIDC_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

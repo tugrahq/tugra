@@ -27,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
 	"github.com/tugrahq/tugra/internal/enrolcode"
+	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
@@ -220,6 +221,10 @@ func (a *API) serve(rt route) http.HandlerFunc {
 		}
 		c := &call{API: a, w: w, r: r, p: p, tenant: tenant}
 		if tenant != "" {
+			if !identity.WellFormedTenantID(tenant) {
+				c.fail(directory.ErrNotFound)
+				return
+			}
 			if _, err := directory.GetTenant(r.Context(), a.pool, tenant); err != nil {
 				c.fail(err)
 				return

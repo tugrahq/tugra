@@ -250,6 +250,14 @@ func TestAuthentication(t *testing.T) {
 	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/nobody/users", nil)
 	f.expectError(t, 401, "invalid_token", f.root, "GET", "/tenants/system/users", nil)
 	f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/bad_id/users", nil)
+	// A tenant id that cannot exist never reaches the database: the system realm
+	// gets 404, a tenant client gets 401, as for an unknown tenant.
+	for _, id := range []string{"%C2%84", "%84", "%00", "%0a", "%FF%FE", "Acme", "-a", "a%20b"} {
+		path := "/tenants/" + id + "/clients/worker/secrets/1"
+		f.expectError(t, 404, "not_found", f.system, "DELETE", path, nil)
+		f.expectError(t, 401, "invalid_token", f.root, "DELETE", path, nil)
+		f.expectError(t, 404, "not_found", f.system, "GET", "/tenants/"+id+"/users", nil)
+	}
 	if r := f.do(t, f.root, "GET", "/tenants/acme/users", nil); r.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("headers %v", r.header)
 	}

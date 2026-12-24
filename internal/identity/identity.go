@@ -48,6 +48,10 @@ func Username(s string) (string, error) {
 	return s, nil
 }
 
+// WellFormedTenantID reports whether s has the form of a tenant id. It says
+// nothing about whether the tenant exists, and "system" has this form.
+func WellFormedTenantID(s string) bool { return tenantID.MatchString(s) }
+
 // TenantID checks an identifier for a new tenant.
 func TenantID(s string) error {
 	if s == "system" {
