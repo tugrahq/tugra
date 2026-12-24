@@ -13,6 +13,7 @@ not part of the binary and are not listed.
 
 | Package | Version | License |
 | --- | --- | --- |
+| [github.com/beevik/etree](https://github.com/beevik/etree/blob/v1.7.1/LICENSE) | v1.7.1 | BSD-2-Clause |
 | [github.com/beorn7/perks/quantile](https://github.com/beorn7/perks/blob/v1.0.1/LICENSE) | v1.0.1 | MIT |
 | [github.com/bmatcuk/doublestar/v4](https://github.com/bmatcuk/doublestar/blob/v4.10.7/LICENSE) | v4.10.7 | MIT |
 | [github.com/cespare/xxhash/v2](https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt) | v2.3.0 | MIT |
@@ -26,6 +27,8 @@ not part of the binary and are not listed.
 | [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile/blob/5a60cdf6a761/LICENSE) | v0.0.0-20240606120523-5a60cdf6a761 | MIT |
 | [github.com/jackc/pgx/v5](https://github.com/jackc/pgx/blob/v5.13.0/LICENSE) | v5.13.0 | MIT |
 | [github.com/jackc/puddle/v2](https://github.com/jackc/puddle/blob/v2.2.3/LICENSE) | v2.2.3 | MIT |
+| [github.com/jonboulle/clockwork](https://github.com/jonboulle/clockwork/blob/v0.5.0/LICENSE) | v0.5.0 | Apache-2.0 |
+| [github.com/mattermost/xml-roundtrip-validator](https://github.com/mattermost/xml-roundtrip-validator/blob/v0.1.0/LICENSE.txt) | v0.1.0 | Apache-2.0 |
 | [github.com/mfridman/interpolate](https://github.com/mfridman/interpolate/blob/v0.2.0/LICENSE.txt) | v0.2.0 | MIT |
 | [github.com/muhlemmer/gu](https://github.com/muhlemmer/gu/blob/v0.3.1/LICENSE) | v0.3.1 | Unlicense |
 | [github.com/muhlemmer/httpforwarded](https://github.com/muhlemmer/httpforwarded/blob/v0.1.0/LICENSE) | v0.1.0 | BSD-3-Clause |
@@ -37,6 +40,8 @@ not part of the binary and are not listed.
 | [github.com/prometheus/common](https://github.com/prometheus/common/blob/v0.72.0/LICENSE) | v0.72.0 | Apache-2.0 |
 | [github.com/prometheus/procfs](https://github.com/prometheus/procfs/blob/v0.23.0/LICENSE) | v0.23.0 | Apache-2.0 |
 | [github.com/rs/cors](https://github.com/rs/cors/blob/v1.11.1/LICENSE) | v1.11.1 | MIT |
+| [github.com/russellhaering/gosaml2](https://github.com/russellhaering/gosaml2/blob/v0.12.0/LICENSE) | v0.12.0 | Apache-2.0 |
+| [github.com/russellhaering/goxmldsig](https://github.com/russellhaering/goxmldsig/blob/v1.6.1/LICENSE) | v1.6.1 | Apache-2.0 |
 | [github.com/zitadel/oidc/v3](https://github.com/zitadel/oidc/blob/v3.56.0/LICENSE) | v3.56.0 | Apache-2.0 |
 | [github.com/zitadel/schema](https://github.com/zitadel/schema/blob/v1.3.2/LICENSE) | v1.3.2 | BSD-3-Clause |
 | [go.opentelemetry.io/auto/sdk](https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE) | v1.2.1 | Apache-2.0 |

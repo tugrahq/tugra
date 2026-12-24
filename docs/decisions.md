@@ -842,3 +842,79 @@ A fake OpenID Connect server in `idptest` (discovery, JWKS with rotation, token 
 ### What stays out
 
 SAML, LDAP and back-channel logout use the same egress package but are other issues. `private_key_jwt` and `client_secret_jwt` client authentication, a public client without a secret, the `userinfo` endpoint, refresh of provider tokens and logout at the provider are not part of this. Tugra never keeps a token of the provider.
+
+## SAML service provider
+
+Decided for issue #329, in three steps: this design with the library and the validation of a response (the package `internal/saml`, with the signature-wrapping test corpus), then the provider settings, the sign-in flow and the assertion consumer service, then the metadata of Tugra, signed requests, the panel and the guides. Tugra here is the service provider (SP) of a company's SAML identity provider (IdP): ADFS, Entra ID, Okta, Shibboleth. Tugra as an IdP for applications is another issue.
+
+### Library
+
+The XML signature check is the part of SAML that fails worst: signature wrapping, parser differences, comments inside a name. Tugra does not write it.
+
+| Candidate | Verdict |
+|---|---|
+| [`russellhaering/goxmldsig`](https://github.com/russellhaering/goxmldsig) with [`russellhaering/gosaml2`](https://github.com/russellhaering/gosaml2) | **chosen.** About 4,000 lines in all, only the service-provider side, no HTTP layer, no session, no store. Three small dependencies (`beevik/etree`, `jonboulle/clockwork`, `mattermost/xml-roundtrip-validator`). Both are maintained: the pinned versions are the latest (gosaml2 v0.12.0, goxmldsig v1.6.1). |
+| [`crewjam/saml`](https://github.com/crewjam/saml) | Both sides in one module, with middleware, sessions and a JWT library that Tugra does not need. More surface to audit and to keep current; it has had advisories for the handling of signed content (for example GO-2026-6909, a `NameID` in a foreign namespace). |
+| Our own on `encoding/xml` and `crypto` | Canonicalization, reference resolution and the parser mutations of `encoding/xml` would all be ours. No. |
+
+**Audit state.** Neither library has a published audit that we know of. Both have fuzz targets in their repositories and a security policy. The versions are pinned at or above every fix of the published advisories: goxmldsig 1.1.0 (CVE-2020-15216, a signature validation bypass), gosaml2 0.6.0 (CVE-2020-29509, `encoding/xml` parser differences that skip the check) and 0.5.0 (GHSA-5684-g483-2249, inherited from goxmldsig). `govulncheck` runs on every pull request, and `renovate` proposes updates. This is the dependency decision asked for in #329; the licenses are MIT, Apache-2.0 and BSD (`scripts/licenses/licenses.sh check`).
+
+**What the library does and does not do.** It canonicalizes and verifies a signature against a set of trusted certificates, and returns the signed element, re-parsed from the canonical bytes, so what is read afterwards is what was signed. It checks the version, the issuer, the status, the recipient and a destination that is present. It does not: refuse a response that has two assertions or an assertion that is not a child of the response, require a destination, require `InResponseTo`, require an audience restriction (it only sets a flag), check the end of the conditions with any tolerance, or refuse SHA-1. We test the bypasses that are known and add these rules ourselves, in `internal/saml`.
+
+### What Tugra checks around the library
+
+In this order; the first failure ends the sign-in. Each has tests in the corpus.
+
+1. **Before the library sees the document.** Base64 text of at most 512 KiB (the POST binding is the XML itself, a compressed document is refused). The XML is read once with `encoding/xml`: no DTD, no entity, no processing instruction other than the XML declaration, UTF-8 only, at most 64 levels and 20,000 elements. Exactly one `Response` and exactly one `Assertion` anywhere in the document (this is what stops the wrapping attacks that hide a second assertion in `Extensions`, `Advice` or a signature `Object`), no `EncryptedAssertion` (not supported), no repeated `ID` or `Id` value, at least one and at most two signatures, and no signature or digest method but RSA or ECDSA with SHA-256, SHA-384 or SHA-512. SHA-1 is refused.
+2. **The signature**, by the library, against the signing certificates stored for the provider, any of them (a rollover has two for a while). The certificate inside `KeyInfo` is only a hint: it has to equal a stored one, and it has to be valid now. The response is accepted if the response is signed or the assertion is, and the assertion read is the signed one.
+3. **The content**, from the signed element only: the issuer of the response and of the assertion equals the entity id in the stored metadata; the status is success; the **destination is present and equals our assertion consumer service address**, and so is the recipient of the subject confirmation; **`InResponseTo` of the response and of the subject confirmation equals the id of the request that this browser started** (a response without it is refused, which is also how an IdP-initiated sign-in is refused); the subject confirmation is `bearer` and has not ended; the conditions have a `NotOnOrAfter`, `NotBefore` if present has begun, the window is at most 24 hours, and **every audience restriction names the entity id of this provider**. A tolerance of 60 seconds is used for the clocks. The name identifier is trimmed and has no control character and at most 512 bytes. Attribute values that are longer than 2,048 bytes are dropped.
+4. **Replay.** The id of the assertion is recorded in a table of PostgreSQL (not in memory: a second replica must refuse it too) with its end time plus the tolerance; a second use fails. The state of the flow is also single use.
+
+Comments in text: Go reads all the text of an element, and the canonical form that is signed has no comments, so `ada@example<!-- -->.com` is read as `ada@example.com`, the signed text, and a comment that hides text from a parser that reads the first text node only (`ada@example.com<!---->.evil`) changes the signed text and fails the signature. Both are tests.
+
+### The corpus
+
+`internal/saml/response_test.go` builds responses with a test identity provider (`internal/saml/samltest`, the same library signs them): valid with a signed assertion, a signed response, both, ECDSA, SHA-512 and a rollover of two certificates; and refused for tampering with the name, an attribute or the audience (in both signing modes), an unsigned response, SHA-1, a key that is not stored, an expired certificate, wrong issuer, audience, destination and recipient, a missing destination or `InResponseTo`, another request, expired, not yet valid, a window that is too long, a failed status, an external and an internal entity, a DOCTYPE, a processing instruction, nesting, element count, size, an encrypted assertion, and **the wrapping family**: an evil assertion before or after the signed one, the signed one inside `Advice` of the evil one, inside `Extensions`, inside a signature `Object` next to an evil assertion with the same `ID`, a signed response with an extra unsigned assertion, the signature of one assertion copied into another (also with the reference changed), a duplicate `ID`, an assertion as the root. A mutation check (the assertion count removed) fails the corpus. Fuzz targets: `FuzzValidate` (nothing is accepted for another subject than the signed one) and `FuzzParseIdPMetadata`.
+
+### Provider settings
+
+A SAML provider is a row of the table of the identity providers, with the same slug as an OpenID Connect provider (`google` and `apple` stay reserved), in the same space of keys: the sign-in URL, `idp_hint`, the `idp` claim, the audit details, `identities.provider` and the user's linked accounts are as they are. Its type is `saml`. A tenant has at most 10 SAML providers, besides 10 OpenID Connect ones. The type is chosen when it is created and does not change.
+
+| Setting | Rule |
+|---|---|
+| `metadata_url` or `metadata_xml` | one of the two. The URL is `https`, fetched with `internal/egress` (purpose `saml`: port 443, no redirects, no proxy, 256 KiB, 5 seconds, the same address rules as OpenID Connect, `outbound_allowed_hosts` for the exceptions). The XML is the document pasted. The document is parsed when the provider is saved, and what is kept is the entity id of the IdP, its single sign-on address (the HTTP-Redirect binding), its signing certificates (up to 5), `validUntil` and the time of the fetch. A federation document (`EntitiesDescriptor`), a metadata without a redirect binding or without a signing certificate, and a metadata that has expired are refused. The signature of the metadata document is not checked: the administrator vouches for the address or the text. |
+| `entity_id` | the entity id of Tugra for this provider, which is the audience. Required. The panel proposes the address of the metadata endpoint. |
+| `email_attribute`, `name_attribute`, `subject_attribute` | the names of the attributes that carry the address, the display name and the subject. The default for the address is the format `emailAddress` of the name identifier, then `email`, `mail`, `emailaddress` and the usual claim URIs of ADFS, Entra and the LDAP object identifier. The subject is the name identifier unless `subject_attribute` is set. A name identifier of the format `transient` is refused as a subject: it changes with every sign-in. |
+| `enabled`, `allow_sign_up`, `allowed_domains`, `default_roles`, `button_label`, `link_by_email`, `email_trust` | as for a generic OpenID Connect provider (#328, #339). |
+
+The issuer of the generic provider is the entity id of the IdP here: it is stored in `user_identities.issuer` when an identity is linked, a sign-in at a provider whose entity id is another one is refused (`issuer_changed`), and the API refuses to change it while people have identities there.
+
+**The address is not verified by default.** A SAML response has no `email_verified`. With `email_trust: claim` (the default) the address of an assertion is never verified, so a response can sign in a person whose identity is linked already, and nothing else. `email_trust: allowed_domains` is the administrator saying that the identity provider is the authority for those domains; then a person with such an address can be linked (`link_by_email`, with its own rules) and created (`allow_sign_up`). The rules of the account takeover from #328 apply without change.
+
+### The flow
+
+- **Start** is the existing `GET <issuer>/login/social/<slug>?request=…&origin=…`, so the button, `idp_hint` and the account page need no new path. Tugra stores a one-time state with the id of the request (random, 128 bits), the binding cookie hash and the sealed request, then redirects to the single sign-on address of the IdP with `SAMLRequest` (deflated, base64, HTTP-Redirect) and `RelayState` set to the state. `ForceAuthn` is set when the request asks to sign in again. When the metadata is more than 12 hours old and has a URL, it is fetched again first, and the stored entity id must not change.
+- **The assertion consumer service** is `POST <issuer>/login/saml/<slug>/acs` (`/t/<tenant>/login/saml/<slug>/acs`). It is a cross-site POST, so a cookie with `SameSite=Lax` does not come with it. It does what the callback of Apple does with `form_post`: **the first step uses the state, not the cookie**. It consumes the state named by `RelayState` (a value that is not a state is refused, and it is never a redirect: there is no open redirect through it), validates the response against the request id in the state, records the assertion id, resolves the user with the shared rules (`ResolveSocialPolicy`, `LinkIdentity` for the account page), and issues a ticket that holds the binding hash. **The second step**, the existing `continue` redirect (same site, so the cookie comes), checks the binding cookie against the ticket and only then signs the person in. Whoever posts a stolen response in another browser gets a ticket that nobody can use.
+- The second factor, `amr` (`fed`) and `idp` (the slug) are as for the other providers. Linking on the account page uses the same flow in link mode.
+- **IdP-initiated sign-in is not supported**, so there is no setting for it: it needs a response without a request to bind it to, which is what a login-CSRF attack uses. A response without `InResponseTo` is refused.
+- Single logout is out of scope. Signing out of Tugra does not sign out of the IdP.
+
+### Storage and the previous release
+
+One expand-only migration: a `saml` flag and the settings above are added to `identity_providers` with defaults, the replay table `saml_assertions (tenant_id, provider, assertion_hash, expires_at)` is created (expired rows are deleted by the maintenance job that deletes expired one-time tokens), and the metadata and the signing certificates are stored as they are (public). The previous release does not read the columns and lists no SAML provider: its query for the sign-in page needs a client secret and an issuer that are empty for it. The private key that signs requests (the third step) is stored encrypted with the encryption key like the other secrets, and takes part in the key rotation.
+
+### Metadata of Tugra, signed requests (third step)
+
+`GET /t/<tenant>/saml/<slug>/metadata` is the metadata of Tugra as a service provider: entity id, the assertion consumer service with the POST binding, `WantAssertionsSigned`, and the signing certificate when requests are signed. The endpoint needs no login. It does not say whether the provider is enabled. Signed requests are an option of the provider (`sign_requests`): Tugra makes a key pair (ECDSA P-256), keeps the key encrypted, signs the query of the redirect (`SigAlg` and `Signature`) and publishes the certificate in the metadata. Turning it off deletes the key.
+
+### Management API, file and panel
+
+The routes of `/identity-providers/{provider}` take a slug; the body has `type: "saml"`. `POST /identity-providers/{provider}/test` fetches and parses the metadata again (SAML) and updates the stored data. The file has `type: saml`. The panel has a screen like the one of OpenID Connect, with the certificates (fingerprint and end date) and the SP data to give to the IdP. Audit: `idp.update` and `idp.test` as for the others, without secrets or addresses in the details; the sign-in events carry `via: social`, `idp: <slug>` and a reason that is one of the classes above (`signature_invalid`, `assertion_replayed`, …). Metrics: the label `provider` of the sign-in counters gets the value `saml`; the egress counter has the purpose `saml` already.
+
+### Limits, in one place
+
+Response 512 KiB, metadata 256 KiB, 20,000 elements, 64 levels, 5 certificates, 10 SAML providers for each tenant, assertion window 24 hours, 60 seconds of tolerance, name identifier 512 bytes, attribute value 2,048 bytes, metadata refresh after 12 hours, one request id for each start (ten minutes, like the state).
+
+### What stays out
+
+IdP-initiated sign-in, single logout, encrypted assertions, the artifact binding, the POST binding for the request, signed metadata of the IdP, federation documents, SAML as an identity provider for applications, and mapping of group attributes to roles (use `default_roles`).
