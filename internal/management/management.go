@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/panelsession"
@@ -314,7 +315,10 @@ func (a *Authenticator) AuthorizeTenant(w http.ResponseWriter, r *http.Request, 
 		p, ok = a.authorizePanel(w, r, permission)
 	} else {
 		realm := tenant
-		if tenant == "" || unverifiedIssuer(r) == publicURL+"/system" {
+		// An id that cannot name a tenant must not reach the database, where
+		// it could fail; only a system token can pass, and the handler then
+		// answers 404.
+		if tenant == "" || !identity.WellFormedTenantID(tenant) || unverifiedIssuer(r) == publicURL+"/system" {
 			realm = directory.SystemTenant
 		}
 		issuer := publicURL + "/t/" + realm
