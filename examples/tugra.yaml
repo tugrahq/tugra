@@ -34,6 +34,7 @@ tenants:
       token_metadata_claims: [department]   # user metadata keys that go into tokens
       mfa: optional              # off (default) | optional | required; see docs/installation.md#turn-on-mfa
       account_page: on           # on (default) | off: built-in account page at /t/<tenant>/account; docs/tokens.md#account-page
+      token_claims: roles_and_permissions   # or roles_only: tokens carry roles, no permissions claim; docs/tokens.md#roles-only
       security_notices: on       # on (default) | off: email on changes of password, second factor, address; docs/tokens.md#security-notices
       page_title: Acme Inc                  # title of the built-in pages
       # logo: ${file:/etc/tugra/logo.uri}   # data:image/png;base64,... (PNG or JPEG, at most 32 KiB)

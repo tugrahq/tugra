@@ -379,6 +379,37 @@ func TestUserInfo(t *testing.T) {
 	}
 }
 
+func TestRolesOnlyLeavesThePermissionsOutOfIDTokenAndUserInfo(t *testing.T) {
+	f := newAuthFixture(t)
+	f.grant(t)
+	settings, err := directory.GetSettings(context.Background(), f.pool, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.TokenClaims = directory.TokenClaimsRolesOnly
+	if err := directory.UpdateSettings(context.Background(), f.pool, "acme", settings); err != nil {
+		t.Fatal(err)
+	}
+	res := f.signIn(t, "web", "openid profile email offline_access")
+	access := res.body["access_token"].(string)
+	check := func(name string, c map[string]any) {
+		t.Helper()
+		if _, ok := c["permissions"]; ok || !reflect.DeepEqual(c["roles"], []any{"accountant"}) || c["name"] != "Ada" {
+			t.Errorf("%s: %v", name, c)
+		}
+	}
+	check("access token", f.claims(t, "acme", access))
+	check("ID token", claimsOf(t, res.body["id_token"].(string)))
+	info := f.userinfo(t, "acme", http.MethodGet, bearer(access))
+	check("UserInfo", info.body)
+	refreshed := f.exchange(t, "acme", "web", f.secrets["acme/web"], url.Values{"grant_type": {"refresh_token"}, "refresh_token": {res.body["refresh_token"].(string)}})
+	if refreshed.status != http.StatusOK {
+		t.Fatalf("refresh: %d %v", refreshed.status, refreshed.body)
+	}
+	check("refreshed access token", f.claims(t, "acme", refreshed.body["access_token"].(string)))
+	check("refreshed ID token", claimsOf(t, refreshed.body["id_token"].(string)))
+}
+
 func TestUserInfoRefusesWhatIsNotASignIn(t *testing.T) {
 	f := newAuthFixture(t)
 	f.grant(t)

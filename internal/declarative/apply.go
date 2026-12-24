@@ -254,6 +254,7 @@ func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSet
 		MfaPolicy:            string(s.MFA),
 		SecurityNotices:      string(s.SecurityNotices),
 		AccountPage:          string(s.AccountPage),
+		TokenClaims:          string(s.TokenClaims),
 	}
 }
 
@@ -652,6 +653,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		}
 		if s.AccountPage != string(directory.AccountPageOn) {
 			field("account_page", s.AccountPage)
+		}
+		// Left out at the default, for the same reason.
+		if s.TokenClaims != string(directory.TokenClaimsFull) {
+			field("token_claims", s.TokenClaims)
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {

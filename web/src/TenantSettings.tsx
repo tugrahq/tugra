@@ -55,6 +55,7 @@ function Sections(props: { ctx: Context; settings: TenantSettings; canWrite: boo
       <MfaSection {...common} />
       <SwitchSection {...common} {...noticesSwitch} />
       <SwitchSection {...common} {...accountSwitch} />
+      <SwitchSection {...common} {...permissionsSwitch} />
       {ctx.caller.system && <KeySection tenant={ctx.tenant} />}
     </>
   );
@@ -445,7 +446,7 @@ function PillValue(props: { on: boolean; word: string; help: string }) {
 
 interface SwitchKind {
   title: string;
-  name: "securityNotices" | "accountPage";
+  name: "securityNotices" | "accountPage" | "tokenPermissions";
   /** What the setting does, for each value. */
   help: Record<Switch, string>;
   /** Added to the value line for the system realm, if it differs. */
@@ -469,6 +470,15 @@ export const accountSwitch: SwitchKind = {
     off: "The built-in account page is not served. The second factor page is not affected.",
   },
   systemNote: "The system realm has no browser pages, so this has no effect there.",
+};
+
+export const permissionsSwitch: SwitchKind = {
+  title: "Permissions in tokens",
+  name: "tokenPermissions",
+  help: {
+    on: "Access tokens, ID tokens and UserInfo carry the roles and the permissions of the user.",
+    off: "Tokens carry the roles only and no permissions claim, which keeps them small. The application resolves permissions from the roles. Tokens for the management API keep their permissions.",
+  },
 };
 
 /** A setting that is on or off. Locked settings are shown with the reason and cannot be changed. */

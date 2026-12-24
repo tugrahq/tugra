@@ -264,6 +264,7 @@ type Tenant struct {
 	MfaPolicy            string
 	SecurityNotices      string
 	AccountPage          string
+	TokenClaims          string
 }
 
 type TotpFactor struct {

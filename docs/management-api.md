@@ -147,10 +147,11 @@ An identity is the account of a person at a provider, linked to a user. It is li
 `mfa` is `off`, `optional` or `required`, `off` for a new tenant. A request without `mfa` keeps the current value, and the answer shows it, so a caller that does not know the field cannot turn MFA off by replacing the settings. Another value is `400 invalid_request`.
 
 - A tenant administrator with `tugra:settings:write` sets the policy of their tenant only. The system realm needs a token of the system realm: a tenant token for `/tenants/system/...` is `401`.
-- Settings that the configuration file defines answer `409 managed_by_configuration`, `mfa`, `security_notices` and `account_page` included.
+- Settings that the configuration file defines answer `409 managed_by_configuration`, `mfa`, `security_notices`, `account_page` and `token_claims` included.
 - Every change is a `settings.update` event with the policy before and after, see [audit.md](audit.md).
 - `security_notices` is `on` or `off`, `on` for a new tenant. It says whether users get an email when their password, second factor or email address changes, or when someone else ends all their sessions, see [Security notices](tokens.md#security-notices). Like `mfa`, a request without it keeps the current value, and the answer shows it, so a caller that does not know the field cannot turn the notices off. The `settings.update` event has `security_notices`, the value in force after the change. Another value is `400 invalid_request`.
 - `account_page` is `on` or `off`, `on` for a new tenant. It says whether the tenant serves the built-in [account page](tokens.md#account-page). A request without it keeps the current value, like `security_notices`, and the answer shows it. The `settings.update` event has `account_page`. Another value is `400 invalid_request`.
+- `token_claims` is `roles_and_permissions` or `roles_only`, `roles_and_permissions` for a new tenant. With `roles_only`, access tokens, ID tokens and UserInfo carry the roles and no `permissions` claim, see [Roles only](tokens.md#roles-only). A request without it keeps the current value, like `security_notices`, and the answer shows it. The `settings.update` event has `token_claims`. Another value is `400 invalid_request`.
 - What `required` does to open sessions, and how to roll it out, is in [Turn on MFA](installation.md#turn-on-mfa).
 
 ## Second factor
