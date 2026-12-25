@@ -87,11 +87,11 @@ A check that is slow, or that can flake, does not belong in the first layer: a f
 The `test` job includes `TestTwoReplicas` (`cmd/tugra`), which races two instances on one database. The `conformance` job of `nightly.yml` runs the OpenID conformance suite every night and when the workflow is started by hand (`gh workflow run nightly.yml --ref <branch>`), so it is not a required check. Run it locally with Docker, openssl and Python 3:
 
 ```sh
-scripts/conformance/run.sh          # Config OP and Basic OP, a few minutes
+scripts/conformance/run.sh          # Config OP, Basic OP and the two logout plans, about 20 minutes
 scripts/conformance/run.sh oidcc-refresh-token   # one test
 ```
 
-Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release.
+Run it after a change to the authorization, token, UserInfo or sign-in code. A test that does not pass has to be listed with its reason in `scripts/conformance/expected.json`. `KEEP=1` leaves the containers up, with the logs of the suite at `https://127.0.0.1:18443`; remove them with `docker compose -p tugra-conformance down -v`. The tests that end in `REVIEW` upload screenshots, which a maintainer looks at there before a release. The log package of each plan (the zip that the suite exports) is saved in `conformance-logs/` (`LOG_DIR` changes it), and the nightly job keeps it as an artifact. [docs/certification.md](docs/certification.md) says what to do with it.
 
 The `clients` job of `nightly.yml` signs in with real OpenID clients, one entry of the matrix each: Grafana (the configuration of [docs/guides/grafana.md](docs/guides/grafana.md)), Gitea, oauth2-proxy, and small relying parties built with go-oidc and `x/oauth2`, `openid-client` and Authlib (`test/clients/go`, `node` and `python`, with pinned versions). Everything runs in local containers and a scripted browser; a failure keeps the pages and the container logs as an artifact. Run one entry locally with Docker, openssl and Python 3 (and Go, Node or pip for a library):
 

@@ -378,6 +378,22 @@ func wantNoRedirectPage(t *testing.T, res reply) {
 	}
 }
 
+// A state without an application is bound to the token of the page, so the form
+// has to send it back (the conformance test oidcc-rp-initiated-logout-only-state).
+func TestLogoutConfirmationWithOnlyAState(t *testing.T) {
+	f := newAuthFixture(t)
+	in := f.signedIn(t, "web")
+	page := f.logout(t, "acme", url.Values{"state": {"abc"}}, withCookie(in.cookie))
+	wantNoRedirectPage(t, page)
+	res := f.logoutPost(t, "acme", formOf(t, page.body), withCookie(in.cookie), sameSite)
+	if res.StatusCode != http.StatusOK || res.Header.Get("Location") != "" || !strings.Contains(res.body, "signed out") {
+		t.Fatalf("%d\n%s", res.StatusCode, res.body)
+	}
+	if !f.ssoEnded(t, in.ssoID) {
+		t.Error("the session is still open")
+	}
+}
+
 func TestLogoutConfirmationLinksToTheAccountPage(t *testing.T) {
 	f := newAuthFixture(t)
 	in := f.signedIn(t, "web")

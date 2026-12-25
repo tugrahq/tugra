@@ -21,3 +21,4 @@ coverage.out
 # Python bytecode, never committed (Scorecard flags it as a binary).
 __pycache__/
 *.pyc
+/conformance-logs/

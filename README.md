@@ -134,6 +134,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Audit events](docs/audit.md)
 - [Declarative configuration](docs/declarative-config.md)
 - [Design decisions](docs/decisions.md)
+- [OpenID conformance and the plan for certification](docs/certification.md)
 - [Example configuration](examples/tugra.yaml)
 
 ## Contributing

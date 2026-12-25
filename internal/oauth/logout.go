@@ -370,6 +370,10 @@ func (e *LogoutEndpoint) record(r *http.Request, tenant string, user pgtype.UUID
 // token returns the token of the confirmation form for the sign-in of the
 // browser and what the form carries.
 func (e *LogoutEndpoint) token(tenant string, browser pgtype.UUID, client, redirect, state string) string {
+	// The form carries the state only with an address, so the token binds it only then.
+	if redirect == "" {
+		state = ""
+	}
 	return e.csrf.Token(tenant, bound(browser, clientOf(client, redirect), redirect, state))
 }
 
