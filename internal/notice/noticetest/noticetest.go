@@ -21,10 +21,15 @@ import (
 
 // Inbox is the SMTP server that the notices go to.
 type Inbox struct {
-	queue  *mail.Queue
-	store  *mail.Store
-	server *mailtest.Server
+	queue    *mail.Queue
+	store    *mail.Store
+	server   *mailtest.Server
+	notifier *notice.Notifier
 }
+
+// Notifier is the notifier that the recorder uses, for a flow that tells it
+// about more than audit events.
+func (i *Inbox) Notifier() *notice.Notifier { return i.notifier }
 
 // Queue is the queue that sends the notices. Other flows of a test may use it,
 // and the server of the Inbox gets what they send.
@@ -58,8 +63,9 @@ func Attach(t testing.TB, pool *pgxpool.Pool, recorder *audit.Recorder) *Inbox {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 		}},
 	})
-	recorder.Notify = notice.New(notice.Options{Pool: pool, Queue: queue, Logger: logger}).Observe
-	return &Inbox{queue: queue, store: store, server: server}
+	notifier := notice.New(notice.Options{Pool: pool, Queue: queue, Logger: logger})
+	recorder.Notify = notifier.Observe
+	return &Inbox{queue: queue, store: store, server: server, notifier: notifier}
 }
 
 // Messages delivers what is queued and returns every message so far.

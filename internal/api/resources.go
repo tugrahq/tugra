@@ -224,6 +224,8 @@ func getSettings(c *call) (any, error) {
 		PersonalAccessTokenMaxDays:        s.PersonalTokenMaxDays,
 		PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
 
+		SuspiciousSignIn: string(s.SuspiciousSignIn),
+
 		PageTitle: s.PageTitle, Logo: s.Logo,
 		Locked: locked,
 	}, nil
@@ -266,6 +268,8 @@ func putSettings(c *call) (any, error) {
 		PersonalTokenMaxDays:        in.PersonalAccessTokenMaxDays,
 		PersonalTokenPasswordChange: directory.PersonalTokenPasswordPolicy(in.PersonalAccessTokenPasswordChange),
 
+		SuspiciousSignIn: directory.SuspiciousSignInPolicy(in.SuspiciousSignIn),
+
 		Branding: directory.Branding{PageTitle: in.PageTitle, Logo: in.Logo},
 	})
 	if err != nil {
@@ -276,7 +280,7 @@ func putSettings(c *call) (any, error) {
 		in.MFA = string(previous)
 	}
 	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
-	if in.SecurityNotices == "" || in.AccountPage == "" || in.TokenClaims == "" || in.PersonalAccessTokens == "" || in.PersonalAccessTokenMaxDays == nil || in.PersonalAccessTokenPasswordChange == "" {
+	if in.SecurityNotices == "" || in.AccountPage == "" || in.TokenClaims == "" || in.PersonalAccessTokens == "" || in.PersonalAccessTokenMaxDays == nil || in.PersonalAccessTokenPasswordChange == "" || in.SuspiciousSignIn == "" {
 		// Also a request without them must show the values that are in force.
 		now, err := directory.GetSessionSettings(c.ctx(), c.pool, c.tenant)
 		if err != nil {
@@ -290,7 +294,9 @@ func putSettings(c *call) (any, error) {
 			in.PersonalAccessTokenMaxDays = now.PersonalTokenMaxDays
 		}
 		in.PersonalAccessTokenPasswordChange = cmp.Or(in.PersonalAccessTokenPasswordChange, string(now.PersonalTokenPasswordChange))
+		in.SuspiciousSignIn = cmp.Or(in.SuspiciousSignIn, string(now.SuspiciousSignIn))
 	}
+	c.details["suspicious_sign_in"] = in.SuspiciousSignIn
 	c.details["security_notices"], c.details["account_page"], c.details["token_claims"] = in.SecurityNotices, in.AccountPage, in.TokenClaims
 	c.details["personal_access_tokens"], c.details["personal_access_token_max_days"], c.details["personal_access_token_password_change"] = in.PersonalAccessTokens, *in.PersonalAccessTokenMaxDays, in.PersonalAccessTokenPasswordChange
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)

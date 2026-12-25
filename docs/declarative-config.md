@@ -6,7 +6,7 @@ This is not a continuous GitOps reconciler. Tugra reads the file when it starts.
 
 ## Status
 
-Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `security_notices`, `account_page`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), [identity providers](#identity-providers), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
+Tugra reads the file at startup, checks it, and applies it. A file that is wrong stops startup before anything changes. Supported are tenants, tenant settings (`refresh_token_idle_ttl`, `refresh_token_max_ttl`, `sso_session_idle_ttl`, `sso_session_max_ttl`, `invitation_ttl`, `token_metadata_claims`, `mfa`, `security_notices`, `account_page`, `suspicious_sign_in`, `page_title`, `logo`; the last two are [branding](tokens.md#branding)), the same settings for the system realm in `system.settings`, [SMTP settings](#smtp), [identity providers](#identity-providers), permissions, roles, and clients with all their settings, including those for OpenID Connect (see below). The other keys of the format are errors until a version supports them: `password_min_length` and `access_token_ttl`.
 
 A client can have these settings for OpenID Connect. They follow the same rules as in the management API, which [tokens.md](tokens.md#client-capabilities) lists, and they need the `authorization_code` grant. The authorization endpoint answers requests of such a client, and the token endpoint redeems its codes.
 
@@ -105,6 +105,17 @@ tenants:
   - id: acme
     settings:
       account_page: off
+```
+
+## Unusual sign-ins
+
+`suspicious_sign_in` is `off` (the default), `notify` or `step_up`, a setting of a tenant and of the system realm. See [Unusual sign-ins](tokens.md#unusual-sign-ins). Like `mfa`, the API cannot change the value while the tenant is in the file, a key that is left out is `off`, and any other value stops startup.
+
+```yaml
+tenants:
+  - id: acme
+    settings:
+      suspicious_sign_in: notify
 ```
 
 ## Personal access tokens

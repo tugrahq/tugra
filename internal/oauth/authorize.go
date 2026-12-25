@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -26,6 +27,7 @@ import (
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 )
 
 // AuthorizePath is the authorization endpoint below the issuer of a tenant.
@@ -57,7 +59,11 @@ type AuthorizeOptions struct {
 	// Providers returns the names of the providers that the tenant offers, for
 	// idp_hint. Without it no hint is accepted.
 	Providers func(ctx context.Context, tenant string) ([]string, error)
-	Logger    *slog.Logger
+	// Watch, if set, asks whether a session that would be reused has to be
+	// confirmed again with the second factor, because the browser is in a
+	// context that the user has not used before (the setting step_up).
+	Watch  *suspicious.Detector
+	Logger *slog.Logger
 }
 
 // AuthorizeEndpoint answers authorization requests of every tenant. The system
@@ -148,6 +154,19 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 		usable = step == login.StepNone
 		secondFactorMissing = !usable
 	}
+	// With step_up, a session that has the second factor is not reused from a
+	// network or browser that the user has not signed in from before: the user
+	// signs in again, and gives the factor again. A user without a factor has
+	// nothing to give.
+	if usable && session.UsedSecondFactor() {
+		stepUp, err := e.stepUp(ctx, tenant, session.UserID)
+		if err != nil {
+			e.fail(w, r, tenant, req, "cannot read the sign-in context", err)
+			return
+		}
+		usable = !stepUp
+		secondFactorMissing = stepUp
+	}
 	switch {
 	case usable:
 		if err := e.o.SSO.Touch(ctx, tenant, session.ID); err != nil {
@@ -167,6 +186,17 @@ func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, te
 	default:
 		e.signIn(w, r, tenant, issuerURL, req, hinted)
 	}
+}
+
+// stepUp says whether the second factor has to be given again for a session
+// that has it.
+func (e *AuthorizeEndpoint) stepUp(ctx context.Context, tenant string, user pgtype.UUID) (bool, error) {
+	unfamiliar, err := e.o.Watch.StepUp(ctx, tenant, user)
+	if err != nil || !unfamiliar {
+		return false, err
+	}
+	step, err := e.o.Second.Needs(ctx, tenant, user)
+	return step == login.StepVerify, err
 }
 
 // Continue goes on with a request after the sign-in page has signed the user

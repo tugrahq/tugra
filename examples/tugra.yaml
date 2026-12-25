@@ -9,6 +9,7 @@ system:
   # settings:                      # same keys as a tenant; replaces the settings of the system realm and locks them
   #   mfa: optional                # off | optional | required, see docs/installation.md#turn-on-mfa
   #   security_notices: on         # on (default) | off, see docs/tokens.md#security-notices
+  #   suspicious_sign_in: off      # off (default) | notify | step_up, see docs/tokens.md#unusual-sign-ins
   # smtp:                          # sends the mail of every tenant without its own
   #   host: smtp.example.com
   #   port: 587                    # STARTTLS; 465 means implicit TLS

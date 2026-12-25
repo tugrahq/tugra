@@ -135,3 +135,31 @@ tenants:
 		t.Errorf("%v", r.body)
 	}
 }
+
+func TestSuspiciousSignInSetting(t *testing.T) {
+	f := newFixture(t)
+	acme := "/tenants/acme/settings"
+	if r := f.expect(t, 200, f.root, "GET", acme, nil); r.body["suspicious_sign_in"] != "off" {
+		t.Errorf("default %v", r.body)
+	}
+	for _, mode := range []string{"notify", "step_up", "off"} {
+		if r := f.expect(t, 200, f.root, "PUT", acme, with(map[string]any{"suspicious_sign_in": mode})); r.body["suspicious_sign_in"] != mode {
+			t.Errorf("%s: %v", mode, r.body)
+		}
+		if r := f.expect(t, 200, f.root, "GET", acme, nil); r.body["suspicious_sign_in"] != mode {
+			t.Errorf("%s read back: %v", mode, r.body)
+		}
+	}
+	f.expect(t, 200, f.root, "PUT", acme, with(map[string]any{"suspicious_sign_in": "notify"}))
+	// A body without the field keeps it.
+	f.expect(t, 200, f.root, "PUT", acme, with(map[string]any{"refresh_idle_seconds": 7200}))
+	if r := f.expect(t, 200, f.root, "GET", acme, nil); r.body["suspicious_sign_in"] != "notify" {
+		t.Errorf("an old body changed the setting: %v", r.body)
+	}
+	for _, bad := range []any{"sometimes", "NOTIFY", 1, true} {
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", acme, with(map[string]any{"suspicious_sign_in": bad}))
+	}
+	if r := f.expect(t, 200, f.globex, "GET", "/tenants/globex/settings", nil); r.body["suspicious_sign_in"] != "off" {
+		t.Errorf("globex %v", r.body)
+	}
+}

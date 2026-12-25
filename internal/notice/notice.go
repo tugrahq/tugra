@@ -175,6 +175,29 @@ func (n *Notifier) EmailChanged(ctx context.Context, tenant string, user pgtype.
 	n.send(ctx, tenant, user, emailChanged, old)
 }
 
+// unusualSignIn is the notice of a sign-in from a context that the user has not
+// used before. It names the browser family and the network, never the address.
+func unusualSignIn(network, browser string) what {
+	text := "Your account was used to sign in from a network or browser that it has not been used from before."
+	if browser != "" {
+		text += " Browser: " + browser + "."
+	}
+	if network != "" {
+		text += " Network: " + network + " (approximate)."
+	}
+	return what{"notice_unusual_sign_in", "New sign-in to your account", text + " You can see and end your sessions on your account page."}
+}
+
+// UnusualSignIn queues the notice of an unusual sign-in. network is the range
+// of the client address as the detector keeps it, and browser a family such as
+// "Firefox on Linux"; both may be empty. It is the Notice of suspicious.Options.
+func (n *Notifier) UnusualSignIn(ctx context.Context, tenant string, user pgtype.UUID, network, browser string) {
+	if n == nil {
+		return
+	}
+	n.send(ctx, tenant, user, unusualSignIn(network, browser), "")
+}
+
 func (n *Notifier) send(ctx context.Context, tenant string, user pgtype.UUID, w what, address string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()

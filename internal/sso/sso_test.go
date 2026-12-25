@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/dbtest"
@@ -22,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/token"
 )
 
@@ -779,5 +781,37 @@ func TestForgetClearsTheCookie(t *testing.T) {
 	}
 	if f.sso.Cookies().Name() != "__Secure-tugra_sso" {
 		t.Error("cookie name")
+	}
+}
+
+// A browser sign-in is watched once the session exists, and a session that is
+// only read is not a sign-in.
+func TestEstablishIsWatched(t *testing.T) {
+	f := newFixture(t)
+	f.exec(t, "UPDATE tenants SET suspicious_sign_in = 'notify' WHERE id = 'acme'")
+	logger := slog.New(slog.DiscardHandler)
+	f.sso.WatchSignIns(suspicious.New(suspicious.Options{Pool: f.pool, Audit: audit.NewRecorder(f.pool, logger), Logger: logger}))
+	in := func(ip string) *http.Request {
+		rec := httptest.NewRecorder()
+		c := suspicious.WithClient(ctx, suspicious.ParseClient(ip, "Mozilla/5.0 (X11; Linux x86_64; rv:1) Firefox/1"))
+		if _, err := f.sso.Establish(c, rec, "acme", f.user.ID); err != nil {
+			t.Fatal(err)
+		}
+		return requestWith(t, rec)
+	}
+	in("203.0.113.5")
+	r := in("203.0.113.9")
+	if _, err := f.find(r); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM audit_events WHERE action = 'signin.unusual'"); n != 0 {
+		t.Fatalf("%d events for a known network", n)
+	}
+	in("198.51.100.9")
+	if n := f.count(t, "SELECT count(*) FROM audit_events WHERE action = 'signin.unusual'"); n != 1 {
+		t.Errorf("%d events", n)
+	}
+	if n := f.count(t, "SELECT count(*) FROM sign_in_contexts"); n != 2 {
+		t.Errorf("%d contexts", n)
 	}
 }

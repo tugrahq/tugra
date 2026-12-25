@@ -32,6 +32,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 )
 
 const (
@@ -109,6 +110,8 @@ type Options struct {
 	CSRFKeys [][]byte
 	Audit    *audit.Recorder
 	Logger   *slog.Logger
+	// Watch, if set, is told of every sign-in to the panel.
+	Watch *suspicious.Detector
 }
 
 // Service manages the panel sessions of every realm.
@@ -178,6 +181,7 @@ func (s *Service) Start(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	http.SetCookie(w, s.cookie(token, int(MaxLifetime.Seconds())))
+	s.o.Watch.SignedIn(ctx, realm, user, amr)
 	return Session{ID: row.ID, Realm: realm, UserID: user, AMR: slices.Clone(amr), CreatedAt: row.CreatedAt.Time, LastUsedAt: row.CreatedAt.Time}, nil
 }
 

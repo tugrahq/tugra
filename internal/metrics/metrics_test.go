@@ -250,3 +250,20 @@ func TestGenericProvidersUseTheOIDCLabel(t *testing.T) {
 		t.Error("a slug became a label")
 	}
 }
+
+func TestUnusualSignInsHaveFixedLabels(t *testing.T) {
+	m := metrics.New(nil)
+	m.UnusualSignIn("notify")
+	m.UnusualSignIn("step_up")
+	m.UnusualSignIn("whatever a caller sends")
+	out := scrape(t, m)
+	for _, want := range []string{
+		`tugra_unusual_sign_ins_total{action="notify"} 1`,
+		`tugra_unusual_sign_ins_total{action="step_up"} 1`,
+		`tugra_unusual_sign_ins_total{action="other"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+}

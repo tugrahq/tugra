@@ -13,9 +13,11 @@ import {
   saveSettings,
   getSettings,
   splitDuration,
+  suspiciousPolicies,
   toSeconds,
   units,
   type MfaPolicy,
+  type SuspiciousPolicy,
   type Switch,
   type TenantSettings,
   type Unit,
@@ -53,6 +55,7 @@ function Sections(props: { ctx: Context; settings: TenantSettings; canWrite: boo
       <BrandingSection {...common} />
       <LifetimesSection {...common} />
       <MfaSection {...common} />
+      <SuspiciousSection {...common} />
       <SwitchSection {...common} {...noticesSwitch} />
       <SwitchSection {...common} {...accountSwitch} />
       <SwitchSection {...common} {...permissionsSwitch} />
@@ -429,6 +432,60 @@ function MfaForm(props: Common & { close: () => void }) {
           />
         }
       />
+    </form>
+  );
+}
+
+// ---- Unusual sign-ins -----------------------------------------------------------
+
+export const suspiciousHelp: Record<SuspiciousPolicy, string> = {
+  off: "Nothing is done, and nothing is stored about the networks and browsers that users sign in from.",
+  notify:
+    "A user who signs in from a network or browser they have not used before, after the account has some history, gets an email without a link, and the audit log gets signin.unusual. Security notices have to be on for the email. The sign-in works as always.",
+  step_up:
+    "As notify, and where a second factor would be skipped, a user who has one has to give it: a single sign-on session is not reused from a network or browser the user has not signed in from before. At the password step a user with a factor is always asked, whatever the setting.",
+};
+
+function SuspiciousSection(props: Common) {
+  const current = props.settings.suspiciousSignIn;
+  return (
+    <Editable title="Unusual sign-ins" editable={props.editable} value={<PillValue on={current !== "off"} word={current} help={suspiciousHelp[current]} />}>
+      {(close) => <SuspiciousForm {...props} close={close} />}
+    </Editable>
+  );
+}
+
+function SuspiciousForm(props: Common & { close: () => void }) {
+  const current = props.settings.suspiciousSignIn;
+  const [choice, setChoice] = useState<SuspiciousPolicy>(current);
+  const action = useAction(props.onLocked);
+  return (
+    <form
+      className="panel wide"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void action.run(async () => void (await saveSettings(props.ctx.tenant, { suspiciousSignIn: choice }))).then((ok) => {
+          if (ok) {
+            props.close();
+            props.onSaved();
+          }
+        });
+      }}
+    >
+      <fieldset>
+        <legend>Unusual sign-ins</legend>
+        {suspiciousPolicies.map((p) => (
+          <label key={p} className="choice" htmlFor={`suspicious-${p}`}>
+            <input id={`suspicious-${p}`} type="radio" name="suspicious" checked={choice === p} onChange={() => setChoice(p)} />
+            <span>
+              <strong>{p}</strong>
+              <br />
+              <span className="muted">{suspiciousHelp[p]}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <SaveBar busy={action.busy} error={action.error} onCancel={props.close} save={<button type="submit" disabled={choice === current || action.busy}>Save</button>} />
     </form>
   );
 }

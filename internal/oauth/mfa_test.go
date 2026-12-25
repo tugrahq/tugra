@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/totp/totptest"
 )
 
@@ -426,4 +427,86 @@ func TestBrowserSignInRequestGoneAfterTheCode(t *testing.T) {
 	if done.StatusCode != http.StatusBadRequest || done.Header.Get("Location") != "" || ssoCookie(done) != nil || f.ssoCount(t) != 0 {
 		t.Errorf("%d", done.StatusCode)
 	}
+}
+
+// from sets the end user that a request seems to come from, as a proxy that the
+// server trusts would.
+func from(ip, agent string) func(*http.Request) {
+	return func(r *http.Request) {
+		r.Header.Set("X-Forwarded-For", ip)
+		r.Header.Set("User-Agent", agent)
+	}
+}
+
+const stepUpAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"
+
+func TestStepUpAsksForTheSecondFactorFromAnUnseenNetwork(t *testing.T) {
+	f := newAuthFixture(t)
+	f.withFactor(t)
+	f.setSuspicious(t, "step_up")
+	cookie, s := f.session(t, "acme", f.ada)
+	if _, err := f.sso.SetAMR(context.Background(), "acme", s.ID, []string{"pwd", "otp", "mfa"}); err != nil {
+		t.Fatal(err)
+	}
+	// Reused from the network that signed in: fine, also from the same /24.
+	home := func(ip string) func(*http.Request) {
+		return func(r *http.Request) { withCookie(cookie)(r); from(ip, stepUpAgent)(r) }
+	}
+	// The history comes from the sign-in that made the session.
+	ctx := suspicious.WithClient(context.Background(), suspicious.ParseClient("203.0.113.5", stepUpAgent))
+	f.watch.SignedIn(ctx, "acme", f.ada.ID, []string{"pwd", "otp", "mfa"})
+	_ = codeOf(t, f.get(t, "acme", valid(), home("203.0.113.77")))
+	// From elsewhere the session is not reused: the user signs in again.
+	res := f.get(t, "acme", valid(), home("198.51.100.8"))
+	if loc := res.location(t); loc.Path != "/t/acme/login" || codeOrEmpty(res) != "" {
+		t.Fatalf("a session was reused from an unseen network: %s", loc)
+	}
+	none := f.get(t, "acme", valid("prompt", "none"), home("198.51.100.8"))
+	wantError(t, none, "login_required")
+	if !strings.Contains(none.location(t).Query().Get("error_description"), "second factor") {
+		t.Errorf("description %q", none.location(t).Query().Get("error_description"))
+	}
+	// Another browser on the same network counts as unseen too.
+	other := func(r *http.Request) {
+		withCookie(cookie)(r)
+		from("203.0.113.5", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36")(r)
+	}
+	if loc := f.get(t, "acme", valid(), other).location(t); loc.Path != "/t/acme/login" {
+		t.Errorf("another browser: %s", loc)
+	}
+	// The question changed nothing that is stored.
+	if n := f.contexts(t); n != 1 {
+		t.Errorf("%d contexts", n)
+	}
+	// Notify does not ask, and neither does a session without a request context.
+	f.setSuspicious(t, "notify")
+	_ = codeOf(t, f.get(t, "acme", valid(), home("198.51.100.8")))
+}
+
+// A user without a factor has nothing to give: step_up leaves the session alone.
+func TestStepUpLeavesAUserWithoutAFactor(t *testing.T) {
+	f := newAuthFixture(t)
+	f.setSuspicious(t, "step_up")
+	cookie, s := f.session(t, "acme", f.ada)
+	if _, err := f.sso.SetAMR(context.Background(), "acme", s.ID, []string{"pwd", "mfa"}); err != nil {
+		t.Fatal(err)
+	}
+	f.watch.SignedIn(suspicious.WithClient(context.Background(), suspicious.ParseClient("203.0.113.5", stepUpAgent)), "acme", f.ada.ID, nil)
+	_ = codeOf(t, f.get(t, "acme", valid(), withCookie(cookie), from("198.51.100.8", stepUpAgent)))
+}
+
+func (f *authFixture) setSuspicious(t *testing.T, mode string) {
+	t.Helper()
+	if _, err := f.pool.Exec(context.Background(), "UPDATE tenants SET suspicious_sign_in = $1 WHERE id = 'acme'", mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *authFixture) contexts(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM sign_in_contexts").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

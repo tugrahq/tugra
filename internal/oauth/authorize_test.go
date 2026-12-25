@@ -43,6 +43,7 @@ import (
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
 	"github.com/tugrahq/tugra/internal/totp/totptest"
@@ -93,6 +94,7 @@ type authFixture struct {
 	kit     *enrolcodetest.Kit
 	// keysDown makes the public keys unreadable.
 	keysDown atomic.Bool
+	watch    *suspicious.Detector
 }
 
 func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
@@ -172,8 +174,10 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 		Pool: pool, Factors: f.factors, Authenticator: signin.NewAuthenticator(pool, limiter, logger), SSO: f.sso, Audit: recorder, ClientIP: resolver,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
+	f.watch = suspicious.New(suspicious.Options{Pool: pool, Audit: recorder, Logger: logger})
+	f.sso.WatchSignIns(f.watch)
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
-		Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool), Second: f.second,
+		Watch: f.watch, Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool), Second: f.second,
 		Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
 			if f.keysDown.Load() {
 				return jose.JSONWebKeySet{}, errors.New("keys are down")
@@ -226,7 +230,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	for _, m := range mods {
 		m(&opts)
 	}
-	srv := httptest.NewServer(server.Handler(opts, logger))
+	srv := httptest.NewServer(suspicious.Middleware(resolver, server.Handler(opts, logger)))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	return f

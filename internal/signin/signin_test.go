@@ -38,6 +38,7 @@ import (
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
 	"github.com/tugrahq/tugra/internal/totp/totptest"
@@ -154,6 +155,8 @@ func newFixtureWith(t *testing.T, passkeys string) fixture {
 	recorder := audit.NewRecorder(pool, logger)
 	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now).WithRecoveryAudit(recorder)
 	f.inbox = noticetest.Attach(t, pool, recorder)
+	// Every kind of sign-in of the direct API is seen by the same detector.
+	sessions.WatchSignIns(suspicious.New(suspicious.Options{Pool: pool, Audit: recorder, Notice: f.inbox.Notifier(), Logger: logger}))
 	f.kit = enrolcodetest.OnInbox(pool, box, limiter, f.inbox)
 	f.fake = idptest.New(t)
 	f.idps = idpstore.NewStore(pool, box)
