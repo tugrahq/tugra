@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -149,6 +150,9 @@ type Config struct {
 	LinkByEmail bool
 	// EmailTrust is TrustClaim (also when empty) or TrustDomains.
 	EmailTrust string
+	// SAML is set for a SAML provider and only for it. ClientID is then the
+	// entity id of Tugra and Issuer the entity id of the identity provider.
+	SAML *SAML
 }
 
 // Stored are the settings as they can be shown: no secret is part of them.
@@ -172,6 +176,10 @@ type Stored struct {
 	ButtonLabel string
 	LinkByEmail bool
 	EmailTrust  string
+	// SAML is set for a SAML provider; Type is then saml. Certificates are the
+	// signing certificates that Tugra trusts for the provider.
+	SAML         *SAML
+	Certificates []CertInfo
 	// ClientSecretSet and PrivateKeySet say that the secret is there.
 	ClientSecretSet bool
 	PrivateKeySet   bool
@@ -187,6 +195,9 @@ type Store struct {
 	pool     *pgxpool.Pool
 	box      *encrypt.Box
 	outbound *egress.Policy
+	fetcher  MetadataFetcher
+	now      func() time.Time
+	attempts refreshes
 }
 
 // WithOutbound gives the store the installation rule for outgoing requests, so
@@ -216,12 +227,24 @@ func invalid(format string, args ...any) error {
 type row = dbgen.GetIdentityProviderRow
 
 func stored(r row) Stored {
-	return Stored{
+	out := Stored{
 		Type: TypeOf(r.Provider), Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust,
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
 		ClientSecretSet: len(r.ClientSecret) > 0, PrivateKeySet: len(r.AppleKey) > 0, Locked: r.ConfigLocked,
+	}
+	if r.Saml {
+		out.Type, out.SAML = TypeSAML, samlOf(r)
+		out.Certificates = certInfo(out.SAML.Certificates)
+	}
+	return out
+}
+
+func samlOf(r row) *SAML {
+	return &SAML{
+		MetadataURL: r.SamlMetadataUrl, EmailAttribute: r.SamlEmailAttr, NameAttribute: r.SamlNameAttr, SubjectAttribute: r.SamlSubjectAttr,
+		SSOURL: r.SamlSsoUrl, Certificates: nonNil(r.SamlCerts), ValidUntil: r.SamlValidUntil.Time, FetchedAt: r.SamlFetchedAt.Time,
 	}
 }
 
@@ -276,6 +299,8 @@ type Button struct {
 	// Label is the text that the administrator chose for a generic provider. It
 	// is empty for Google and Apple and for a provider without a label.
 	Label string
+	// SAML says that the provider is a SAML provider.
+	SAML bool
 }
 
 // Buttons returns what Enabled does, with the label of each provider.
@@ -286,7 +311,7 @@ func (s *Store) Buttons(ctx context.Context, tenant string) ([]Button, error) {
 	}
 	out := make([]Button, len(rows))
 	for i, r := range rows {
-		out[i] = Button{Key: r.Provider, Label: r.ButtonLabel}
+		out[i] = Button{Key: r.Provider, Label: r.ButtonLabel, SAML: r.Saml}
 	}
 	return out, nil
 }
@@ -311,6 +336,9 @@ func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
 		Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust,
+	}
+	if r.Saml {
+		c.SAML = samlOf(r)
 	}
 	if c.ClientSecret, err = s.open(r.ClientSecret, tenant, provider); err != nil {
 		return Config{}, err
@@ -354,6 +382,9 @@ func validate(c Config) error {
 	}
 	if err := checkPolicy(c); err != nil {
 		return err
+	}
+	if c.SAML != nil {
+		return checkSAML(c)
 	}
 	if TypeOf(c.Provider) == OIDC {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
@@ -401,6 +432,12 @@ func checkGeneric(c Config) error {
 			return invalid("scopes has an entry twice")
 		}
 	}
+	return checkLabels(c)
+}
+
+// checkLabels checks the button label and the trust of the address, which
+// every generic provider has, of whatever type.
+func checkLabels(c Config) error {
 	if utf8.RuneCountInString(c.ButtonLabel) > MaxButtonLabel || !utf8.ValidString(c.ButtonLabel) ||
 		strings.ContainsFunc(c.ButtonLabel, unicode.IsControl) || c.ButtonLabel != strings.TrimSpace(c.ButtonLabel) {
 		return invalid("button_label is at most %d characters, without control characters and without space at the ends", MaxButtonLabel)
@@ -450,6 +487,18 @@ func CheckIssuer(raw string) error {
 // checkReachable applies the egress rules that need no network: the scheme, the
 // port and the host name of the issuer, with the installation policy.
 func (s *Store) checkReachable(c Config) error {
+	if c.SAML != nil {
+		if c.SAML.MetadataURL == "" {
+			return nil
+		}
+		if s.fetcher == nil {
+			return invalid("metadata_url is not available on this server: paste metadata_xml")
+		}
+		if err := s.fetcher.CheckURL(c.SAML.MetadataURL); err != nil {
+			return invalid("metadata_url is not allowed: it has to be https on port 443 at a public host name (the operator can allow others)")
+		}
+		return nil
+	}
 	if TypeOf(c.Provider) != OIDC {
 		return nil
 	}
@@ -589,6 +638,8 @@ func sameIdentity(old *dbgen.LockIdentityProviderRow, c Config) bool {
 func (s *Store) seal(tenant string, c Config, old *dbgen.LockIdentityProviderRow) (secret, key []byte, err error) {
 	secret, key = []byte{}, []byte{}
 	switch {
+	case c.SAML != nil:
+		return secret, key, nil
 	case c.Provider != Apple && len(c.ClientSecret) > 0:
 		secret = s.box.Seal(c.ClientSecret, use(tenant, c.Provider))
 	case c.Provider == Apple && len(c.PrivateKey) > 0:
@@ -628,6 +679,10 @@ func (s *Store) Put(ctx context.Context, tenant string, c Config) error {
 	if err := s.checkReachable(c); err != nil {
 		return err
 	}
+	meta, err := s.metadataOf(ctx, c)
+	if err != nil {
+		return metadataErr(err)
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		if err := q.LockConfigShared(ctx); err != nil {
@@ -640,7 +695,15 @@ func (s *Store) Put(ctx context.Context, tenant string, c Config) error {
 		if old != nil && old.ConfigLocked {
 			return directory.ErrManaged
 		}
+		if c.SAML != nil {
+			if c, err = fill(c, meta, old, s.clock()); err != nil {
+				return err
+			}
+		}
 		if err := RolesExist(ctx, q, tenant, c.DefaultRoles); err != nil {
+			return err
+		}
+		if err := checkSAMLLimits(ctx, q, tenant, c, old); err != nil {
 			return err
 		}
 		if err := checkGenericLimits(ctx, q, tenant, c, old); err != nil {
@@ -655,7 +718,7 @@ func (s *Store) Put(ctx context.Context, tenant string, c Config) error {
 // people have signed in with does not change (an identity belongs to the issuer
 // that vouched for its subject).
 func checkGenericLimits(ctx context.Context, q *dbgen.Queries, tenant string, c Config, old *dbgen.LockIdentityProviderRow) error {
-	if TypeOf(c.Provider) != OIDC {
+	if TypeOf(c.Provider) != OIDC || c.SAML != nil {
 		return nil
 	}
 	if old == nil {
@@ -698,13 +761,20 @@ func (s *Store) write(ctx context.Context, q *dbgen.Queries, tenant string, c Co
 	if err != nil {
 		return err
 	}
-	err = q.SetIdentityProvider(ctx, dbgen.SetIdentityProviderParams{
+	params := dbgen.SetIdentityProviderParams{
 		TenantID: tenant, Provider: c.Provider, Enabled: c.Enabled, ClientID: c.ClientID,
 		ClientSecret: secret, AppleTeamID: c.TeamID, AppleKeyID: c.KeyID, AppleKey: key,
 		AllowSignUp: c.AllowSignUp, ConfigLocked: locked, AdditionalClientIds: nonNil(c.AdditionalClientIDs),
 		DefaultRoles: nonNil(c.DefaultRoles), AllowedDomains: nonNil(c.AllowedDomains),
 		Issuer: c.Issuer, Scopes: nonNil(c.Scopes), ButtonLabel: c.ButtonLabel, LinkByEmail: c.LinkByEmail, EmailTrust: trust(c),
-	})
+		Saml: c.SAML != nil, SamlCerts: []string{},
+	}
+	if m := c.SAML; m != nil {
+		params.SamlMetadataUrl, params.SamlSsoUrl, params.SamlCerts = m.MetadataURL, m.SSOURL, nonNil(m.Certificates)
+		params.SamlValidUntil, params.SamlFetchedAt = timestamptz(m.ValidUntil), timestamptz(m.FetchedAt)
+		params.SamlEmailAttr, params.SamlNameAttr, params.SamlSubjectAttr = m.EmailAttribute, m.NameAttribute, m.SubjectAttribute
+	}
+	err = q.SetIdentityProvider(ctx, params)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: no such tenant
 		return directory.ErrNotFound
@@ -772,12 +842,24 @@ func (s *Store) Define(ctx context.Context, q *dbgen.Queries, tenant string, c C
 	if err := s.checkReachable(c); err != nil {
 		return "", err
 	}
-	if len(c.ClientSecret) == 0 && len(c.PrivateKey) == 0 {
+	if len(c.ClientSecret) == 0 && len(c.PrivateKey) == 0 && c.SAML == nil {
 		return "", invalid("the secret is required in the configuration file")
 	}
 	action := "created"
 	old, err := lock(ctx, q, tenant, c.Provider)
 	if err != nil {
+		return "", err
+	}
+	if c.SAML != nil {
+		meta, err := s.metadataForDefine(ctx, c, old)
+		if err != nil {
+			return "", metadataErr(err)
+		}
+		if c, err = fill(c, meta, old, s.clock()); err != nil {
+			return "", err
+		}
+	}
+	if err := checkSAMLLimits(ctx, q, tenant, c, old); err != nil {
 		return "", err
 	}
 	if err := checkGenericLimits(ctx, q, tenant, c, old); err != nil {
@@ -804,6 +886,9 @@ func (s *Store) same(tenant string, old *dbgen.LockIdentityProviderRow, c Config
 		!slices.Equal(nonNil(old.DefaultRoles), nonNil(c.DefaultRoles)) || !slices.Equal(nonNil(old.AllowedDomains), nonNil(c.AllowedDomains)) ||
 		old.Issuer != c.Issuer || !slices.Equal(nonNil(old.Scopes), nonNil(c.Scopes)) || old.ButtonLabel != c.ButtonLabel ||
 		old.LinkByEmail != c.LinkByEmail || old.EmailTrust != trust(c) {
+		return false
+	}
+	if old.Saml != (c.SAML != nil) || (c.SAML != nil && !sameSAML(old, c.SAML)) {
 		return false
 	}
 	secret, err := s.open(old.ClientSecret, tenant, c.Provider)

@@ -53,6 +53,9 @@ func (c *call) notificationURL(provider string) string {
 }
 
 func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
+	if s.SAML != nil {
+		return c.samlBody(s)
+	}
 	return identityProviderBody{
 		Provider: s.Provider, Type: s.Type, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: s.AdditionalClientIDs,
 		DefaultRoles: s.DefaultRoles, AllowedDomains: s.AllowedDomains,
@@ -63,9 +66,33 @@ func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 	}
 }
 
+// samlBody is the body of a SAML provider: the settings of the row and what the
+// metadata gave. Nothing in it is secret.
+func (c *call) samlBody(s idpstore.Stored) identityProviderBody {
+	at := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.UTC().Format(time.RFC3339)
+	}
+	certs := make([]samlCertificateBody, len(s.Certificates))
+	for i, ci := range s.Certificates {
+		certs[i] = samlCertificateBody{Fingerprint: ci.Fingerprint, NotAfter: at(ci.NotAfter)}
+	}
+	m := s.SAML
+	return identityProviderBody{
+		Provider: s.Provider, Type: s.Type, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: []string{},
+		DefaultRoles: s.DefaultRoles, AllowedDomains: s.AllowedDomains,
+		Issuer: s.Issuer, ButtonLabel: s.ButtonLabel, LinkByEmail: s.LinkByEmail, EmailTrust: s.EmailTrust,
+		MetadataURL: m.MetadataURL, MetadataFetched: at(m.FetchedAt), MetadataValidTo: at(m.ValidUntil), SSOURL: m.SSOURL, Certificates: certs,
+		EmailAttribute: m.EmailAttribute, NameAttribute: m.NameAttribute, SubjectAttribute: m.SubjectAttribute,
+		Locked: s.Locked, ACSURL: c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/saml/" + s.Provider + "/acs",
+	}
+}
+
 // genericTrust is the email_trust to show: only a generic provider has one.
 func genericTrust(s idpstore.Stored) string {
-	if s.Type != idpstore.OIDC {
+	if s.Type != idpstore.OIDC && s.Type != idpstore.TypeSAML {
 		return ""
 	}
 	return s.EmailTrust
@@ -118,9 +145,24 @@ func putIdentityProvider(c *call) (any, error) {
 		ClientSecret: []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
 		Issuer: in.Issuer, Scopes: in.Scopes, ButtonLabel: in.ButtonLabel, LinkByEmail: in.LinkByEmail, EmailTrust: in.EmailTrust,
 	}
+	kind := idpstore.TypeOf(provider)
+	switch {
+	case in.Type == "":
+	case in.Type == idpstore.TypeSAML && kind == idpstore.OIDC:
+		kind = idpstore.TypeSAML
+		cfg.SAML = &idpstore.SAML{
+			MetadataURL: in.MetadataURL, MetadataXML: in.MetadataXML,
+			EmailAttribute: in.EmailAttribute, NameAttribute: in.NameAttribute, SubjectAttribute: in.SubjectAttribute,
+		}
+	case in.Type != kind:
+		return nil, invalid("type is oidc or saml for a provider with a slug, and the key itself for google and apple")
+	}
+	if cfg.SAML == nil && (in.MetadataURL != "" || in.MetadataXML != "" || in.EmailAttribute != "" || in.NameAttribute != "" || in.SubjectAttribute != "") {
+		return nil, invalid("metadata_url, metadata_xml, email_attribute, name_attribute and subject_attribute are for a SAML provider: set type to saml")
+	}
 	// No secret is part of the details, and neither is the client id: the event
 	// says that there is one.
-	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs), "default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains), "type": idpstore.TypeOf(provider), "link_by_email": in.LinkByEmail}
+	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs), "default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains), "type": kind, "link_by_email": in.LinkByEmail}
 	// A provider that links by address can take over any user of the tenant, so
 	// the caller has to be allowed to be any of them (the escalation rule).
 	if in.LinkByEmail {
@@ -214,21 +256,22 @@ func testIdentityProvider(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.oidc == nil {
-		return nil, directory.ErrNotFound
-	}
 	provider := c.param("provider")
 	s, err := store.Get(c.ctx(), c.tenant, provider)
 	if err != nil {
 		return nil, err
 	}
-	if s.Type != idpstore.OIDC {
-		return nil, invalid("only a generic OpenID Connect provider has a discovery document to test")
+	if s.Type == idpstore.TypeSAML {
+		return c.testSAML(store, s)
 	}
-	if c.mail.Limiter != nil {
-		if _, err := c.mail.Limiter.Allow(c.ctx(), ratelimit.IDPTest, c.tenant, ratelimit.Subjects{User: c.p.Realm + "/" + c.p.Subject}); err != nil {
-			return nil, err
-		}
+	if c.oidc == nil {
+		return nil, directory.ErrNotFound
+	}
+	if s.Type != idpstore.OIDC {
+		return nil, invalid("only a generic provider has something to test: a discovery document or metadata")
+	}
+	if err := c.allowProbe(); err != nil {
+		return nil, err
 	}
 	out := identityProviderTest{OK: true}
 	if err := c.oidc.Test(c.ctx(), s.Issuer); err != nil {
@@ -301,4 +344,41 @@ func toPasskeyBody(p passkey.Passkey) passkeyBody {
 		out.LastUsedAt = p.LastUsedAt.UTC().Format(time.RFC3339)
 	}
 	return out
+}
+
+func (c *call) allowProbe() error {
+	if c.mail.Limiter == nil {
+		return nil
+	}
+	_, err := c.mail.Limiter.Allow(c.ctx(), ratelimit.IDPTest, c.tenant, ratelimit.Subjects{User: c.p.Realm + "/" + c.p.Subject})
+	return err
+}
+
+// testSAML fetches the metadata at the stored address again and stores it, as
+// the sign-in does after 12 hours. The answer is a class and nothing else, like
+// the test of an OpenID Connect provider.
+func (c *call) testSAML(store *idpstore.Store, s idpstore.Stored) (any, error) {
+	if s.SAML.MetadataURL == "" {
+		return nil, invalid("the metadata of this provider was pasted: there is no address to fetch")
+	}
+	if err := c.allowProbe(); err != nil {
+		return nil, err
+	}
+	cfg, err := store.Effective(c.ctx(), c.tenant, s.Provider)
+	if err != nil {
+		return nil, err
+	}
+	out := identityProviderTest{OK: true}
+	if _, err := store.TestSAML(c.ctx(), c.tenant, cfg); err != nil {
+		var m *idpstore.ErrMetadata
+		if !errors.As(err, &m) {
+			return nil, err
+		}
+		out = identityProviderTest{Error: string(m.Class)}
+	}
+	c.details = map[string]any{"provider": s.Provider, "ok": out.OK}
+	if !out.OK {
+		c.details["error"] = out.Error
+	}
+	return out, nil
 }

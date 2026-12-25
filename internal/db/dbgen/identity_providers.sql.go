@@ -7,10 +7,12 @@ package dbgen
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const countGenericIdentityProviders = `-- name: CountGenericIdentityProviders :one
-SELECT count(*) FROM identity_providers WHERE tenant_id = $1 AND type = 'oidc'
+SELECT count(*) FROM identity_providers WHERE tenant_id = $1 AND type = 'oidc' AND NOT saml
 `
 
 func (q *Queries) CountGenericIdentityProviders(ctx context.Context, tenantID string) (int64, error) {
@@ -70,6 +72,17 @@ func (q *Queries) CountProviderIdentities(ctx context.Context, arg CountProvider
 	return count, err
 }
 
+const countSAMLIdentityProviders = `-- name: CountSAMLIdentityProviders :one
+SELECT count(*) FROM identity_providers WHERE tenant_id = $1 AND saml
+`
+
+func (q *Queries) CountSAMLIdentityProviders(ctx context.Context, tenantID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countSAMLIdentityProviders, tenantID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteIdentityProvider = `-- name: DeleteIdentityProvider :execrows
 DELETE FROM identity_providers WHERE tenant_id = $1 AND provider = $2
 `
@@ -88,17 +101,19 @@ func (q *Queries) DeleteIdentityProvider(ctx context.Context, arg DeleteIdentity
 }
 
 const enabledIdentityProviders = `-- name: EnabledIdentityProviders :many
-SELECT provider, button_label FROM identity_providers
+SELECT provider, button_label, saml FROM identity_providers
 WHERE tenant_id = $1 AND enabled AND client_id <> ''
   AND ((provider = 'google' AND client_secret <> ''::bytea)
     OR (provider = 'apple' AND apple_key <> ''::bytea)
-    OR (type = 'oidc' AND client_secret <> ''::bytea AND issuer <> ''))
+    OR (type = 'oidc' AND NOT saml AND client_secret <> ''::bytea AND issuer <> '')
+    OR (saml AND saml_sso_url <> '' AND cardinality(saml_certs) > 0))
 ORDER BY provider
 `
 
 type EnabledIdentityProvidersRow struct {
 	Provider    string
 	ButtonLabel string
+	Saml        bool
 }
 
 // The providers that the tenant offers: enabled and complete, so that the
@@ -112,7 +127,7 @@ func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string)
 	var items []EnabledIdentityProvidersRow
 	for rows.Next() {
 		var i EnabledIdentityProvidersRow
-		if err := rows.Scan(&i.Provider, &i.ButtonLabel); err != nil {
+		if err := rows.Scan(&i.Provider, &i.ButtonLabel, &i.Saml); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -124,7 +139,7 @@ func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string)
 }
 
 const getIdentityProvider = `-- name: GetIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2
 `
 
@@ -151,6 +166,15 @@ type GetIdentityProviderRow struct {
 	ButtonLabel         string
 	LinkByEmail         bool
 	EmailTrust          string
+	Saml                bool
+	SamlMetadataUrl     string
+	SamlSsoUrl          string
+	SamlCerts           []string
+	SamlValidUntil      pgtype.Timestamptz
+	SamlFetchedAt       pgtype.Timestamptz
+	SamlEmailAttr       string
+	SamlNameAttr        string
+	SamlSubjectAttr     string
 }
 
 func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProviderParams) (GetIdentityProviderRow, error) {
@@ -174,6 +198,15 @@ func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProvid
 		&i.ButtonLabel,
 		&i.LinkByEmail,
 		&i.EmailTrust,
+		&i.Saml,
+		&i.SamlMetadataUrl,
+		&i.SamlSsoUrl,
+		&i.SamlCerts,
+		&i.SamlValidUntil,
+		&i.SamlFetchedAt,
+		&i.SamlEmailAttr,
+		&i.SamlNameAttr,
+		&i.SamlSubjectAttr,
 	)
 	return i, err
 }
@@ -220,7 +253,7 @@ func (q *Queries) IdentityProviderSecretsToReencrypt(ctx context.Context, curren
 }
 
 const listIdentityProviders = `-- name: ListIdentityProviders :many
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr
 FROM identity_providers WHERE tenant_id = $1 ORDER BY provider
 `
 
@@ -242,6 +275,15 @@ type ListIdentityProvidersRow struct {
 	ButtonLabel         string
 	LinkByEmail         bool
 	EmailTrust          string
+	Saml                bool
+	SamlMetadataUrl     string
+	SamlSsoUrl          string
+	SamlCerts           []string
+	SamlValidUntil      pgtype.Timestamptz
+	SamlFetchedAt       pgtype.Timestamptz
+	SamlEmailAttr       string
+	SamlNameAttr        string
+	SamlSubjectAttr     string
 }
 
 func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([]ListIdentityProvidersRow, error) {
@@ -271,6 +313,15 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 			&i.ButtonLabel,
 			&i.LinkByEmail,
 			&i.EmailTrust,
+			&i.Saml,
+			&i.SamlMetadataUrl,
+			&i.SamlSsoUrl,
+			&i.SamlCerts,
+			&i.SamlValidUntil,
+			&i.SamlFetchedAt,
+			&i.SamlEmailAttr,
+			&i.SamlNameAttr,
+			&i.SamlSubjectAttr,
 		); err != nil {
 			return nil, err
 		}
@@ -283,7 +334,7 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 }
 
 const lockIdentityProvider = `-- name: LockIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2 FOR UPDATE
 `
 
@@ -310,6 +361,15 @@ type LockIdentityProviderRow struct {
 	ButtonLabel         string
 	LinkByEmail         bool
 	EmailTrust          string
+	Saml                bool
+	SamlMetadataUrl     string
+	SamlSsoUrl          string
+	SamlCerts           []string
+	SamlValidUntil      pgtype.Timestamptz
+	SamlFetchedAt       pgtype.Timestamptz
+	SamlEmailAttr       string
+	SamlNameAttr        string
+	SamlSubjectAttr     string
 }
 
 // Like GetIdentityProvider, and holds the row until the change is written.
@@ -334,6 +394,15 @@ func (q *Queries) LockIdentityProvider(ctx context.Context, arg LockIdentityProv
 		&i.ButtonLabel,
 		&i.LinkByEmail,
 		&i.EmailTrust,
+		&i.Saml,
+		&i.SamlMetadataUrl,
+		&i.SamlSsoUrl,
+		&i.SamlCerts,
+		&i.SamlValidUntil,
+		&i.SamlFetchedAt,
+		&i.SamlEmailAttr,
+		&i.SamlNameAttr,
+		&i.SamlSubjectAttr,
 	)
 	return i, err
 }
@@ -366,6 +435,46 @@ func (q *Queries) LockedIdentityProviders(ctx context.Context) ([]LockedIdentity
 		return nil, err
 	}
 	return items, nil
+}
+
+const purgeSAMLAssertions = `-- name: PurgeSAMLAssertions :execrows
+DELETE FROM saml_assertions WHERE expires_at <= now()
+`
+
+// Runs over all tenants.
+func (q *Queries) PurgeSAMLAssertions(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeSAMLAssertions)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSAMLAssertion = `-- name: RecordSAMLAssertion :execrows
+INSERT INTO saml_assertions (tenant_id, provider, assertion_hash, expires_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT DO NOTHING
+`
+
+type RecordSAMLAssertionParams struct {
+	TenantID      string
+	Provider      string
+	AssertionHash []byte
+	ExpiresAt     pgtype.Timestamptz
+}
+
+// Returns 0 for an assertion that was used before.
+func (q *Queries) RecordSAMLAssertion(ctx context.Context, arg RecordSAMLAssertionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordSAMLAssertion,
+		arg.TenantID,
+		arg.Provider,
+		arg.AssertionHash,
+		arg.ExpiresAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const reencryptIdentityProviderSecrets = `-- name: ReencryptIdentityProviderSecrets :execrows
@@ -401,14 +510,17 @@ func (q *Queries) ReencryptIdentityProviderSecrets(ctx context.Context, arg Reen
 }
 
 const setIdentityProvider = `-- name: SetIdentityProvider :exec
-INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13::text[], $14, $15::text[], $16, $17, $18)
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13::text[], $14, $15::text[], $16, $17, $18, $19, $20, $21, $22::text[], $23, $24, $25, $26, $27)
 ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
     client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
     apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked, additional_client_ids = excluded.additional_client_ids,
     default_roles = excluded.default_roles, allowed_domains = excluded.allowed_domains,
     issuer = excluded.issuer, scopes = excluded.scopes, button_label = excluded.button_label,
     link_by_email = excluded.link_by_email, email_trust = excluded.email_trust,
+    saml = excluded.saml, saml_metadata_url = excluded.saml_metadata_url, saml_sso_url = excluded.saml_sso_url,
+    saml_certs = excluded.saml_certs, saml_valid_until = excluded.saml_valid_until, saml_fetched_at = excluded.saml_fetched_at,
+    saml_email_attr = excluded.saml_email_attr, saml_name_attr = excluded.saml_name_attr, saml_subject_attr = excluded.saml_subject_attr,
     updated_at = now()
 `
 
@@ -431,6 +543,15 @@ type SetIdentityProviderParams struct {
 	ButtonLabel         string
 	LinkByEmail         bool
 	EmailTrust          string
+	Saml                bool
+	SamlMetadataUrl     string
+	SamlSsoUrl          string
+	SamlCerts           []string
+	SamlValidUntil      pgtype.Timestamptz
+	SamlFetchedAt       pgtype.Timestamptz
+	SamlEmailAttr       string
+	SamlNameAttr        string
+	SamlSubjectAttr     string
 }
 
 func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProviderParams) error {
@@ -453,8 +574,51 @@ func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProvid
 		arg.ButtonLabel,
 		arg.LinkByEmail,
 		arg.EmailTrust,
+		arg.Saml,
+		arg.SamlMetadataUrl,
+		arg.SamlSsoUrl,
+		arg.SamlCerts,
+		arg.SamlValidUntil,
+		arg.SamlFetchedAt,
+		arg.SamlEmailAttr,
+		arg.SamlNameAttr,
+		arg.SamlSubjectAttr,
 	)
 	return err
+}
+
+const setSAMLMetadata = `-- name: SetSAMLMetadata :execrows
+UPDATE identity_providers SET saml_sso_url = $1, saml_certs = $2::text[],
+    saml_valid_until = $3, saml_fetched_at = $4, updated_at = now()
+WHERE tenant_id = $5 AND provider = $6 AND saml AND issuer = $7
+`
+
+type SetSAMLMetadataParams struct {
+	SamlSsoUrl     string
+	SamlCerts      []string
+	SamlValidUntil pgtype.Timestamptz
+	SamlFetchedAt  pgtype.Timestamptz
+	TenantID       string
+	Provider       string
+	Issuer         string
+}
+
+// Stores metadata that was fetched again. It writes only if the entity id is
+// the one that is stored: an identity belongs to the issuer that vouched for it.
+func (q *Queries) SetSAMLMetadata(ctx context.Context, arg SetSAMLMetadataParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSAMLMetadata,
+		arg.SamlSsoUrl,
+		arg.SamlCerts,
+		arg.SamlValidUntil,
+		arg.SamlFetchedAt,
+		arg.TenantID,
+		arg.Provider,
+		arg.Issuer,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const unlockIdentityProvider = `-- name: UnlockIdentityProvider :exec

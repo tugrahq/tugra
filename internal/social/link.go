@@ -71,7 +71,7 @@ func (e *Endpoint) Offered(ctx context.Context, tenant string) ([]login.Button, 
 	}
 	out := make([]login.Button, 0, len(buttons))
 	for _, b := range buttons {
-		if e.canBuild(b.Key) {
+		if b.SAML || e.canBuild(b.Key) {
 			out = append(out, login.Button{Key: b.Key, Label: b.Label})
 		}
 	}
@@ -92,6 +92,10 @@ func (e *Endpoint) StartLink(w http.ResponseWriter, r *http.Request, tenant, iss
 		return
 	}
 	link := &linkRef{User: user.Subject(), Session: directory.UUIDString(session)}
+	if cfg.SAML != nil {
+		e.startSAML(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: OriginLink, link: link, saml: true}, cfg, true)
+		return
+	}
 	prov, fail := e.build(r, provider, cfg)
 	if fail != nil {
 		e.endLink(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: OriginLink, link: link}, fail.Reason, linkFailed)
@@ -135,7 +139,7 @@ func (e *Endpoint) linkTicket(w http.ResponseWriter, r *http.Request, f flow, da
 	var ticket string
 	if err == nil {
 		var td []byte
-		td, err = json.Marshal(ticketData{Provider: f.provider, Origin: OriginLink, Cookie: data.Cookie, Binding: data.Binding, Link: data.Link, Claims: sealed})
+		td, err = json.Marshal(ticketData{Provider: f.provider, Origin: OriginLink, Cookie: data.Cookie, Binding: data.Binding, Link: data.Link, Claims: sealed, SAML: f.saml})
 		if err == nil {
 			ticket, err = e.o.Tokens.Issue(r.Context(), onetime.Params{
 				Tenant: f.tenant, Purpose: PurposeTicket, Subject: data.Link.User, TTL: ticketTTL, Data: td,
@@ -154,7 +158,7 @@ func (e *Endpoint) linkTicket(w http.ResponseWriter, r *http.Request, f flow, da
 // finishLink is the last step of a flow in link mode. The binding cookie was
 // checked and the ticket used up.
 func (e *Endpoint) finishLink(w http.ResponseWriter, r *http.Request, tenant, issuerURL, subject string, data ticketData) {
-	f := flow{tenant: tenant, issuerURL: issuerURL, provider: data.Provider, origin: OriginLink, cookie: data.Cookie, link: data.Link}
+	f := flow{tenant: tenant, issuerURL: issuerURL, provider: data.Provider, origin: OriginLink, cookie: data.Cookie, link: data.Link, saml: data.SAML}
 	var user pgtype.UUID
 	var claims linkClaims
 	err := user.Scan(subject)

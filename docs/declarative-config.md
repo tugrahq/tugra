@@ -203,10 +203,20 @@ tenants:
           allowed_domains: [acme.example]
           link_by_email: false          # false if left out; true needs allowed_domains
           email_trust: claim            # or allowed_domains
+      saml:                             # SAML 2.0 providers, by slug; no secret
+        okta:
+          entity_id: https://id.acme.example/t/acme/saml/okta/metadata   # the entity id of Tugra
+          metadata_url: https://acme.okta.com/app/xyz/sso/saml/metadata  # or metadata_xml: "<EntityDescriptor ..."
+          email_attribute: mail         # optional; the others are name_attribute and subject_attribute
+          button_label: Okta            # optional
+          allow_sign_up: false
+          allowed_domains: [acme.example]
+          email_trust: allowed_domains  # a SAML response has no verified flag
 ```
 
 - `client_secret` (Google) and `private_key` (Apple) are required and take `${NAME}` and `${file:path}` references like the SMTP password. They are never printed. Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`. A key that is not an EC P-256 key in PKCS#8 PEM, or a value that is not allowed (see [the API](management-api.md#identity-providers)), is an error at the line of the block.
 - A generic provider is a key of `oidc`, its slug (3 to 32 lower case letters, digits and hyphens; not a reserved word). It needs `issuer`, `client_id` and `client_secret`, and takes `scopes`, `button_label`, `link_by_email`, `email_trust`, `allow_sign_up`, `default_roles` and `allowed_domains` as the [API](management-api.md#identity-providers) describes them. The file may turn on `link_by_email` (it is the operator), but the rule that it needs `allowed_domains` holds.
+- A SAML provider is a key of `saml`, its slug. It needs `entity_id` and one of `metadata_url` and `metadata_xml`, and takes no secret. The other keys are `email_attribute`, `name_attribute`, `subject_attribute`, `button_label`, `link_by_email`, `email_trust`, `allow_sign_up`, `default_roles` and `allowed_domains`. The single sign-on address and the certificates come from the metadata. See [SAML providers](social-login.md#saml-providers).
 - Any other key is an error. In particular, no key names an endpoint: the endpoints of Google and Apple are part of the code, and those of a generic provider come from its discovery document.
 - A block replaces the settings of that provider and locks them, so the API and the panel cannot change or remove them. When it leaves the file, the settings stay and can be changed through the API again. No `adopt` is needed. A changed secret updates the stored one on the next start.
 - The file records `config.create`, `config.update`, `config.claim` and `config.release` events with the target type `idp` and the provider as its id.

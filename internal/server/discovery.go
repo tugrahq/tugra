@@ -297,6 +297,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		tenantOnly(http.MethodGet, login.SocialPath+"/{provider}", pages(o.SocialStart))
 		tenantOnly(http.MethodGet, login.SocialPath+"/{provider}/callback", pages(o.SocialCallback))
 		tenantOnly(http.MethodPost, login.SocialPath+"/{provider}/callback", pages(o.SocialCallback))
+		if o.SAMLACS != nil {
+			tenantOnly(http.MethodPost, login.SAMLPath+"/{provider}/acs", pages(o.SAMLACS))
+		}
 	}
 	if o.SocialNotify != nil {
 		tenantOnly(http.MethodPost, login.SocialPath+"/apple/notifications", o.SocialNotify)

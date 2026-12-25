@@ -54,6 +54,8 @@ type flow struct {
 	cookie string
 	// link is set for a flow that links an identity to a signed-in user.
 	link *linkRef
+	// saml says that the provider is a SAML provider: it is the label of the metric.
+	saml bool
 }
 
 // Callback serves the answer of the provider: GET for Google, a POST of a form
@@ -114,6 +116,13 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.serverError(w, "cannot read the state of a sign-in", tenant, err)
 		return
 	}
+	if data.SAML {
+		// A state that a SAML start made does not belong at the callback of OpenID Connect.
+		e.count(name, reasonState)
+		e.audit(r, flow{tenant: tenant, provider: name}, "", reasonState)
+		unusable(w)
+		return
+	}
 	f := flow{tenant: tenant, issuerURL: issuerURL, provider: name, origin: data.Origin, request: inside.Request, cookie: data.Cookie, link: data.Link}
 	if cause := values.Get("error"); cause != "" || len(values["error"]) > 0 {
 		if cause == "temporarily_unavailable" || cause == "server_error" {
@@ -131,6 +140,10 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	cfg, fail := e.settings(r, f)
 	if fail != nil {
 		e.end(w, r, f, *fail)
+		return
+	}
+	if cfg.SAML != nil {
+		e.end(w, r, f, denied)
 		return
 	}
 	prov, fail := e.build(r, name, cfg)
@@ -152,6 +165,16 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	if name == idpstore.Apple {
 		claims.Name = idp.ParseAppleUser(values.Get("user"))
 	}
+	e.conclude(w, r, f, cfg, data, inside, claims)
+}
+
+// conclude ends the first step of a flow that the provider answered with
+// claims it vouches for: it applies the rules of the provider and the tenant,
+// finds or creates the user, and hands the browser a ticket for the second
+// step. Nobody is signed in and no cookie is set: the second step brings the
+// binding cookie, which a cross-site POST cannot.
+func (e *Endpoint) conclude(w http.ResponseWriter, r *http.Request, f flow, cfg idpstore.Config, data stateData, inside secrets, claims idp.Claims) {
+	tenant, name := f.tenant, f.provider
 	// A generic provider may be set to vouch for the addresses of its domains.
 	claims.EmailVerified = cfg.Verified(claims.Email, claims.EmailVerified)
 	if !cfg.DomainAllowed(claims.Email, claims.EmailVerified, claims.HostedDomain) {
@@ -173,7 +196,7 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		var td []byte
 		td, err = json.Marshal(ticketData{
 			Provider: name, Origin: data.Origin, Sealed: sealed, Cookie: data.Cookie, Binding: data.Binding,
-			Proved: claims.EmailVerified && claims.Email != "" && claims.Email == result.User.Email,
+			SAML: f.saml, Proved: claims.EmailVerified && claims.Email != "" && claims.Email == result.User.Email,
 		})
 		if err == nil {
 			ticket, err = e.o.Tokens.Issue(r.Context(), onetime.Params{
@@ -186,10 +209,8 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.end(w, r, f, internalFail)
 		return
 	}
-	// No cookie is set and nobody is signed in: the browser has to bring the
-	// binding cookie to the next step, which a cross-site POST cannot do.
 	page.Headers(w)
-	w.Header().Set("Location", issuerURL+ContinuePath+"?"+url.Values{"ticket": {ticket}}.Encode())
+	w.Header().Set("Location", f.issuerURL+ContinuePath+"?"+url.Values{"ticket": {ticket}}.Encode())
 	w.WriteHeader(http.StatusSeeOther)
 }
 
@@ -298,7 +319,7 @@ func (e *Endpoint) end(w http.ResponseWriter, r *http.Request, f flow, fail fail
 		e.endLink(w, r, f, fail.Reason, linkFailed)
 		return
 	}
-	e.count(f.provider, fail.Reason)
+	e.countFlow(f, fail.Reason)
 	// The flow is over: its cookie is of no use any more.
 	if f.cookie != "" {
 		http.SetCookie(w, e.o.SSO.Cookies().Binding(f.tenant, f.cookie, "", 0))

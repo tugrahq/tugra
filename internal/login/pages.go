@@ -31,6 +31,10 @@ const Path = "/login"
 // SocialPath/<provider>?request=<id>&origin=page|app.
 const SocialPath = "/login/social"
 
+// SAMLPath is where the assertion consumer service of the SAML providers is,
+// below the issuer: SAMLPath/<provider>/acs.
+const SAMLPath = "/login/saml"
+
 // ReauthParam names, in a stored request, that the application asked for a new
 // sign-in (prompt=login, or a max_age). The sign-in with a provider passes the
 // wish on where the provider can honour it.

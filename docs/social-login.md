@@ -322,6 +322,21 @@ What is the same as for Google and Apple: PKCE and a nonce on every flow, the si
 - **The issuer is part of the identity.** A link keeps the issuer it was made at. If the issuer of the provider changes later, for example because the provider was deleted and created again under the same slug, a sign-in with such an identity is refused (`issuer_changed`). The API refuses to change the issuer of a provider that has identities.
 - **Metrics** count all generic providers as `oidc`.
 
+## SAML providers
+
+A tenant can offer up to 10 SAML 2.0 identity providers: Microsoft Entra ID, AD FS, Okta and others. Tugra is the service provider. The slug takes the place of `google` in `idp_hint`, the `idp` claim and the audit events, like a generic OpenID Connect provider.
+
+You give Tugra an entity id of your choice (`client_id`) and the metadata of the identity provider, as an address or as pasted XML. You give the identity provider the entity id and the assertion consumer service address `https://<issuer>/t/<tenant>/login/saml/<slug>/acs` (the API shows it as `acs_url`). What is different from OpenID Connect:
+
+- **Signed assertions only.** The response or the assertion has to carry a signature of one of the certificates in the metadata. An unsigned one, a SHA-1 one, a response with two assertions, a response without `InResponseTo`, `Destination` or an audience restriction, and a response for another request are refused. Encrypted assertions, single logout and the artifact binding are not supported.
+- **Sign-in starts at Tugra.** The request id is kept with the state, and RelayState is the state token. A response that is not an answer to a request of this browser is refused. Sign-in that starts at the identity provider is not supported.
+- **Cross-site POST.** The browser posts the response to Tugra, so the cookie of the start does not come with it. As with Apple, the response ends at a ticket and the browser has to show the cookie at the second step.
+- **Replay.** The id of every assertion is kept until it expires, in the database. The same assertion twice is refused (`assertion_replayed`).
+- **Certificates.** The metadata may list several certificates, and any of them may sign, so a rollover needs no downtime. Metadata that has a `validUntil` in the past is not used and sign-in is unavailable until it is fetched again. Metadata from an address is fetched again after 12 hours, before a sign-in, and a failure keeps the stored copy. The metadata of an identity provider does not have to be signed.
+- **Address.** A SAML response has no verified flag, so the address counts as unverified unless the administrator lists `allowed_domains` and sets `email_trust: allowed_domains`. Linking by address, and the rules of `account_exists`, `account_privileged` and `issuer_changed`, are those of generic providers. The entity id of the identity provider is the issuer of a link.
+- **Attributes.** The address is read from `email_attribute`, else from an email-format NameID, else from the usual attribute names (`email`, `mail`, the Microsoft claim). The name likewise. The subject is the NameID, or `subject_attribute`.
+- **Metrics** count all SAML providers as `saml`.
+
 ## Security notes
 
 - A sign-in links or creates an account only with an address that the provider says is verified. Google verifies the addresses of its accounts. Apple does too, and sends the verified flag as a string or a boolean, which Tugra reads both ways.
