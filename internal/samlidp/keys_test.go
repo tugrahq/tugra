@@ -246,3 +246,83 @@ func TestDropPreparedAndNames(t *testing.T) {
 		t.Errorf("%+v", l)
 	}
 }
+
+// A database that is gone makes every operation fail, none of them answers.
+func TestKeysAndServiceWithAClosedDatabase(t *testing.T) {
+	pool, keys, _ := setup(t)
+	if err := keys.Ensure(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	svc := &samlidp.Service{Pool: pool, Keys: keys}
+	if _, err := svc.Create(ctx, "acme", samlidp.Registration{SAMLClient: directory.SAMLClient{
+		ID: "wiki", EntityID: "https://wiki.example/sp", ACSURLs: []string{"https://wiki.example/acs"}}}); err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	if err := keys.Ensure(ctx, "acme"); err == nil {
+		t.Error("ensure")
+	}
+	if _, err := keys.List(ctx, "acme"); err == nil {
+		t.Error("list")
+	}
+	if _, err := keys.Published(ctx, "acme"); err == nil {
+		t.Error("published")
+	}
+	if _, err := keys.Prepare(ctx, "acme", 5); err == nil {
+		t.Error("prepare")
+	}
+	if err := keys.DropPrepared(ctx, "acme"); err == nil {
+		t.Error("drop")
+	}
+	if err := keys.Activate(ctx, "acme"); err == nil {
+		t.Error("activate")
+	}
+	if _, _, err := keys.Signer(ctx, "acme"); err == nil {
+		t.Error("signer")
+	}
+	if err := keys.PrepareExpiring(ctx); err == nil {
+		t.Error("prepare expiring")
+	}
+	if err := keys.Purge(ctx); err == nil {
+		t.Error("purge")
+	}
+	if _, _, err := keys.SecondsToExpiry(ctx); err == nil {
+		t.Error("seconds")
+	}
+	if _, err := keys.Reencrypt(ctx); err == nil {
+		t.Error("reencrypt")
+	}
+	if _, err := keys.Pending(ctx); err == nil {
+		t.Error("pending")
+	}
+	if _, err := keys.Unreadable(ctx); err == nil {
+		t.Error("unreadable")
+	}
+	reg := samlidp.Registration{SAMLClient: directory.SAMLClient{ID: "b", EntityID: "https://b.example/sp", ACSURLs: []string{"https://b.example/acs"}}}
+	if _, err := svc.Create(ctx, "acme", reg); err == nil {
+		t.Error("create")
+	}
+	reg.ID = "wiki"
+	if _, _, err := svc.Update(ctx, "acme", reg); err == nil {
+		t.Error("update")
+	}
+	if _, err := svc.Metadata(ctx, "acme", "https://t.example/t/acme", "wiki"); err == nil {
+		t.Error("metadata")
+	}
+}
+
+func TestKeysRefuseBadInput(t *testing.T) {
+	_, keys, _ := setup(t)
+	if _, err := keys.Prepare(ctx, "acme", 0); err == nil {
+		t.Error("zero days")
+	}
+	if _, err := keys.Prepare(ctx, "acme", 91); err == nil {
+		t.Error("91 days")
+	}
+	if err := keys.Activate(ctx, "acme"); err == nil {
+		t.Error("nothing to activate")
+	}
+	if _, err := keys.Prepare(ctx, "system", 5); err == nil {
+		t.Error("the system realm has no keys")
+	}
+}

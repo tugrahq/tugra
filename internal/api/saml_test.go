@@ -81,3 +81,39 @@ func TestSAMLClientsAndKeys(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+func TestSAMLClientsPagingCertificatesAndLimits(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/saml-clients"
+	f.expect(t, 201, f.root, "POST", base, samlBody("a"))
+	pem := f.expect(t, 200, f.root, "GET", "/tenants/acme/saml-signing-keys", nil).body["items"].([]any)[0].(map[string]any)["certificate"].(string)
+	b := samlBody("b")
+	b["entity_id"] = "https://b.example.com/sp"
+	b["acs_urls"] = []string{"https://b.example.com/acs"}
+	b["default_acs"] = "https://b.example.com/acs"
+	b["certificates"] = []string{pem}
+	b["require_signed_requests"] = true
+	made := f.expect(t, 201, f.root, "POST", base, b).body
+	if certs, _ := made["certificates"].([]any); len(certs) != 1 || certs[0] != pem {
+		t.Errorf("certificates %v", made["certificates"])
+	}
+	for _, bad := range []string{"hello", pem + "junk", strings.ReplaceAll(pem, "CERTIFICATE", "PUBLIC KEY")} {
+		c := samlBody("c")
+		c["entity_id"] = "https://c.example.com/sp"
+		c["acs_urls"] = []string{"https://c.example.com/acs"}
+		c["default_acs"] = "https://c.example.com/acs"
+		c["certificates"] = []string{bad}
+		f.expectError(t, 400, "invalid_request", f.root, "POST", base, c)
+	}
+	first := f.expect(t, 200, f.root, "GET", base+"?limit=1", nil).body
+	items := first["items"].([]any)
+	next, _ := first["next"].(string)
+	if len(items) != 1 || next == "" {
+		t.Fatalf("%v", first)
+	}
+	second := f.expect(t, 200, f.root, "GET", base+"?limit=1&after="+next, nil).body["items"].([]any)
+	if len(second) != 1 || second[0].(map[string]any)["id"] == items[0].(map[string]any)["id"] {
+		t.Errorf("%v", second)
+	}
+	f.expectError(t, 400, "invalid_request", f.root, "GET", base+"?limit=0", nil)
+}

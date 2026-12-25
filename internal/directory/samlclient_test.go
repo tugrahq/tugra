@@ -226,3 +226,71 @@ func TestOnlyListedQueriesReadClients(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A database that is gone makes every operation fail with an error, never with
+// a value that looks like an answer.
+func TestSAMLClientStoreWithAClosedDatabase(t *testing.T) {
+	pool, _, _ := tenants(t)
+	sp := samlSP("wiki")
+	if err := CreateSAMLClient(ctx, pool, "acme", sp, SAMLOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	sp.RequiredRoles = []string{"staff"}
+	if err := CreateSAMLClient(ctx, pool, "acme", samlSP("b"), SAMLOptions{}); err == nil {
+		t.Error("create")
+	}
+	if err := CreateSAMLClient(ctx, pool, "acme", sp, SAMLOptions{}); err == nil {
+		t.Error("create with roles")
+	}
+	if err := UpdateSAMLClient(ctx, pool, "acme", samlSP("wiki"), SAMLOptions{}); err == nil {
+		t.Error("update")
+	}
+	if err := UpdateSAMLClient(ctx, pool, "acme", sp, SAMLOptions{}); err == nil {
+		t.Error("update with roles")
+	}
+	if err := DeleteSAMLClient(ctx, pool, "acme", "wiki"); err == nil {
+		t.Error("delete")
+	}
+	if _, err := GetSAMLClient(ctx, pool, "acme", "wiki"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("get: %v", err)
+	}
+	if _, err := ListSAMLClients(ctx, pool, "acme", "", 10); err == nil {
+		t.Error("list")
+	}
+	if _, err := GetClientAnyKind(ctx, pool, "acme", "wiki"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("get any kind: %v", err)
+	}
+}
+
+func TestSAMLClientValidationErrors(t *testing.T) {
+	good := samlSP("wiki")
+	bad := map[string]func(*SAMLClient){
+		"no entity id":   func(c *SAMLClient) { c.EntityID = "" },
+		"no acs":         func(c *SAMLClient) { c.ACSURLs = nil },
+		"default not in": func(c *SAMLClient) { c.DefaultACS = "https://x.example/other" },
+		"too many acs": func(c *SAMLClient) {
+			c.ACSURLs = []string{"https://a/1", "https://a/2", "https://a/3", "https://a/4", "https://a/5", "https://a/6"}
+		},
+		"http acs":          func(c *SAMLClient) { c.ACSURLs = []string{"http://wiki.example/acs"} },
+		"bad name id":       func(c *SAMLClient) { c.NameIDFormat = "x" },
+		"bad sign":          func(c *SAMLClient) { c.Sign = "x" },
+		"bad session":       func(c *SAMLClient) { c.SessionSeconds = 1 },
+		"bad attribute":     func(c *SAMLClient) { c.Attributes = []SAMLAttribute{{Source: "nope", Name: "x"}} },
+		"attribute no name": func(c *SAMLClient) { c.Attributes = []SAMLAttribute{{Source: AttrEmail}} },
+		"bad format":        func(c *SAMLClient) { c.Attributes = []SAMLAttribute{{Source: AttrEmail, Name: "x", Format: "z"}} },
+		"bad certificate":   func(c *SAMLClient) { c.Certificates = []string{"not base64 !!"} },
+		"signed no cert":    func(c *SAMLClient) { c.RequireSignedRequests = true },
+		"too many roles":    func(c *SAMLClient) { c.RequiredRoles = make([]string, 100) },
+	}
+	for name, mutate := range bad {
+		c := good
+		mutate(&c)
+		if _, err := c.Normalized(SAMLOptions{}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := good.Normalized(SAMLOptions{}); err != nil {
+		t.Errorf("a good client: %v", err)
+	}
+}
