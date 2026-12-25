@@ -140,7 +140,7 @@ Phase 2 added these. Details are in [tokens.md](tokens.md).
 - Cookies and every link in redirects and emails come from `TUGRA_PUBLIC_URL`, never from the request.
 - A refresh issues a new ID token without a `nonce`. `argocd login --sso` needs it.
 - Sign-out is RP-initiated logout, and back-channel logout tells the clients, see [Back-channel logout](tokens.md#back-channel-logout) and the [conformance notes](#back-channel-logout).
-- A password reset link also goes to an unverified address, see [Password reset](tokens.md#password-reset).
+- A password reset link also goes to an unverified address, see [Password reset](tokens.md#password-reset). Using it cleans the account like the link of an identity does (without the password, which it sets).
 
 ## Back-channel logout
 

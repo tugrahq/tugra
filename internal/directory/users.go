@@ -112,7 +112,8 @@ func hashPassword(ctx context.Context, tenantID, secret string) (string, error) 
 const PurposePasswordReset = "password_reset"
 
 // ResetPassword uses up the token of a reset link and gives its user the new
-// password, in one transaction. It ends every session of the user. It returns
+// password, in one transaction. It ends every session of the user, and when the
+// address was not verified before, also removes what dropCredentials removes. It returns
 // ErrInvalid for a password that the policy refuses, which leaves the token
 // unused, and onetime.ErrInvalid for a token that does not work, including one
 // of a user who is not active or has another address by now.
@@ -132,12 +133,26 @@ func ResetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID, token, sec
 		if err := id.Scan(used.Subject); err != nil {
 			return onetime.ErrInvalid
 		}
+		before, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return onetime.ErrInvalid
+		}
+		if err != nil {
+			return err
+		}
 		row, err = q.ResetUserPassword(ctx, dbgen.ResetUserPasswordParams{TenantID: tenantID, ID: id, PasswordHash: text(hash), AddressHash: used.Data})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return onetime.ErrInvalid
 		}
 		if err != nil {
 			return err
+		}
+		if !before.EmailVerified {
+			// The link verified the address. Whoever made the account before that
+			// keeps nothing but what the new password gives the person who holds it.
+			if err := dropCredentials(ctx, q, tenantID, id); err != nil {
+				return err
+			}
 		}
 		if err := revokePersonalTokensOnPasswordChange(ctx, q, tenantID, id); err != nil {
 			return err

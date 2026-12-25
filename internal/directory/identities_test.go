@@ -926,3 +926,45 @@ func TestRevokeProviderIdentity(t *testing.T) {
 		}
 	})
 }
+
+// The reset link goes to an address that was never verified too, and using it
+// verifies the address. Whoever made the account must not keep anything but
+// what the person who holds the address sets: no token, passkey, second factor
+// or linked identity. A verified account keeps all of it.
+func TestResetPasswordCleansAnUnverifiedAccount(t *testing.T) {
+	f := newSocial(t)
+	unverified := f.user("ada@example.com", stateActive, false)
+	verified := f.user("grace@example.com", stateActive, true)
+	// The tenant keeps tokens over a password change: only the clean-up of an
+	// unverified account may remove them.
+	f.exec("UPDATE tenants SET personal_access_token_password_change = 'keep' WHERE id = 'acme'")
+	tokens := onetime.New(f.pool)
+	var links = map[pgtype.UUID]string{}
+	for _, u := range []User{unverified, verified} {
+		f.exec("INSERT INTO personal_access_tokens (id, tenant_id, user_id, name, secret_hash, scopes) VALUES ($2, 'acme', $1, 'ci', sha256(convert_to($2, 'UTF8')), '{openid}')", u.ID, strings.Repeat(string(rune('a'+len(links))), 16))
+		f.exec("INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', $1, 'google', $2)", u.ID, "sub-"+u.Email)
+		f.exec("INSERT INTO totp_factors (tenant_id, user_id, secret, confirmed_at) VALUES ('acme', $1, 'x', now())", u.ID)
+		f.exec("INSERT INTO passkeys (tenant_id, user_id, credential_id, rp_id, name, credential) VALUES ('acme', $1, $2, 'id.example.com', 'k', '{}')", u.ID, []byte(u.Email))
+		token, err := tokens.Issue(ctx, onetime.Params{Tenant: "acme", Purpose: PurposePasswordReset, Subject: UUIDString(u.ID), TTL: time.Hour, Data: EmailAddressHash(u.Email)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[u.ID] = token
+	}
+	for _, u := range []User{unverified, verified} {
+		if _, err := ResetPassword(ctx, f.pool, "acme", links[u.ID], "a new password, long enough"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[pgtype.UUID]int{unverified.ID: 0, verified.ID: 1}
+	for id, n := range want {
+		for name, table := range map[string]string{"tokens": "personal_access_tokens", "identities": "user_identities", "second factors": "totp_factors", "passkeys": "passkeys"} {
+			if got := f.count("SELECT count(*) FROM "+table+" WHERE user_id = $1", id); got != n {
+				t.Errorf("%s of %v: %d, want %d", name, id == unverified.ID, got, n)
+			}
+		}
+		if !f.get(id).EmailVerified || !f.hasPassword(id) {
+			t.Errorf("user %v: not verified or without a password", id == unverified.ID)
+		}
+	}
+}
