@@ -120,14 +120,15 @@ func newFixture(t *testing.T) *fixture {
 	f.factors = totp.NewStore(pool, box, limiter, logger).WithClock(totptest.Now).WithRecoveryAudit(recorder)
 	resolver := clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	f.kit = enrolcodetest.New(t, pool, box, limiter, logger)
-	f.second = login.NewSecondFactor(login.SecondOptions{
-		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), Enrol: f.kit.Service, SSO: f.sso, Audit: recorder,
-		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
-	})
 	f.passkeys, err = passkey.NewStore(pool, publicURL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.second = login.NewSecondFactor(login.SecondOptions{
+		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), Enrol: f.kit.Service, SSO: f.sso, Audit: recorder,
+		Passkeys: f.passkeys, Limiter: limiter, ClientIP: resolver,
+		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
+	})
 	f.account = login.NewAccount(login.AccountOptions{
 		Passkeys: f.passkeys,
 		Pool:     pool, Factors: f.factors, Authenticator: f.auth, SSO: f.sso, Audit: recorder, ClientIP: resolver, Enrol: f.kit.Service,
@@ -135,6 +136,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	pages := login.NewPages(login.Options{
 		Pool: pool, Second: f.second, Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: recorder,
+		Passkeys: f.passkeys, Limiter: limiter,
 		ClientIP:  clientip.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}),
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 		ResetAvailable: func(_ context.Context, tenant string) bool { return tenant == "globex" },
@@ -239,6 +241,7 @@ func (f *fixture) form(t *testing.T, tenant, id, user, secret string) url.Values
 		t.Fatalf("the page answered %d", res.StatusCode)
 	}
 	v := fields(t, res.body)
+	v.Del("passkey_start") // the button of another form of the page
 	v.Set("login", user)
 	v.Set("password", secret)
 	return v
@@ -399,6 +402,7 @@ func TestSignInThroughTheFormEstablishesTheSessionAndContinues(t *testing.T) {
 		t.Fatalf("another request: %d", again.StatusCode)
 	}
 	stale := fields(t, f.get(t, "acme", f.request(t, "acme", "")).body)
+	stale.Del("passkey_start")
 	stale.Set("login", "ada")
 	stale.Set("password", password)
 	first := f.post(t, "acme", stale)

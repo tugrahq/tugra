@@ -1,10 +1,12 @@
 package login_test
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -234,5 +236,213 @@ func TestFinishingAPasskeyRefusesTheSameKeyAndTheLimit(t *testing.T) {
 	}
 	if got := f.auditOf(t, "passkey.register", audit.Failure); len(got) == 0 {
 		t.Error("no failure event")
+	}
+}
+
+// registered gives ada a passkey, as the account page does.
+func (f *fixture) registered(t *testing.T, a *passkeytest.Authenticator) {
+	t.Helper()
+	options, token, err := f.passkeys.Begin(bg, "acme", f.ada.ID, "ada", "Ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.passkeys.Finish(bg, "acme", f.ada.ID, token, "Key", a.Create(options)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// optionsOf reads the options out of a ceremony page.
+func optionsOf(t *testing.T, body string) []byte {
+	t.Helper()
+	m := passkeyOptions.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no options in the page:\n%s", body)
+	}
+	return []byte(html.UnescapeString(m[1]))
+}
+
+func TestSignInPageOffersAPasskeyAndSignsIn(t *testing.T) {
+	f := newFixture(t)
+	a := passkeytest.New(publicURL)
+	f.registered(t, a)
+	id := f.request(t, "acme", "")
+	page := f.get(t, "acme", id)
+	if !strings.Contains(page.body, "Sign in with a passkey") {
+		t.Fatalf("no button:\n%s", page.body)
+	}
+	form := fields(t, page.body)
+	form.Set("passkey_start", "1")
+	start := f.post(t, "acme", form)
+	if start.StatusCode != http.StatusOK || !strings.Contains(start.body, `data-mode="get"`) {
+		t.Fatalf("ceremony page: %d\n%s", start.StatusCode, start.body)
+	}
+	if !strings.Contains(start.Header.Get("Permissions-Policy"), "publickey-credentials-get=(self)") {
+		t.Errorf("Permissions-Policy %q", start.Header.Get("Permissions-Policy"))
+	}
+	answer := fields(t, start.body)
+	answer.Set("response", string(a.Get(optionsOf(t, start.body))))
+	done := f.post(t, "acme", answer)
+	if done.StatusCode != http.StatusSeeOther || ssoCookie(done) == nil {
+		t.Fatalf("sign-in: %d\n%s", done.StatusCode, done.body)
+	}
+	if got := f.completed(); len(got) != 1 || got[0].User.ID != f.ada.ID {
+		t.Fatalf("continued %v", got)
+	}
+	var amr []string
+	if err := f.pool.QueryRow(bg, `SELECT amr FROM sso_sessions ORDER BY created_at DESC LIMIT 1`).Scan(&amr); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(amr, []string{"hwk", "user", "mfa"}) {
+		t.Errorf("amr %v", amr)
+	}
+	if len(f.auditOf(t, "passkey.sign_in", audit.Success)) != 1 {
+		t.Error("not audited")
+	}
+	// The ceremony works once; another origin and a replay are refused.
+	if again := f.post(t, "acme", answer); again.StatusCode == http.StatusSeeOther {
+		t.Errorf("replay: %d", again.StatusCode)
+	}
+	id = f.request(t, "acme", "")
+	form = fields(t, f.get(t, "acme", id).body)
+	form.Set("passkey_start", "1")
+	evil := *a
+	evil.Origin = "https://evil.example.com"
+	start = f.post(t, "acme", form)
+	bad := fields(t, start.body)
+	bad.Set("response", string(evil.Get(optionsOf(t, start.body))))
+	if res := f.post(t, "acme", bad); res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.body, "The passkey did not work") {
+		t.Errorf("wrong origin: %d\n%s", res.StatusCode, res.body)
+	}
+	if len(f.auditOf(t, "passkey.sign_in", audit.Failure)) != 1 {
+		t.Errorf("failures: %d", len(f.auditOf(t, "passkey.sign_in", audit.Failure)))
+	}
+}
+
+func TestPasskeyAsTheSecondStepOfThePassword(t *testing.T) {
+	f := newFixture(t)
+	a := passkeytest.New(publicURL)
+	f.registered(t, a)
+	s := f.password(t)
+	page := f.showStep(t, s)
+	if !strings.Contains(page.body, "Use a passkey") || strings.Contains(page.body, `name="code"`) {
+		t.Fatalf("a user with a passkey and no app:\n%s", page.body)
+	}
+	start := f.submit(t, s, func() url.Values { v := pageFields(t, page.body); v.Set("action", "passkey_start"); return v }())
+	if start.StatusCode != http.StatusOK || !strings.Contains(start.body, `data-mode="get"`) {
+		t.Fatalf("ceremony: %d\n%s", start.StatusCode, start.body)
+	}
+	// Another browser cannot take the step.
+	form := pageFields(t, start.body)
+	form.Set("response", string(a.Get(optionsOf(t, start.body))))
+	if res := f.submit(t, step{path: s.path, id: s.id}, form); res.StatusCode == http.StatusSeeOther {
+		t.Fatal("a browser without the cookie finished the step")
+	}
+	// A passkey of another user is refused; the step stays.
+	other := passkeytest.New(publicURL)
+	bad := pageFields(t, start.body)
+	bad.Set("response", string(other.Get(optionsOf(t, start.body))))
+	if res := f.submit(t, s, bad); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a stranger's passkey: %d\n%s", res.StatusCode, res.body)
+	}
+	start = f.submit(t, s, func() url.Values { v := pageFields(t, page.body); v.Set("action", "passkey_start"); return v }())
+	form = pageFields(t, start.body)
+	form.Set("response", string(a.Get(optionsOf(t, start.body))))
+	done := f.submit(t, s, form)
+	if done.StatusCode != http.StatusSeeOther || ssoCookie(done) == nil {
+		t.Fatalf("%d\n%s", done.StatusCode, done.body)
+	}
+	var amr []string
+	if err := f.pool.QueryRow(bg, `SELECT amr FROM sso_sessions ORDER BY created_at DESC LIMIT 1`).Scan(&amr); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(amr, []string{"pwd", "hwk", "user", "mfa"}) {
+		t.Errorf("amr %v", amr)
+	}
+}
+
+func TestPasskeyWithoutVerificationIsFollowedByACode(t *testing.T) {
+	f := newFixture(t)
+	secret := f.withFactor(t)
+	a := passkeytest.New(publicURL)
+	a.Flags = 0
+	f.registered(t, a)
+	id := f.request(t, "acme", "")
+	form := fields(t, f.get(t, "acme", id).body)
+	form.Set("passkey_start", "1")
+	start := f.post(t, "acme", form)
+	answer := fields(t, start.body)
+	answer.Set("response", string(a.Get(optionsOf(t, start.body))))
+	res := f.post(t, "acme", answer)
+	loc, _ := url.Parse(res.Header.Get("Location"))
+	if res.StatusCode != http.StatusSeeOther || loc.Path != "/t/acme/login/mfa" {
+		t.Fatalf("%d %q\n%s", res.StatusCode, res.Header.Get("Location"), res.body)
+	}
+	s := step{path: loc.Path, id: loc.Query().Get("step"), cookies: res.Cookies()}
+	page := f.showStep(t, s)
+	if strings.Contains(page.body, "Use a passkey") || !strings.Contains(page.body, `name="code"`) {
+		t.Fatalf("a passkey after a passkey:\n%s", page.body)
+	}
+	// The passkey cannot answer for itself.
+	v := pageFields(t, page.body)
+	v.Set("action", "passkey_start")
+	if r := f.submit(t, s, v); r.StatusCode == http.StatusOK && strings.Contains(r.body, `data-mode="get"`) {
+		t.Error("a passkey ceremony after a passkey")
+	}
+	form = pageFields(t, page.body)
+	form.Set("code", totpCode(t, secret, 0))
+	done := f.submit(t, s, form)
+	if done.StatusCode != http.StatusSeeOther || ssoCookie(done) == nil {
+		t.Fatalf("%d\n%s", done.StatusCode, done.body)
+	}
+	var amr []string
+	if err := f.pool.QueryRow(bg, `SELECT amr FROM sso_sessions ORDER BY created_at DESC LIMIT 1`).Scan(&amr); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(amr, []string{"hwk", "otp", "mfa"}) {
+		t.Errorf("amr %v", amr)
+	}
+}
+
+var bg = context.Background()
+
+func TestTheLastWayToSignInStaysOnTheAccountPage(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.browser(t)
+	f.registered(t, passkeytest.New(publicURL))
+	if _, err := f.pool.Exec(bg, `UPDATE users SET password_hash = NULL WHERE id = $1`, f.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	page := f.homePage(t, cookie)
+	id := regexp.MustCompile(`name="remove_passkey" value="([0-9a-f-]+)"`).FindStringSubmatch(page.body)
+	if id == nil {
+		t.Fatalf("no remove button:\n%s", page.body)
+	}
+	res := f.homePost(t, cookie, url.Values{"csrf": {csrfOf(t, page.body)}, "remove_passkey": {id[1]}})
+	if res.StatusCode != http.StatusConflict || !strings.Contains(res.body, "only way to sign in") || f.count(t, `SELECT count(*) FROM passkeys`) != 1 {
+		t.Errorf("%d\n%s", res.StatusCode, res.body)
+	}
+	if got := f.auditOf(t, "passkey.remove", audit.Failure); len(got) != 1 || got[0].Details["reason"] != "last_sign_in_method" {
+		t.Errorf("audit: %+v", got)
+	}
+}
+
+func TestSecondStepRefusesAPasskeyThatTheUserDoesNotHave(t *testing.T) {
+	f := newFixture(t)
+	f.withFactor(t)
+	s := f.password(t)
+	page := f.showStep(t, s)
+	if strings.Contains(page.body, "Use a passkey") {
+		t.Fatalf("a passkey is offered to a user without one:\n%s", page.body)
+	}
+	v := pageFields(t, page.body)
+	v.Set("action", "passkey_start")
+	if r := f.submit(t, s, v); strings.Contains(r.body, `data-mode="get"`) {
+		t.Errorf("a ceremony for a user without a passkey: %d", r.StatusCode)
+	}
+	v.Set("action", "passkey")
+	v.Set("ceremony", "nope")
+	v.Set("response", "{}")
+	if r := f.submit(t, s, v); r.StatusCode == http.StatusSeeOther {
+		t.Errorf("an answer without a ceremony: %d", r.StatusCode)
 	}
 }

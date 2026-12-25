@@ -523,7 +523,7 @@ func (e *AuthorizeEndpoint) passedLogin(w http.ResponseWriter, r *http.Request, 
 	}
 	// The sign-in is complete now, so its time is now.
 	p.AuthTime = time.Time{}
-	e.signedIn(w, r, pass.Tenant, req, p, session.PasswordAndTOTP)
+	e.signedIn(w, r, pass.Tenant, req, p, pass.AMR(session.PasswordAndTOTP))
 }
 
 // signedIn starts the single sign-on session of an accepted challenge and goes
