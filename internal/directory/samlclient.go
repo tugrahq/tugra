@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -439,4 +440,22 @@ func samlRolesExist(ctx context.Context, q *dbgen.Queries, tenantID string, role
 		return fmt.Errorf("%w: required_roles: a role does not exist", ErrInvalid)
 	}
 	return nil
+}
+
+// ErrNameIDTaken means that the name identifier that would be released to an
+// application belongs to another user of it already.
+var ErrNameIDTaken = errors.New("directory: the name identifier is used by another user of the application")
+
+// SAMLNameID returns the name identifier that an application gets for a user as
+// an email address. The first one that was released is kept: an address that
+// changes later, or that goes to another person, does not change who the
+// application thinks the user is. A candidate that another user of the
+// application has got is ErrNameIDTaken.
+func SAMLNameID(ctx context.Context, pool *pgxpool.Pool, tenant, client string, user pgtype.UUID, candidate string) (string, error) {
+	got, err := dbgen.New(pool).RecordSAMLNameID(ctx, dbgen.RecordSAMLNameIDParams{TenantID: tenant, ClientID: client, UserID: user, NameID: candidate})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return "", ErrNameIDTaken
+	}
+	return got, err
 }

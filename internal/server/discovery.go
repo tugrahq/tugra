@@ -310,6 +310,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.SAMLIdPMetadata != nil {
 		tenantOnly(http.MethodGet, samlidp.Path+"/{client}/idp-metadata", pages(o.SAMLIdPMetadata))
 	}
+	if o.SAMLSSO != nil {
+		tenantOnly(http.MethodGet, samlidp.Path+"/{client}/sso", pages(o.SAMLSSO))
+	}
 	if o.SocialNotify != nil {
 		tenantOnly(http.MethodPost, login.SocialPath+"/apple/notifications", o.SocialNotify)
 	}

@@ -281,6 +281,27 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		ClientIP: resolver, Keys: signingKeys.Public, Challenges: oneTime, Second: secondFactor, Logger: logger,
 		Providers: idps.Enabled,
 	})
+	// The sign-in page and the sign-in with a provider go on with the request
+	// that was stored: an authorization request, or one of an application that
+	// signs in with SAML. The data of the request says which.
+	samlEndpoint := &samlidp.Endpoint{
+		Service: samlService, Limiter: limiter, ClientIP: resolver, Logger: logger, PublicURL: cfg.PublicURL,
+		Logins: logins, Sessions: ssoSessions, Second: secondFactor, Watch: watch, Audit: recorder,
+	}
+	continueSignIn := func(w http.ResponseWriter, r *http.Request, c login.Completed) {
+		if samlidp.IsRequest(c.Request.Data) {
+			samlEndpoint.Continue(w, r, c)
+			return
+		}
+		authorize.Continue(w, r, c)
+	}
+	denySignIn := func(w http.ResponseWriter, r *http.Request, tenant string, stored login.Request, code, description string) {
+		if samlidp.IsRequest(stored.Data) {
+			samlEndpoint.Deny(w, r, tenant, stored, code, description)
+			return
+		}
+		authorize.Deny(w, r, tenant, stored, code, description)
+	}
 	resets, err := passwordreset.New(passwordreset.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder, ClientIP: resolver,
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("reset-password-csrf"), Logger: logger,
@@ -294,7 +315,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	pages := login.NewPages(login.Options{
 		Pool: pool, Store: logins, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
-		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available, Passkeys: passkeys, Limiter: limiter,
+		Second: secondFactor, Continue: continueSignIn, ResetAvailable: resets.Available, Passkeys: passkeys, Limiter: limiter,
 		Providers: func(ctx context.Context, tenant string) []login.Button {
 			buttons, err := idps.Buttons(ctx, tenant)
 			if err != nil {
@@ -311,10 +332,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	socialSignIn := social.New(social.Options{
 		Pool: pool, Providers: providers, OIDC: oidcProviders, Store: idps,
 		Logins: logins, Tokens: oneTime, SSO: ssoSessions, Second: secondFactor, Box: box, Audit: recorder,
-		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
+		Limiter: limiter, ClientIP: resolver, Continue: continueSignIn, Deny: denySignIn,
 		Observe: meter.SocialSignIn, ObserveNotification: meter.SocialNotification, Logger: logger,
 	})
-	samlEndpoint := &samlidp.Endpoint{Service: samlService, Limiter: limiter, ClientIP: resolver, Logger: logger}
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Limiter: limiter, Enrol: enrolment,
 		Links: socialSignIn, Passkeys: passkeys, PhoneOffered: phones.Offered, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
@@ -471,7 +491,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
-		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS, SAMLMetadata: socialSignIn.Metadata, SAMLIdPMetadata: samlEndpoint.Metadata,
+		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS, SAMLMetadata: socialSignIn.Metadata, SAMLIdPMetadata: samlEndpoint.Metadata, SAMLSSO: samlEndpoint.SSO,
 		SocialNotify: socialSignIn.Notify,
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
