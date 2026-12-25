@@ -189,6 +189,7 @@ jobs:
           ./internal/saml FuzzValidate
           ./internal/saml FuzzParseIdPMetadata
           ./internal/saml FuzzParseSPMetadata
+          ./internal/saml FuzzParseSSORequest
           ./internal/social FuzzCallbackParams
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID

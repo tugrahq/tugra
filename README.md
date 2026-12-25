@@ -125,7 +125,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - Phone numbers: [verification by text message](docs/guides/sms.md)
 - Provisioning: [SCIM for Microsoft Entra ID and Okta](docs/guides/scim.md)
 - Single sign-on: [Grafana](docs/guides/grafana.md), [Gitea](docs/guides/gitea.md), [oauth2-proxy](docs/guides/oauth2-proxy.md), [Argo CD](docs/guides/argocd.md)
-- Sign in with: [Google and Apple](docs/social-login.md), [Microsoft Entra ID](docs/guides/entra-id.md), [Keycloak and other OpenID Connect providers](docs/guides/keycloak.md), SAML 2.0 at [Microsoft Entra ID](docs/guides/saml-entra-id.md) and [AD FS](docs/guides/saml-adfs.md)
+- Sign in with: [Google and Apple](docs/social-login.md), [Microsoft Entra ID](docs/guides/entra-id.md), [Keycloak and other OpenID Connect providers](docs/guides/keycloak.md), SAML 2.0 at [Microsoft Entra ID](docs/guides/saml-entra-id.md) and [AD FS](docs/guides/saml-adfs.md); Tugra as the SAML identity provider for [Shibboleth](docs/guides/saml-idp-shibboleth.md) and [Nextcloud](docs/guides/saml-idp-nextcloud.md)
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)
 - [Sign in with Google and Apple](docs/social-login.md)

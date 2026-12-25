@@ -5,12 +5,17 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
+	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 )
 
 // Endpoint serves the pages of the identity provider.
@@ -19,6 +24,20 @@ type Endpoint struct {
 	Limiter  *ratelimit.Limiter
 	ClientIP *clientip.Resolver
 	Logger   *slog.Logger
+
+	// PublicURL is TUGRA_PUBLIC_URL, for the issuer of a response that is not
+	// made inside a request to the single sign-on address.
+	PublicURL string
+	// What the single sign-on service needs. Without Logins it is not served.
+	Logins   *login.Store
+	Sessions *sso.Service
+	Second   *login.SecondFactor
+	// Watch, if set, makes a session that would be reused be confirmed again in
+	// a context that the user has not used before (the setting step_up).
+	Watch *suspicious.Detector
+	Audit *audit.Recorder
+	// Now replaces the clock, for tests.
+	Now func() time.Time
 }
 
 // Metadata serves GET <issuer>/saml/<client>/idp-metadata: the metadata of

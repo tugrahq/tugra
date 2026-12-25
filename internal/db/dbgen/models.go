@@ -331,6 +331,14 @@ type SamlClient struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
+type SamlNameID struct {
+	TenantID  string
+	ClientID  string
+	UserID    pgtype.UUID
+	NameID    string
+	CreatedAt pgtype.Timestamptz
+}
+
 type SamlSigningKey struct {
 	TenantID    string
 	ID          pgtype.UUID

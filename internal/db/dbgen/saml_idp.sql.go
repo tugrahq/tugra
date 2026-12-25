@@ -227,6 +227,23 @@ func (q *Queries) GetSAMLClient(ctx context.Context, arg GetSAMLClientParams) (G
 	return i, err
 }
 
+const getSAMLNameID = `-- name: GetSAMLNameID :one
+SELECT name_id FROM saml_name_ids WHERE tenant_id = $1 AND client_id = $2 AND user_id = $3
+`
+
+type GetSAMLNameIDParams struct {
+	TenantID string
+	ClientID string
+	UserID   pgtype.UUID
+}
+
+func (q *Queries) GetSAMLNameID(ctx context.Context, arg GetSAMLNameIDParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSAMLNameID, arg.TenantID, arg.ClientID, arg.UserID)
+	var name_id string
+	err := row.Scan(&name_id)
+	return name_id, err
+}
+
 const insertSAMLSigningKey = `-- name: InsertSAMLSigningKey :one
 INSERT INTO saml_signing_keys (tenant_id, state, certificate, private_key, not_after, publish_days, activated_at)
 VALUES ($1, $2, $3, ''::bytea, $4, $5,
@@ -356,6 +373,33 @@ func (q *Queries) PurgeSAMLSigningKeys(ctx context.Context, overlapSeconds float
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordSAMLNameID = `-- name: RecordSAMLNameID :one
+INSERT INTO saml_name_ids (tenant_id, client_id, user_id, name_id) VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id, client_id, user_id) DO UPDATE SET name_id = saml_name_ids.name_id
+RETURNING name_id
+`
+
+type RecordSAMLNameIDParams struct {
+	TenantID string
+	ClientID string
+	UserID   pgtype.UUID
+	NameID   string
+}
+
+// The first name identifier released to the application for the user stays. A
+// name that another user has got violates the unique constraint.
+func (q *Queries) RecordSAMLNameID(ctx context.Context, arg RecordSAMLNameIDParams) (string, error) {
+	row := q.db.QueryRow(ctx, recordSAMLNameID,
+		arg.TenantID,
+		arg.ClientID,
+		arg.UserID,
+		arg.NameID,
+	)
+	var name_id string
+	err := row.Scan(&name_id)
+	return name_id, err
 }
 
 const reencryptSAMLKey = `-- name: ReencryptSAMLKey :execrows

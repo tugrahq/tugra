@@ -126,3 +126,13 @@ SELECT count(*) FROM saml_signing_keys WHERE NOT EXISTS (
 
 -- name: ReencryptSAMLKey :execrows
 UPDATE saml_signing_keys SET private_key = @private_key WHERE tenant_id = @tenant_id AND id = @id AND private_key = @previous;
+
+-- name: GetSAMLNameID :one
+SELECT name_id FROM saml_name_ids WHERE tenant_id = $1 AND client_id = $2 AND user_id = $3;
+
+-- name: RecordSAMLNameID :one
+-- The first name identifier released to the application for the user stays. A
+-- name that another user has got violates the unique constraint.
+INSERT INTO saml_name_ids (tenant_id, client_id, user_id, name_id) VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id, client_id, user_id) DO UPDATE SET name_id = saml_name_ids.name_id
+RETURNING name_id;
