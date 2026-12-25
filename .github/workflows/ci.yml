@@ -183,6 +183,8 @@ jobs:
           ./internal/egress FuzzCheckURL
           ./internal/idpstore FuzzCheckIssuer
           ./internal/idpstore FuzzSlug
+          ./internal/saml FuzzValidate
+          ./internal/saml FuzzParseIdPMetadata
           ./internal/social FuzzCallbackParams
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID
