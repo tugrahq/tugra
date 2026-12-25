@@ -151,7 +151,7 @@ func (s *Service) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		return
 	}
 	token := s.links.Token(r, tenant)
-	pending, err := s.tokens.Peek(r.Context(), tenant, purpose, token)
+	user, err := s.pending(r.Context(), tenant, token)
 	if errors.Is(err, onetime.ErrInvalid) {
 		s.invalid(w, tenant)
 		return
@@ -160,24 +160,23 @@ func (s *Service) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		s.serverError(w, tenant, err)
 		return
 	}
-	user, err := s.holder(r.Context(), dbgen.New(s.o.Pool), tenant, pending.Subject)
-	if err != nil {
-		s.serverError(w, tenant, err)
-		return
-	}
 	confirmPage.Render(w, http.StatusOK, "Verify your email address", pageData{CSRF: s.csrf.Token(tenant, token), Password: holdsPassword(user)})
 }
 
-// holder returns the user of a token. A user that does not exist is not an error:
-// the token is then not valid, which Submit finds out when it uses it.
-func (s *Service) holder(ctx context.Context, q *dbgen.Queries, tenant, subject string) (dbgen.User, error) {
-	var id pgtype.UUID
-	if err := id.Scan(subject); err != nil {
-		return dbgen.User{}, nil
+// pending returns the user that a token that has not been used is for, or
+// onetime.ErrInvalid.
+func (s *Service) pending(ctx context.Context, tenant, token string) (dbgen.User, error) {
+	peeked, err := s.tokens.Peek(ctx, tenant, purpose, token)
+	if err != nil {
+		return dbgen.User{}, err
 	}
-	user, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: id})
+	var id pgtype.UUID
+	if err := id.Scan(peeked.Subject); err != nil {
+		return dbgen.User{}, onetime.ErrInvalid
+	}
+	user, err := dbgen.New(s.o.Pool).GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.User{}, nil
+		return dbgen.User{}, onetime.ErrInvalid
 	}
 	return user, err
 }
@@ -205,7 +204,7 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		page.Error(w, http.StatusForbidden, "Cannot verify the address", "The form is not valid. Open the link in the email again.")
 		return
 	}
-	pending, err := s.tokens.Peek(r.Context(), tenant, purpose, token)
+	user, err := s.pending(r.Context(), tenant, token)
 	if errors.Is(err, onetime.ErrInvalid) {
 		s.invalid(w, tenant)
 		return
@@ -215,13 +214,8 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		return
 	}
 	proven := ""
-	user, err := s.holder(r.Context(), dbgen.New(s.o.Pool), tenant, pending.Subject)
-	if err != nil {
-		s.serverError(w, tenant, err)
-		return
-	}
 	if holdsPassword(user) && r.PostFormValue("action") != "discard" {
-		ok, err := s.showsPassword(r.Context(), tenant, pending.Subject, user.PasswordHash.String, r.PostFormValue("password"))
+		ok, err := s.showsPassword(r.Context(), tenant, directory.UUIDString(user.ID), user.PasswordHash.String, r.PostFormValue("password"))
 		var limited *ratelimit.LimitedError
 		switch {
 		case errors.As(err, &limited):

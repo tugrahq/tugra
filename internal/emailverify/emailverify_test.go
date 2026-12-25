@@ -511,3 +511,39 @@ func TestNoPasswordNoQuestion(t *testing.T) {
 		t.Fatalf("an invited user: %d", res.StatusCode)
 	}
 }
+
+// A database that fails shows the generic error page, and a link of a user who
+// has no row is not valid.
+func TestDatabaseFailureAndMissingUser(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	ada, bob := f.user(t, "ada"), f.user(t, "bob")
+	gone := f.send(t, bob)
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"SET LOCAL session_replication_role = replica", "DELETE FROM users WHERE id = '" + bob + "'"} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status := newBrowser(t).confirm(t, gone); status != http.StatusBadRequest {
+		t.Errorf("a user without a row: %d", status)
+	}
+	link := f.send(t, ada)
+	b := newBrowser(t)
+	clean, _, csrf := b.open(t, link)
+	if _, err := f.pool.Exec(ctx, "ALTER TABLE users RENAME TO users_away"); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := b.do(t, http.MethodGet, clean, nil, ""); res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("page: %d", res.StatusCode)
+	}
+	if res, _ := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}, "password": {userPassword}}, "same-origin"); res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("form: %d", res.StatusCode)
+	}
+}
