@@ -188,6 +188,12 @@ var (
 		Name:   "social_continue",
 		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// SAMLSSO limits the requests of applications that sign in with SAML to
+	// Tugra (its metadata and its single sign-on service), per IP address.
+	SAMLSSO = Purpose{
+		Name:   "saml_sso",
+		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
 	// SocialNative limits the native sign-ins with an ID token, per client of
 	// the backend and, when the backend names it, per IP address of the end
 	// user. Each one may fetch the keys of the provider and writes rows.

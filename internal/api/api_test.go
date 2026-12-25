@@ -47,6 +47,7 @@ import (
 	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/saml"
+	"github.com/tugrahq/tugra/internal/samlidp"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
@@ -65,6 +66,7 @@ type fixture struct {
 	mail                                    *mail.Store
 	idps                                    *idpstore.Store
 	ldap                                    *ldapauth.Store
+	samlSvc                                 *samlidp.Service
 	oidc                                    *idptest.OIDC
 	passkeys                                *passkey.Store
 	// queue holds the notices; it sends nothing until a test delivers it.
@@ -132,6 +134,7 @@ func newFixture(t *testing.T) fixture {
 	loopback, err := egress.ParsePolicy(nil, true) // the fake of the generic provider is plain http on loopback
 	must(err)
 	f.idps.WithSAML(saml.NewFetcher(loopback, nil, nil))
+	f.samlSvc = &samlidp.Service{Pool: pool, Keys: samlidp.NewKeys(pool, box), Fetcher: saml.NewFetcher(loopback, nil, nil)}
 	probe := idp.NewOIDC(idp.OIDCOptions{Policy: loopback})
 	var perr error
 	if f.passkeys, perr = passkey.NewStore(pool, publicURL); perr != nil {
@@ -154,7 +157,7 @@ func newFixture(t *testing.T) fixture {
 	serve = func(smtp api.Mail) {
 		auth := management.NewAuthenticator(pool, store, discard)
 		auth.AcceptPersonalTokens(pat.NewService(pat.Options{Pool: pool, Limiter: smtp.Limiter, Audit: recorder, ClientIP: clientip.New(nil), Logger: discard}))
-		handler.Store(api.New(pool, auth, store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).WithIdentityProbe(probe).WithLDAP(f.ldap, ldapClient).WithPasskeys(f.passkeys).Handler())
+		handler.Store(api.New(pool, auth, store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).WithIdentityProbe(probe).WithLDAP(f.ldap, ldapClient).WithSAML(f.samlSvc).WithPasskeys(f.passkeys).Handler())
 	}
 	serve(smtp)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,
@@ -988,7 +991,7 @@ func TestManagementLockTimeoutAnswersBusy(t *testing.T) {
 func TestClientChangesNeedTheLoginClientCheck(t *testing.T) {
 	f := newFixture(t)
 	// json has no equality, so only the comparison fails: clients can be read.
-	if _, err := f.pool.Exec(ctx, `ALTER TABLE clients DROP CONSTRAINT clients_login_check,
+	if _, err := f.pool.Exec(ctx, `ALTER TABLE clients DROP CONSTRAINT clients_login_check, DROP CONSTRAINT clients_saml_check,
 		ALTER COLUMN login_client DROP DEFAULT, ALTER COLUMN login_client TYPE json USING to_json(login_client)`); err != nil {
 		t.Fatal(err)
 	}

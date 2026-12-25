@@ -55,6 +55,7 @@ import (
 	"github.com/tugrahq/tugra/internal/phone"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/saml"
+	"github.com/tugrahq/tugra/internal/samlidp"
 	"github.com/tugrahq/tugra/internal/scim"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -213,7 +214,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	ldapClient := ldapauth.NewClient(ldapauth.Options{Policy: cfg.Outbound, AllowPlain: cfg.LDAPAllowPlain, Observe: meter.EgressRequest})
 	ldapStore := ldapauth.NewStore(pool, box, ldapClient.CheckReachable)
-	secrets := []secretStore{signingKeys, smtp, emails, factors, idps, ldapStore, smsStore, smsQueue}
+	// Tugra as a SAML identity provider: the signing keys of the tenants and the
+	// registration of the applications.
+	samlKeys := samlidp.NewKeys(pool, box)
+	samlService := &samlidp.Service{Pool: pool, Keys: samlKeys, Fetcher: saml.NewFetcher(cfg.Outbound, meter.EgressRequest, nil)}
+	secrets := []secretStore{signingKeys, smtp, emails, factors, idps, ldapStore, smsStore, smsQueue, samlKeys}
 	// Before anything is written: a key that does not fit the database must not
 	// show up later, at the first sign-in that needs a stored secret.
 	if err := checkEncryptionKeys(ctx, secrets...); err != nil {
@@ -229,6 +234,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		}
 	}
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
+	meter.ReportSAMLSigningCertExpiry(samlKeys.SecondsToExpiry)
 	issuer := token.NewIssuer(signingKeys)
 	// Tells the applications of a client when its sessions end. The address is an
 	// administrator's, so the requests go through the guard of internal/egress.
@@ -308,6 +314,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
 		Observe: meter.SocialSignIn, ObserveNotification: meter.SocialNotification, Logger: logger,
 	})
+	samlEndpoint := &samlidp.Endpoint{Service: samlService, Limiter: limiter, ClientIP: resolver, Logger: logger}
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Limiter: limiter, Enrol: enrolment,
 		Links: socialSignIn, Passkeys: passkeys, PhoneOffered: phones.Offered, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
@@ -368,6 +375,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
 			maintenance.Task{Name: "audit events", Run: (&audit.Purger{Pool: pool, Logger: logger, Keep: cfg.AuditRetention}).Purge},
 			maintenance.Task{Name: "retired signing keys", Run: signingKeys.DeleteExpired},
+			maintenance.Task{Name: "SAML signing keys", Run: func(ctx context.Context) error {
+				return errors.Join(samlKeys.PrepareExpiring(ctx), samlKeys.Purge(ctx))
+			}},
 			maintenance.Task{Name: "re-encryption", Run: reencrypt(len(cfg.DecryptKeys) > 0, logger, secrets...)},
 		)
 	}()
@@ -426,7 +436,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			},
 		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithLDAP(ldapStore, ldapClient).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).WithPhones(phones, smsStore, smsSender).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithLDAP(ldapStore, ldapClient).WithSAML(samlService).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).WithPhones(phones, smsStore, smsSender).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -461,7 +471,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
-		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS, SAMLMetadata: socialSignIn.Metadata,
+		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS, SAMLMetadata: socialSignIn.Metadata, SAMLIdPMetadata: samlEndpoint.Metadata,
 		SocialNotify: socialSignIn.Notify,
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,

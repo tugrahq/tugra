@@ -188,6 +188,7 @@ jobs:
           ./internal/idpstore FuzzSlug
           ./internal/saml FuzzValidate
           ./internal/saml FuzzParseIdPMetadata
+          ./internal/saml FuzzParseSPMetadata
           ./internal/social FuzzCallbackParams
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID

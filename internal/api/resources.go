@@ -76,6 +76,16 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: tenant + "/ldap", permission: settingsWrite, tag: "LDAP", summary: "Remove the LDAP settings of a tenant", status: 204, audit: "ldap.update", handle: deleteLDAP},
 		{method: "POST", path: tenant + "/ldap/test", permission: settingsWrite, tag: "LDAP", summary: "Connect to the LDAP server of a tenant, bind as the service account and, with a login, search for it; never binds as a person", request: ldapTestInput{}, response: ldapTestBody{}, status: ok, audit: "ldap.test", handle: testLDAP},
 
+		{method: "GET", path: tenant + "/saml-clients", permission: clientsRead, tag: "SAML clients", summary: "List the applications that sign in with SAML 2.0 (Tugra is their identity provider); the system realm has none", response: samlClientList{}, status: ok, paged: true, handle: listSAMLClients},
+		{method: "POST", path: tenant + "/saml-clients", permission: clientsWrite, tag: "SAML clients", summary: "Register an application that signs in with SAML 2.0, from metadata (a fetched address or pasted XML) or by hand; the first one of a tenant makes its signing key", request: samlClientCreate{}, response: samlClientBody{}, status: created, audit: "saml_client.create", handle: createSAMLClient},
+		{method: "GET", path: tenant + "/saml-clients/{client}", permission: clientsRead, tag: "SAML clients", summary: "Read a SAML client with the values that the application needs from Tugra", response: samlClientBody{}, status: ok, handle: getSAMLClient},
+		{method: "PUT", path: tenant + "/saml-clients/{client}", permission: clientsWrite, tag: "SAML clients", summary: "Replace the settings of a SAML client; metadata is read now and never again by itself, so an address or an entity id changes only by this call", request: samlClientInput{}, response: samlClientBody{}, status: ok, audit: "saml_client.update", handle: putSAMLClient},
+		{method: "DELETE", path: tenant + "/saml-clients/{client}", permission: clientsWrite, tag: "SAML clients", summary: "Remove a SAML client", status: 204, audit: "saml_client.delete", handle: deleteSAMLClient},
+		{method: "GET", path: tenant + "/saml-signing-keys", permission: settingsRead, tag: "SAML clients", summary: "List the SAML signing certificates of a tenant: the active one, the prepared one and the retired ones that are still published", response: samlKeyList{}, status: ok, handle: listSAMLKeys},
+		{method: "POST", path: tenant + "/saml-signing-keys/prepare", permission: settingsWrite, tag: "SAML clients", summary: "Make the next signing key and publish it in the metadata; it signs nothing until it is activated", request: samlPrepareInput{}, response: samlKeyBody{}, status: created, audit: "saml_key.prepare", handle: prepareSAMLKey},
+		{method: "POST", path: tenant + "/saml-signing-keys/activate", permission: settingsWrite, tag: "SAML clients", summary: "Make the prepared key the one that signs; refused until it has been published for the days it was prepared with", status: 204, audit: "saml_key.activate", handle: activateSAMLKey},
+		{method: "DELETE", path: tenant + "/saml-signing-keys/prepared", permission: settingsWrite, tag: "SAML clients", summary: "Delete the prepared key, which has signed nothing", status: 204, audit: "saml_key.drop", handle: dropSAMLKey},
+
 		{method: "GET", path: tenant + "/identity-providers", permission: settingsRead, tag: "Identity providers", summary: "List the identity providers (Google, Apple and generic OpenID Connect) that have settings in a tenant; the system realm has none", response: identityProviderList{}, status: ok, handle: listIdentityProviders},
 		{method: "GET", path: tenant + "/identity-providers/{provider}", permission: settingsRead, tag: "Identity providers", summary: "Read the settings of an identity provider of a tenant", response: identityProviderBody{}, status: ok, handle: getIdentityProvider},
 		{method: "PUT", path: tenant + "/identity-providers/{provider}", permission: settingsWrite, tag: "Identity providers", summary: "Create or replace the settings of an identity provider of a tenant", request: identityProviderInput{}, response: identityProviderBody{}, status: ok, audit: "idp.update", handle: putIdentityProvider},
@@ -934,7 +944,7 @@ func deletePermission(c *call) (any, error) {
 
 func toClientBody(cl directory.Client) clientBody {
 	return clientBody{
-		ID: cl.ID, Name: cl.Name, Audience: cl.Audience, Grants: nonNil(cl.Grants),
+		ID: cl.ID, Kind: cl.Kind, Name: cl.Name, Audience: cl.Audience, Grants: nonNil(cl.Grants),
 		Public: cl.Public, ManagementAPI: cl.ManagementAPI, Disabled: cl.Disabled,
 		RedirectURIs: nonNil(cl.RedirectURIs), PostLogoutRedirectURIs: nonNil(cl.PostLogoutRedirectURIs), Scopes: nonNil(cl.Scopes),
 		LoginURL: cl.LoginURL, LoginClient: cl.LoginClient, PKCERequired: cl.RequiresPKCE(),

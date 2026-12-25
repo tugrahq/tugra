@@ -67,7 +67,17 @@ type Client struct {
 	// carries the sid claim in any case.
 	BackchannelLogoutURI             string
 	BackchannelLogoutSessionRequired bool
+	// Kind is KindOIDC or KindSAML. Only the management API reads a client of
+	// any kind; GetClient and every other read of the OAuth paths see KindOIDC
+	// only, so a SAML client cannot get a token or sign in with OpenID Connect.
+	Kind string
 }
+
+// The kinds of a client.
+const (
+	KindOIDC = "oidc"
+	KindSAML = "saml"
+)
 
 func clientOf(row dbgen.Client) Client {
 	return Client{
@@ -76,6 +86,7 @@ func clientOf(row dbgen.Client) Client {
 		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris, Scopes: row.Scopes,
 		LoginURL: row.LoginUrl, LoginClient: row.LoginClient,
 		BackchannelLogoutURI: row.BackchannelLogoutUri, BackchannelLogoutSessionRequired: row.BackchannelLogoutSessionRequired,
+		Kind: row.Kind,
 	}
 }
 
@@ -156,6 +167,17 @@ func checkLoginClient(ctx context.Context, q *dbgen.Queries, tenantID string, c 
 // GetClient returns a client of the tenant.
 func GetClient(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) (Client, error) {
 	row, err := dbgen.New(pool).GetClient(ctx, dbgen.GetClientParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		return Client{}, translate(err)
+	}
+	return clientOf(row), nil
+}
+
+// GetClientAnyKind returns a client of the tenant of any kind. It is the one
+// generic reader and it is for the management API: an OAuth path uses GetClient,
+// which does not find a SAML client (a test lists every read of the table).
+func GetClientAnyKind(ctx context.Context, pool *pgxpool.Pool, tenantID, id string) (Client, error) {
+	row, err := dbgen.New(pool).GetClientAnyKind(ctx, dbgen.GetClientAnyKindParams{TenantID: tenantID, ID: id})
 	if err != nil {
 		return Client{}, translate(err)
 	}

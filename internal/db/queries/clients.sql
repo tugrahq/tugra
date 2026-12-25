@@ -5,25 +5,30 @@ INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audien
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
 
 -- name: GetClient :one
+-- The reader of every OAuth path: a client of another kind (SAML) is not found.
+SELECT * FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc';
+
+-- name: GetClientAnyKind :one
+-- The one generic reader, for the management API only.
 SELECT * FROM clients WHERE tenant_id = $1 AND id = $2;
 
 -- name: ClientIsPublic :one
-SELECT public FROM clients WHERE tenant_id = $1 AND id = $2;
+SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc';
 
 -- name: ClientIsLoginClient :one
 SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = $1 AND login_client = $2);
 
 -- name: LockClient :one
-SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc' FOR UPDATE;
 
 -- name: UpdateClient :execrows
 UPDATE clients SET name = $3, public = $4, grants = $5, management_api = $6, audience = $7,
     disabled = $8, redirect_uris = $9, post_logout_redirect_uris = $10, scopes = $11,
     login_url = $12, login_client = $13, backchannel_logout_uri = $14, backchannel_logout_session_required = $15, updated_at = now()
-WHERE tenant_id = $1 AND id = $2;
+WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc';
 
 -- name: DeleteClient :execrows
-DELETE FROM clients WHERE tenant_id = $1 AND id = $2;
+DELETE FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc';
 
 -- name: AddClientSecret :exec
 INSERT INTO client_secrets (tenant_id, client_id, slot, hash) VALUES ($1, $2, $3, $4);
@@ -55,9 +60,9 @@ ORDER BY rp.permission COLLATE "C";
 -- The redirect URIs of every client that can be signed in to, for the CORS
 -- check of a preflight request, which does not say which client it is for.
 SELECT redirect_uris FROM clients
-WHERE tenant_id = @tenant_id AND NOT disabled AND 'authorization_code' = ANY(grants) AND cardinality(redirect_uris) > 0;
+WHERE tenant_id = @tenant_id AND kind = 'oidc' AND NOT disabled AND 'authorization_code' = ANY(grants) AND cardinality(redirect_uris) > 0;
 
 -- name: HasPublicCodeClients :one
 SELECT EXISTS (
-    SELECT 1 FROM clients WHERE tenant_id = @tenant_id AND public AND NOT disabled AND 'authorization_code' = ANY(grants)
+    SELECT 1 FROM clients WHERE tenant_id = @tenant_id AND kind = 'oidc' AND public AND NOT disabled AND 'authorization_code' = ANY(grants)
 );

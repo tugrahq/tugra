@@ -75,6 +75,9 @@ type Options struct {
 	// SAMLMetadata serves the metadata of Tugra for a SAML provider, below
 	// login.SAMLMetadataPath. Nil turns the route off.
 	SAMLMetadata IssuerHandler
+	// SAMLIdPMetadata serves the metadata of Tugra as the identity provider of
+	// one application, below samlidp.Path. Nil turns the route off.
+	SAMLIdPMetadata IssuerHandler
 	// LoginMFAPage and LoginMFASubmit are the second step of that sign-in, and
 	// AccountMFAPage and AccountMFASubmit the page where a user who is signed in
 	// manages the second factor. Each pair is needed, or neither is served.

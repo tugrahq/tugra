@@ -21,6 +21,7 @@ import (
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/phone"
+	"github.com/tugrahq/tugra/internal/samlidp"
 	"github.com/tugrahq/tugra/internal/secheaders"
 	"github.com/tugrahq/tugra/internal/signin"
 )
@@ -305,6 +306,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	}
 	if o.SAMLMetadata != nil {
 		tenantOnly(http.MethodGet, login.SAMLMetadataPath+"/{provider}/metadata", pages(o.SAMLMetadata))
+	}
+	if o.SAMLIdPMetadata != nil {
+		tenantOnly(http.MethodGet, samlidp.Path+"/{client}/idp-metadata", pages(o.SAMLIdPMetadata))
 	}
 	if o.SocialNotify != nil {
 		tenantOnly(http.MethodPost, login.SocialPath+"/apple/notifications", o.SocialNotify)

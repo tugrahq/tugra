@@ -304,6 +304,7 @@ type clientBody struct {
 	ManagementAPI bool     `json:"management_api" doc:"may request tokens for the management API; only a system administrator can change it"`
 	Disabled      bool     `json:"disabled"`
 	Roles         []string `json:"roles,omitempty" doc:"only when a single client is read"`
+	Kind          string   `json:"kind" enum:"oidc,saml" doc:"oidc for an application of OpenID Connect; saml for one that signs in with SAML, which the SAML routes manage and which has none of the settings of this body"`
 
 	RedirectURIs                     []string `json:"redirect_uris" doc:"where the authorization endpoint may send the browser back; https, or http for a loopback host; compared exactly, a loopback URI with any port"`
 	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris" doc:"where the end session endpoint may send the browser; same rules as redirect_uris"`
