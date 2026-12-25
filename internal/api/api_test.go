@@ -45,6 +45,7 @@ import (
 	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/saml"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
@@ -124,6 +125,7 @@ func newFixture(t *testing.T) fixture {
 	f.oidc = idptest.NewOIDC(t)
 	loopback, err := egress.ParsePolicy(nil, true) // the fake of the generic provider is plain http on loopback
 	must(err)
+	f.idps.WithSAML(saml.NewFetcher(loopback, nil, nil))
 	probe := idp.NewOIDC(idp.OIDCOptions{Policy: loopback})
 	var perr error
 	if f.passkeys, perr = passkey.NewStore(pool, publicURL); perr != nil {

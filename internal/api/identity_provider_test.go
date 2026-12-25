@@ -7,12 +7,16 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/tugrahq/tugra/internal/declarative"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/saml/samltest"
 )
 
 const (
@@ -632,5 +636,95 @@ func TestIdentityProviderDiscoveryTest(t *testing.T) {
 	}
 	if limited == 0 {
 		t.Error("tests are not rate limited")
+	}
+}
+
+func samlIdP(t *testing.T) *samltest.IdP {
+	t.Helper()
+	i := samltest.New(t, "https://idp.example.com/entity")
+	i.SSOURL = "https://idp.example.com/sso"
+	return i
+}
+
+func TestSAMLIdentityProvider(t *testing.T) {
+	f := newFixture(t)
+	const base = "/tenants/acme/identity-providers/okta"
+	i := samlIdP(t)
+	body := map[string]any{
+		"type": "saml", "enabled": true, "client_id": publicURL + "/t/acme/saml/okta/metadata", "metadata_xml": i.MetadataXML(),
+		"button_label": "Okta", "email_attribute": "mail", "allow_sign_up": true,
+	}
+	put := f.expect(t, 200, f.root, "PUT", base, body)
+	got := f.expect(t, 200, f.root, "GET", base, nil)
+	for _, r := range []reply{put, got} {
+		certs, _ := r.body["certificates"].([]any)
+		if r.body["type"] != "saml" || r.body["issuer"] != "https://idp.example.com/entity" || r.body["sso_url"] != "https://idp.example.com/sso" ||
+			len(certs) != 1 || r.body["email_attribute"] != "mail" || r.body["acs_url"] != publicURL+"/t/acme/login/saml/okta/acs" ||
+			r.body["client_secret_set"] != false || r.body["metadata_fetched_at"] == nil || strings.Contains(r.raw, "metadata_xml") ||
+			r.body["email_trust"] != "claim" {
+			t.Errorf("saml provider: %s", r.raw)
+		}
+	}
+	// The same body again keeps the settings; the list shows the type.
+	f.expect(t, 200, f.root, "PUT", base, body)
+	if list := items(f.expect(t, 200, f.root, "GET", "/tenants/acme/identity-providers", nil)); len(list) != 1 || list[0]["type"] != "saml" {
+		t.Errorf("list: %v", list)
+	}
+	// What is not valid.
+	for name, mod := range map[string]func(map[string]any){
+		"no metadata":      func(b map[string]any) { delete(b, "metadata_xml") },
+		"both":             func(b map[string]any) { b["metadata_url"] = "https://idp.example.com/m" },
+		"not metadata":     func(b map[string]any) { b["metadata_xml"] = "<a/>" },
+		"a secret":         func(b map[string]any) { b["client_secret"] = "x" },
+		"an issuer":        func(b map[string]any) { b["issuer"] = "https://x.example.com" },
+		"a long attribute": func(b map[string]any) { b["name_attribute"] = strings.Repeat("a", 300) },
+		"no entity id":     func(b map[string]any) { delete(b, "client_id") },
+	} {
+		bad := map[string]any{}
+		for k, v := range body {
+			bad[k] = v
+		}
+		mod(bad)
+		if r := f.do(t, f.root, "PUT", "/tenants/acme/identity-providers/other", bad); r.status != 400 {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+	// The key of a SAML provider cannot be a name that the system uses.
+	f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/identity-providers/google", body)
+	// A pasted document has no address to test.
+	f.expectError(t, 400, "invalid_request", f.root, "POST", base+"/test", nil)
+
+	// An address: fetched at the save, and tested on request.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken" {
+			http.Error(w, "no", 500)
+			return
+		}
+		_, _ = io.WriteString(w, i.MetadataXML())
+	}))
+	t.Cleanup(srv.Close)
+	url := map[string]any{"type": "saml", "enabled": true, "client_id": "https://id.example.com/sp", "metadata_url": srv.URL + "/m"}
+	r := f.expect(t, 200, f.root, "PUT", "/tenants/acme/identity-providers/fetched", url)
+	if r.body["metadata_url"] != srv.URL+"/m" {
+		t.Errorf("address: %s", r.raw)
+	}
+	if r := f.expect(t, 200, f.root, "POST", "/tenants/acme/identity-providers/fetched/test", nil); r.body["ok"] != true || r.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("test: %s", r.raw)
+	}
+	if _, err := f.pool.Exec(context.Background(), `UPDATE identity_providers SET saml_metadata_url = $1 WHERE provider = 'fetched'`, srv.URL+"/broken"); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.expect(t, 200, f.root, "POST", "/tenants/acme/identity-providers/fetched/test", nil); r.body["ok"] != false || r.body["error"] != "bad_response" || strings.Contains(r.raw, "127.0.0.1") {
+		t.Errorf("broken address: %s", r.raw)
+	}
+	f.expectError(t, 403, "insufficient_permission", f.readonly, "POST", "/tenants/acme/identity-providers/fetched/test", nil)
+	// An address that does not answer is refused at the save, with a class.
+	url["metadata_url"] = srv.URL + "/broken"
+	if r := f.do(t, f.root, "PUT", "/tenants/acme/identity-providers/broken", url); r.status != 400 || strings.Contains(r.raw, "127.0.0.1") {
+		t.Errorf("save of a broken address: %d %s", r.status, r.raw)
+	}
+	events := f.expect(t, 200, f.root, "GET", "/tenants/acme/audit-events?action=idp.update", nil)
+	if strings.Contains(events.raw, "BEGIN") || strings.Contains(events.raw, "metadata_xml") || !strings.Contains(events.raw, `"type":"saml"`) && !strings.Contains(events.raw, `"kind":"saml"`) {
+		t.Errorf("audit: %s", events.raw)
 	}
 }

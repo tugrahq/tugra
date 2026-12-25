@@ -49,7 +49,7 @@
             }
           }
         },
-        "description": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), no SMTP server is configured (`smtp_not_configured`), no SMS webhook is configured (`sms_not_configured`), or the user would have no way left to sign in (`last_sign_in_method`)."
+        "description": "The object already exists, a client already has two secrets, the configuration file defines the object (`managed_by_configuration`), no SMTP server is configured (`smtp_not_configured`), or the user would have no way left to sign in (`last_sign_in_method`)."
       },
       "422": {
         "content": {
@@ -59,7 +59,7 @@
             }
           }
         },
-        "description": "The test message was not sent (`smtp_failed` or `sms_failed`). The description says at which step."
+        "description": "The test message was not sent (`smtp_failed`). The description says at which step."
       },
       "429": {
         "content": {
@@ -403,7 +403,6 @@
                 "email",
                 "offline_access",
                 "openid",
-                "phone",
                 "profile"
               ],
               "type": "string"
@@ -558,6 +557,10 @@
       "identityProviderBody": {
         "additionalProperties": false,
         "properties": {
+          "acs_url": {
+            "description": "SAML only, read only: the assertion consumer service address to register at the identity provider (HTTP-POST binding), built from the public URL of Tugra. The entity id of Tugra is client_id",
+            "type": "string"
+          },
           "additional_client_ids": {
             "description": "the extra audiences of the native sign-in; empty if there are none",
             "items": {
@@ -579,6 +582,13 @@
             "description": "generic providers only",
             "type": "string"
           },
+          "certificates": {
+            "description": "SAML only: the signing certificates that Tugra trusts for the provider, from the metadata",
+            "items": {
+              "$ref": "#/components/schemas/samlCertificateBody"
+            },
+            "type": "array"
+          },
           "client_id": {
             "type": "string"
           },
@@ -592,6 +602,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "email_attribute": {
+            "description": "SAML only",
+            "type": "string"
           },
           "email_trust": {
             "description": "generic providers only",
@@ -620,8 +634,20 @@
             "description": "defined by the configuration file, so it cannot be changed here",
             "type": "boolean"
           },
-          "notification_url": {
-            "description": "read only, Apple only: the address to enter as the server-to-server notification endpoint at Apple; it is built from the public URL of Tugra",
+          "metadata_fetched_at": {
+            "description": "SAML only: when the metadata was read, RFC 3339",
+            "type": "string"
+          },
+          "metadata_url": {
+            "description": "SAML only: the address that the metadata is fetched from; empty if it was pasted",
+            "type": "string"
+          },
+          "metadata_valid_until": {
+            "description": "SAML only: validUntil of the metadata, RFC 3339; empty if it has none",
+            "type": "string"
+          },
+          "name_attribute": {
+            "description": "SAML only",
             "type": "string"
           },
           "private_key_set": {
@@ -643,6 +669,14 @@
             },
             "type": "array"
           },
+          "sso_url": {
+            "description": "SAML only: the single sign-on address of the identity provider, from the metadata",
+            "type": "string"
+          },
+          "subject_attribute": {
+            "description": "SAML only",
+            "type": "string"
+          },
           "team_id": {
             "description": "Apple only",
             "type": "string"
@@ -651,7 +685,8 @@
             "enum": [
               "google",
               "apple",
-              "oidc"
+              "oidc",
+              "saml"
             ],
             "type": "string"
           }
@@ -713,7 +748,7 @@
             "type": "string"
           },
           "client_id": {
-            "description": "the client id of the application at Google or at a generic provider, or the Services ID of Apple",
+            "description": "the client id of the application at Google or at a generic provider, or the Services ID of Apple; for a SAML provider the entity id of Tugra, which is the audience of the assertion",
             "maxLength": 255,
             "minLength": 1,
             "pattern": "^[\\x21-\\x7e]{1,255}$",
@@ -736,6 +771,13 @@
             "nullable": true,
             "type": "array",
             "uniqueItems": true
+          },
+          "email_attribute": {
+            "description": "SAML only: the name of the attribute with the address; the usual names, and a name identifier of the format emailAddress, if left out",
+            "maxLength": 255,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
           },
           "email_trust": {
             "description": "generic providers only: how an address counts as verified. claim (default): the email_verified claim of the ID token, or xms_edov of Microsoft. allowed_domains: any address of allowed_domains, which then has to be set; for a provider that sends no such claim, and it says that the directory of the provider is authoritative for those domains",
@@ -772,6 +814,26 @@
             "nullable": true,
             "type": "boolean"
           },
+          "metadata_url": {
+            "description": "SAML only: the https address of the metadata of the identity provider. It is fetched when the provider is saved and again before a sign-in once it is 12 hours old. Give this or metadata_xml; with neither, the stored metadata stays. The entity id of the identity provider, its single sign-on address (HTTP-Redirect binding) and its signing certificates (at most 5) are read from it",
+            "maxLength": 1024,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "metadata_xml": {
+            "description": "SAML only, write only: the metadata of the identity provider as a document, an EntityDescriptor; it is read when the provider is saved and not kept, so it is not fetched again",
+            "maxLength": 262144,
+            "nullable": true,
+            "type": "string"
+          },
+          "name_attribute": {
+            "description": "SAML only: the name of the attribute with the display name; the usual names if left out",
+            "maxLength": 255,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
           "private_key": {
             "description": "Apple only, write only: the .p8 key, a PKCS#8 PEM of an EC P-256 key; left out, the stored key stays if client_id, team_id and key_id do, and a change of one needs a new one. It is checked on save and never returned",
             "maxLength": 4096,
@@ -792,11 +854,28 @@
             "type": "array",
             "uniqueItems": true
           },
+          "subject_attribute": {
+            "description": "SAML only: the name of the attribute that identifies the person at the provider; the name identifier if left out. A name identifier of the format transient is refused as a subject",
+            "maxLength": 255,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
           "team_id": {
             "description": "Apple only: the team id, letters and digits",
             "maxLength": 64,
             "nullable": true,
             "pattern": "^([A-Za-z0-9]{1,64})?$",
+            "type": "string"
+          },
+          "type": {
+            "description": "the type of a provider that has a slug: oidc (a generic OpenID Connect provider; the default) or saml (a SAML 2.0 identity provider). It is chosen when the provider is created and cannot change. google and apple have their own type",
+            "enum": [
+              "oidc",
+              "saml",
+              null
+            ],
+            "nullable": true,
             "type": "string"
           }
         },
@@ -982,76 +1061,6 @@
         ],
         "type": "object"
       },
-      "passkeyBody": {
-        "additionalProperties": false,
-        "properties": {
-          "backup_eligible": {
-            "description": "a synced passkey: it can be on more than one device",
-            "type": "boolean"
-          },
-          "backup_state": {
-            "description": "the passkey is backed up now",
-            "type": "boolean"
-          },
-          "clone_warning": {
-            "description": "a sign-in showed a counter that went back: the passkey may have been copied",
-            "type": "boolean"
-          },
-          "created_at": {
-            "description": "RFC 3339",
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "last_used_at": {
-            "description": "RFC 3339; absent if it was never used",
-            "type": "string"
-          },
-          "name": {
-            "description": "what the user called the passkey",
-            "type": "string"
-          },
-          "transports": {
-            "description": "how the authenticator says it can be reached, for example internal, usb or hybrid",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "user_verified": {
-            "description": "the authenticator verified the user (PIN or biometrics) when it was made",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "created_at",
-          "transports",
-          "backup_eligible",
-          "backup_state",
-          "user_verified",
-          "clone_warning"
-        ],
-        "type": "object"
-      },
-      "passkeyList": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "description": "the passkeys of the user, oldest first; never the key material",
-            "items": {
-              "$ref": "#/components/schemas/passkeyBody"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
       "passwordBody": {
         "additionalProperties": false,
         "properties": {
@@ -1115,38 +1124,6 @@
         },
         "required": [
           "items"
-        ],
-        "type": "object"
-      },
-      "phoneBody": {
-        "additionalProperties": false,
-        "properties": {
-          "phone_number": {
-            "type": "string"
-          },
-          "phone_number_verified": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "phone_number",
-          "phone_number_verified"
-        ],
-        "type": "object"
-      },
-      "phoneInput": {
-        "additionalProperties": false,
-        "properties": {
-          "phone_number": {
-            "description": "the number with its country code, such as +90 555 123 45 67; stored as E.164. A new number is not verified",
-            "maxLength": 32,
-            "minLength": 8,
-            "pattern": "^[+0-9 ().-]+$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "phone_number"
         ],
         "type": "object"
       },
@@ -1273,6 +1250,23 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "samlCertificateBody": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "description": "SHA-256 of the certificate, lower case hex",
+            "type": "string"
+          },
+          "not_after": {
+            "description": "the end of the certificate, RFC 3339",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint"
         ],
         "type": "object"
       },
@@ -1500,63 +1494,6 @@
           "refresh_max_seconds",
           "token_metadata_claims",
           "locked"
-        ],
-        "type": "object"
-      },
-      "smsBody": {
-        "additionalProperties": false,
-        "properties": {
-          "secret_set": {
-            "description": "a secret is stored; it is never returned",
-            "type": "boolean"
-          },
-          "webhook_url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "webhook_url",
-          "secret_set"
-        ],
-        "type": "object"
-      },
-      "smsInput": {
-        "additionalProperties": false,
-        "properties": {
-          "secret": {
-            "description": "write only; 16 to 256 characters that the receiver also knows. Every body is signed with it (header Tugra-Signature, HMAC-SHA-256). Left out, the stored secret stays",
-            "maxLength": 256,
-            "minLength": 16,
-            "nullable": true,
-            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
-            "type": "string"
-          },
-          "webhook_url": {
-            "description": "the https URL of the receiver that sends the text message; a host on the public internet, or one that the installation allow-lists for outgoing requests; no user info, no fragment",
-            "format": "uri",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "webhook_url"
-        ],
-        "type": "object"
-      },
-      "smsTestBody": {
-        "additionalProperties": false,
-        "properties": {
-          "to": {
-            "description": "the one number the test message goes to, with its country code",
-            "maxLength": 32,
-            "minLength": 8,
-            "pattern": "^[+0-9 ().-]+$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "to"
         ],
         "type": "object"
       },
@@ -2017,7 +1954,6 @@
                 "email",
                 "offline_access",
                 "openid",
-                "phone",
                 "profile"
               ],
               "type": "string"
@@ -2075,18 +2011,6 @@
           "name": {
             "type": "string"
           },
-          "passkey_count": {
-            "description": "how many passkeys the user has",
-            "type": "integer"
-          },
-          "phone_number": {
-            "description": "the phone number in E.164 form; left out if there is none",
-            "type": "string"
-          },
-          "phone_number_verified": {
-            "description": "the user typed the code that was sent to the number; false again after the number changes",
-            "type": "boolean"
-          },
           "recovery_codes_left": {
             "description": "how many recovery codes the user has left; 0 for a user without a second factor",
             "type": "integer"
@@ -2116,10 +2040,8 @@
           "metadata",
           "state",
           "email_verified",
-          "phone_number_verified",
           "mfa_enabled",
-          "recovery_codes_left",
-          "passkey_count"
+          "recovery_codes_left"
         ],
         "type": "object"
       },
@@ -4570,243 +4492,6 @@
         "x-tugra-system-only": false
       }
     },
-    "/tenants/{tenant}/sms": {
-      "delete": {
-        "operationId": "deleteSMS",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Remove the SMS webhook of the installation (system only), which turns phone verification off",
-        "tags": [
-          "SMS"
-        ],
-        "x-tugra-permission": "tugra:settings:write",
-        "x-tugra-serializable": false,
-        "x-tugra-system-only": false
-      },
-      "get": {
-        "operationId": "getSMS",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/smsBody"
-                }
-              }
-            },
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Read the SMS webhook of the installation (system only); 404 without one, which turns phone verification off",
-        "tags": [
-          "SMS"
-        ],
-        "x-tugra-permission": "tugra:settings:read",
-        "x-tugra-serializable": false,
-        "x-tugra-system-only": false
-      },
-      "put": {
-        "operationId": "putSMS",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/smsInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/smsBody"
-                }
-              }
-            },
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Replace the SMS webhook of the installation (system only), which turns phone verification on",
-        "tags": [
-          "SMS"
-        ],
-        "x-tugra-permission": "tugra:settings:write",
-        "x-tugra-serializable": false,
-        "x-tugra-system-only": false
-      }
-    },
-    "/tenants/{tenant}/sms/test": {
-      "post": {
-        "operationId": "testSMS",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/smsTestBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "422": {
-            "$ref": "#/components/responses/422"
-          },
-          "429": {
-            "$ref": "#/components/responses/429"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Send a test message to one number through the SMS webhook (system only)",
-        "tags": [
-          "SMS"
-        ],
-        "x-tugra-permission": "tugra:settings:write",
-        "x-tugra-serializable": false,
-        "x-tugra-system-only": false
-      }
-    },
     "/tenants/{tenant}/smtp": {
       "delete": {
         "operationId": "deleteSMTP",
@@ -5834,138 +5519,6 @@
         "x-tugra-system-only": false
       }
     },
-    "/tenants/{tenant}/users/{user}/passkeys": {
-      "get": {
-        "operationId": "listPasskeys",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "user",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/passkeyList"
-                }
-              }
-            },
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List the passkeys of a user: name, dates and flags, never key material",
-        "tags": [
-          "Users"
-        ],
-        "x-tugra-permission": "tugra:users:read",
-        "x-tugra-serializable": false,
-        "x-tugra-system-only": false
-      }
-    },
-    "/tenants/{tenant}/users/{user}/passkeys/{passkey}": {
-      "delete": {
-        "operationId": "removePasskey",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "user",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "passkey",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Remove a passkey of a user, for example a lost device. Sessions stay",
-        "tags": [
-          "Users"
-        ],
-        "x-tugra-permission": "tugra:users:write",
-        "x-tugra-serializable": true,
-        "x-tugra-system-only": false
-      }
-    },
     "/tenants/{tenant}/users/{user}/password": {
       "put": {
         "operationId": "putUserPassword",
@@ -6033,204 +5586,6 @@
         ],
         "x-tugra-permission": "tugra:users:write",
         "x-tugra-serializable": true,
-        "x-tugra-system-only": false
-      }
-    },
-    "/tenants/{tenant}/users/{user}/phone": {
-      "delete": {
-        "operationId": "deletePhone",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "user",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Remove the phone number of a user; 404 if there is none",
-        "tags": [
-          "Users"
-        ],
-        "x-tugra-permission": "tugra:users:write",
-        "x-tugra-serializable": true,
-        "x-tugra-system-only": false
-      },
-      "put": {
-        "operationId": "putPhone",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "user",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/phoneInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/phoneBody"
-                }
-              }
-            },
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Set the phone number of a user; a new number is not verified, and the code and messages for the old one end",
-        "tags": [
-          "Users"
-        ],
-        "x-tugra-permission": "tugra:users:write",
-        "x-tugra-serializable": true,
-        "x-tugra-system-only": false
-      }
-    },
-    "/tenants/{tenant}/users/{user}/phone/verification": {
-      "post": {
-        "operationId": "sendPhoneVerification",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tenant",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "user",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done."
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          },
-          "409": {
-            "$ref": "#/components/responses/409"
-          },
-          "429": {
-            "$ref": "#/components/responses/429"
-          },
-          "500": {
-            "$ref": "#/components/responses/500"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Send a user a code at their phone number, which they type on the account page; the answer is the same for a number that another user has verified",
-        "tags": [
-          "Users"
-        ],
-        "x-tugra-permission": "tugra:users:write",
-        "x-tugra-serializable": false,
         "x-tugra-system-only": false
       }
     },

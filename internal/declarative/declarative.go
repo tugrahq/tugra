@@ -82,7 +82,9 @@ type IdentityProvider struct {
 	ButtonLabel string
 	LinkByEmail bool
 	EmailTrust  string
-	Secret      Secret
+	// SAML is set for a SAML provider; ClientID is then the entity id of Tugra.
+	SAML   *idpstore.SAML
+	Secret Secret
 }
 
 // Tenant is a tenant and the objects the file defines in it.
@@ -299,6 +301,25 @@ type rawProviders struct {
 	Apple  *rawApple    `yaml:"apple"`
 	// OIDC maps the slug of each generic provider to its block.
 	OIDC map[string]*rawOIDC `yaml:"oidc"`
+	// SAML maps the slug of each SAML provider to its block.
+	SAML map[string]*rawSAML `yaml:"saml"`
+}
+
+// rawSAML is the block of a SAML provider. It has no secret.
+type rawSAML struct {
+	Enabled          *bool    `yaml:"enabled"`
+	EntityID         string   `yaml:"entity_id"`
+	MetadataURL      string   `yaml:"metadata_url"`
+	MetadataXML      string   `yaml:"metadata_xml"`
+	EmailAttribute   string   `yaml:"email_attribute"`
+	NameAttribute    string   `yaml:"name_attribute"`
+	SubjectAttribute string   `yaml:"subject_attribute"`
+	ButtonLabel      string   `yaml:"button_label"`
+	AllowSignUp      bool     `yaml:"allow_sign_up"`
+	LinkByEmail      bool     `yaml:"link_by_email"`
+	EmailTrust       string   `yaml:"email_trust"`
+	DefaultRoles     []string `yaml:"default_roles"`
+	AllowedDomains   []string `yaml:"allowed_domains"`
 }
 
 // rawOIDC is the block of a generic OpenID Connect provider.
@@ -645,6 +666,38 @@ func (v *validator) identityProviders(path string, raw *rawProviders) []Identity
 		out = append(out, IdentityProvider{
 			Provider: slug, ClientID: o.ClientID, Enabled: cfg.Enabled, AllowSignUp: o.AllowSignUp, DefaultRoles: o.DefaultRoles, AllowedDomains: o.AllowedDomains,
 			Issuer: o.Issuer, Scopes: o.Scopes, ButtonLabel: o.ButtonLabel, LinkByEmail: o.LinkByEmail, EmailTrust: o.EmailTrust, Secret: Secret(o.ClientSecret),
+		})
+	}
+	for _, slug := range slices.Sorted(maps.Keys(raw.SAML)) {
+		o := raw.SAML[slug]
+		spath := path + ".saml." + slug
+		if o == nil {
+			v.add(spath, "the block is empty")
+			continue
+		}
+		if !idpstore.Slug(slug) {
+			v.add(spath, "the key is not a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not a reserved word")
+			continue
+		}
+		if raw.OIDC[slug] != nil {
+			v.add(spath, "the slug is also an oidc provider")
+			continue
+		}
+		m := &idpstore.SAML{
+			MetadataURL: o.MetadataURL, MetadataXML: o.MetadataXML,
+			EmailAttribute: o.EmailAttribute, NameAttribute: o.NameAttribute, SubjectAttribute: o.SubjectAttribute,
+		}
+		cfg := idpstore.Config{
+			Provider: slug, ClientID: o.EntityID, Enabled: enabled(o.Enabled), AllowSignUp: o.AllowSignUp, DefaultRoles: o.DefaultRoles, AllowedDomains: o.AllowedDomains,
+			ButtonLabel: o.ButtonLabel, LinkByEmail: o.LinkByEmail, EmailTrust: o.EmailTrust, SAML: m,
+		}
+		v.check(spath, idpstore.Validate(cfg))
+		if o.MetadataURL == "" && o.MetadataXML == "" {
+			v.add(spath, "metadata_url or metadata_xml is required")
+		}
+		out = append(out, IdentityProvider{
+			Provider: slug, ClientID: o.EntityID, Enabled: cfg.Enabled, AllowSignUp: o.AllowSignUp, DefaultRoles: o.DefaultRoles, AllowedDomains: o.AllowedDomains,
+			ButtonLabel: o.ButtonLabel, LinkByEmail: o.LinkByEmail, EmailTrust: o.EmailTrust, SAML: m,
 		})
 	}
 	return out

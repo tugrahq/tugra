@@ -38,6 +38,7 @@ import (
 	"github.com/tugrahq/tugra/internal/oauth"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/saml"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -157,7 +158,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 	f.tokens = onetime.New(pool)
 	loopback, err := egress.ParsePolicy(nil, true) // the fake of the generic provider is plain http on loopback
 	must(err)
-	f.idps = idpstore.NewStore(pool, box).WithOutbound(loopback)
+	f.idps = idpstore.NewStore(pool, box).WithOutbound(loopback).WithSAML(saml.NewFetcher(loopback, nil, nil))
 	f.fake = idptest.New(t)
 	f.oidc = idptest.NewOIDC(t)
 	for _, tenant := range []string{"acme", "globex"} {
@@ -224,7 +225,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 	opts := server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
 		Token: tokenEndpoint.Serve, LoginPage: pages.Show, LoginSubmit: pages.Submit, LoginMFAPage: second.Show, LoginMFASubmit: second.Submit,
-		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue, SocialNotify: flow.Notify,
+		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue, SocialNotify: flow.Notify, SAMLACS: flow.ACS,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
 		AllowOrigin: func(context.Context, string, string) (bool, error) { return false, nil },
 	}
