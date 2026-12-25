@@ -344,6 +344,7 @@
             "type": "boolean"
           },
           "grants": {
+            "description": "a client without grants can do nothing yet; the same as an empty list",
             "items": {
               "enum": [
                 "authorization_code",
@@ -353,6 +354,7 @@
               ],
               "type": "string"
             },
+            "nullable": true,
             "type": "array"
           },
           "id": {
@@ -422,8 +424,7 @@
           }
         },
         "required": [
-          "id",
-          "grants"
+          "id"
         ],
         "type": "object"
       },
@@ -801,6 +802,7 @@
             "enum": [
               "claim",
               "allowed_domains",
+              "",
               null
             ],
             "nullable": true,
@@ -898,6 +900,7 @@
             "enum": [
               "oidc",
               "saml",
+              "",
               null
             ],
             "nullable": true,
@@ -1671,6 +1674,7 @@
             "enum": [
               "basic",
               "uri",
+              "",
               null
             ],
             "nullable": true,
@@ -1840,29 +1844,51 @@
         "properties": {
           "acs_urls": {
             "items": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "pattern": "^https?://[\\x21-\\x7e]+$",
               "type": "string"
             },
-            "type": "array"
+            "maxItems": 5,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
           },
           "attributes": {
             "items": {
               "$ref": "#/components/schemas/samlAttributeBody"
             },
+            "maxItems": 20,
+            "nullable": true,
             "type": "array"
           },
           "certificates": {
             "items": {
+              "maxLength": 16384,
+              "pattern": "^[\\x09\\x0a\\x0d\\x20-\\x7e]*$",
               "type": "string"
             },
-            "type": "array"
+            "maxItems": 5,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
           },
           "default_acs": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^https?://[\\x21-\\x7e]+$",
             "type": "string"
           },
           "disabled": {
+            "nullable": true,
             "type": "boolean"
           },
           "entity_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^[\\x21-\\x7e]+$",
             "type": "string"
           },
           "id": {
@@ -1871,34 +1897,54 @@
           },
           "metadata_url": {
             "description": "fetched once, now, through the egress rules of the installation; it fills entity_id, acs_urls, default_acs and certificates, which are then not given. Nothing fetches it again: a change at the application is a new request here",
+            "maxLength": 1024,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^https?://[\\x21-\\x7e]+$",
             "type": "string"
           },
           "metadata_xml": {
             "description": "pasted metadata instead of metadata_url; read and not kept",
+            "maxLength": 262144,
+            "nullable": true,
             "type": "string"
           },
           "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
             "type": "string"
           },
           "name_id_format": {
             "description": "persistent if left out",
             "enum": [
               "persistent",
-              "emailAddress"
+              "emailAddress",
+              "",
+              null
             ],
+            "nullable": true,
             "type": "string"
           },
           "require_signed_requests": {
+            "nullable": true,
             "type": "boolean"
           },
           "required_roles": {
             "items": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
               "type": "string"
             },
-            "type": "array"
+            "maxItems": 20,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
           },
           "session_seconds": {
             "description": "300 to 86400; 28800 (8 hours) if left out",
+            "maximum": 86400,
+            "minimum": 0,
+            "nullable": true,
             "type": "integer"
           },
           "sign": {
@@ -1906,8 +1952,11 @@
             "enum": [
               "assertion",
               "response",
-              "both"
+              "both",
+              "",
+              null
             ],
+            "nullable": true,
             "type": "string"
           }
         },
@@ -1993,6 +2042,7 @@
             "enum": [
               "persistent",
               "emailAddress",
+              "",
               null
             ],
             "nullable": true,
@@ -2025,6 +2075,7 @@
               "assertion",
               "response",
               "both",
+              "",
               null
             ],
             "nullable": true,
@@ -2225,6 +2276,7 @@
             "enum": [
               "on",
               "off",
+              "",
               null
             ],
             "nullable": true,
@@ -2254,6 +2306,7 @@
               "off",
               "optional",
               "required",
+              "",
               null
             ],
             "nullable": true,
@@ -2278,6 +2331,7 @@
             "enum": [
               "revoke",
               "keep",
+              "",
               null
             ],
             "nullable": true,
@@ -2288,6 +2342,7 @@
             "enum": [
               "on",
               "off",
+              "",
               null
             ],
             "nullable": true,
@@ -2310,6 +2365,7 @@
             "enum": [
               "on",
               "off",
+              "",
               null
             ],
             "nullable": true,
@@ -2320,6 +2376,7 @@
             "enum": [
               "on",
               "off",
+              "",
               null
             ],
             "nullable": true,
@@ -2345,6 +2402,7 @@
               "off",
               "notify",
               "step_up",
+              "",
               null
             ],
             "nullable": true,
@@ -2355,6 +2413,7 @@
             "enum": [
               "roles_and_permissions",
               "roles_only",
+              "",
               null
             ],
             "nullable": true,
@@ -2541,6 +2600,7 @@
             "enum": [
               "starttls",
               "tls",
+              "",
               null
             ],
             "nullable": true,

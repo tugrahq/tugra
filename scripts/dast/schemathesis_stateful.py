@@ -64,6 +64,7 @@ def _ops(paths):
 CREATORS = [
     ("/tenants/{tenant}/users", "user", "/id"),
     ("/tenants/{tenant}/clients", "client", "/id"),
+    ("/tenants/{tenant}/saml-clients", "client", "/id"),
     ("/tenants/{tenant}/roles", "role", "/id"),
     ("/tenants/{tenant}/permissions", "permission", "/name"),
 ]
@@ -134,6 +135,12 @@ def _suffix():
     return "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
 
 
+def _saml_by_hand():
+    """A SAML client by hand: metadata and by-hand fields are not mixed, which a schema cannot say."""
+    acs = "https://app.example.com/acs/" + _suffix()
+    return {"name": "Stateful", "entity_id": "urn:stateful:" + _suffix(), "acs_urls": [acs], "default_acs": acs}
+
+
 # Bodies that pass the rules which the schema cannot say. A function, so that
 # the names are new for each call. Checked against the API by
 # `scripts/dast/schemathesis.sh --phases stateful` (no 400 for these).
@@ -162,6 +169,8 @@ VALID_BODIES = {
     "PUT /tenants/{tenant}/users/{user}/phone": lambda: {"phone_number": "+90 555 " + "".join(random.choices("0123456789", k=7))},
     "POST /tenants/{tenant}/clients": lambda: {"id": "c" + _suffix(), "name": "Stateful", "grants": ["client_credentials"]},
     "PUT /tenants/{tenant}/clients/{client}": lambda: {"name": "Stateful " + _suffix(), "grants": ["client_credentials"]},
+    "POST /tenants/{tenant}/saml-clients": lambda: {"id": "s" + _suffix(), **_saml_by_hand()},
+    "PUT /tenants/{tenant}/saml-clients/{client}": lambda: _saml_by_hand(),
     "POST /tenants/{tenant}/invitations": lambda: {"email": "inv-" + _suffix() + "@example.com", "roles": ["reader"]},
     "PUT /tenants/{tenant}/users/{user}": lambda: {"username": "u" + _suffix(), "email": "u" + _suffix() + "@example.com", "name": "Stateful"},
     "PUT /tenants/{tenant}/users/{user}/password": lambda: {"password": os.urandom(12).hex()},
