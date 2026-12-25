@@ -985,6 +985,14 @@ Status: built (issue #330, epic #340). The guide is [ldap-sign-in.md](ldap-sign-
 
 Status: decision for issue #334 (epic #340), step 1. **Recommendation: build it, narrowly, in two pull requests.** No code exists yet; this text is reviewed by a clean-context reviewer before any. If that review does not agree, nothing is built and the issue is closed with this text.
 
+**Step 2a built** (data model, keys, management API, metadata; no sign-in yet). Where the build fixes what the review amendments left open:
+
+- `clients.kind` (`oidc` or `saml`); every OAuth read of `clients` filters `kind = 'oidc'` in SQL, `GetClientAnyKind` is the one generic reader (management API), and `TestOnlyListedQueriesReadClients` fails on any other query or Go file that reads `clients`. A CHECK constraint keeps a SAML client free of grants, secrets, URIs and scopes.
+- Rollback: a trigger on `clients` refuses `UPDATE` and `DELETE` of a `saml` row unless the transaction set `tugra.saml_write`, which only the SAML store does, so the previous release cannot change or delete one (it fails with a database error and the row stays). The `upgrade` job starts the previous binary on a database with a SAML client and tries `PUT` and `DELETE`. The declarative configuration never deletes, so there is no prune to guard.
+- Signing keys: `saml_signing_keys` with states `prepared`, `active`, `retired` and partial unique indexes (one active, one prepared per tenant); first use is under an advisory lock. `prepare` publishes the next certificate at once (`publish_days`, 1 to 90, default 14, stored with the key); `activate` is refused until that time has passed. A retired key stays in the metadata for 30 days (publication only, one certificate signs). The maintenance task prepares the next key 90 days before the active one ends; signing with an ended certificate fails with `ErrCertExpired`. The metric is `tugra_saml_signing_cert_expiry_seconds`.
+- Metadata of an application is read once, when an administrator creates or replaces the client; nothing refreshes it. The metadata of Tugra for an application is at `<issuer>/saml/<client>/idp-metadata` (the SP metadata of the social flow already uses `/saml/<provider>/metadata`).
+
+
 Tugra here is the identity provider (IdP) of applications that speak SAML 2.0 only: older ERP and HR products, wikis, Grafana, Shibboleth service providers (SPs). The direction opposite to [SAML service provider](#saml-service-provider).
 
 ### Should Tugra do it at all
