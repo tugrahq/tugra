@@ -84,6 +84,7 @@ test("a change puts the settings as they are under it, so no other field changes
     personal_access_tokens: "off",
     personal_access_token_max_days: 365,
     personal_access_token_password_change: "revoke",
+    suspicious_sign_in: "off",
     token_metadata_claims: ["plan", "team"],
     page_title: "New",
     logo: stored.logo,
@@ -358,4 +359,18 @@ test("personal access token settings default to off, 365 days and revoke, and ar
   expect(sent(second, 1).body).toMatchObject({ personal_access_tokens: "on", personal_access_token_max_days: 365 });
   const html = renderToString(<SwitchSection ctx={contextOf(admin, "acme")} settings={read} editable onSaved={() => {}} onLocked={() => {}} {...personalTokensSwitch} />).replaceAll("<!-- -->", "");
   expect(html.replace(/<[^>]+>/g, "")).toContain("off. Users cannot make personal access tokens");
+});
+
+test("the unusual sign-in setting is read, sent back and saved on its own", async () => {
+  expect(readSettings(stored).suspiciousSignIn).toBe("off");
+  expect(readSettings({ ...stored, suspicious_sign_in: "step_up" }).suspiciousSignIn).toBe("step_up");
+  expect(readSettings({ ...stored, suspicious_sign_in: "weird" }).suspiciousSignIn).toBe("off");
+  const set = { ...stored, suspicious_sign_in: "notify" };
+  // Saving another setting keeps it.
+  const kept = stub(answer(200, set), answer(200, { ...set, mfa: "required" }));
+  await saveSettings("acme", { mfa: "required" });
+  expect(sent(kept, 1).body).toMatchObject({ suspicious_sign_in: "notify" });
+  const changed = stub(answer(200, stored), answer(200, set));
+  await saveSettings("acme", { suspiciousSignIn: "notify" });
+  expect(sent(changed, 1).body).toMatchObject({ suspicious_sign_in: "notify", mfa: "optional" });
 });

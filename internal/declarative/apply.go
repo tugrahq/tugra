@@ -276,6 +276,8 @@ func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSet
 		PersonalAccessTokens:              string(s.PersonalTokens),
 		PersonalAccessTokenMaxDays:        maxDaysParam(s.PersonalTokenMaxDays),
 		PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
+
+		SuspiciousSignIn: string(s.SuspiciousSignIn),
 	}
 }
 
@@ -713,6 +715,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// A constant, not the value: only "keep" differs from the default.
 		if s.PersonalAccessTokenPasswordChange != string(directory.PersonalTokenRevoke) {
 			field("personal_access_token_revocation", "keep")
+		}
+		// Left out when off, for the same reason.
+		if s.SuspiciousSignIn != string(directory.SuspiciousOff) {
+			field("suspicious_sign_in", s.SuspiciousSignIn)
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {

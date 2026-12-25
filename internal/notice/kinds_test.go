@@ -19,7 +19,7 @@ import (
 // The queue query that drops the mails of a changed address keeps the rows
 // whose kind begins with notice_.
 func TestNoticeKindsKeepThePrefix(t *testing.T) {
-	kinds := []string{emailChanged.kind}
+	kinds := []string{emailChanged.kind, unusualSignIn("", "").kind}
 	for _, w := range byAction {
 		kinds = append(kinds, w.kind)
 	}

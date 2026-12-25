@@ -79,6 +79,11 @@ type Settings struct {
 	// them. Empty is only valid when settings are replaced: the current value
 	// then stays.
 	PersonalTokenPasswordChange PersonalTokenPasswordPolicy
+	// SuspiciousSignIn says what happens when a user signs in from a context that
+	// they have not used before: nothing (the default), a notice, or a notice
+	// and a second factor where it would be skipped. Empty is only valid when
+	// settings are replaced: the current value then stays.
+	SuspiciousSignIn SuspiciousSignInPolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -86,7 +91,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke, SuspiciousSignIn: SuspiciousOff}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -118,6 +123,11 @@ func (s Settings) Validate() error {
 	}
 	if s.AccountPage != "" {
 		if err := ValidAccountPagePolicy(s.AccountPage); err != nil {
+			return err
+		}
+	}
+	if s.SuspiciousSignIn != "" {
+		if err := ValidSuspiciousSignInPolicy(s.SuspiciousSignIn); err != nil {
 			return err
 		}
 	}
@@ -189,6 +199,39 @@ func AccountPageEnabled(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		return false, translate(err)
 	}
 	return AccountPagePolicy(v) == AccountPageOn, nil
+}
+
+// SuspiciousSignInPolicy says what a tenant does with a sign-in from a context
+// that the user has not used before.
+type SuspiciousSignInPolicy string
+
+// The values of the setting.
+const (
+	// SuspiciousOff does nothing, and stores nothing about where users sign in.
+	SuspiciousOff SuspiciousSignInPolicy = "off"
+	// SuspiciousNotify tells the user by email.
+	SuspiciousNotify SuspiciousSignInPolicy = "notify"
+	// SuspiciousStepUp tells the user, and asks a user who has a second factor
+	// for it where it would be skipped.
+	SuspiciousStepUp SuspiciousSignInPolicy = "step_up"
+)
+
+// ValidSuspiciousSignInPolicy checks the value of the setting.
+func ValidSuspiciousSignInPolicy(p SuspiciousSignInPolicy) error {
+	switch p {
+	case SuspiciousOff, SuspiciousNotify, SuspiciousStepUp:
+		return nil
+	}
+	return fmt.Errorf("%w: suspicious_sign_in is off, notify or step_up", ErrInvalid)
+}
+
+// GetSuspiciousSignIn returns what the tenant does with an unusual sign-in.
+func GetSuspiciousSignIn(ctx context.Context, pool *pgxpool.Pool, tenantID string) (SuspiciousSignInPolicy, error) {
+	v, err := dbgen.New(pool).TenantSuspiciousSignIn(ctx, tenantID)
+	if err != nil {
+		return "", translate(err)
+	}
+	return SuspiciousSignInPolicy(v), nil
 }
 
 // NoticePolicy says whether a tenant sends notices about changes to accounts.
@@ -311,6 +354,8 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		PersonalTokens:              PersonalTokenPolicy(row.PersonalAccessTokens),
 		PersonalTokenMaxDays:        new(int(row.PersonalAccessTokenMaxDays)),
 		PersonalTokenPasswordChange: PersonalTokenPasswordPolicy(row.PersonalAccessTokenPasswordChange),
+
+		SuspiciousSignIn: SuspiciousSignInPolicy(row.SuspiciousSignIn),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -357,6 +402,8 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 			PersonalAccessTokens:              string(s.PersonalTokens),
 			PersonalAccessTokenMaxDays:        maxDays(s.PersonalTokenMaxDays),
 			PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
+
+			SuspiciousSignIn: string(s.SuspiciousSignIn),
 		})
 		return translate(err)
 	})

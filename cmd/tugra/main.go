@@ -62,6 +62,7 @@ import (
 	"github.com/tugrahq/tugra/internal/sms"
 	"github.com/tugrahq/tugra/internal/social"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
 	"github.com/tugrahq/tugra/internal/version"
@@ -236,7 +237,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Client: egress.NewClient(egress.Options{Purpose: "logout", Policy: cfg.Outbound, Observe: meter.EgressRequest}),
 	})
 	meter.ReportBackchannelQueue(logouts.Depth)
+	// The one place that notices a sign-in from a context that the user has not
+	// used before: every kind of session tells it when a sign-in has succeeded.
+	watch := suspicious.New(suspicious.Options{Pool: pool, Audit: recorder, Notice: notices, Logger: logger, Observe: meter.UnusualSignIn})
 	sessions := session.NewService(pool, box, issuer)
+	sessions.WatchSignIns(watch)
 	providers := idp.Default(idp.NewClient(), idp.WithObserver(meter.IDPRequest))
 	// The generic OpenID Connect providers: every request to an issuer that an
 	// administrator named goes through the guard of internal/egress.
@@ -248,8 +253,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
+	ssoSessions.WatchSignIns(watch)
 	panelSessions, err := panelsession.NewService(panelsession.Options{
-		Pool: pool, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("panel-csrf"), Audit: recorder, Logger: logger,
+		Watch: watch, Pool: pool, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("panel-csrf"), Audit: recorder, Logger: logger,
 	})
 	if err != nil {
 		return err
@@ -265,7 +271,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 	})
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
-		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter,
+		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter, Watch: watch,
 		ClientIP: resolver, Keys: signingKeys.Public, Challenges: oneTime, Second: secondFactor, Logger: logger,
 		Providers: idps.Enabled,
 	})
@@ -355,6 +361,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "text message queue", Run: smsQueue.Purge},
 			maintenance.Task{Name: "phone codes", Run: phones.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
+			maintenance.Task{Name: "sign-in contexts", Run: func(ctx context.Context) error { return suspicious.Purge(ctx, pool) }},
 			maintenance.Task{Name: "passkeys of deleted users", Run: func(ctx context.Context) error { return passkey.Purge(ctx, pool) }},
 			maintenance.Task{Name: "enrolment codes", Run: enrolStore.Purge},
 			maintenance.Task{Name: "identities of deleted users", Run: func(ctx context.Context) error { return directory.PurgeDeletedUserIdentities(ctx, pool) }},
@@ -401,7 +408,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	} else {
 		logger.Info("the admin panel is turned off")
 	}
-	return server.Serve(ctx, l, meter.Middleware(server.Handler(server.Options{
+	return server.Serve(ctx, l, meter.Middleware(suspicious.Middleware(resolver, server.Handler(server.Options{
 		Ready: probe.Ping,
 		// Twice the connections of the pool: a request waits for a connection
 		// only a part of its time, and the ones beyond wait in line (see
@@ -470,7 +477,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		PasswordReset:      direct.PasswordReset(resets.Request),
 		ForgotPasswordPage: resets.ShowRequest, ForgotPasswordSubmit: resets.SubmitRequest,
 		ResetPasswordPage: resets.Show, ResetPasswordSubmit: resets.Submit,
-	}, logger)), logger)
+	}, logger))), logger)
 }
 
 // secretStore holds secrets that are encrypted with the encryption key.

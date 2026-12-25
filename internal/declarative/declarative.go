@@ -283,6 +283,8 @@ type rawSettings struct {
 	PersonalAccessTokenMaxDays        *int    `yaml:"personal_access_token_max_days"`
 	PersonalAccessTokenPasswordChange *string `yaml:"personal_access_token_password_change"`
 
+	SuspiciousSignIn *string `yaml:"suspicious_sign_in"`
+
 	AccessTokenTTL yaml.Node `yaml:"access_token_ttl"`
 }
 
@@ -770,6 +772,10 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	if s.PersonalAccessTokenPasswordChange != nil {
 		v.check(path+".personal_access_token_password_change", directory.ValidPersonalTokenPasswordPolicy(directory.PersonalTokenPasswordPolicy(*s.PersonalAccessTokenPasswordChange)))
 		out.PersonalTokenPasswordChange = directory.PersonalTokenPasswordPolicy(*s.PersonalAccessTokenPasswordChange)
+	}
+	if s.SuspiciousSignIn != nil {
+		v.check(path+".suspicious_sign_in", directory.ValidSuspiciousSignInPolicy(directory.SuspiciousSignInPolicy(*s.SuspiciousSignIn)))
+		out.SuspiciousSignIn = directory.SuspiciousSignInPolicy(*s.SuspiciousSignIn)
 	}
 	for _, f := range []struct {
 		key string

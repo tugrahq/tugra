@@ -269,6 +269,9 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		"client_secrets.hash":          plain,
 		"config_objects.digest":        plain,
 		"one_time_tokens.hash":         plain,
+		// A plain SHA-256 of a browser family label, a guess at a coarse
+		// category and no secret. It is not a credential.
+		"sign_in_contexts.agent": plain,
 		// A plain SHA-256 of a random 256-bit secret: no key is involved.
 		"personal_access_tokens.secret_hash": plain,
 		// A plain SHA-256 of the issuer and the id of a public assertion: no key.

@@ -39,6 +39,8 @@ type settingsBody struct {
 
 	PersonalAccessTokenPasswordChange string `json:"personal_access_token_password_change,omitempty" enum:"revoke,keep" doc:"what a change of the password does to the personal access tokens of the user: revoke them, or keep them; revoke for a new tenant, and a request that leaves it out keeps the current value"`
 
+	SuspiciousSignIn string `json:"suspicious_sign_in,omitempty" enum:"off,notify,step_up" doc:"what happens when a user signs in from a network or browser they have not used before, after the account has some history: off, notify (the user gets an email without a link; the audit log gets signin.unusual) or step_up (as notify, and a user who has a second factor has to give it where it would be skipped, such as when an earlier single sign-on session would be reused); off for a new tenant, and a request that leaves it out keeps the current value. While it is off, nothing is stored about where users sign in"`
+
 	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list" rule:"claim_keys" item:"claim_key"`
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out" rule:"page_title"`

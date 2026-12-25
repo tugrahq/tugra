@@ -311,6 +311,9 @@ func TestSettingsDefaultsAndUnits(t *testing.T) {
 		"settings: {security_notices: on}\n":                directory.DefaultSettings,
 		"settings: {account_page: off}\n":                   with(func(s *directory.Settings) { s.AccountPage = directory.AccountPageOff }),
 		"settings: {account_page: on}\n":                    directory.DefaultSettings,
+		"settings: {suspicious_sign_in: notify}\n":          with(func(s *directory.Settings) { s.SuspiciousSignIn = directory.SuspiciousNotify }),
+		"settings: {suspicious_sign_in: step_up}\n":         with(func(s *directory.Settings) { s.SuspiciousSignIn = directory.SuspiciousStepUp }),
+		"settings: {suspicious_sign_in: off}\n":             directory.DefaultSettings,
 		"settings: {token_claims: roles_only}\n":            with(func(s *directory.Settings) { s.TokenClaims = directory.TokenClaimsRolesOnly }),
 		"settings: {token_claims: roles_and_permissions}\n": directory.DefaultSettings,
 		"settings: {page_title: Acme Inc, logo: '" + logo + "'}\n": with(func(s *directory.Settings) {
@@ -539,5 +542,14 @@ func TestPersonalTokenSettingsNeedKnownValues(t *testing.T) {
 	f, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {personal_access_tokens: on, personal_access_token_max_days: 0}\n", env(nil, nil))
 	if err != nil || f.Tenants[0].Settings.PersonalTokens != directory.PersonalTokensOn || *f.Tenants[0].Settings.PersonalTokenMaxDays != 0 {
 		t.Errorf("%v", err)
+	}
+}
+
+func TestSuspiciousSignInNeedsAKnownValue(t *testing.T) {
+	for _, bad := range []string{"maybe", "true", "''", "ON"} {
+		_, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {suspicious_sign_in: "+bad+"}\n", env(nil, nil))
+		if err == nil || !strings.Contains(err.Error(), "suspicious_sign_in") {
+			t.Errorf("%s: %v", bad, err)
+		}
 	}
 }

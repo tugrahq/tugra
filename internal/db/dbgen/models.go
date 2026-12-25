@@ -325,6 +325,15 @@ type Session struct {
 	Idp          pgtype.Text
 }
 
+type SignInContext struct {
+	TenantID  string
+	UserID    pgtype.UUID
+	Network   string
+	Agent     []byte
+	FirstSeen pgtype.Timestamptz
+	LastSeen  pgtype.Timestamptz
+}
+
 type SigningKey struct {
 	TenantID   string
 	Kid        string
@@ -398,6 +407,7 @@ type Tenant struct {
 	PersonalAccessTokens              string
 	PersonalAccessTokenMaxDays        int32
 	PersonalAccessTokenPasswordChange string
+	SuspiciousSignIn                  string
 }
 
 type TotpFactor struct {

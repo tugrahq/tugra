@@ -79,9 +79,13 @@ type socialRequest struct {
 	// only. It is not signed, so it is only the name of a user that is created now.
 	Name string `json:"name"`
 	IP   string `json:"ip"`
+	// UserAgent is the User-Agent header of the end user, optional.
+	UserAgent string `json:"user_agent"`
 	// Audience is the audience of the access token. Without it, the client's own.
 	Audience string `json:"audience"`
 }
+
+func (r socialRequest) clientHint() (string, string) { return r.IP, r.UserAgent }
 
 // nonceData is what an issued nonce is bound to, besides the tenant and the
 // client (its subject).

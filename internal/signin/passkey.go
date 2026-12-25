@@ -53,7 +53,11 @@ type passkeySignInRequest struct {
 	Passkey  *passkeyAnswer `json:"passkey"`
 	Audience string         `json:"audience"`
 	IP       string         `json:"ip"`
+	// UserAgent is the User-Agent header of the end user, optional.
+	UserAgent string `json:"user_agent"`
 }
+
+func (r passkeySignInRequest) clientHint() (string, string) { return r.IP, r.UserAgent }
 
 // WithPasskeys turns the sign-in with a passkey, and the passkey as a second
 // factor, on. Without it the calls answer 404 and a challenge never offers one.

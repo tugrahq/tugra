@@ -23,6 +23,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/suspicious"
 )
 
 var (
@@ -71,7 +72,12 @@ const (
 type Service struct {
 	pool    *pgxpool.Pool
 	cookies Cookies
+	watch   *suspicious.Detector
 }
+
+// WatchSignIns makes the service tell d of every sign-in that it establishes,
+// which is each sign-in in the browser. Set it before the service is used.
+func (s *Service) WatchSignIns(d *suspicious.Detector) { s.watch = d }
 
 // NewService returns a Service whose cookies follow publicURL.
 func NewService(pool *pgxpool.Pool, publicURL string) (*Service, error) {
@@ -127,6 +133,7 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 		return Session{}, err
 	}
 	s.cookies.Set(w, tenant, token, settings.SSOMax)
+	s.watch.SignedIn(ctx, tenant, userID, amr)
 	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time, AMR: slices.Clone(amr), IDP: in.IDP}, nil
 }
 

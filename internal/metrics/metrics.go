@@ -35,6 +35,7 @@ type Metrics struct {
 	scim     *prometheus.CounterVec
 	logouts  *prometheus.CounterVec
 	pats     *prometheus.CounterVec
+	unusual  *prometheus.CounterVec
 }
 
 // New returns the metrics of a service that uses pool. pool may be nil.
@@ -82,8 +83,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 		pats: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_personal_access_token_uses_total", Help: "Requests with a personal access token by result."},
 			[]string{"result"}),
+		unusual: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_unusual_sign_ins_total", Help: "Sign-ins from a context that the user had not used before, by the action of the tenant."},
+			[]string{"action"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.sms, m.idp, m.social, m.notify, m.native, m.egress, m.scim, m.logouts, m.pats,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.sms, m.idp, m.social, m.notify, m.native, m.egress, m.scim, m.logouts, m.pats, m.unusual,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -241,6 +245,16 @@ func (m *Metrics) PersonalTokenUse(result string) {
 		result = "other"
 	}
 	m.pats.WithLabelValues(result).Inc()
+}
+
+// UnusualSignIn counts a sign-in that the detector found unusual. action is the
+// setting of the tenant, notify or step_up; anything else is counted as
+// "other", so the labels stay a fixed set.
+func (m *Metrics) UnusualSignIn(action string) {
+	if action != "notify" && action != "step_up" {
+		action = "other"
+	}
+	m.unusual.WithLabelValues(action).Inc()
 }
 
 var socialResults = []string{

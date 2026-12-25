@@ -979,3 +979,30 @@ func TestPersonalTokenSettingsAreAppliedAndLocked(t *testing.T) {
 		t.Errorf("%v", actions(r))
 	}
 }
+
+func TestSuspiciousSignInOfATenantIsAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	mode := func() directory.SuspiciousSignInPolicy {
+		t.Helper()
+		v, err := directory.GetSuspiciousSignIn(ctx, pool, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	on := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      suspicious_sign_in: step_up\n", 1)
+	if r := mustApply(t, pool, on); !has(r, "created tenant acme") || mode() != directory.SuspiciousStepUp {
+		t.Fatalf("%v %v", actions(r), mode())
+	}
+	if again := mustApply(t, pool, on); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	if err := directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) || mode() != directory.SuspiciousStepUp {
+		t.Errorf("%v %v", err, mode())
+	}
+	// A setting that the file leaves out is off.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || mode() != directory.SuspiciousOff {
+		t.Errorf("%v %v", actions(r), mode())
+	}
+}

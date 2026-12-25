@@ -111,7 +111,14 @@ type challengeRequest struct {
 	// Passkey is the answer of a passkey to the ceremony that
 	// MFAPasskeyOptions started, in place of Code.
 	Passkey *passkeyAnswer `json:"passkey"`
+	// IP and UserAgent are the address and the User-Agent header of the end user,
+	// as for the sign-in. They are optional, and are used to notice a sign-in from
+	// a network or browser that the user has not used before.
+	IP        string `json:"ip"`
+	UserAgent string `json:"user_agent"`
 }
+
+func (r challengeRequest) clientHint() (string, string) { return r.IP, r.UserAgent }
 
 // selfRequest is a request of a user who is signed in. Like change-password
 // it carries the login and password, and the id of an open session of the same

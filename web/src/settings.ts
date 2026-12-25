@@ -53,6 +53,11 @@ export const mfaPolicies: readonly MfaPolicy[] = ["off", "optional", "required"]
 
 export type Switch = "on" | "off";
 
+/** What happens when a user signs in from a network or browser they have not used before. */
+export type SuspiciousPolicy = "off" | "notify" | "step_up";
+
+export const suspiciousPolicies: readonly SuspiciousPolicy[] = ["off", "notify", "step_up"];
+
 export interface TenantSettings {
   refreshIdle: number;
   refreshMax: number;
@@ -72,6 +77,8 @@ export interface TenantSettings {
   personalTokenMaxDays: number;
   /** What a password change does to the tokens of the user. Kept as it is when another setting is saved. */
   personalTokenPasswordChange: "revoke" | "keep";
+  /** What to do with a sign-in from an unseen network or browser. */
+  suspiciousSignIn: SuspiciousPolicy;
   claims: string[];
   pageTitle: string;
   /** As the server sent it. It is shown only after `safeLogo` has accepted it. */
@@ -97,11 +104,16 @@ export function readSettings(o: Raw): TenantSettings {
     // The server's default when an answer has no value: 0 would mean no maximum.
     personalTokenMaxDays: typeof o.personal_access_token_max_days === "number" ? Math.trunc(o.personal_access_token_max_days) : 365,
     personalTokenPasswordChange: text(o, "personal_access_token_password_change") === "keep" ? "keep" : "revoke",
+    suspiciousSignIn: suspiciousOf(text(o, "suspicious_sign_in")),
     claims: strings(o, "token_metadata_claims"),
     pageTitle: text(o, "page_title"),
     logo: text(o, "logo"),
     locked: o.locked === true,
   };
+}
+
+function suspiciousOf(v: string): SuspiciousPolicy {
+  return v === "notify" || v === "step_up" ? v : "off";
 }
 
 /**
@@ -126,6 +138,7 @@ export function settingsBody(current: TenantSettings, patch: Partial<TenantSetti
   body.personal_access_tokens = s.personalTokens;
   body.personal_access_token_max_days = s.personalTokenMaxDays;
   body.personal_access_token_password_change = s.personalTokenPasswordChange;
+  body.suspicious_sign_in = s.suspiciousSignIn;
   if (s.pageTitle !== "") {
     body.page_title = s.pageTitle;
   }

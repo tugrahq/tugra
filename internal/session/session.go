@@ -19,6 +19,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/token"
 )
 
@@ -107,7 +108,14 @@ type Service struct {
 	pool   *pgxpool.Pool
 	box    *encrypt.Box
 	issuer *token.Issuer
+	watch  *suspicious.Detector
 }
+
+// WatchSignIns makes the service tell d of every sign-in of the direct API that
+// it starts a session for (not of a session that belongs to a single sign-on
+// session, which the browser sign-in has told d of). Set it before the service
+// is used.
+func (s *Service) WatchSignIns(d *suspicious.Detector) { s.watch = d }
 
 // NewService returns a Service. box protects the successor of a refresh token
 // for the grace period.
@@ -189,6 +197,9 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 	})
 	if err != nil {
 		return Tokens{}, pgtype.UUID{}, err
+	}
+	if !ssoSessionID.Valid {
+		s.watch.SignedIn(ctx, tenant, user.ID, amr)
 	}
 	tokens, err := s.tokens(ctx, tenant, issuerURL, client, audience, sid, user.ID, refresh, scopes, &login, amr, idp)
 	return tokens, sid, err

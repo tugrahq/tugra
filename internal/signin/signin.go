@@ -28,6 +28,7 @@ import (
 	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/token"
 	"github.com/tugrahq/tugra/internal/totp"
 )
@@ -78,9 +79,14 @@ type signInRequest struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
 	IP       string `json:"ip"`
+	// UserAgent is the User-Agent header of the end user. It is optional and is
+	// used to notice a sign-in from a browser that the user has not used before.
+	UserAgent string `json:"user_agent"`
 	// Audience is the audience of the access token. Without it, the client's own.
 	Audience string `json:"audience"`
 }
+
+func (r signInRequest) clientHint() (string, string) { return r.IP, r.UserAgent }
 
 type signOutRequest struct {
 	SessionID string `json:"session_id"`
@@ -286,6 +292,14 @@ func begin[T any](e *Endpoint, w http.ResponseWriter, r *http.Request, tenant st
 	if !ok || !readJSON(w, r, &req) {
 		return client, req, false
 	}
+	// The request comes from the backend of the application, so its address is
+	// not where the end user is. What a sign-in is compared with is what the
+	// backend says about the end user, and nothing if it says nothing.
+	var end suspicious.Client
+	if h, ok := any(req).(interface{ clientHint() (string, string) }); ok {
+		end = suspicious.ParseClient(h.clientHint())
+	}
+	*r = *r.WithContext(suspicious.WithClient(r.Context(), end))
 	return client, req, true
 }
 
