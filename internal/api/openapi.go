@@ -221,7 +221,7 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 			// both as the empty value. This is for the fields of a request
 			// (the ones with a rule), never of an answer.
 			if isRequest && !answers[f.Name] &&
-				(strings.Contains(opts, "omitempty") || f.Tag.Get("optional") != "") && f.Tag.Get("rule") != "metadata" {
+				(strings.Contains(opts, "omitempty") || f.Tag.Get("optional") != "") {
 				prop["nullable"] = true
 				if list, ok := prop["enum"].([]string); ok {
 					values := make([]any, 0, len(list)+1)

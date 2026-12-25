@@ -450,6 +450,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/MetadataValue"
             },
+            "nullable": true,
             "type": "object"
           },
           "name": {
@@ -467,9 +468,8 @@
           },
           "username": {
             "maxLength": 64,
-            "minLength": 1,
             "nullable": true,
-            "pattern": "^[\\x21-\\x3f\\x41-\\x7e]+$",
+            "pattern": "^([\\x21-\\x3f\\x41-\\x7e]+)?$",
             "type": "string"
           }
         },
@@ -1554,6 +1554,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/MetadataValue"
             },
+            "nullable": true,
             "type": "object"
           },
           "name": {
@@ -1564,9 +1565,8 @@
           },
           "username": {
             "maxLength": 64,
-            "minLength": 1,
             "nullable": true,
-            "pattern": "^[\\x21-\\x3f\\x41-\\x7e]+$",
+            "pattern": "^([\\x21-\\x3f\\x41-\\x7e]+)?$",
             "type": "string"
           }
         },

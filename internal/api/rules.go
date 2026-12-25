@@ -120,7 +120,8 @@ var rules = map[string]map[string]any{
 	"email":      {"format": "email", "maxLength": identity.MaxEmail},
 	// An empty email is the same as no email.
 	"email_or_empty": {"maxLength": identity.MaxEmail, "anyOf": []any{map[string]any{"format": "email"}, map[string]any{"maxLength": 0}}},
-	"username":       {"minLength": 1, "maxLength": identity.MaxUsername, "pattern": usernamePattern},
+	// An empty username is the same as no username, like an empty email.
+	"username": {"maxLength": identity.MaxUsername, "pattern": optional(usernamePattern)},
 	// The limit is in bytes and a character takes at least one byte, so a longer
 	// text is always refused. A shorter text with many multi-byte characters can
 	// be refused too, which a schema cannot say.

@@ -134,7 +134,7 @@ func TestOpenAPIRulesAreWhatTheCodeChecks(t *testing.T) {
 		{name: "role id", field: property(t, doc, "roleInput", "id"), accepts: func(s string) bool { return directory.ValidateRole(directory.Role{ID: s}) == nil }, exact: true},
 		{name: "role name", field: property(t, doc, "roleInput", "name"), accepts: func(s string) bool { return directory.ValidateRole(directory.Role{ID: "a", Name: s}) == nil }, exact: true},
 		{name: "permission", field: property(t, doc, "permissionInput", "name"), accepts: func(s string) bool { return directory.ValidatePermission(s) == nil }, exact: true, extra: []string{"tugra:users:read", "tugra:x", "tugra", "tugr", "tugra:", "tug:a", "a:tugra:", "t", "tu", "ttugra:", ".", "..", "...", ".a", "..a", "a.", "a..", "-", ".:", "..-"}},
-		{name: "username", field: property(t, doc, "createUserBody", "username"), accepts: func(s string) bool { _, err := identity.Username(s); return err == nil }},
+		{name: "username", field: property(t, doc, "createUserBody", "username"), accepts: func(s string) bool { _, err := identity.Username(s); return s == "" || err == nil }}, // an empty username is no username
 		{name: "idp client id", field: property(t, doc, "identityProviderInput", "client_id"), accepts: func(s string) bool {
 			return idpstore.Validate(idpstore.Config{Provider: idpstore.Google, ClientID: s, ClientSecret: []byte("x")}) == nil
 		}, exact: true, extra: []string{"1234-abc.apps.example", "com.example.services", strings.Repeat("a", 255), strings.Repeat("a", 256)}},
@@ -194,7 +194,7 @@ func TestOpenAPILimitsAreTheLimitsOfTheCode(t *testing.T) {
 	}{
 		{"createUserBody", "name", -1, directory.MaxName},
 		{"createUserBody", "email", -1, identity.MaxEmail},
-		{"createUserBody", "username", 1, identity.MaxUsername},
+		{"createUserBody", "username", -1, identity.MaxUsername},
 		{"createUserBody", "password", directory.MinPassword, directory.MaxPasswordBytes},
 		{"createClientBody", "audience", -1, directory.MaxAudience},
 		{"settingsBody", "page_title", -1, directory.MaxPageTitle},
