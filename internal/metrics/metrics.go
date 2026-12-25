@@ -54,11 +54,11 @@ func New(pool *pgxpool.Pool) *Metrics {
 			Name: "tugra_emails_total", Help: "Queued emails by what happened to them."},
 			[]string{"outcome"}),
 		idp: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name: "tugra_idp_request_duration_seconds", Help: "Time of requests to Google and Apple, by provider and endpoint.",
+			Name: "tugra_idp_request_duration_seconds", Help: "Time of requests to the identity providers, by provider and endpoint.",
 			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10}},
 			[]string{"provider", "endpoint"}),
 		social: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "tugra_social_sign_ins_total", Help: "Sign-ins with Google and Apple by provider and result."},
+			Name: "tugra_social_sign_ins_total", Help: "Sign-ins with an identity provider by provider and result."},
 			[]string{"provider", "result"}),
 		notify: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_social_notifications_total", Help: "Server-to-server notifications of Apple by event and result."},
@@ -122,14 +122,18 @@ func (m *Metrics) Backchannel(outcome string, n int) {
 	m.logouts.WithLabelValues(outcome).Add(float64(n))
 }
 
-// IDPRequest times a request to an identity provider. provider is google or
-// apple and endpoint is token or jwks; anything else is counted as "other", so
+// idpProviders are the values of the label provider: the fixed providers and the
+// type of the generic ones.
+var idpProviders = []string{"google", "apple", "microsoft", "github", "oidc"}
+
+// IDPRequest times a request to an identity provider. provider is one of
+// idpProviders and endpoint is token, jwks or api (GitHub); anything else is counted as "other", so
 // the labels stay a fixed set.
 func (m *Metrics) IDPRequest(provider, endpoint string, d time.Duration) {
-	if provider != "google" && provider != "apple" && provider != "oidc" {
+	if !slices.Contains(idpProviders, provider) {
 		provider = "other"
 	}
-	if endpoint != "token" && endpoint != "jwks" {
+	if endpoint != "token" && endpoint != "jwks" && endpoint != "api" {
 		endpoint = "other"
 	}
 	m.idp.WithLabelValues(provider, endpoint).Observe(d.Seconds())
@@ -139,7 +143,7 @@ func (m *Metrics) IDPRequest(provider, endpoint string, d time.Duration) {
 // or one of the reasons of docs/installation.md; anything else is counted as
 // "other", so the labels stay a fixed set.
 func (m *Metrics) SocialSignIn(provider, result string) {
-	if provider != "google" && provider != "apple" && provider != "oidc" {
+	if !slices.Contains(idpProviders, provider) {
 		provider = "other"
 	}
 	if !slices.Contains(socialResults, result) {
@@ -152,7 +156,7 @@ func (m *Metrics) SocialSignIn(provider, result string) {
 // result is success, mfa_required or one of the reasons of docs/installation.md;
 // anything else is counted as "other", so the labels stay a fixed set.
 func (m *Metrics) SocialNativeSignIn(provider, result string) {
-	if provider != "google" && provider != "apple" && provider != "oidc" {
+	if !slices.Contains(idpProviders, provider) {
 		provider = "other"
 	}
 	if !slices.Contains(socialNativeResults, result) {

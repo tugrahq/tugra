@@ -62,7 +62,7 @@ func TestLinkIdentityRefusals(t *testing.T) {
 		t.Errorf("another tenant: %v", err)
 	}
 	for name, claims := range map[string]SocialClaims{
-		"unknown provider": {Provider: "github", Subject: "s"},
+		"unknown provider": {Provider: "gitlab", Subject: "s"},
 		"empty subject":    {Provider: "google"},
 		"long subject":     {Provider: "google", Subject: string(make([]byte, 300))},
 	} {

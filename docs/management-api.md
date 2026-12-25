@@ -102,7 +102,7 @@ The reason is specific on purpose, because an administrator of a tenant has no a
 
 ## Identity providers
 
-A tenant can offer "Sign in with Google" and "Sign in with Apple", and up to 10 generic OpenID Connect providers (Microsoft Entra ID, Okta, Keycloak and others). The settings are the credentials of the application of the tenant at the provider. The design of the generic provider is in [decisions.md](decisions.md#generic-openid-connect-provider). The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
+A tenant can offer "Sign in with Google", Apple, Microsoft and GitHub, and up to 10 generic OpenID Connect providers (Microsoft Entra ID, Okta, Keycloak and others). The settings are the credentials of the application of the tenant at the provider. The design of the generic provider is in [decisions.md](decisions.md#generic-openid-connect-provider). The guide for operators, with the steps at Google and Apple, is [social-login.md](social-login.md). The design is in [decisions.md](decisions.md#sign-in-with-google-and-apple).
 
 | Call | Permission | What it does |
 |---|---|---|
@@ -112,7 +112,7 @@ A tenant can offer "Sign in with Google" and "Sign in with Apple", and up to 10 
 | `POST .../identity-providers/{provider}/test` | `tugra:settings:write` | Generic providers only: fetches the discovery document and the keys of the stored issuer and says whether they are usable. See below. |
 | `DELETE .../identity-providers/{provider}` | `tugra:settings:write` | Removes them: `204`, or `404` if there are none. |
 
-`provider` is the key of the provider: `google`, `apple`, or the slug of a generic provider (3 to 32 lower case letters, digits and hyphens, a letter first, no `--`, and not `google`, `apple`, `oidc`, `social`, `callback` or `test`), else `404`. A tenant has at most 10 generic providers. The tenant `system` has no providers, because it has no authorization endpoint: every call for it answers `404`. A tenant token reaches its own tenant only.
+`provider` is the key of the provider: `google`, `apple`, `microsoft`, `github`, or the slug of a generic provider (3 to 32 lower case letters, digits and hyphens, a letter first, no `--`, and not `google`, `apple`, `microsoft`, `github`, `oidc`, `social`, `callback` or `test`), else `404`. A tenant has at most 10 generic providers. The tenant `system` has no providers, because it has no authorization endpoint: every call for it answers `404`. A tenant token reaches its own tenant only.
 
 The body of a `PUT`:
 
@@ -133,8 +133,7 @@ The body of a `PUT`:
 | `team_id`, `key_id` | Apple | Letters and digits, at most 64. |
 | `private_key` | Apple | Write only: the `.p8` file, a PKCS#8 PEM of an EC P-256 key. It is checked when it is saved, and the error says only that it is not valid. |
 
-The answer has `provider`, `type` (`google`, `apple` or `oidc`), `enabled`, `client_id`, `allow_sign_up`, `default_roles` and `allowed_domains` (always lists), `team_id` and `key_id` (Apple), `notification_url` (Apple: the address to enter at Apple for the [server-to-server notifications](social-login.md#apple-notifications)), `issuer`, `scopes`, `button_label`, `link_by_email` and `email_trust` (generic), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
-
+The answer has `provider`, `type` (`google`, `apple`, `microsoft`, `github` or `oidc`), `enabled`, `client_id`, `allow_sign_up`, `default_roles` and `allowed_domains` (always lists), `team_id` and `key_id` (Apple), `microsoft_tenant` (Microsoft: `common`, `organizations`, `consumers` or a directory id; `common` and `organizations` need `allowed_domains`), `notification_url` (Apple: the address to enter at Apple for the [server-to-server notifications](social-login.md#apple-notifications)), `issuer`, `scopes`, `button_label`, `link_by_email` and `email_trust` (generic), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
 - A `PUT` without the secret keeps the stored one only if `client_id` stays the same, and for Apple `team_id` and `key_id` too. Otherwise send it again, so that nobody can have a stored secret sent to an application of their choice. This is the rule of the [SMTP](#smtp) password. `400 invalid_request` says which secret is missing.
 - Google takes no `team_id`, `key_id` or `private_key`, Apple takes no `client_secret`, and only a generic provider takes the settings marked generic.
 - The endpoints of a generic provider are not settings: they come from its discovery document. Every request to it goes through the egress rules ([decisions.md](decisions.md#outgoing-requests-to-administrator-urls)).

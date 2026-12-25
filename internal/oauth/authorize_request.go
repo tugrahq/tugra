@@ -75,7 +75,7 @@ type authRequest struct {
 	CodeChallenge string
 	LoginHint     string
 	IDTokenHint   string
-	// IDPHint names the provider to sign in with (google or apple), empty if the
+	// IDPHint names the provider to sign in with (google, apple, microsoft, github or a slug), empty if the
 	// request has none. Whether the tenant offers it is checked later.
 	IDPHint string
 
@@ -167,7 +167,7 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 		req.IDTokenHint = hint
 	}
 	if hint := values.Get("idp_hint"); hint != "" {
-		if hint != "google" && hint != "apple" && !directory.IsProviderSlug(hint) {
+		if !fixedProviders[hint] && !directory.IsProviderSlug(hint) {
 			return req, invalid(unavailableHint)
 		}
 		req.IDPHint = hint
@@ -175,7 +175,10 @@ func parseAuthorize(values url.Values, client directory.Client) (authRequest, *a
 	return req, nil
 }
 
-// idp_hint is google, apple or the slug of a generic provider. Whether the
+// fixedProviders are the keys of the providers with fixed hosts.
+var fixedProviders = map[string]bool{"google": true, "apple": true, "microsoft": true, "github": true}
+
+// idp_hint is google, apple, microsoft, github or the slug of a generic provider. Whether the
 // tenant offers it is checked when the sign-in starts.
 
 // unavailableHint is the description of the error for an idp_hint that names a

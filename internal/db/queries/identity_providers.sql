@@ -1,14 +1,14 @@
 -- name: GetIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, microsoft_tenant
 FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider;
 
 -- name: LockIdentityProvider :one
 -- Like GetIdentityProvider, and holds the row until the change is written.
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, microsoft_tenant
 FROM identity_providers WHERE tenant_id = @tenant_id AND provider = @provider FOR UPDATE;
 
 -- name: ListIdentityProviders :many
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, microsoft_tenant
 FROM identity_providers WHERE tenant_id = @tenant_id ORDER BY provider;
 
 -- name: EnabledIdentityProviders :many
@@ -18,18 +18,20 @@ SELECT provider, button_label FROM identity_providers
 WHERE tenant_id = @tenant_id AND enabled AND client_id <> ''
   AND ((provider = 'google' AND client_secret <> ''::bytea)
     OR (provider = 'apple' AND apple_key <> ''::bytea)
+    OR (provider = 'github' AND client_secret <> ''::bytea)
+    OR (provider = 'microsoft' AND client_secret <> ''::bytea AND microsoft_tenant <> '')
     OR (type = 'oidc' AND client_secret <> ''::bytea AND issuer <> ''))
 ORDER BY provider;
 
 -- name: SetIdentityProvider :exec
-INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust)
-VALUES (@tenant_id, @provider, @enabled, @client_id, @client_secret, @apple_team_id, @apple_key_id, @apple_key, @allow_sign_up, @config_locked, @additional_client_ids::text[], @default_roles::text[], @allowed_domains::text[], @issuer, @scopes::text[], @button_label, @link_by_email, @email_trust)
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, microsoft_tenant)
+VALUES (@tenant_id, @provider, @enabled, @client_id, @client_secret, @apple_team_id, @apple_key_id, @apple_key, @allow_sign_up, @config_locked, @additional_client_ids::text[], @default_roles::text[], @allowed_domains::text[], @issuer, @scopes::text[], @button_label, @link_by_email, @email_trust, @microsoft_tenant)
 ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
     client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
     apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked, additional_client_ids = excluded.additional_client_ids,
     default_roles = excluded.default_roles, allowed_domains = excluded.allowed_domains,
     issuer = excluded.issuer, scopes = excluded.scopes, button_label = excluded.button_label,
-    link_by_email = excluded.link_by_email, email_trust = excluded.email_trust,
+    link_by_email = excluded.link_by_email, email_trust = excluded.email_trust, microsoft_tenant = excluded.microsoft_tenant,
     updated_at = now();
 
 -- name: DeleteIdentityProvider :execrows

@@ -104,7 +104,7 @@ func TestWrongIdentityProviderBlocks(t *testing.T) {
 		"apple bad key":     {"apple: {client_id: a.b, team_id: TEAM123456, key_id: KEY1234567, private_key: not-a-key}", "private_key is not valid"},
 		"google apple keys": {"google: {client_id: a.b, client_secret: s, team_id: TEAM123456}", "team_id"},
 		"apple secret":      {"apple: {client_id: a.b, team_id: TEAM123456, key_id: KEY1234567, client_secret: s}", "client_secret"},
-		"unknown provider":  {"github: {client_id: a.b, client_secret: s}", "github"},
+		"unknown provider":  {"gitlab: {client_id: a.b, client_secret: s}", "gitlab"},
 		"unknown key":       {"google: {client_id: a.b, client_secret: s, issuer: https://evil.example}", "issuer"},
 		"url":               {"google: {client_id: a.b, client_secret: s, token_url: https://evil.example}", "token_url"},
 		"null block":        {"google:", ""},
@@ -401,6 +401,32 @@ func TestWrongGenericProviderBlocks(t *testing.T) {
 	} {
 		_, err := declarative.Parse([]byte(head+c.block), providerEnv(t))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestMicrosoftAndGitHubBlocks(t *testing.T) {
+	parse := func(block string) (declarative.File, error) {
+		return declarative.Parse([]byte("version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      "+block+"\n"), providerEnv(t))
+	}
+	f, err := parse("microsoft: {client_id: 00000000-0000-0000-0000-000000000000, client_secret: s, tenant: organizations, allowed_domains: [acme.example]}\n      github: {client_id: Iv1.abc, client_secret: s2}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Tenants[0].IdentityProviders
+	if len(got) != 2 || got[0].Provider != "microsoft" || got[0].MicrosoftTenant != "organizations" || got[0].Secret.Reveal() != "s" || got[1].Provider != "github" || got[1].Secret.Reveal() != "s2" {
+		t.Fatalf("providers: %+v", got)
+	}
+	for name, c := range map[string]struct{ block, want string }{
+		"microsoft without tenant":    {"microsoft: {client_id: a, client_secret: s, allowed_domains: [a.example]}", "microsoft_tenant"},
+		"microsoft common no domains": {"microsoft: {client_id: a, client_secret: s, tenant: common}", "allowed_domains"},
+		"microsoft bad tenant":        {"microsoft: {client_id: a, client_secret: s, tenant: contoso.com}", "microsoft_tenant"},
+		"microsoft no secret":         {"microsoft: {client_id: a, tenant: consumers}", "client_secret is required"},
+		"github no secret":            {"github: {client_id: a}", "client_secret is required"},
+		"github tenant":               {"github: {client_id: a, client_secret: s, tenant: common}", "tenant"},
+	} {
+		if _, err := parse(c.block); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

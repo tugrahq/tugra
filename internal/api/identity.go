@@ -56,7 +56,7 @@ func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 		Provider: s.Provider, Type: s.Type, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: s.AdditionalClientIDs,
 		DefaultRoles: s.DefaultRoles, AllowedDomains: s.AllowedDomains,
 		TeamID: s.TeamID, KeyID: s.KeyID,
-		Issuer: s.Issuer, Scopes: s.Scopes, ButtonLabel: s.ButtonLabel, LinkByEmail: s.LinkByEmail, EmailTrust: genericTrust(s),
+		Issuer: s.Issuer, Scopes: s.Scopes, ButtonLabel: s.ButtonLabel, LinkByEmail: s.LinkByEmail, EmailTrust: genericTrust(s), MicrosoftTenant: s.MicrosoftTenant,
 		ClientSecretSet: s.ClientSecretSet, PrivateKeySet: s.PrivateKeySet, Locked: s.Locked,
 		RedirectURI: c.redirectURI(s.Provider), NotificationURL: c.notificationURL(s.Provider),
 	}
@@ -116,10 +116,11 @@ func putIdentityProvider(c *call) (any, error) {
 		AdditionalClientIDs: in.AdditionalClientIDs, DefaultRoles: in.DefaultRoles, AllowedDomains: in.AllowedDomains,
 		ClientSecret: []byte(in.ClientSecret), TeamID: in.TeamID, KeyID: in.KeyID, PrivateKey: []byte(in.PrivateKey),
 		Issuer: in.Issuer, Scopes: in.Scopes, ButtonLabel: in.ButtonLabel, LinkByEmail: in.LinkByEmail, EmailTrust: in.EmailTrust,
+		MicrosoftTenant: in.MicrosoftTenant,
 	}
 	// No secret is part of the details, and neither is the client id: the event
 	// says that there is one.
-	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs), "default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains), "type": idpstore.TypeOf(provider), "link_by_email": in.LinkByEmail}
+	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs), "default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains), "type": idpstore.TypeOf(provider), "link_by_email": in.LinkByEmail, "microsoft_tenant": in.MicrosoftTenant}
 	// A provider that links by address can take over any user of the tenant, so
 	// the caller has to be allowed to be any of them (the escalation rule).
 	if in.LinkByEmail {

@@ -60,10 +60,10 @@ type SMTP struct {
 	Password Secret
 }
 
-// IdentityProvider is a block of identity_providers: Google, Apple or a generic
-// OpenID Connect provider (Provider is its slug). The
+// IdentityProvider is a block of identity_providers: Google, Apple, Microsoft,
+// GitHub or a generic OpenID Connect provider (Provider is its slug). The
 // secret is apart, so that it does not show up when the block is printed: the
-// client secret of Google, or the private key of Apple.
+// client secret, or the private key of Apple.
 type IdentityProvider struct {
 	Provider    string
 	ClientID    string
@@ -75,6 +75,8 @@ type IdentityProvider struct {
 	DefaultRoles, AllowedDomains []string
 	// TeamID and KeyID are Apple's.
 	TeamID, KeyID string
+	// MicrosoftTenant is the tenant setting of Microsoft.
+	MicrosoftTenant string
 	// Issuer, Scopes, ButtonLabel, LinkByEmail and EmailTrust are those of a
 	// generic provider, see idpstore.Config.
 	Issuer      string
@@ -96,7 +98,7 @@ type Tenant struct {
 	// SMTP is nil if the file does not define it.
 	SMTP *SMTP
 	// IdentityProviders are the providers that the file defines, google
-	// before apple. A provider that is not here is not owned by the file.
+	// before apple, microsoft and github. A provider that is not here is not owned by the file.
 	IdentityProviders []IdentityProvider
 	// Adopt claims an existing object that was not defined by the file.
 	Adopt bool
@@ -250,7 +252,7 @@ type rawTenant struct {
 	Adopt    bool         `yaml:"adopt"`
 	Settings *rawSettings `yaml:"settings"`
 	SMTP     *rawSMTP     `yaml:"smtp"`
-	// IdentityProviders is a mapping of google, apple and oidc (a mapping of slugs).
+	// IdentityProviders is a mapping of google, apple, microsoft, github and oidc (a mapping of slugs).
 	IdentityProviders *rawProviders   `yaml:"identity_providers"`
 	Permissions       []rawPermission `yaml:"permissions"`
 	Roles             []rawRole       `yaml:"roles"`
@@ -295,8 +297,10 @@ type rawSMTP struct {
 }
 
 type rawProviders struct {
-	Google *rawProvider `yaml:"google"`
-	Apple  *rawApple    `yaml:"apple"`
+	Google    *rawProvider  `yaml:"google"`
+	Apple     *rawApple     `yaml:"apple"`
+	Microsoft *rawMicrosoft `yaml:"microsoft"`
+	GitHub    *rawProvider  `yaml:"github"`
 	// OIDC maps the slug of each generic provider to its block.
 	OIDC map[string]*rawOIDC `yaml:"oidc"`
 }
@@ -327,6 +331,17 @@ type rawProvider struct {
 	// DefaultRoles are given to a user that a sign-in with the provider creates.
 	DefaultRoles []string `yaml:"default_roles"`
 	// AllowedDomains limit every sign-in with the provider.
+	AllowedDomains []string `yaml:"allowed_domains"`
+}
+
+// rawMicrosoft is the block of Microsoft.
+type rawMicrosoft struct {
+	Enabled        *bool    `yaml:"enabled"`
+	ClientID       string   `yaml:"client_id"`
+	ClientSecret   string   `yaml:"client_secret"`
+	Tenant         string   `yaml:"tenant"`
+	AllowSignUp    bool     `yaml:"allow_sign_up"`
+	DefaultRoles   []string `yaml:"default_roles"`
 	AllowedDomains []string `yaml:"allowed_domains"`
 }
 
@@ -610,6 +625,24 @@ func (v *validator) identityProviders(path string, raw *rawProviders) []Identity
 			v.add(gpath, "client_secret is required")
 		}
 		out = append(out, IdentityProvider{Provider: idpstore.Google, ClientID: g.ClientID, Enabled: cfg.Enabled, AllowSignUp: g.AllowSignUp, AdditionalClientIDs: g.AdditionalClientIDs, DefaultRoles: g.DefaultRoles, AllowedDomains: g.AllowedDomains, Secret: Secret(g.ClientSecret)})
+	}
+	if m := raw.Microsoft; m != nil {
+		cfg := idpstore.Config{Provider: idpstore.Microsoft, ClientID: m.ClientID, Enabled: enabled(m.Enabled), AllowSignUp: m.AllowSignUp, DefaultRoles: m.DefaultRoles, AllowedDomains: m.AllowedDomains, ClientSecret: []byte(m.ClientSecret), MicrosoftTenant: m.Tenant}
+		mpath := path + "." + idpstore.Microsoft
+		v.check(mpath, idpstore.Validate(cfg))
+		if m.ClientSecret == "" {
+			v.add(mpath, "client_secret is required")
+		}
+		out = append(out, IdentityProvider{Provider: idpstore.Microsoft, ClientID: m.ClientID, Enabled: cfg.Enabled, AllowSignUp: m.AllowSignUp, DefaultRoles: m.DefaultRoles, AllowedDomains: m.AllowedDomains, MicrosoftTenant: m.Tenant, Secret: Secret(m.ClientSecret)})
+	}
+	if g := raw.GitHub; g != nil {
+		cfg := idpstore.Config{Provider: idpstore.GitHub, ClientID: g.ClientID, Enabled: enabled(g.Enabled), AllowSignUp: g.AllowSignUp, AdditionalClientIDs: g.AdditionalClientIDs, DefaultRoles: g.DefaultRoles, AllowedDomains: g.AllowedDomains, ClientSecret: []byte(g.ClientSecret)}
+		gpath := path + "." + idpstore.GitHub
+		v.check(gpath, idpstore.Validate(cfg))
+		if g.ClientSecret == "" {
+			v.add(gpath, "client_secret is required")
+		}
+		out = append(out, IdentityProvider{Provider: idpstore.GitHub, ClientID: g.ClientID, Enabled: cfg.Enabled, AllowSignUp: g.AllowSignUp, DefaultRoles: g.DefaultRoles, AllowedDomains: g.AllowedDomains, Secret: Secret(g.ClientSecret)})
 	}
 	if a := raw.Apple; a != nil {
 		cfg := idpstore.Config{Provider: idpstore.Apple, ClientID: a.ClientID, Enabled: enabled(a.Enabled), AllowSignUp: a.AllowSignUp, AdditionalClientIDs: a.AdditionalClientIDs, DefaultRoles: a.DefaultRoles, AllowedDomains: a.AllowedDomains, TeamID: a.TeamID, KeyID: a.KeyID, PrivateKey: []byte(a.PrivateKey)}

@@ -316,7 +316,7 @@ function PasswordSection(props: Omit<SectionProps, "user"> & { user: User }) {
   );
 }
 
-/** The accounts at Google or Apple that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
+/** The accounts at Google, Apple, Microsoft, GitHub or another provider that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
 function IdentitiesSection(props: Omit<SectionProps, "user"> & { user: User }) {
   const { ctx, user, editable } = props;
   const { state, reload } = useLoad(() => listIdentities(ctx.tenant, user.id), [ctx.tenant, user.id]);
@@ -325,7 +325,7 @@ function IdentitiesSection(props: Omit<SectionProps, "user"> & { user: User }) {
   return (
     <Section
       title="Linked accounts"
-      value={state.kind === "ready" && items.length === 0 ? "No Google or Apple account is linked. A person who signs in with one, with this verified email address, is linked at that sign-in." : undefined}
+      value={state.kind === "ready" && items.length === 0 ? "No account at a sign-in provider is linked. A person who signs in with one, with this verified email address, is linked at that sign-in." : undefined}
     >
       {items.length > 0 && (
         <ul className="rows" aria-label="Linked accounts">

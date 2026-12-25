@@ -23,6 +23,13 @@ func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 // idToken makes the ID token for a code, with the defects that are on.
 func (f *Fake) idToken(provider string, c *code) string {
 	base := f.URL() + "/" + provider
+	tid := c.user.TenantID
+	if tid == "" {
+		tid = MicrosoftDirectory
+	}
+	if provider == "microsoft" {
+		base = f.URL() + "/microsoft/" + tid + "/v2.0"
+	}
 	now := f.now()
 	claims := map[string]any{
 		"iss": base, "aud": f.clientID(provider), "sub": c.user.Subject, "nonce": c.nonce,
@@ -40,6 +47,16 @@ func (f *Fake) idToken(provider string, c *code) string {
 		}
 		if c.user.HostedDomain != "" {
 			claims["hd"] = c.user.HostedDomain
+		}
+	case "microsoft":
+		// Entra ID sends no email_verified: the domain is proved by xms_edov.
+		delete(claims, "email_verified")
+		claims["tid"] = tid
+		if c.user.XmsEdov {
+			claims["xms_edov"] = true
+		}
+		if c.user.Name != "" {
+			claims["name"] = c.user.Name
 		}
 	case "apple":
 		if c.user.PrivateEmail {

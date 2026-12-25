@@ -49,7 +49,7 @@ func (fl *flow) run(t *testing.T) (idp.Claims, error) {
 	sum := sha256.Sum256([]byte(fl.verifier))
 	u := fl.p.AuthURL(idp.AuthParams{
 		ClientID: fl.cfg.ClientID, RedirectURI: redirect, State: "state-1", Nonce: fl.nonce,
-		CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]),
+		CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]), MicrosoftTenant: fl.cfg.MicrosoftTenant,
 	})
 	cb, err := fl.f.Authorize(u)
 	if err != nil {
@@ -131,7 +131,7 @@ func TestDefects(t *testing.T) {
 		{"jwks too large", idptest.JWKSHuge, idp.ErrUnavailable},
 		{"jwks only weak keys", idptest.JWKSWeakKeys, idp.ErrUnavailable},
 	} {
-		for _, name := range []string{"google", "apple"} {
+		for _, name := range []string{"google", "apple", "microsoft"} {
 			t.Run(tc.name+"/"+name, func(t *testing.T) {
 				f := idptest.New(t)
 				f.Set(tc.defect)
@@ -325,7 +325,7 @@ func TestRegistry(t *testing.T) {
 			t.Errorf("provider %q: %v %v", n, p, ok)
 		}
 	}
-	if _, ok := r.Provider("github"); ok {
+	if _, ok := r.Provider("gitlab"); ok {
 		t.Error("unknown provider found")
 	}
 	g, _ := r.Provider("google")

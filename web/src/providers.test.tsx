@@ -7,6 +7,8 @@ import { ProviderFormView, ProviderSections } from "./Providers";
 import {
   expectedNotificationUrl,
   expectedRedirectUri,
+  isMicrosoftTenant,
+  isMultiTenant,
   isSlug,
   kindOf,
   listIdentities,
@@ -72,12 +74,15 @@ const apple = readProvider({
 test("a provider is read as plain values and an unknown one is dropped", () => {
   expect(google).toMatchObject({ provider: "google", enabled: true, clientId: "123.apps.example", secretSet: true, allowSignUp: false, locked: false });
   expect(apple).toMatchObject({ provider: "apple", teamId: "TEAM123456", keyId: "KEY1234567", secretSet: true, allowSignUp: true, enabled: false });
-  expect(readProvider({ provider: "microsoft", client_id: "x" })).toBeNull();
+  expect(readProvider({ provider: "Microsoft", client_id: "x" })).toBeNull();
+  expect(readProvider({ provider: "microsoft", client_id: "x", microsoft_tenant: "organizations" })).toMatchObject({ kind: "microsoft", microsoftTenant: "organizations" });
   expect(readProvider({ provider: "google", enabled: "yes", client_id: 5, locked: "yes" })).toMatchObject({ enabled: false, clientId: "", locked: false, secretSet: false });
   expect(providerOf("apple")).toBe("apple");
-  expect(providerOf("github")).toBeNull();
+  expect(providerOf("github")).toBe("github");
+  expect(providerOf("gitlab")).toBeNull();
   expect(providerLabel("google")).toBe("Google");
-  expect(providerLabel("github")).toBe("github");
+  expect(providerLabel("github")).toBe("GitHub");
+  expect(providerLabel("gitlab")).toBe("gitlab");
 });
 
 test("only Apple has an address for server-to-server notifications", () => {
@@ -108,6 +113,7 @@ test("a new provider starts on and with sign-up off", () => {
     secret: "",
     teamId: "",
     keyId: "",
+    microsoftTenant: "common",
     allowSignUp: false,
     additionalClientIds: "",
     defaultRoles: "",
@@ -355,4 +361,32 @@ test("the form of a generic provider has the issuer, the label and the linking r
   const fixed = renderToString(<ProviderFormView ctx={ctx} name="google" stored={google} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
   expect(fixed).not.toContain("Link a sign-in to the user");
   expect(fixed).toContain("Native app audiences");
+});
+
+test("Microsoft and GitHub are fixed providers with their own settings", () => {
+  expect(kindOf("microsoft")).toBe("microsoft");
+  expect(kindOf("github")).toBe("github");
+  expect(isSlug("microsoft")).toBe(false);
+  expect(isSlug("github")).toBe(false);
+  expect(isMicrosoftTenant("consumers")).toBe(true);
+  expect(isMicrosoftTenant("11111111-2222-3333-4444-555555555555")).toBe(true);
+  expect(isMicrosoftTenant("contoso.com")).toBe(false);
+  expect(isMultiTenant("common")).toBe(true);
+  expect(isMultiTenant("organizations")).toBe(true);
+  expect(isMultiTenant("consumers")).toBe(false);
+  const form = { ...providerFormOf(null), clientId: " id ", secret: "s3", microsoftTenant: " organizations ", allowedDomains: "Example.com", additionalClientIds: "ignored" };
+  expect(providerBody("microsoft", form)).toEqual({ enabled: true, client_id: "id", allow_sign_up: false, allowed_domains: ["example.com"], client_secret: "s3", microsoft_tenant: "organizations" });
+  expect(providerBody("github", form)).toEqual({ enabled: true, client_id: "id", allow_sign_up: false, allowed_domains: ["example.com"], client_secret: "s3" });
+});
+
+test("the screen offers Microsoft with its tenant and GitHub with its callback address", () => {
+  const html = renderToString(<ProviderSections ctx={ctx} origin="https://id.example" providers={[]} canWrite reload={() => {}} />);
+  expect(html).toContain("https://id.example/t/acme/login/social/microsoft/callback");
+  expect(html).toContain("https://id.example/t/acme/login/social/github/callback");
+  const form = renderToString(<ProviderFormView ctx={ctx} name="microsoft" stored={null} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  expect(form).toContain("Tenant");
+  expect(form).toContain("required for this tenant");
+  const github = renderToString(<ProviderFormView ctx={ctx} name="github" stored={null} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  expect(github).not.toContain("Tenant");
+  expect(github).not.toContain("Native app audiences");
 });

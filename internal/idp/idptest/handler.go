@@ -21,7 +21,9 @@ import (
 type code struct {
 	provider, clientID, redirect, nonce, challenge string
 	user                                           User
-	used                                           bool
+	// tenant is the directory in the path of the Microsoft endpoints.
+	tenant string
+	used   bool
 	// aud and azp replace the audience and the authorized party of the token
 	// (native tokens).
 	aud string
@@ -37,6 +39,7 @@ func (f *Fake) Handler() http.Handler {
 		mux.HandleFunc("/"+p+"/token", func(w http.ResponseWriter, r *http.Request) { f.token(w, r, p) })
 		mux.HandleFunc("/"+p+"/keys", func(w http.ResponseWriter, r *http.Request) { f.keys(w, r) })
 	}
+	f.registerMicrosoftGitHub(mux)
 	mux.HandleFunc("/control", f.control)
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/moved", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -60,8 +63,13 @@ func (f *Fake) userFor(provider, redirect string) User {
 }
 
 func (f *Fake) clientID(provider string) string {
-	if provider == "google" {
+	switch provider {
+	case "google":
 		return GoogleClientID
+	case "microsoft":
+		return MicrosoftClientID
+	case "github":
+		return GitHubClientID
 	}
 	return AppleClientID
 }
@@ -85,19 +93,22 @@ func (f *Fake) auth(w http.ResponseWriter, r *http.Request, provider string) {
 	case q.Get("client_id") != f.clientID(provider):
 		fail("unknown client_id")
 		return
-	case q.Get("response_type") != "code":
+	case q.Get("response_type") != "code" && provider != "github": // GitHub is not sent one
 		fail("response_type must be code")
 		return
 	case f.registered(q.Get("redirect_uri")) == "":
 		fail("redirect_uri is not registered (Fake.RegisterRedirect)")
 		return
-	case q.Get("state") == "" || q.Get("nonce") == "":
+	case q.Get("state") == "" || (q.Get("nonce") == "" && provider != "github"):
 		fail("state and nonce are required")
+		return
+	case provider == "github" && q.Get("code_challenge") == "":
+		fail("PKCE is required")
 		return
 	case provider == "apple" && q.Get("response_mode") != "form_post":
 		fail("Apple needs response_mode=form_post for these scopes")
 		return
-	case provider == "google" && q.Get("response_mode") != "":
+	case (provider == "google" || provider == "microsoft") && q.Get("response_mode") != "":
 		fail("Google callback is a query")
 		return
 	}
@@ -114,7 +125,7 @@ func (f *Fake) auth(w http.ResponseWriter, r *http.Request, provider string) {
 	}
 	f.mu.Lock()
 	u := f.userFor(provider, q.Get("redirect_uri"))
-	c := &code{provider: provider, clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), nonce: q.Get("nonce"), user: u}
+	c := &code{provider: provider, clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), nonce: q.Get("nonce"), user: u, tenant: r.PathValue("tenant")}
 	if q.Get("code_challenge") != "" {
 		if q.Get("code_challenge_method") != "S256" {
 			f.mu.Unlock()
@@ -156,7 +167,7 @@ func (f *Fake) respond(w http.ResponseWriter, provider string, q url.Values, ext
 	if errCode != "" {
 		vals.Set("error", errCode)
 	}
-	if provider == "google" {
+	if provider != "apple" {
 		rq := redirect.Query()
 		for k, v := range vals {
 			rq[k] = v
@@ -232,6 +243,10 @@ func (f *Fake) token(w http.ResponseWriter, r *http.Request, provider string) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 		return
 	}
+	if provider == "microsoft" && r.PathValue("tenant") == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
 	form := r.PostForm
 	if form.Get("grant_type") != "authorization_code" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
@@ -249,7 +264,7 @@ func (f *Fake) token(w http.ResponseWriter, r *http.Request, provider string) {
 		c.used = true
 	}
 	f.mu.Unlock()
-	if c == nil || c.provider != provider || c.clientID != form.Get("client_id") || c.redirect != form.Get("redirect_uri") {
+	if c == nil || c.provider != provider || c.clientID != form.Get("client_id") || c.redirect != form.Get("redirect_uri") || c.tenant != r.PathValue("tenant") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 		return
 	}
@@ -275,8 +290,11 @@ func (f *Fake) clientAuthOK(provider string, form url.Values) bool {
 		return false
 	}
 	secret := form.Get("client_secret")
-	if provider == "google" {
+	switch provider {
+	case "google":
 		return subtle.ConstantTimeCompare([]byte(secret), []byte(GoogleClientSecret)) == 1
+	case "microsoft":
+		return subtle.ConstantTimeCompare([]byte(secret), []byte(MicrosoftClientSecret)) == 1
 	}
 	tok, err := jwt.ParseSigned(secret, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil || len(tok.Headers) != 1 || tok.Headers[0].KeyID != AppleKeyID {
@@ -299,8 +317,10 @@ func (f *Fake) control(w http.ResponseWriter, r *http.Request) {
 		// The credentials that the fake accepts, for a test that sets up a
 		// tenant. They are test values; the Apple key is made at start.
 		writeJSON(w, http.StatusOK, map[string]any{
-			"google": map[string]string{"client_id": GoogleClientID, "client_secret": GoogleClientSecret},
-			"apple":  map[string]string{"client_id": AppleClientID, "team_id": AppleTeamID, "key_id": AppleKeyID, "private_key": string(f.ApplePrivateKeyPEM())},
+			"google":    map[string]string{"client_id": GoogleClientID, "client_secret": GoogleClientSecret},
+			"microsoft": map[string]string{"client_id": MicrosoftClientID, "client_secret": MicrosoftClientSecret},
+			"github":    map[string]string{"client_id": GitHubClientID, "client_secret": GitHubClientSecret},
+			"apple":     map[string]string{"client_id": AppleClientID, "team_id": AppleTeamID, "key_id": AppleKeyID, "private_key": string(f.ApplePrivateKeyPEM())},
 		})
 		return
 	}

@@ -130,8 +130,8 @@ type socialLink struct{ Name, Href string }
 // chose for a generic provider; it may be empty.
 type Button struct{ Key, Label string }
 
-// socialNames are the names of Google and Apple for people.
-var socialNames = map[string]string{"google": "Google", "apple": "Apple"}
+// socialNames are the names of the fixed providers for people.
+var socialNames = map[string]string{"google": "Google", "apple": "Apple", "microsoft": "Microsoft", "github": "GitHub"}
 
 // Text is the name of the provider on a button: the label, or the name of
 // Google or Apple, or the key.

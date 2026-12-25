@@ -164,7 +164,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 		f.oidc.RegisterRedirect(publicURL + "/t/" + tenant + "/login/social/" + corpSlug + "/callback")
 	}
 	for _, tenant := range []string{"acme", "globex"} {
-		for _, p := range []string{"google", "apple"} {
+		for _, p := range []string{"google", "apple", "microsoft", "github"} {
 			f.fake.RegisterRedirect(publicURL + "/t/" + tenant + "/login/social/" + p + "/callback")
 		}
 	}

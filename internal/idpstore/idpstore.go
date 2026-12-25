@@ -1,11 +1,11 @@
 // Package idpstore keeps the settings of the identity providers of each
-// tenant: Google, Apple and generic OpenID Connect providers, each with the
-// credentials of its application at the provider. The client secret of Google
-// and of a generic provider and the Apple private key are encrypted with the
-// encryption key, like the SMTP password.
+// tenant: Google, Apple, Microsoft, GitHub and generic OpenID Connect
+// providers, each with the credentials of its application at the provider. The
+// client secret of every provider but Apple and the Apple private key are
+// encrypted with the encryption key, like the SMTP password.
 //
-// A provider is named by its key: google, apple, or the slug of a generic
-// provider. The type follows from the key (TypeOf).
+// A provider is named by its key: google, apple, microsoft, github, or the slug
+// of a generic provider. The type follows from the key (TypeOf).
 package idpstore
 
 import (
@@ -32,12 +32,15 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/idp"
 )
 
 // The fixed providers, and the type of every other key.
 const (
-	Google = "google"
-	Apple  = "apple"
+	Google    = "google"
+	Apple     = "apple"
+	Microsoft = "microsoft"
+	GitHub    = "github"
 	// OIDC is the type of a generic OpenID Connect provider. Its key is a slug.
 	OIDC = "oidc"
 )
@@ -73,6 +76,9 @@ const (
 	// DomainPattern is a domain of allowed_domains: lower-case ASCII labels
 	// (an internationalized name is written in punycode), at least two of them.
 	DomainPattern = `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`
+	// MicrosoftTenantPattern is a value of the tenant setting of Microsoft:
+	// common, organizations, consumers or the id of a directory in lower case.
+	MicrosoftTenantPattern = `^(common|organizations|consumers|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`
 	// MaxDomain is the longest domain.
 	MaxDomain = 253
 	// MaxGenericProviders is how many generic providers a tenant may have.
@@ -102,9 +108,10 @@ var (
 // Slug reports whether key is a valid slug of a generic provider.
 func Slug(key string) bool { return directory.IsProviderSlug(key) }
 
-// TypeOf returns the type of a provider key: google, apple or oidc.
+// TypeOf returns the type of a provider key: google, apple, microsoft, github
+// or oidc.
 func TypeOf(key string) string {
-	if key == Google || key == Apple {
+	if Fixed(key) {
 		return key
 	}
 	return OIDC
@@ -128,8 +135,8 @@ type Config struct {
 	// AllowedDomains, if there are any, limit every sign-in with the provider
 	// to verified addresses of these domains, see Config.CheckDomain.
 	AllowedDomains []string
-	// ClientSecret is the client secret of Google or of a generic provider.
-	// Empty for Apple.
+	// ClientSecret is the client secret of every provider but Apple. Empty for
+	// Apple.
 	ClientSecret []byte
 	// TeamID, KeyID and PrivateKey (the PEM of the .p8 file) are Apple's. Empty for the others.
 	TeamID, KeyID string
@@ -149,6 +156,12 @@ type Config struct {
 	LinkByEmail bool
 	// EmailTrust is TrustClaim (also when empty) or TrustDomains.
 	EmailTrust string
+
+	// MicrosoftTenant is the directory that may sign in with Microsoft: common,
+	// organizations, consumers or the id of one directory. It is required for
+	// Microsoft and empty for every other provider. common and organizations
+	// need AllowedDomains.
+	MicrosoftTenant string
 }
 
 // Stored are the settings as they can be shown: no secret is part of them.
@@ -163,8 +176,10 @@ type Stored struct {
 	AdditionalClientIDs []string
 	// DefaultRoles and AllowedDomains see Config. Never nil.
 	DefaultRoles, AllowedDomains []string
-	// Type is google, apple or oidc.
+	// Type is google, apple, microsoft, github or oidc.
 	Type string
+	// MicrosoftTenant see Config. Empty for the other providers.
+	MicrosoftTenant string
 	// Issuer, Scopes, ButtonLabel, LinkByEmail and EmailTrust see Config. Scopes
 	// is never nil, EmailTrust never empty.
 	Issuer      string
@@ -199,12 +214,19 @@ func (s *Store) WithOutbound(p *egress.Policy) *Store {
 // NewStore returns a Store that encrypts secrets with box.
 func NewStore(pool *pgxpool.Pool, box *encrypt.Box) *Store { return &Store{pool: pool, box: box} }
 
-// Valid reports whether name is one of the fixed providers, Google or Apple.
+// Valid reports whether name is a provider with an ID token that a native app
+// can send: Google or Apple.
 func Valid(name string) bool { return name == Google || name == Apple }
 
-// ValidKey reports whether name can be the key of a provider: google, apple or
-// a slug.
-func ValidKey(name string) bool { return Valid(name) || Slug(name) }
+// Fixed reports whether name is one of the providers with fixed hosts: Google,
+// Apple, Microsoft or GitHub.
+func Fixed(name string) bool {
+	return name == Google || name == Apple || name == Microsoft || name == GitHub
+}
+
+// ValidKey reports whether name can be the key of a provider: a fixed provider
+// or a slug.
+func ValidKey(name string) bool { return Fixed(name) || Slug(name) }
 
 // use binds an encrypted secret to its row.
 func use(tenant, provider string) string { return "idp_secret/" + tenant + "/" + provider }
@@ -217,7 +239,7 @@ type row = dbgen.GetIdentityProviderRow
 
 func stored(r row) Stored {
 	return Stored{
-		Type: TypeOf(r.Provider), Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust,
+		Type: TypeOf(r.Provider), Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust, MicrosoftTenant: r.MicrosoftTenant,
 		Provider: r.Provider, ClientID: r.ClientID, Enabled: r.Enabled, AllowSignUp: r.AllowSignUp,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
@@ -311,6 +333,7 @@ func (s *Store) Effective(ctx context.Context, tenant, provider string) (Config,
 		TeamID: r.AppleTeamID, KeyID: r.AppleKeyID, AdditionalClientIDs: nonNil(r.AdditionalClientIds),
 		DefaultRoles: nonNil(r.DefaultRoles), AllowedDomains: nonNil(r.AllowedDomains),
 		Issuer: r.Issuer, Scopes: nonNil(r.Scopes), ButtonLabel: r.ButtonLabel, LinkByEmail: r.LinkByEmail, EmailTrust: r.EmailTrust,
+		MicrosoftTenant: r.MicrosoftTenant,
 	}
 	if c.ClientSecret, err = s.open(r.ClientSecret, tenant, provider); err != nil {
 		return Config{}, err
@@ -344,7 +367,7 @@ func (s *Store) open(sealed []byte, tenant, provider string) ([]byte, error) {
 // repeats a secret.
 func validate(c Config) error {
 	if !ValidKey(c.Provider) {
-		return invalid("provider is google, apple or a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not %s", strings.Join(directory.ReservedProviderKeys(), ", "))
+		return invalid("provider is google, apple, microsoft, github or a slug: 3 to 32 lower case letters, digits and hyphens, a letter first, and not %s", strings.Join(directory.ReservedProviderKeys(), ", "))
 	}
 	if !clientID.MatchString(c.ClientID) {
 		return invalid("client_id is required: printable ASCII without spaces, at most %d characters", MaxClientID)
@@ -354,6 +377,9 @@ func validate(c Config) error {
 	}
 	if err := checkPolicy(c); err != nil {
 		return err
+	}
+	if c.MicrosoftTenant != "" && c.Provider != Microsoft {
+		return invalid("microsoft_tenant is for microsoft")
 	}
 	if TypeOf(c.Provider) == OIDC {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
@@ -370,19 +396,41 @@ func validate(c Config) error {
 	if c.Issuer != "" || len(c.Scopes) > 0 || c.ButtonLabel != "" || c.LinkByEmail || (c.EmailTrust != "" && c.EmailTrust != TrustClaim) {
 		return invalid("issuer, scopes, button_label, link_by_email and email_trust are for generic providers")
 	}
-	if c.Provider == Google {
+	if c.Provider != Apple {
 		if c.TeamID != "" || c.KeyID != "" || len(c.PrivateKey) > 0 {
 			return invalid("team_id, key_id and private_key are for apple")
+		}
+		if c.Provider != Google && len(c.AdditionalClientIDs) > 0 {
+			return invalid("additional_client_ids is for google and apple")
+		}
+		if c.Provider == Microsoft {
+			if err := checkMicrosoft(c); err != nil {
+				return err
+			}
 		}
 		return checkSecret(c.ClientSecret)
 	}
 	if len(c.ClientSecret) > 0 {
-		return invalid("client_secret is for google")
+		return invalid("client_secret is not for apple: it takes a private_key")
 	}
 	if !appleID.MatchString(c.TeamID) || !appleID.MatchString(c.KeyID) {
 		return invalid("team_id and key_id are required, letters and digits")
 	}
 	return checkKey(c.PrivateKey)
+}
+
+// checkMicrosoft checks the tenant setting of Microsoft. A setting that lets in
+// the people of directories that the administrator does not know needs the
+// domains that may sign in: the address of such a person is set by the
+// administrator of their own directory.
+func checkMicrosoft(c Config) error {
+	if !idp.ValidMicrosoftTenant(c.MicrosoftTenant) {
+		return invalid("microsoft_tenant is required: common, organizations, consumers, or the id of a directory in lower case")
+	}
+	if idp.MicrosoftMultiTenant(c.MicrosoftTenant) && len(c.AllowedDomains) == 0 {
+		return invalid("microsoft_tenant %s needs allowed_domains: people of any directory could otherwise sign in", c.MicrosoftTenant)
+	}
+	return nil
 }
 
 // checkGeneric checks the settings that only a generic provider has.
@@ -704,6 +752,7 @@ func (s *Store) write(ctx context.Context, q *dbgen.Queries, tenant string, c Co
 		AllowSignUp: c.AllowSignUp, ConfigLocked: locked, AdditionalClientIds: nonNil(c.AdditionalClientIDs),
 		DefaultRoles: nonNil(c.DefaultRoles), AllowedDomains: nonNil(c.AllowedDomains),
 		Issuer: c.Issuer, Scopes: nonNil(c.Scopes), ButtonLabel: c.ButtonLabel, LinkByEmail: c.LinkByEmail, EmailTrust: trust(c),
+		MicrosoftTenant: c.MicrosoftTenant,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: no such tenant
@@ -803,7 +852,7 @@ func (s *Store) same(tenant string, old *dbgen.LockIdentityProviderRow, c Config
 		!slices.Equal(nonNil(old.AdditionalClientIds), nonNil(c.AdditionalClientIDs)) ||
 		!slices.Equal(nonNil(old.DefaultRoles), nonNil(c.DefaultRoles)) || !slices.Equal(nonNil(old.AllowedDomains), nonNil(c.AllowedDomains)) ||
 		old.Issuer != c.Issuer || !slices.Equal(nonNil(old.Scopes), nonNil(c.Scopes)) || old.ButtonLabel != c.ButtonLabel ||
-		old.LinkByEmail != c.LinkByEmail || old.EmailTrust != trust(c) {
+		old.LinkByEmail != c.LinkByEmail || old.EmailTrust != trust(c) || old.MicrosoftTenant != c.MicrosoftTenant {
 		return false
 	}
 	secret, err := s.open(old.ClientSecret, tenant, c.Provider)
