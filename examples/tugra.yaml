@@ -35,6 +35,7 @@ tenants:
       token_metadata_claims: [department]   # user metadata keys that go into tokens
       mfa: optional              # off (default) | optional | required; see docs/installation.md#turn-on-mfa
       account_page: on           # on (default) | off: built-in account page at /t/<tenant>/account; docs/tokens.md#account-page
+      # scim_email_verified: off   # on: an address that SCIM provisions counts as verified; docs/guides/scim.md#email-verified-by-the-source
       token_claims: roles_and_permissions   # or roles_only: tokens carry roles, no permissions claim; docs/tokens.md#roles-only
       personal_access_tokens: off   # on | off (default): users may make tokens for scripts; docs/guides/personal-access-tokens.md
       # personal_access_token_max_days: 365          # longest life; 0 = no maximum

@@ -223,6 +223,7 @@ func getSettings(c *call) (any, error) {
 		PersonalAccessTokens:              string(s.PersonalTokens),
 		PersonalAccessTokenMaxDays:        s.PersonalTokenMaxDays,
 		PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
+		SCIMEmailVerified:                 string(s.SCIMEmailVerified),
 
 		SuspiciousSignIn: string(s.SuspiciousSignIn),
 
@@ -267,6 +268,7 @@ func putSettings(c *call) (any, error) {
 		PersonalTokens:              directory.PersonalTokenPolicy(in.PersonalAccessTokens),
 		PersonalTokenMaxDays:        in.PersonalAccessTokenMaxDays,
 		PersonalTokenPasswordChange: directory.PersonalTokenPasswordPolicy(in.PersonalAccessTokenPasswordChange),
+		SCIMEmailVerified:           directory.SCIMEmailVerifiedPolicy(in.SCIMEmailVerified),
 
 		SuspiciousSignIn: directory.SuspiciousSignInPolicy(in.SuspiciousSignIn),
 
@@ -280,7 +282,7 @@ func putSettings(c *call) (any, error) {
 		in.MFA = string(previous)
 	}
 	c.details["mfa"], c.details["mfa_previous"] = in.MFA, string(previous)
-	if in.SecurityNotices == "" || in.AccountPage == "" || in.TokenClaims == "" || in.PersonalAccessTokens == "" || in.PersonalAccessTokenMaxDays == nil || in.PersonalAccessTokenPasswordChange == "" || in.SuspiciousSignIn == "" {
+	if in.SecurityNotices == "" || in.AccountPage == "" || in.TokenClaims == "" || in.PersonalAccessTokens == "" || in.PersonalAccessTokenMaxDays == nil || in.PersonalAccessTokenPasswordChange == "" || in.SuspiciousSignIn == "" || in.SCIMEmailVerified == "" {
 		// Also a request without them must show the values that are in force.
 		now, err := directory.GetSessionSettings(c.ctx(), c.pool, c.tenant)
 		if err != nil {
@@ -295,10 +297,12 @@ func putSettings(c *call) (any, error) {
 		}
 		in.PersonalAccessTokenPasswordChange = cmp.Or(in.PersonalAccessTokenPasswordChange, string(now.PersonalTokenPasswordChange))
 		in.SuspiciousSignIn = cmp.Or(in.SuspiciousSignIn, string(now.SuspiciousSignIn))
+		in.SCIMEmailVerified = cmp.Or(in.SCIMEmailVerified, string(now.SCIMEmailVerified))
 	}
 	c.details["suspicious_sign_in"] = in.SuspiciousSignIn
 	c.details["security_notices"], c.details["account_page"], c.details["token_claims"] = in.SecurityNotices, in.AccountPage, in.TokenClaims
 	c.details["personal_access_tokens"], c.details["personal_access_token_max_days"], c.details["personal_access_token_password_change"] = in.PersonalAccessTokens, *in.PersonalAccessTokenMaxDays, in.PersonalAccessTokenPasswordChange
+	c.details["scim_email_verified"] = in.SCIMEmailVerified
 	in.TokenMetadataClaims = list(in.TokenMetadataClaims)
 	in.Locked = false
 	return in, nil

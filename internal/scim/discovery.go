@@ -114,6 +114,15 @@ func userSchemaDoc() map[string]any {
 				},
 			}),
 			attribute("active", "boolean", "False for a suspended user. A user who has not chosen a password yet is active.", nil),
+			attribute("groups", "complex", "The roles that the user holds. Read only: change them through the Group, as its members.", map[string]any{
+				"multiValued": true, "mutability": "readOnly",
+				"subAttributes": []map[string]any{
+					subAttribute("value", "string", "The id of the role.", map[string]any{"mutability": "readOnly"}),
+					subAttribute("$ref", "reference", "The address of the group.", map[string]any{"mutability": "readOnly"}),
+					subAttribute("display", "string", "The name of the role.", map[string]any{"mutability": "readOnly"}),
+					subAttribute("type", "string", "direct.", map[string]any{"mutability": "readOnly", "canonicalValues": []string{"direct"}}),
+				},
+			}),
 		},
 		"meta": map[string]any{"resourceType": "Schema"},
 	}

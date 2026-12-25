@@ -148,7 +148,17 @@ type userResource struct {
 	DisplayName string          `json:"displayName,omitempty"`
 	Emails      []emailResource `json:"emails,omitempty"`
 	Active      bool            `json:"active"`
+	Groups      []groupRef      `json:"groups,omitempty"`
 	Meta        metaResource    `json:"meta"`
+}
+
+// groupRef is a role that the user holds. It is read only: the roles of a user
+// change through the group, as the members of it.
+type groupRef struct {
+	Value   string `json:"value"`
+	Ref     string `json:"$ref"`
+	Display string `json:"display"`
+	Type    string `json:"type"`
 }
 
 type nameResource struct {
@@ -175,7 +185,8 @@ func userName(u directory.User) string {
 	return u.Email
 }
 
-func (c *call) userResource(u directory.User) userResource {
+// userResource describes a user with the roles that they hold.
+func (c *call) userResource(u directory.User, groups []directory.GroupRef) userResource {
 	r := userResource{
 		Schemas: []string{SchemaUser}, ID: u.Subject(), ExternalID: u.ExternalID, UserName: userName(u),
 		DisplayName: u.Name, Active: u.State != "suspended",
@@ -183,6 +194,9 @@ func (c *call) userResource(u directory.User) userResource {
 			ResourceType: "User", Created: u.CreatedAt.UTC().Format(time.RFC3339), LastModified: u.UpdatedAt.UTC().Format(time.RFC3339),
 			Location: c.location("Users", u.Subject()),
 		},
+	}
+	for _, g := range groups {
+		r.Groups = append(r.Groups, groupRef{Value: g.ID, Ref: c.location("Groups", g.ID), Display: g.Name, Type: "direct"})
 	}
 	if u.Name != "" {
 		r.Name = &nameResource{Formatted: u.Name}
@@ -193,9 +207,19 @@ func (c *call) userResource(u directory.User) userResource {
 	return r
 }
 
-// document is the user as the JSON object that PATCH operations change.
+// withGroups describes one user, with their groups.
+func (c *call) withGroups(u directory.User) (userResource, error) {
+	groups, err := directory.SCIMUserGroups(c.ctx(), c.o.Pool, c.tenant, []pgtype.UUID{u.ID})
+	if err != nil {
+		return userResource{}, err
+	}
+	return c.userResource(u, groups[u.ID]), nil
+}
+
+// document is the user as the JSON object that PATCH operations change. It
+// has no groups: they are read only.
 func (c *call) document(u directory.User) (map[string]any, error) {
-	raw, err := json.Marshal(c.userResource(u))
+	raw, err := json.Marshal(c.userResource(u, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -334,9 +358,17 @@ func (c *call) listUsers() (int, any, error) {
 			return 0, nil, err
 		}
 	}
+	ids := make([]pgtype.UUID, len(users))
+	for i, u := range users {
+		ids[i] = u.ID
+	}
+	groups, err := directory.SCIMUserGroups(c.ctx(), c.o.Pool, c.tenant, ids)
+	if err != nil {
+		return 0, nil, err
+	}
 	items := make([]userResource, len(users))
 	for i, u := range users {
-		items[i] = c.userResource(u)
+		items[i] = c.userResource(u, groups[u.ID])
 	}
 	return http.StatusOK, listResponse{Schemas: []string{schemaList}, TotalResults: total, StartIndex: start, ItemsPerPage: len(items), Resources: items}, nil
 }
@@ -359,7 +391,8 @@ func (c *call) getUser() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, c.userResource(u), nil
+	r, err := c.withGroups(u)
+	return http.StatusOK, r, err
 }
 
 // manage reads the user in the path and applies the rule that protects users
@@ -397,13 +430,14 @@ func (c *call) createUser() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	details := map[string]any{"active": in.active()}
+	details := map[string]any{"active": in.active(), "email_verified": u.EmailVerified}
 	if invited := c.invite(u); invited {
 		details["invitation"] = "sent"
 	}
 	c.record("user.create", audit.Success, audit.Target{Type: "user", ID: u.Subject()}, details)
 	c.w.Header().Set("Location", c.location("Users", u.Subject()))
-	return http.StatusCreated, c.userResource(u), nil
+	r, err := c.withGroups(u)
+	return http.StatusCreated, r, err
 }
 
 // invite sends a user who has to choose a password the link to do so. The user
@@ -459,19 +493,30 @@ func (c *call) store(before directory.User, profile directory.Profile, externalI
 	if before.ExternalID != after.ExternalID {
 		fields = append(fields, "external_id")
 	}
-	if len(fields) > 0 {
-		c.record("user.update", audit.Success, target, map[string]any{"fields": fields})
+	if len(fields) > 0 || change.EmailVerified {
+		details := map[string]any{"fields": append([]string{}, fields...), "email_verified": after.EmailVerified}
+		if change.EmailVerified {
+			// What the setting did: the address is verified because the source
+			// says so. The rest is the pre-registration takeover rule.
+			details["email_verified_by_source"] = true
+			details["email_verified_before"] = before.EmailVerified
+			if change.AccountCleaned {
+				details["account_cleaned"] = true
+			}
+		}
+		c.record("user.update", audit.Success, target, details)
 	}
 	if change.EmailChanged && before.Email != "" {
 		c.o.Notices.EmailChanged(c.ctx(), c.tenant, before.ID, before.Email)
 	}
-	if (before.State == "suspended") != (after.State == "suspended") {
+	if (before.State == "suspended") != (after.State == "suspended") || before.State != after.State && change.AccountCleaned {
 		c.record("user.state_set", audit.Success, target, map[string]any{"state": after.State})
 	}
-	if before.State == "suspended" && after.State == "invited" {
+	if (before.State == "suspended" || change.AccountCleaned) && after.State == "invited" {
 		c.invite(after)
 	}
-	return http.StatusOK, c.userResource(after), nil
+	r, err := c.withGroups(after)
+	return http.StatusOK, r, err
 }
 
 type patchRequest struct {

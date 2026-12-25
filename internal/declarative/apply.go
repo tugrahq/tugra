@@ -277,7 +277,8 @@ func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSet
 		PersonalAccessTokenMaxDays:        maxDaysParam(s.PersonalTokenMaxDays),
 		PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
 
-		SuspiciousSignIn: string(s.SuspiciousSignIn),
+		SuspiciousSignIn:  string(s.SuspiciousSignIn),
+		ScimEmailVerified: string(s.SCIMEmailVerified),
 	}
 }
 
@@ -719,6 +720,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out when off, for the same reason.
 		if s.SuspiciousSignIn != string(directory.SuspiciousOff) {
 			field("suspicious_sign_in", s.SuspiciousSignIn)
+		}
+		// Left out when off, for the same reason.
+		if s.ScimEmailVerified != string(directory.SCIMEmailVerifiedOff) {
+			field("scim_email_verified", s.ScimEmailVerified)
 		}
 		// Left out at the default, for the same reason.
 		if ttl := time.Duration(s.InvitationTtlSeconds) * time.Second; ttl != directory.DefaultSettings.InvitationTTL {

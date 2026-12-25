@@ -408,6 +408,7 @@ type Tenant struct {
 	PersonalAccessTokenMaxDays        int32
 	PersonalAccessTokenPasswordChange string
 	SuspiciousSignIn                  string
+	ScimEmailVerified                 string
 }
 
 type TotpFactor struct {

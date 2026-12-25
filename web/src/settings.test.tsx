@@ -26,7 +26,7 @@ import {
   splitDuration,
   toSeconds,
 } from "./settings";
-import { accountSwitch, BrandingSection, noticesSwitch, permissionsSwitch, personalTokensSwitch, PolicyQuestion, SwitchSection } from "./TenantSettings";
+import { accountSwitch, BrandingSection, noticesSwitch, permissionsSwitch, personalTokensSwitch, PolicyQuestion, scimEmailSwitch, SwitchSection } from "./TenantSettings";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -85,6 +85,7 @@ test("a change puts the settings as they are under it, so no other field changes
     personal_access_token_max_days: 365,
     personal_access_token_password_change: "revoke",
     suspicious_sign_in: "off",
+    scim_email_verified: "off",
     token_metadata_claims: ["plan", "team"],
     page_title: "New",
     logo: stored.logo,
@@ -373,4 +374,16 @@ test("the unusual sign-in setting is read, sent back and saved on its own", asyn
   const changed = stub(answer(200, stored), answer(200, set));
   await saveSettings("acme", { suspiciousSignIn: "notify" });
   expect(sent(changed, 1).body).toMatchObject({ suspicious_sign_in: "notify", mfa: "optional" });
+});
+
+test("the SCIM email switch reads, shows and is kept when another setting is saved", async () => {
+  expect(readSettings(stored).scimEmailVerified).toBe("off");
+  expect(readSettings({ ...stored, scim_email_verified: "on" }).scimEmailVerified).toBe("on");
+  expect(readSettings({ ...stored, scim_email_verified: "weird" }).scimEmailVerified).toBe("off");
+  const on = { ...stored, scim_email_verified: "on" };
+  const fetchMock = stub(answer(200, on), answer(200, { ...on, mfa: "required" }));
+  await saveSettings("acme", { mfa: "required" });
+  expect(sent(fetchMock, 1).body).toMatchObject({ scim_email_verified: "on" });
+  const html = renderToString(<SwitchSection ctx={contextOf(admin, "acme")} settings={readSettings(on)} editable onSaved={() => {}} onLocked={() => {}} {...scimEmailSwitch} />).replaceAll("<!-- -->", "");
+  expect(html.replace(/<[^>]+>/g, "")).toContain("counts as verified");
 });
