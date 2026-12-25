@@ -494,6 +494,8 @@ const (
 	MethodPassword = "password"
 	// MethodIdentity is an identity at a provider; ID is the identity.
 	MethodIdentity = "identity"
+	// MethodPasskey is a passkey; ID is the passkey.
+	MethodPasskey = "passkey"
 )
 
 // SignInMethod names one way to sign in that is about to be removed.
@@ -506,14 +508,14 @@ type SignInMethod struct {
 
 // RequireOtherSignInMethod is the one rule that keeps a user from locking
 // themselves out. It returns ErrLastSignInMethod unless the user keeps at least
-// one way to sign in once the given one is gone: a password, or an identity at a
-// provider. Whoever adds a way to sign in (passkeys, LDAP, OIDC, SAML) counts it
+// one way to sign in once the given one is gone: a password, a passkey, or an
+// identity at a provider. Whoever adds a way to sign in (passkeys, LDAP, OIDC, SAML) counts it
 // in countMethods, and calls this before removing one of them.
 //
 // The caller must hold the lock of the user row (GetUserForUpdate) in the same
 // transaction, and removes the method only if this returns nil.
 func RequireOtherSignInMethod(ctx context.Context, q *dbgen.Queries, tenant string, user pgtype.UUID, removing SignInMethod) error {
-	if removing.Kind != MethodPassword && removing.Kind != MethodIdentity {
+	if removing.Kind != MethodPassword && removing.Kind != MethodIdentity && removing.Kind != MethodPasskey {
 		return fmt.Errorf("%w: unknown way to sign in %q", ErrInvalid, removing.Kind)
 	}
 	left, err := countMethods(ctx, q, tenant, user, removing)
@@ -542,6 +544,15 @@ func countMethods(ctx context.Context, q *dbgen.Queries, tenant string, user pgt
 	}
 	for _, i := range identities {
 		if removing.Kind != MethodIdentity || i.ID != removing.ID {
+			left++
+		}
+	}
+	passkeys, err := q.ListPasskeys(ctx, dbgen.ListPasskeysParams{TenantID: tenant, UserID: user})
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range passkeys {
+		if removing.Kind != MethodPasskey || p.ID != removing.ID {
 			left++
 		}
 	}

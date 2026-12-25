@@ -60,6 +60,30 @@ var (
 	FederatedAndTOTP = []string{"fed", "otp", "mfa"}
 )
 
+// PasskeyAMR is the amr of a sign-in with a passkey (RFC 8176): hwk for a key
+// that stays on the device, swk for a synced one. A passkey that checked the
+// user (a PIN, a fingerprint, a face) is a second factor in one step: user and
+// mfa are added. first is the method before it, "pwd" for a password that the
+// passkey follows, or empty if the passkey is the only step.
+func PasskeyAMR(first string, synced, verified bool) []string {
+	var amr []string
+	if first != "" {
+		amr = append(amr, first)
+	}
+	if synced {
+		amr = append(amr, "swk")
+	} else {
+		amr = append(amr, "hwk")
+	}
+	if verified || first != "" {
+		if verified {
+			amr = append(amr, "user")
+		}
+		amr = append(amr, "mfa")
+	}
+	return amr
+}
+
 // Tokens are what a client receives for a session.
 type Tokens struct {
 	Access string

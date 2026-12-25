@@ -205,6 +205,23 @@ var (
 		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
 		Tenant: Rule{Max: 20000, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// PasskeyStart limits the ceremonies of a sign-in with a passkey that a
+	// client or a browser starts: per client of the backend, per IP address and
+	// per tenant. A ceremony is a row for 5 minutes, so the tenant counter is the
+	// most that wait in the table of one tenant.
+	PasskeyStart = Purpose{
+		Name:   "passkey_start",
+		User:   Rule{Max: 1200, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
+		Tenant: Rule{Max: 20000, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
+	// PasskeyFinish limits the answers of authenticators, per client and per IP
+	// address. Each one checks a signature.
+	PasskeyFinish = Purpose{
+		Name:   "passkey_finish",
+		User:   Rule{Max: 1200, Window: 5 * time.Minute, Lockout: time.Minute},
+		Source: Rule{Max: 60, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
 	// SocialNotification limits the server-to-server notifications of a
 	// provider, per IP address and per tenant. Each one may fetch the keys of the
 	// provider and writes rows. Apple sends from a few addresses, and retries.

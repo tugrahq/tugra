@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -29,6 +30,9 @@ const (
 	// answered mfa_enrollment_required.
 	MFAEnrollPath  = "/sign-in/mfa/enroll"
 	MFAConfirmPath = "/sign-in/mfa/confirm"
+	// MFAPasskeyPath starts the answer of a passkey to a challenge that has
+	// "passkey": true.
+	MFAPasskeyPath = "/sign-in/mfa/passkey"
 	// The paths below are for a user who is signed in already.
 	SelfEnrollPath  = "/mfa/enroll"
 	SelfConfirmPath = "/mfa/confirm"
@@ -65,6 +69,9 @@ type challenge struct {
 	// IDP is google or apple for a challenge of a native sign-in: the session
 	// that it ends with is federated, not a password one.
 	IDP string `json:"idp,omitempty"`
+	// Prior is the amr of a passkey sign-in that did not check the user: the
+	// second step follows it, in place of a password.
+	Prior []string `json:"prior,omitempty"`
 }
 
 type challengeResponse struct {
@@ -74,6 +81,9 @@ type challengeResponse struct {
 	// Proof is set when the user has to prove something besides the password
 	// before the factor is set up: enrolment_code.
 	Proof string `json:"proof,omitempty"`
+	// Passkey says that the user may answer with a passkey, see
+	// MFAPasskeyOptionsPath.
+	Passkey bool `json:"passkey,omitempty"`
 }
 
 // recoveryCodesBody is the answer that carries new recovery codes. They are
@@ -98,6 +108,9 @@ type challengeRequest struct {
 	// EnrolmentCode is the one-time code that sets up the first factor under the
 	// required policy.
 	EnrolmentCode string `json:"enrolment_code"`
+	// Passkey is the answer of a passkey to the ceremony that
+	// MFAPasskeyOptions started, in place of Code.
+	Passkey *passkeyAnswer `json:"passkey"`
 }
 
 // selfRequest is a request of a user who is signed in. Like change-password
@@ -120,7 +133,21 @@ type selfRequest struct {
 // challenged answers a sign-in whose password was right but that needs a
 // second step, and returns true. It returns false if the user needs none.
 func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user directory.User, audience, idp string) bool {
+	return e.challengedAfter(w, r, tenant, client, user, audience, idp, nil)
+}
+
+// challengedAfter is challenged for a user who signed in with a passkey that
+// did not check the user (prior is its amr), or with a password (prior is nil).
+// A passkey is a second factor after a password, but not after a passkey.
+func (e *Endpoint) challengedAfter(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user directory.User, audience, idp string, prior []string) bool {
 	confirmed, err := e.factors.Confirmed(r.Context(), tenant, user.ID)
+	hasPasskey := false
+	if err == nil && prior == nil && e.passkeys != nil {
+		var n int
+		n, err = e.passkeys.Count(r.Context(), tenant, user.ID)
+		hasPasskey = n > 0
+	}
+	confirmed = confirmed || hasPasskey
 	var policy directory.MFAPolicy
 	if err == nil && !confirmed {
 		policy, err = directory.GetMFAPolicy(r.Context(), e.pool, tenant)
@@ -137,7 +164,7 @@ func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant str
 	default:
 		return false
 	}
-	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience, IDP: idp})
+	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience, IDP: idp, Prior: prior})
 	// Replace: one open challenge per user, so that repeated sign-ins leave
 	// nothing behind.
 	value, err := e.challenges.Issue(r.Context(), onetime.Params{
@@ -147,7 +174,7 @@ func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant str
 		e.serverError(w, "cannot issue a challenge", tenant, err)
 		return true
 	}
-	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof})
+	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof, Passkey: hasPasskey && kind == kindVerify})
 	return true
 }
 
@@ -182,6 +209,18 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, tenant string, c
 // finish uses up the challenge and starts the session. The audience is checked
 // again, as the client may have changed since the password was.
 func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, user pgtype.UUID, value string, data challenge, recoveryCodes []string) {
+	amr := session.PasswordAndTOTP
+	switch {
+	case data.Prior != nil:
+		amr = append(slices.Clone(data.Prior), "otp", "mfa")
+	case data.IDP != "":
+		amr = session.FederatedAndTOTP
+	}
+	e.finishWith(w, r, tenant, issuerURL, client, user, value, data, recoveryCodes, amr)
+}
+
+// finishWith is finish for a sign-in whose methods are amr.
+func (e *Endpoint) finishWith(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, user pgtype.UUID, value string, data challenge, recoveryCodes, amr []string) {
 	audience, err := client.AudienceFor(data.Audience)
 	if err == nil {
 		_, err = e.challenges.Consume(r.Context(), tenant, directory.PurposeMFAChallenge, value)
@@ -190,10 +229,6 @@ func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, tenant, issuer
 		e.recordFailure(r, tenant, "user.sign_in", client, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
 		return
-	}
-	amr := session.PasswordAndTOTP
-	if data.IDP != "" {
-		amr = session.FederatedAndTOTP
 	}
 	tokens, err := e.sessions.StartFederated(r.Context(), tenant, issuerURL, directory.User{ID: user}, client, audience, amr, data.IDP)
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
@@ -225,8 +260,12 @@ func (e *Endpoint) MFA(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	if !ok {
 		return
 	}
+	// A passkey answers in place of a code.
+	if req.Passkey != nil {
+		e.mfaWithPasskey(w, r, tenant, issuerURL, client, user, req, data)
+		return
+	}
 	// The second factor of the challenge: the code of the app, or a recovery code.
-	// More kinds, such as a passkey, come in here.
 	code, ok := e.factorInput(w, req)
 	if !ok {
 		return

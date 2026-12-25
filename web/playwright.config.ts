@@ -105,7 +105,7 @@ export default defineConfig({
     : browsers.flatMap((browserName) =>
         (["light", "dark"] as const).map((colorScheme) => ({
           name: browserName === "chromium" ? colorScheme : `${browserName}-${colorScheme}`,
-          testMatch: /(panel|social)\.spec\.ts/,
+          testMatch: /(panel|social|passkeys)\.spec\.ts/,
           use: { browserName, colorScheme, viewport },
         })),
       ),

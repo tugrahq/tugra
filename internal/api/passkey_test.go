@@ -85,3 +85,21 @@ func TestUserPasskeys(t *testing.T) {
 		t.Errorf("events: %v", removed)
 	}
 }
+
+func TestTheLastWayToSignInIsNotRemovedByAnAdministrator(t *testing.T) {
+	f := newFixture(t)
+	u := linkUsers(t, f)
+	acme := "/tenants/acme/users/"
+	addPasskey(t, f, "acme", u.withPassword, "Only", 1)
+	if _, err := f.pool.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1::uuid`, u.withPassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `DELETE FROM user_identities WHERE user_id = $1::uuid`, u.withPassword); err != nil {
+		t.Fatal(err)
+	}
+	id := items(f.expect(t, 200, f.root, "GET", acme+u.withPassword+"/passkeys", nil))[0]["id"].(string)
+	f.expectError(t, 409, "last_sign_in_method", f.root, "DELETE", acme+u.withPassword+"/passkeys/"+id, nil)
+	if got := items(f.expect(t, 200, f.root, "GET", acme+u.withPassword+"/passkeys", nil)); len(got) != 1 {
+		t.Errorf("the last way went: %v", got)
+	}
+}

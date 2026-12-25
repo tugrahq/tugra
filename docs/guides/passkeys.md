@@ -2,7 +2,7 @@
 
 A passkey is a credential that a user keeps on a device (a phone, a laptop, a security key) or in a password manager, and uses with a fingerprint, a face or a PIN. It cannot be phished: the browser gives it only to the site that it was made for. Tugra uses the standard WebAuthn, with the library [go-webauthn](https://github.com/go-webauthn/webauthn), see [the decision](../decisions.md#passkeys-webauthn).
 
-Status: a user can add, list and remove passkeys on the account page, and an administrator can list and remove the passkeys of a user. Signing in with a passkey and using one as the second factor come in the second part of the feature; until then a passkey does not sign anybody in.
+Status: a passkey signs a user in (passwordless), and works as the second factor of a password sign-in. A user can add, list and remove passkeys on the account page, and an administrator can list and remove the passkeys of a user.
 
 ## What a user does
 
@@ -14,7 +14,31 @@ Open the account page of the tenant (`<TUGRA_PUBLIC_URL>/t/<tenant>/account`), s
 
 A user can have 10 passkeys. **Remove** needs the password too. Adding and removing writes the audit events `passkey.register` and `passkey.remove` and queues a [security notice](../tokens.md#security-notices) to the user.
 
-What Tugra keeps: the credential id, the public key, the counter, the flags (user verified, backup eligible, backup state), the transports, the name, the dates and the relying party ID. It asks for no attestation, so it does not know the make of the device. Nothing that is kept can sign in.
+What Tugra keeps: the credential id, the public key, the counter, the flags (user verified, backup eligible, backup state), the transports, the name, the dates and the relying party ID. It asks for no attestation, so it does not know the make of the device. 
+## Signing in with a passkey
+
+**In the browser.** The built-in sign-in page has the button **Sign in with a passkey**. The browser offers the passkeys of the site; the person picks one and checks themselves. If the authenticator checked the person (a fingerprint, a face, a PIN) that is the whole sign-in, and the tokens say `amr: ["hwk", "user", "mfa"]` (`swk` for a synced passkey). It counts as both factors, so a tenant with `mfa: required` does not ask for more. A passkey that did not check the person (some security keys) counts as one factor and the second step follows if the user has an authenticator app or the policy is `required`.
+
+**The second factor.** A user who has a passkey is asked for a second step after the password: **Use a passkey**, or a code of the app or a recovery code if there is one. The tokens then say `amr: ["pwd", "hwk", "user", "mfa"]`. A passkey is not offered after a passkey.
+
+**A custom screen (direct API).** Authenticate the client as for `/sign-in`, then:
+
+1. `POST <issuer>/sign-in/passkey/options` with `{"ip": "..."}` (optional). The answer is `{"ceremony", "options", "expires_in"}`. Give `options` to `navigator.credentials.get()` (convert `challenge` and the ids from base64url to buffers, as the SDK of the browser needs) and keep `ceremony`.
+2. `POST <issuer>/sign-in/passkey` with `{"passkey": {"ceremony", "credential"}, "audience": "...", "ip": "..."}`, where `credential` is the `PublicKeyCredential` as JSON (`id`, `rawId`, `type`, `response` with `authenticatorData`, `clientDataJSON`, `signature`, `userHandle`, all base64url). The answer is the one of `/sign-in`: tokens, or `{"status": "mfa_required"|"mfa_enrollment_required", "challenge": ...}` when a passkey that did not check the person needs a second step.
+
+A wrong answer is `401 invalid_credentials` for every reason (an unknown, used or expired ceremony, a wrong origin, an unknown passkey, a passkey of another tenant, a suspended user). A ceremony works once. The same limit counts per client and address (`429 too_many_attempts`).
+
+For a second factor in the direct API, a `mfa_required` answer has `"passkey": true` when the user has a passkey. Call `POST <issuer>/sign-in/mfa/passkey` with `{"challenge"}` to get `{"ceremony", "options"}`, then `POST <issuer>/sign-in/mfa` with `{"challenge", "passkey": {"ceremony", "credential"}}` in place of `code`. A wrong passkey leaves the challenge as it is.
+
+If passkeys are off (a public URL whose host is an IP address), these calls answer `404 not_found`, and the sign-in page has no button.
+
+## Copied keys
+
+Each use raises the counter that the passkey keeps. A synced passkey reports 0 always, and is never refused for that. If a passkey that has used a counter reports one that is not higher than the last, a copy of the key may exist: the sign-in is refused, the passkey is marked (the account page says *It may have been copied*), a warning is logged and `passkey.sign_in` is audited with `reason: cloned`. Remove the passkey and add a new one.
+
+## The last way to sign in
+
+A passkey counts as a way to sign in. Removing the last way (no password, no linked account, no other passkey) is refused: `409 last_sign_in_method` in the management API, and a message on the account page.
 
 ## What an administrator does
 

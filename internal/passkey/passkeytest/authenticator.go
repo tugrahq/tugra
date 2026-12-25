@@ -67,6 +67,9 @@ func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 type creationOptions struct {
 	PublicKey struct {
 		Challenge string `json:"challenge"`
+		User      struct {
+			ID string `json:"id"`
+		} `json:"user"`
 	} `json:"publicKey"`
 }
 
@@ -76,6 +79,10 @@ func (a *Authenticator) Create(options []byte) []byte {
 	var o creationOptions
 	if err := json.Unmarshal(options, &o); err != nil {
 		panic(err)
+	}
+	// A discoverable credential keeps the user handle of its registration.
+	if h, err := base64.RawURLEncoding.DecodeString(o.PublicKey.User.ID); err == nil && a.UserHandle == nil {
+		a.UserHandle = h
 	}
 	cose := cborMap(
 		cborInt(1), cborInt(2), cborInt(3), cborInt(-7), cborInt(-1), cborInt(1),
@@ -94,6 +101,31 @@ func (a *Authenticator) Create(options []byte) []byte {
 			"attestationObject": b64(attestation), "clientDataJSON": b64(a.clientData("webauthn.create", o.PublicKey.Challenge)),
 			"transports": a.Transports,
 		},
+		"clientExtensionResults": map[string]any{},
+	})
+	return out
+}
+
+// Get answers the options for navigator.credentials.get() with the assertion.
+func (a *Authenticator) Get(options []byte) []byte {
+	var o creationOptions
+	if err := json.Unmarshal(options, &o); err != nil {
+		panic(err)
+	}
+	data := a.header(a.Flags | UserPresent)
+	client := a.clientData("webauthn.get", o.PublicKey.Challenge)
+	hash := sha256.Sum256(client)
+	signed := sha256.Sum256(append(append([]byte{}, data...), hash[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, a.key, signed[:])
+	if err != nil {
+		panic(err)
+	}
+	response := map[string]any{"authenticatorData": b64(data), "clientDataJSON": b64(client), "signature": b64(sig)}
+	if a.UserHandle != nil {
+		response["userHandle"] = b64(a.UserHandle)
+	}
+	out, _ := json.Marshal(map[string]any{
+		"id": b64(a.ID), "rawId": b64(a.ID), "type": "public-key", "response": response,
 		"clientExtensionResults": map[string]any{},
 	})
 	return out

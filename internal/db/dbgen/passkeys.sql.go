@@ -97,6 +97,20 @@ func (q *Queries) DeleteUserPasskeys(ctx context.Context, arg DeleteUserPasskeys
 	return err
 }
 
+const flagPasskeyClone = `-- name: FlagPasskeyClone :exec
+UPDATE passkeys SET clone_warning = true WHERE tenant_id = $1 AND id = $2
+`
+
+type FlagPasskeyCloneParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) FlagPasskeyClone(ctx context.Context, arg FlagPasskeyCloneParams) error {
+	_, err := q.db.Exec(ctx, flagPasskeyClone, arg.TenantID, arg.ID)
+	return err
+}
+
 const getPasskey = `-- name: GetPasskey :one
 SELECT id, credential_id, name FROM passkeys WHERE tenant_id = $1 AND user_id = $2 AND id = $3
 `
@@ -117,6 +131,38 @@ func (q *Queries) GetPasskey(ctx context.Context, arg GetPasskeyParams) (GetPass
 	row := q.db.QueryRow(ctx, getPasskey, arg.TenantID, arg.UserID, arg.ID)
 	var i GetPasskeyRow
 	err := row.Scan(&i.ID, &i.CredentialID, &i.Name)
+	return i, err
+}
+
+const getPasskeyByCredential = `-- name: GetPasskeyByCredential :one
+SELECT p.id, p.user_id, p.credential, p.sign_count, u.state
+FROM passkeys p JOIN users u ON u.tenant_id = p.tenant_id AND u.id = p.user_id
+WHERE p.tenant_id = $1 AND p.credential_id = $2
+`
+
+type GetPasskeyByCredentialParams struct {
+	TenantID     string
+	CredentialID []byte
+}
+
+type GetPasskeyByCredentialRow struct {
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	Credential []byte
+	SignCount  int64
+	State      string
+}
+
+func (q *Queries) GetPasskeyByCredential(ctx context.Context, arg GetPasskeyByCredentialParams) (GetPasskeyByCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getPasskeyByCredential, arg.TenantID, arg.CredentialID)
+	var i GetPasskeyByCredentialRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Credential,
+		&i.SignCount,
+		&i.State,
+	)
 	return i, err
 }
 
@@ -224,6 +270,22 @@ func (q *Queries) ListPasskeys(ctx context.Context, arg ListPasskeysParams) ([]L
 	return items, nil
 }
 
+const lockPasskey = `-- name: LockPasskey :one
+SELECT sign_count FROM passkeys WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockPasskeyParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+func (q *Queries) LockPasskey(ctx context.Context, arg LockPasskeyParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockPasskey, arg.TenantID, arg.ID)
+	var sign_count int64
+	err := row.Scan(&sign_count)
+	return sign_count, err
+}
+
 const passkeyRelyingParties = `-- name: PasskeyRelyingParties :many
 SELECT DISTINCT rp_id FROM passkeys
 `
@@ -262,4 +324,29 @@ func (q *Queries) PurgeDeletedUserPasskeys(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const usePasskey = `-- name: UsePasskey :exec
+UPDATE passkeys SET sign_count = $1, credential = $2, backup_state = $3,
+  last_used_at = now()
+WHERE tenant_id = $4 AND id = $5
+`
+
+type UsePasskeyParams struct {
+	SignCount   int64
+	Credential  []byte
+	BackupState bool
+	TenantID    string
+	ID          pgtype.UUID
+}
+
+func (q *Queries) UsePasskey(ctx context.Context, arg UsePasskeyParams) error {
+	_, err := q.db.Exec(ctx, usePasskey,
+		arg.SignCount,
+		arg.Credential,
+		arg.BackupState,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
 }

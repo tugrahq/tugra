@@ -162,6 +162,9 @@ func (a *Account) removePasskey(w http.ResponseWriter, r *http.Request, tenant s
 	switch _, err := a.o.Passkeys.Remove(r.Context(), tenant, user.ID, id); {
 	case errors.Is(err, passkey.ErrNotFound):
 		a.fail(w, r, http.StatusNotFound, tenant, s, user, "That passkey does not exist.")
+	case errors.Is(err, directory.ErrLastSignInMethod):
+		a.recordPasskey(r, tenant, action, audit.Failure, user, id, "last_sign_in_method", nil)
+		a.fail(w, r, http.StatusConflict, tenant, s, user, "That is your only way to sign in. Add another one first.")
 	case err != nil:
 		a.serverError(w, "cannot remove a passkey", tenant, err)
 	default:

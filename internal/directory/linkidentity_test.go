@@ -194,7 +194,7 @@ func TestRequireOtherSignInMethod(t *testing.T) {
 	})
 	t.Run("unknown kind and user", func(t *testing.T) {
 		u := f.user("d@example.com", stateActive, true)
-		if err := check(u.ID, SignInMethod{Kind: "passkey"}); !errors.Is(err, ErrInvalid) {
+		if err := check(u.ID, SignInMethod{Kind: "ldap"}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("unknown kind: %v", err)
 		}
 		if err := check(pgtype.UUID{Valid: true, Bytes: [16]byte{7}}, SignInMethod{Kind: MethodPassword}); !errors.Is(err, ErrNotFound) {

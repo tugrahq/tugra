@@ -37,8 +37,8 @@ import (
 const (
 	// Max is how many passkeys a user may have.
 	Max = 10
-	// ceremonyTTL is how long a registration or a sign-in may take.
-	ceremonyTTL = 5 * time.Minute
+	// CeremonyTTL is how long a registration or a sign-in may take.
+	CeremonyTTL = 5 * time.Minute
 	// maxName is the longest name of a passkey, in characters.
 	maxName = 60
 	// DefaultName is the name of a passkey that the user did not name.
@@ -199,10 +199,10 @@ func (s *Store) Begin(ctx context.Context, tenant string, user pgtype.UUID, name
 	if err != nil {
 		return nil, "", fmt.Errorf("passkey: begin registration: %w", err)
 	}
-	session.Expires = s.now().Add(ceremonyTTL)
+	session.Expires = s.now().Add(CeremonyTTL)
 	data, _ := json.Marshal(ceremony{Session: *session})
 	token, err = s.tokens.Issue(ctx, onetime.Params{
-		Tenant: tenant, Purpose: purposeRegister, Subject: directory.UUIDString(user), TTL: ceremonyTTL, Data: data, Replace: true,
+		Tenant: tenant, Purpose: purposeRegister, Subject: directory.UUIDString(user), TTL: CeremonyTTL, Data: data, Replace: true,
 	})
 	if err != nil {
 		return nil, "", err
@@ -373,6 +373,10 @@ func (s *Store) Remove(ctx context.Context, tenant string, user, id pgtype.UUID)
 			return err
 		}
 		name = row.Name
+		// The last way to sign in stays, as it does for an identity.
+		if err := directory.RequireOtherSignInMethod(ctx, q, tenant, user, directory.SignInMethod{Kind: directory.MethodPasskey, ID: id}); err != nil {
+			return err
+		}
 		n, err := q.DeletePasskey(ctx, dbgen.DeletePasskeyParams{TenantID: tenant, UserID: user, ID: id})
 		if err == nil && n == 0 {
 			err = ErrNotFound
