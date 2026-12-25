@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tugrahq/tugra/internal/idp"
 )
@@ -48,8 +49,9 @@ func FuzzCallbackParams(f *testing.F) {
 		} else if w.Code < 400 || w.Code >= 500 {
 			t.Fatalf("a refusal with status %d", w.Code)
 		}
-		if got := idp.ParseAppleUser(user); len(got) > 200 {
-			t.Fatalf("a name of %d bytes", len(got))
+		// The limit is 200 characters, not bytes (cleanName).
+		if got := idp.ParseAppleUser(user); utf8.RuneCountInString(got) > 200 {
+			t.Fatalf("a name of %d characters", utf8.RuneCountInString(got))
 		}
 	})
 }

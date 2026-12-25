@@ -95,6 +95,8 @@ func TestLDAPSettings(t *testing.T) {
 		t.Fatalf("test with unknown login: %s", r.raw)
 	}
 	f.expectError(t, 403, "insufficient_permission", f.readonly, "POST", base+"/test", map[string]any{})
+	f.expectError(t, 400, "invalid_request", f.root, "POST", base+"/test", map[string]any{"login": strings.Repeat("a", 321)})
+	f.expectError(t, 400, "invalid_request", f.root, "POST", base+"/test", map[string]any{"login": "a\nb"})
 	for _, b := range srv.Binds() {
 		if b.DN != "cn=svc,dc=example,dc=com" {
 			t.Fatalf("the test bound as %s", b.DN)

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
+	"unicode"
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/ldapauth"
@@ -196,6 +198,9 @@ func testLDAP(c *call) (any, error) {
 	in, err := decode[ldapTestInput](c)
 	if err != nil {
 		return nil, err
+	}
+	if len(in.Login) > ldapauth.MaxLogin || strings.ContainsFunc(in.Login, unicode.IsControl) {
+		return nil, invalid("login: at most %d bytes, no control characters", ldapauth.MaxLogin)
 	}
 	set, err := store.Test(c.ctx(), c.tenant)
 	if err != nil {

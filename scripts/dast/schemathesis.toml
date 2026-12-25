@@ -32,3 +32,10 @@ tenant = "scan"
 # "invalid_data_rejected" of schemathesis_hooks.py (scripts/dast/schemathesis.sh
 # excludes the first), which is the same check except for the deletion of a
 # permission; the reason is in the hook. Reviewed 2026-12-23.
+
+# Not an accepted case, a note: the stateful coverage of issue #262 lives in
+# scripts/dast/schemathesis_stateful.py (links added to the loaded schema, new
+# parents for a request, valid bodies). It makes tenants, users, clients, roles
+# and permissions of its own in the run. Not reached yet: what needs a user
+# token (/me/tokens), a session, a passkey, a social identity or a second factor
+# of a user, and the SMS or SMTP test that sends a message.

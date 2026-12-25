@@ -135,7 +135,7 @@ The security jobs of `nightly.yml` attack a running Tugra and scan the image and
 
 ```sh
 scripts/dast/up.sh                  # PostgreSQL and Tugra of this checkout, with their own secrets
-scripts/dast/schemathesis.sh        # requests generated from docs/openapi.json against the management API
+scripts/dast/schemathesis.sh        # requests generated from docs/openapi.json against the management API, with objects of its own (schemathesis_stateful.py)
 scripts/dast/zap.sh                 # OWASP ZAP: the public endpoints, the sign-in page, the panel and the API
 scripts/dast/down.sh
 docker build -t tugra:ci . && scripts/dast/trivy.sh image   # and `fs` for the files
