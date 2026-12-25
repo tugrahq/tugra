@@ -516,3 +516,62 @@ func TestPasskeyPagesCountAttemptsPerAddress(t *testing.T) {
 		t.Errorf("no limit on the starts: %d", last.StatusCode)
 	}
 }
+
+// A passkey whose counter went back is refused on the page and at the second
+// step, with a warning in the log and an audit event that says why.
+func TestAClonedPasskeyIsRefusedOnThePages(t *testing.T) {
+	f := newFixture(t)
+	a := passkeytest.New(publicURL)
+	f.registered(t, a)
+	if _, err := f.pool.Exec(bg, `UPDATE passkeys SET sign_count = 50`); err != nil {
+		t.Fatal(err)
+	}
+	a.Count = 3
+	id := f.request(t, "acme", "")
+	form := fields(t, f.get(t, "acme", id).body)
+	form.Set("passkey_start", "1")
+	start := f.post(t, "acme", form)
+	answer := fields(t, start.body)
+	answer.Set("response", string(a.Get(optionsOf(t, start.body))))
+	if res := f.post(t, "acme", answer); res.StatusCode != http.StatusUnauthorized || ssoCookie(res) != nil {
+		t.Errorf("sign-in: %d", res.StatusCode)
+	}
+	// The second step.
+	s := f.password(t)
+	page := f.showStep(t, s)
+	v := pageFields(t, page.body)
+	v.Set("action", "passkey_start")
+	start = f.submit(t, s, v)
+	form = pageFields(t, start.body)
+	form.Set("response", string(a.Get(optionsOf(t, start.body))))
+	if res := f.submit(t, s, form); res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.body, "The passkey did not work") {
+		t.Errorf("second step: %d", res.StatusCode)
+	}
+	var cloned bool
+	if err := f.pool.QueryRow(bg, `SELECT clone_warning FROM passkeys`).Scan(&cloned); err != nil || !cloned {
+		t.Errorf("clone_warning %v %v", cloned, err)
+	}
+	var n int
+	if err := f.pool.QueryRow(bg, `SELECT count(*) FROM audit_events WHERE action = 'passkey.sign_in' AND outcome = 'failure' AND details->>'reason' = 'cloned'`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("audit: %d %v", n, err)
+	}
+}
+
+// A user who is suspended after the passkey was chosen does not get in.
+func TestASuspendedUserDoesNotSignInWithAPasskey(t *testing.T) {
+	f := newFixture(t)
+	a := passkeytest.New(publicURL)
+	f.registered(t, a)
+	id := f.request(t, "acme", "")
+	form := fields(t, f.get(t, "acme", id).body)
+	form.Set("passkey_start", "1")
+	start := f.post(t, "acme", form)
+	if _, err := f.pool.Exec(bg, `UPDATE users SET state = 'suspended'`); err != nil {
+		t.Fatal(err)
+	}
+	answer := fields(t, start.body)
+	answer.Set("response", string(a.Get(optionsOf(t, start.body))))
+	if res := f.post(t, "acme", answer); res.StatusCode != http.StatusUnauthorized || ssoCookie(res) != nil {
+		t.Errorf("%d", res.StatusCode)
+	}
+}
