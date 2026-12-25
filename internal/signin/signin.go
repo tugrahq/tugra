@@ -179,7 +179,7 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 		fail(w, http.StatusBadRequest, "invalid_request", "login, password and new_password are required")
 		return
 	}
-	user, ok := e.authenticateUser(w, r, client, "user.password_change", tenant, req.Login, req.Password, req.IP)
+	user, ok := e.authenticateLocalUser(w, r, client, "user.password_change", tenant, req.Login, req.Password, req.IP)
 	if !ok {
 		return
 	}
@@ -293,6 +293,21 @@ func begin[T any](e *Endpoint, w http.ResponseWriter, r *http.Request, tenant st
 // The attempt counts against the limits of the account and of ip, the address
 // of the end user as the backend saw it; without one only the account counts.
 func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, client directory.Client, action, tenant, login, secret, ip string) (directory.User, bool) {
+	return e.authenticateWith(e.authenticator.Authenticate, w, r, client, action, tenant, login, secret, ip)
+}
+
+// authenticateLocalUser is authenticateUser for the local password only.
+func (e *Endpoint) authenticateLocalUser(w http.ResponseWriter, r *http.Request, client directory.Client, action, tenant, login, secret, ip string) (directory.User, bool) {
+	return e.authenticateWith(e.authenticator.AuthenticateLocal, w, r, client, action, tenant, login, secret, ip)
+}
+
+// WithLDAP turns on the sign-in with the LDAP servers of the tenants.
+func (e *Endpoint) WithLDAP(o LDAPOptions) *Endpoint {
+	e.authenticator.WithLDAP(o)
+	return e
+}
+
+func (e *Endpoint) authenticateWith(check func(context.Context, string, string, string, netip.Addr) (directory.User, error), w http.ResponseWriter, r *http.Request, client directory.Client, action, tenant, login, secret, ip string) (directory.User, bool) {
 	var address netip.Addr
 	if ip != "" {
 		var err error
@@ -301,7 +316,7 @@ func (e *Endpoint) authenticateUser(w http.ResponseWriter, r *http.Request, clie
 			return directory.User{}, false
 		}
 	}
-	user, err := e.authenticator.Authenticate(r.Context(), tenant, login, secret, address)
+	user, err := check(r.Context(), tenant, login, secret, address)
 	var limited *ratelimit.LimitedError
 	switch {
 	case errors.As(err, &limited):

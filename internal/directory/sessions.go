@@ -112,6 +112,21 @@ func AuthenticateUserWithin(ctx context.Context, pool *pgxpool.Pool, tenantID, l
 	return toUser(row)
 }
 
+// LoginInfo says what a login stands for: the id of the user, empty if there is
+// none, and whether that user is active and has a password of their own. A
+// sign-in with an external directory (LDAP) uses it to decide where the
+// password is checked.
+func LoginInfo(ctx context.Context, pool *pgxpool.Pool, tenantID, login string) (id string, hasPassword bool, err error) {
+	row, err := findByLogin(ctx, dbgen.New(pool), tenantID, login)
+	if errors.Is(err, ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return UUIDString(row.ID), row.State == stateActive && row.PasswordHash.Valid, nil
+}
+
 // UserByLogin returns the user that a login stands for: an email address, or a
 // username if it has no "@". It returns ErrNotFound if the tenant has none.
 func UserByLogin(ctx context.Context, pool *pgxpool.Pool, tenantID, login string) (User, error) {

@@ -673,3 +673,26 @@ func TestPagesLogAFailureWithTheTenant(t *testing.T) {
 		t.Errorf("logs: %s", logs)
 	}
 }
+
+// A user whose password is held by a directory (LDAP) does not get a link that
+// would give the account a local password beside it.
+func TestNoLinkForAUserOfTheDirectory(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	lin, err := directory.CreateUser(ctx, f.pool, "acme", directory.NewUser{Profile: directory.Profile{Email: "lin@acme.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.SetState(ctx, f.pool, "acme", lin.ID, "active"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directory.LinkIdentity(ctx, f.pool, "acme", lin.ID, directory.SocialClaims{Provider: directory.ProviderLDAP, Subject: "uuid-1", Email: "lin@acme.com", EmailVerified: true}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := f.api(t, "acme", "/password-reset", map[string]string{"email": "lin@acme.com"}); status != http.StatusNoContent {
+		t.Fatalf("status %d", status)
+	}
+	if n := len(f.delivered(t)); n != 0 {
+		t.Fatalf("%d messages to a user of the directory", n)
+	}
+}

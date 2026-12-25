@@ -13,14 +13,17 @@ not part of the binary and are not listed.
 
 | Package | Version | License |
 | --- | --- | --- |
+| [github.com/Azure/go-ntlmssp](https://github.com/Azure/go-ntlmssp/blob/v0.1.1/LICENSE) | v0.1.1 | MIT |
 | [github.com/beevik/etree](https://github.com/beevik/etree/blob/v1.8.1/LICENSE) | v1.8.1 | BSD-2-Clause |
 | [github.com/beorn7/perks/quantile](https://github.com/beorn7/perks/blob/v1.0.1/LICENSE) | v1.0.1 | MIT |
 | [github.com/bmatcuk/doublestar/v4](https://github.com/bmatcuk/doublestar/blob/v4.10.7/LICENSE) | v4.10.7 | MIT |
 | [github.com/cespare/xxhash/v2](https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt) | v2.3.0 | MIT |
 | [github.com/fxamacker/cbor/v2](https://github.com/fxamacker/cbor/blob/v2.9.4/LICENSE) | v2.9.4 | MIT |
+| [github.com/go-asn1-ber/asn1-ber](https://github.com/go-asn1-ber/asn1-ber/blob/v1.5.8/LICENSE) | v1.5.8 | MIT |
 | [github.com/go-chi/chi/v5](https://github.com/go-chi/chi/blob/v5.5.0/LICENSE) | v5.5.0 | MIT |
 | [github.com/go-jose/go-jose/v4/json](https://github.com/go-jose/go-jose/blob/v4.1.9/json/LICENSE) | v4.1.9 | BSD-3-Clause |
 | [github.com/go-jose/go-jose/v4](https://github.com/go-jose/go-jose/blob/v4.1.9/LICENSE) | v4.1.9 | Apache-2.0 |
+| [github.com/go-ldap/ldap/v3](https://github.com/go-ldap/ldap/blob/v3.4.15/v3/LICENSE) | v3.4.15 | MIT |
 | [github.com/go-logr/logr](https://github.com/go-logr/logr/blob/v1.4.4/LICENSE) | v1.4.4 | Apache-2.0 |
 | [github.com/go-logr/stdr](https://github.com/go-logr/stdr/blob/v1.2.2/LICENSE) | v1.2.2 | Apache-2.0 |
 | [github.com/go-viper/mapstructure/v2](https://github.com/go-viper/mapstructure/blob/v2.5.0/LICENSE) | v2.5.0 | MIT |

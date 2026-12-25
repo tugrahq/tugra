@@ -240,6 +240,21 @@ func TestOutbound(t *testing.T) {
 	}
 }
 
+func TestLDAPAllowPlain(t *testing.T) {
+	if c, err := Load(env(nil)); err != nil || c.LDAPAllowPlain {
+		t.Fatalf("default: %v", err)
+	}
+	if c, err := Load(env(map[string]string{"TUGRA_LDAP_ALLOW_PLAIN": "true"})); err != nil || !c.LDAPAllowPlain {
+		t.Fatalf("true: %v", err)
+	}
+	if c, err := Load(env(map[string]string{"TUGRA_LDAP_ALLOW_PLAIN": "false"})); err != nil || c.LDAPAllowPlain {
+		t.Fatalf("false: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"TUGRA_LDAP_ALLOW_PLAIN": "maybe"})); err == nil || !strings.Contains(err.Error(), "TUGRA_LDAP_ALLOW_PLAIN") {
+		t.Fatalf("maybe: %v", err)
+	}
+}
+
 // The setting must not be reachable by a tenant administrator: not through the
 // management API (the OpenAPI document lists every field), not through the
 // panel (its sources), and not through the declarative file.

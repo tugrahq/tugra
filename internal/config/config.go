@@ -50,6 +50,10 @@ type Config struct {
 	// OutboundAllowedHosts is the number of entries of TUGRA_OUTBOUND_ALLOWED_HOSTS,
 	// for the log.
 	OutboundAllowedHosts int
+	// LDAPAllowPlain lets an LDAP server be used over ldap:// without StartTLS.
+	// For tests and local development only; off unless TUGRA_LDAP_ALLOW_PLAIN is
+	// true. Like Outbound, it is read from the environment only.
+	LDAPAllowPlain bool
 	// ConfigPath is the declarative configuration file, empty if there is none.
 	ConfigPath string
 
@@ -114,6 +118,13 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP must be true or false"))
 		}
 		loopback = on
+	}
+	if v := strings.TrimSpace(getenv("TUGRA_LDAP_ALLOW_PLAIN")); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, errors.New("TUGRA_LDAP_ALLOW_PLAIN must be true or false"))
+		}
+		c.LDAPAllowPlain = on
 	}
 	if outboundErr == nil {
 		c.Outbound, _ = egress.ParsePolicy(outbound, loopback)

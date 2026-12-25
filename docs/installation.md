@@ -346,7 +346,7 @@ Before the system realm is set to `required`: make sure every system administrat
 A rolling update runs old and new replicas at the same time, so a key must be readable everywhere before it encrypts anything. Do the steps in order, and wait until every replica runs the new settings before the next one. All replicas must first run a release that has `TUGRA_ENCRYPTION_DECRYPT_KEYS`.
 
 1. Make the new key with `openssl rand -base64 32` and back it up. Keep the old key as `TUGRA_ENCRYPTION_KEY` and add the new one: `TUGRA_ENCRYPTION_DECRYPT_KEYS=<new>`. Roll out.
-2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys, SMTP passwords, queued emails and TOTP secrets once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
+2. Swap them: `TUGRA_ENCRYPTION_KEY=<new>`, `TUGRA_ENCRYPTION_DECRYPT_KEYS=<old>`. Roll out. Tugra now encrypts with the new key, and each replica re-encrypts the stored signing keys, SMTP passwords, LDAP bind passwords, queued emails and TOTP secrets once a minute. It logs `re-encrypted stored secrets with the current encryption key`.
 3. Wait until `tugra_encryption_values_pending` is `0` on every replica, and at least one hour, so that open sign-in and sign-out pages are used or have expired. A number above `0` that does not fall means that a value is under a key that is not configured, or cannot be read; the log names it, and a replica that starts then stops at the [key check](guides/backup-and-restore.md#a-key-that-does-not-fit).
 4. Remove `TUGRA_ENCRYPTION_DECRYPT_KEYS`. Roll out.
 
@@ -449,7 +449,7 @@ If a provider or server of yours is on a private network, list it:
 export TUGRA_OUTBOUND_ALLOWED_HOSTS="idp.corp.example,ldap.corp.example:636,10.20.0.0/16"
 ```
 
-An entry is a host name (all its addresses are then allowed, on the allowed ports), `host:port` (that port is allowed too), an address, or a CIDR range (a range that covers every address is refused). Only the entries relax the rule. The setting is read from the environment only: no API, panel or tenant configuration can change it, so a tenant administrator cannot widen it. `TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP=true` allows plain `http` to loopback addresses for tests and local development; it is off by default and logged as a warning at startup.
+An entry is a host name (all its addresses are then allowed, on the allowed ports), `host:port` (that port is allowed too), an address, or a CIDR range (a range that covers every address is refused). Only the entries relax the rule. The setting is read from the environment only: no API, panel or tenant configuration can change it, so a tenant administrator cannot widen it. `TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP=true` allows plain `http` to loopback addresses for tests and local development; it is off by default and logged as a warning at startup. [LDAP sign-in](ldap-sign-in.md) uses the same guard (ports 389 and 636 are allowed by default; other ports need `host:port`); `TUGRA_LDAP_ALLOW_PLAIN=true` lets a server be used over `ldap://` without StartTLS, for tests only.
 
 ## Metrics
 

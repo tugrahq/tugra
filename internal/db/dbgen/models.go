@@ -150,6 +150,30 @@ type IdentityProvider struct {
 	SamlSubjectAttr     string
 }
 
+type LdapSetting struct {
+	TenantID         string
+	Enabled          bool
+	Url              string
+	CaCert           string
+	BindDn           string
+	BindPassword     []byte
+	UserBase         string
+	UserFilter       string
+	GroupFilter      string
+	MailAttribute    string
+	NameAttribute    string
+	SubjectAttribute string
+	TimeoutSeconds   int32
+	MaxConnections   int32
+	LdapFirst        bool
+	AllowSignUp      bool
+	LinkByEmail      bool
+	DefaultRoles     []string
+	AllowedDomains   []string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type LoginRequest struct {
 	TenantID  string
 	IDHash    []byte

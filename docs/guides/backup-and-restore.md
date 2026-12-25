@@ -28,6 +28,7 @@ Every value that Tugra has to read back is encrypted with AES-256-GCM and record
 | Recovery codes | `mfa_recovery_codes.code_hash` (a keyed hash, derived from the key) | No recovery code can be checked. They go with the second factors. |
 | SMTP passwords | `smtp_settings.password` | Mail cannot be sent until the password is set again. |
 | Client secrets and private keys of sign-in providers (Google, Apple) | `identity_providers.client_secret`, `identity_providers.apple_key` | Sign-in with that provider does not work until the secret is saved again. |
+| Bind passwords of [LDAP sign-in](../ldap-sign-in.md) | `ldap_settings.bind_password` | LDAP sign-in does not work until the password is saved again. |
 | Queued emails | `email_queue.payload` | The messages that wait are gone. |
 | The secret of the SMS webhook | `sms_settings.secret` | No text message can be sent until the webhook is set again. The setting is deleted after a loss of the key, and phone verification is off until then. |
 | Queued text messages | `sms_queue.payload` | The messages that wait are gone. |
@@ -153,6 +154,7 @@ Steps, with the old instance stopped, against the restored database:
    DELETE FROM sms_settings;
    UPDATE smtp_settings SET password = '' WHERE password <> ''::bytea;
    UPDATE identity_providers SET client_secret = ''::bytea, apple_key = ''::bytea, enabled = false;
+   UPDATE ldap_settings SET bind_password = ''::bytea, enabled = false;
    COMMIT;
    ```
 

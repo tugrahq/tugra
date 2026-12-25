@@ -14,6 +14,7 @@ import (
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/ldapauth"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/totp"
@@ -67,6 +68,12 @@ func seedSecrets(t *testing.T) string {
 	if err := idpstore.NewStore(pool, box).Put(ctx, "acme", idpstore.Config{Provider: "google", ClientID: "id.apps.example", ClientSecret: []byte("a client secret")}); err != nil {
 		t.Fatal(err)
 	}
+	if err := ldapauth.NewStore(pool, box, func(string) error { return nil }).Put(ctx, "acme", ldapauth.Settings{
+		URL: "ldaps://ldap.example.com", BindDN: "cn=svc,dc=example,dc=com", BindPassword: "a bind password",
+		UserBase: "ou=people,dc=example,dc=com", UserFilter: "(mail={login})",
+	}.Normalized()); err != nil {
+		t.Fatal(err)
+	}
 	factors := totp.NewStore(pool, box, ratelimit.New(pool, box.Derive("ratelimit")), discard)
 	if _, err := factors.Enroll(ctx, "acme", user.ID, "Acme", "ada"); err != nil {
 		t.Fatal(err)
@@ -104,7 +111,7 @@ func TestRunRefusesAKeyThatDoesNotFitTheDatabase(t *testing.T) {
 	if err == nil {
 		t.Fatal("the start went on with a key that reads nothing")
 	}
-	for _, want := range []string{"signing keys: 1", "TOTP secrets: 1", "SMTP passwords: 1", "queued emails: 1", "identity provider secrets: 1", "TUGRA_ENCRYPTION_DECRYPT_KEYS", "backup-and-restore.md"} {
+	for _, want := range []string{"signing keys: 1", "TOTP secrets: 1", "SMTP passwords: 1", "queued emails: 1", "identity provider secrets: 1", "LDAP bind passwords: 1", "TUGRA_ENCRYPTION_DECRYPT_KEYS", "backup-and-restore.md"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the message lacks %q: %v", want, err)
 		}
@@ -167,7 +174,7 @@ func TestCheckEncryptionKeysEveryStore(t *testing.T) {
 	}{
 		"the key of the data":         {1, nil, ""},
 		"another key and the old one": {2, key(1), ""},
-		"another key":                 {2, nil, "signing keys: 1, SMTP passwords: 1, queued emails: 1, TOTP secrets: 1, identity provider secrets: 1"},
+		"another key":                 {2, nil, "signing keys: 1, SMTP passwords: 1, queued emails: 1, TOTP secrets: 1, identity provider secrets: 1, LDAP bind passwords: 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var decrypt [][]byte
@@ -184,6 +191,7 @@ func TestCheckEncryptionKeysEveryStore(t *testing.T) {
 				mail.NewQueue(mail.QueueOptions{Pool: pool, Store: smtp, Box: box, PublicURL: "http://localhost:8080", Logger: discard}),
 				totp.NewStore(pool, box, ratelimit.New(pool, box.Derive("ratelimit")), discard),
 				idpstore.NewStore(pool, box),
+				ldapauth.NewStore(pool, box, func(string) error { return nil }),
 			}
 			err = checkEncryptionKeys(ctx, stores...)
 			if c.want == "" && err != nil {
@@ -233,6 +241,7 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		"smtp_settings.password":           encrypted,
 		"identity_providers.client_secret": encrypted,
 		"identity_providers.apple_key":     encrypted,
+		"ldap_settings.bind_password":      encrypted,
 		"email_queue.payload":              encrypted,
 		"sms_settings.secret":              encrypted,
 		"sms_queue.payload":                encrypted,

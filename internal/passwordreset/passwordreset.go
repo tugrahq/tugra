@@ -143,6 +143,10 @@ func (s *Service) send(ctx context.Context, tenant, email string) {
 		s.requested(ctx, tenant, "", "no_recipient")
 		return
 	}
+	if err == nil && s.directoryOwns(ctx, tenant, user) {
+		s.requested(ctx, tenant, "", "no_recipient")
+		return
+	}
 	if err == nil {
 		err = s.enqueue(ctx, tenant, user)
 	}
@@ -154,6 +158,26 @@ func (s *Service) send(ctx context.Context, tenant, email string) {
 	default:
 		s.requested(ctx, tenant, user.Subject(), "")
 	}
+}
+
+// directoryOwns says that the user has no local password and signs in with an
+// LDAP identity: the directory holds the password, and a link must not give the
+// account a second one that the directory cannot take away. On an error it says
+// false, which is what a user without an identity gets.
+func (s *Service) directoryOwns(ctx context.Context, tenant string, user directory.User) bool {
+	if has, err := directory.HasPassword(ctx, s.o.Pool, tenant, user.ID); err != nil || has {
+		return false
+	}
+	identities, err := directory.ListIdentities(ctx, s.o.Pool, tenant, user.ID)
+	if err != nil {
+		return false
+	}
+	for _, i := range identities {
+		if i.Provider == directory.ProviderLDAP {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) enqueue(ctx context.Context, tenant string, user directory.User) error {

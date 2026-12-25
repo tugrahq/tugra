@@ -50,6 +50,9 @@ const (
 	providerApple     = "apple"
 	providerMicrosoft = "microsoft"
 	providerGitHub    = "github"
+	// ProviderLDAP is the provider key of the identities that an LDAP sign-in
+	// links. It has no issuer, and no generic provider may have it as a slug.
+	ProviderLDAP = "ldap"
 	// ProviderSlugPattern is what the key of a generic provider is made of: 3 to
 	// 32 lower case letters, digits and hyphens, a letter first, no hyphen last.
 	// Two hyphens in a row, and the reserved keys, are refused besides.
@@ -63,7 +66,7 @@ var providerSlug = regexp.MustCompile(ProviderSlugPattern)
 // reservedProviderKeys are the words that no generic provider may be called:
 // the fixed providers, and the path segments and type names that a slug could
 // be taken for.
-var reservedProviderKeys = []string{providerGoogle, providerApple, providerMicrosoft, providerGitHub, "oidc", "social", "callback", "test"}
+var reservedProviderKeys = []string{providerGoogle, providerApple, providerMicrosoft, providerGitHub, ProviderLDAP, "oidc", "social", "callback", "test"}
 
 // ReservedProviderKeys returns the words that are not valid as the slug of a
 // generic provider.
@@ -215,11 +218,17 @@ func ResolveSocialPolicy(ctx context.Context, pool *pgxpool.Pool, tenant string,
 }
 
 func (c SocialClaims) check() error {
-	if isGeneric(c.Provider) && !IsProviderSlug(c.Provider) {
-		return fmt.Errorf("%w: provider is google, apple, microsoft, github or the slug of a generic provider", ErrInvalid)
-	}
-	if isGeneric(c.Provider) != (c.Issuer != "") {
-		return fmt.Errorf("%w: a generic provider has an issuer, the fixed providers have none", ErrInvalid)
+	if c.Provider == ProviderLDAP {
+		if c.Issuer != "" {
+			return fmt.Errorf("%w: ldap has no issuer", ErrInvalid)
+		}
+	} else {
+		if isGeneric(c.Provider) && !IsProviderSlug(c.Provider) {
+			return fmt.Errorf("%w: provider is google, apple, microsoft, github, ldap or the slug of a generic provider", ErrInvalid)
+		}
+		if isGeneric(c.Provider) != (c.Issuer != "") {
+			return fmt.Errorf("%w: a generic provider has an issuer, the fixed providers have none", ErrInvalid)
+		}
 	}
 	if c.Subject == "" || len(c.Subject) > maxSubject || !utf8.ValidString(c.Subject) || strings.ContainsFunc(c.Subject, unicode.IsControl) {
 		return fmt.Errorf("%w: the subject of the provider is 1 to %d bytes without control characters", ErrInvalid, maxSubject)
