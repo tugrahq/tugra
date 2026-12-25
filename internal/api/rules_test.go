@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -69,6 +70,22 @@ func property(t *testing.T, doc openAPI, schema, name string) described {
 	return p
 }
 
+var unicodeEscape = regexp.MustCompile(`\\u([0-9a-fA-F]{4})`)
+
+// compile reads a pattern of the document (ECMA 262, with \uXXXX) as RE2.
+func compile(pattern string) (*regexp.Regexp, error) {
+	return regexp.Compile(unicodeEscape.ReplaceAllString(pattern, `\x{$1}`))
+}
+
+func mustCompile(t *testing.T, pattern string) *regexp.Regexp {
+	t.Helper()
+	re, err := compile(pattern)
+	if err != nil {
+		t.Fatalf("the pattern %q is not valid: %v", pattern, err)
+	}
+	return re
+}
+
 // allows reports whether a value is valid by the schema: its pattern and its
 // length in characters.
 func (d described) allows(t *testing.T, s string) bool {
@@ -80,7 +97,7 @@ func (d described) allows(t *testing.T, s string) bool {
 	if d.Pattern == "" {
 		return true
 	}
-	re, err := regexp.Compile(d.Pattern)
+	re, err := compile(d.Pattern)
 	if err != nil {
 		t.Fatalf("the pattern %q is not valid: %v", d.Pattern, err)
 	}
@@ -122,6 +139,8 @@ func corpus(extra ...string) []string {
 // (the document may say less than the code accepts, never more).
 func TestOpenAPIRulesAreWhatTheCodeChecks(t *testing.T) {
 	doc := document(t)
+	// What the server takes, and a format "email" would refuse (issue #380).
+	lax := []string{"a@b", "ada@example.com", "a@b@c", "@a", "a@", "a b@c", "a@b c", "é@ü", "a\u00a0@b", "a＠b＠c", "a＠b", "a\u200b@b", "a@b\u3000c", "x@y.", ".@.", "a@b\x7f"}
 	tests := []struct {
 		name         string
 		field        described
@@ -135,6 +154,8 @@ func TestOpenAPIRulesAreWhatTheCodeChecks(t *testing.T) {
 		{name: "role name", field: property(t, doc, "roleInput", "name"), accepts: func(s string) bool { return directory.ValidateRole(directory.Role{ID: "a", Name: s}) == nil }, exact: true},
 		{name: "permission", field: property(t, doc, "permissionInput", "name"), accepts: func(s string) bool { return directory.ValidatePermission(s) == nil }, exact: true, extra: []string{"tugra:users:read", "tugra:x", "tugra", "tugr", "tugra:", "tug:a", "a:tugra:", "t", "tu", "ttugra:", ".", "..", "...", ".a", "..a", "a.", "a..", "-", ".:", "..-"}},
 		{name: "username", field: property(t, doc, "createUserBody", "username"), accepts: func(s string) bool { _, err := identity.Username(s); return s == "" || err == nil }}, // an empty username is no username
+		{name: "email", field: property(t, doc, "invitationInput", "email"), accepts: func(s string) bool { _, err := identity.Email(s); return err == nil }, extra: lax},
+		{name: "user email", field: property(t, doc, "createUserBody", "email"), accepts: func(s string) bool { _, err := identity.Email(s); return s == "" || err == nil }, extra: lax}, // an empty email is no email
 		{name: "idp client id", field: property(t, doc, "identityProviderInput", "client_id"), accepts: func(s string) bool {
 			return idpstore.Validate(idpstore.Config{Provider: idpstore.Google, ClientID: s, ClientSecret: []byte("x")}) == nil
 		}, exact: true, extra: []string{"1234-abc.apps.example", "com.example.services", strings.Repeat("a", 255), strings.Repeat("a", 256)}},
@@ -316,8 +337,8 @@ func TestOpenAPIPathParametersHaveRules(t *testing.T) {
 				}
 				if p.Name == "provider" {
 					seen["provider"] = true
-					if len(p.Schema.Enum) != 2 || p.Schema.Enum[0] != idpstore.Google || p.Schema.Enum[1] != idpstore.Apple {
-						t.Errorf("%s %s: {provider} has the enum %v", method, path, p.Schema.Enum)
+					if len(p.Schema.Enum) != 0 || p.Schema.Pattern == "" {
+						t.Errorf("%s %s: {provider} has the enum %v and the pattern %q", method, path, p.Schema.Enum, p.Schema.Pattern)
 					}
 				}
 				if p.Name == "slot" && len(p.Schema.Enum) != 2 {
@@ -333,5 +354,144 @@ func TestOpenAPIPathParametersHaveRules(t *testing.T) {
 	}
 	if !seen["provider"] {
 		t.Error("no path has {provider}")
+	}
+}
+
+// A schema of the document, as far as the keywords that the API uses.
+func schemaAllows(t *testing.T, schema map[string]any, s string) bool {
+	t.Helper()
+	n := utf8.RuneCountInString(s)
+	if v, ok := schema["minLength"].(float64); ok && float64(n) < v {
+		return false
+	}
+	if v, ok := schema["maxLength"].(float64); ok && float64(n) > v {
+		return false
+	}
+	if pattern, ok := schema["pattern"].(string); ok && !mustCompile(t, pattern).MatchString(s) {
+		return false
+	}
+	if list, ok := schema["enum"].([]any); ok && !slices.Contains(list, any(s)) {
+		return false
+	}
+	if not, ok := schema["not"].(map[string]any); ok && schemaAllows(t, not, s) {
+		return false
+	}
+	if branches, ok := schema["anyOf"].([]any); ok {
+		found := false
+		for _, b := range branches {
+			found = found || schemaAllows(t, b.(map[string]any), s)
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func rawDocument(t *testing.T) map[string]any {
+	t.Helper()
+	raw, err := api.OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func at(t *testing.T, v any, keys ...string) map[string]any {
+	t.Helper()
+	for _, k := range keys {
+		m, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("no %q in the document", k)
+		}
+		v = m[k]
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("%v is not an object", keys)
+	}
+	return m
+}
+
+func providerParameter(t *testing.T, doc map[string]any, path, method string) map[string]any {
+	t.Helper()
+	params, _ := at(t, doc, "paths", path, method)["parameters"].([]any)
+	for _, p := range params {
+		if p := p.(map[string]any); p["name"] == "provider" {
+			return p["schema"].(map[string]any)
+		}
+	}
+	t.Fatalf("%s %s has no {provider}", method, path)
+	return nil
+}
+
+// {provider} allows every key that the server takes (a fixed name or a slug)
+// and no other, and the test allows only a slug: a generic provider is the one
+// with something to test (issue #380).
+func TestOpenAPIProviderPathIsTheKeyOfTheCode(t *testing.T) {
+	doc := rawDocument(t)
+	keys := append(corpus("google", "apple", "microsoft", "github", "ldap", "oidc", "social", "callback", "test", "acme-sso", "a--b", "abc", "ab", "a-", "-a", "okta", "Okta", strings.Repeat("a", 32), strings.Repeat("a", 33)),
+		"x1", "a1b", "my-saml-idp")
+	const base = "/tenants/{tenant}/identity-providers/{provider}"
+	for _, tc := range []struct {
+		path, method string
+		accepts      func(string) bool
+	}{
+		{base, "get", idpstore.ValidKey},
+		{base, "put", idpstore.ValidKey},
+		{base, "delete", idpstore.ValidKey},
+		{base + "/test", "post", idpstore.Slug},
+	} {
+		schema := providerParameter(t, doc, tc.path, tc.method)
+		var allowed int
+		for _, k := range keys {
+			got := schemaAllows(t, schema, k)
+			if got {
+				allowed++
+			}
+			if got != tc.accepts(k) {
+				t.Errorf("%s %s: the document allows %q = %v, the code %v", tc.method, tc.path, k, got, tc.accepts(k))
+			}
+		}
+		if allowed < 20 {
+			t.Errorf("%s %s: only %d keys allowed", tc.method, tc.path, allowed)
+		}
+	}
+	for _, k := range []string{"google", "apple", "microsoft", "github", "acme-sso"} {
+		if !schemaAllows(t, providerParameter(t, doc, base, "put"), k) {
+			t.Errorf("%q is not allowed", k)
+		}
+	}
+	for _, k := range []string{"google", "apple", "microsoft", "github", "ldap", "test"} {
+		if schemaAllows(t, providerParameter(t, doc, base+"/test", "post"), k) {
+			t.Errorf("the test allows %q", k)
+		}
+	}
+}
+
+// The permissions of a role: any name of an application permission, and the
+// permissions of Tugra (issue #381); nothing that the server refuses.
+func TestOpenAPIRolePermissionsAreWhatTheCodeChecks(t *testing.T) {
+	doc := rawDocument(t)
+	extra := append([]string{"tugra:users:read", "tugra:users", "tugra:", "tugra:x", "tugra:audit:read", "users:read", "tugra:users:read ", "TUGRA:users:read", "orders:write", ".", ".."}, directory.ManagementPermissions...)
+	for _, name := range []string{"roleInput", "updateRoleBody"} {
+		item := at(t, doc, "components", "schemas", name, "properties", "permissions", "items")
+		var allowed int
+		for _, s := range corpus(extra...) {
+			got := schemaAllows(t, item, s)
+			if got {
+				allowed++
+			}
+			if want := directory.ValidateRole(directory.Role{ID: "a", Permissions: []string{s}}) == nil; got != want {
+				t.Errorf("%s: the document allows %q = %v, the code %v", name, s, got, want)
+			}
+		}
+		if allowed < 20 {
+			t.Errorf("%s: only %d values allowed", name, allowed)
+		}
 	}
 }

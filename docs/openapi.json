@@ -443,16 +443,9 @@
         ],
         "properties": {
           "email": {
-            "anyOf": [
-              {
-                "format": "email"
-              },
-              {
-                "maxLength": 0
-              }
-            ],
             "maxLength": 254,
             "nullable": true,
+            "pattern": "^([^@\\x00-\\x20\\x7f-\\xa0\\xad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufe6b\\uff20]+@[^@\\x00-\\x20\\x7f-\\xa0\\xad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufe6b\\uff20]+)?$",
             "type": "string"
           },
           "metadata": {
@@ -998,8 +991,8 @@
         "additionalProperties": false,
         "properties": {
           "email": {
-            "format": "email",
             "maxLength": 254,
+            "pattern": "^[^@\\x00-\\x20\\x7f-\\xa0\\xad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufe6b\\uff20]+@[^@\\x00-\\x20\\x7f-\\xa0\\xad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufe6b\\uff20]+$",
             "type": "string"
           },
           "expires_in_seconds": {
@@ -1548,16 +1541,9 @@
         ],
         "properties": {
           "email": {
-            "anyOf": [
-              {
-                "format": "email"
-              },
-              {
-                "maxLength": 0
-              }
-            ],
             "maxLength": 254,
             "nullable": true,
+            "pattern": "^([^@\\x00-\\x20\\x7f-\\xa0\\xad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufe6b\\uff20]+@[^@\\x00-\\x20\\x7f-\\xa0\\xad\\u1680\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufe6b\\uff20]+)?$",
             "type": "string"
           },
           "metadata": {
@@ -1626,9 +1612,28 @@
           },
           "permissions": {
             "items": {
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$"
+                },
+                {
+                  "enum": [
+                    "tugra:audit:read",
+                    "tugra:clients:read",
+                    "tugra:clients:write",
+                    "tugra:roles:read",
+                    "tugra:roles:write",
+                    "tugra:scim:read",
+                    "tugra:scim:write",
+                    "tugra:settings:read",
+                    "tugra:settings:write",
+                    "tugra:users:read",
+                    "tugra:users:write"
+                  ]
+                }
+              ],
               "type": "string"
             },
             "nullable": true,
@@ -2914,9 +2919,28 @@
           "permissions": {
             "description": "replaces the permissions of the role",
             "items": {
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$",
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^([a-su-z0-9_:-][a-z0-9_.:-]*|\\.[a-z0-9_:-][a-z0-9_.:-]*|\\.\\.[a-z0-9_.:-]+|t|t[a-tv-z0-9_.:-][a-z0-9_.:-]*|tu|tu[a-fh-z0-9_.:-][a-z0-9_.:-]*|tug|tug[a-qs-z0-9_.:-][a-z0-9_.:-]*|tugr|tugr[b-z0-9_.:-][a-z0-9_.:-]*|tugra|tugra[a-z0-9_.-][a-z0-9_.:-]*)$"
+                },
+                {
+                  "enum": [
+                    "tugra:audit:read",
+                    "tugra:clients:read",
+                    "tugra:clients:write",
+                    "tugra:roles:read",
+                    "tugra:roles:write",
+                    "tugra:scim:read",
+                    "tugra:scim:write",
+                    "tugra:settings:read",
+                    "tugra:settings:write",
+                    "tugra:users:read",
+                    "tugra:users:write"
+                  ]
+                }
+              ],
               "type": "string"
             },
             "nullable": true,
@@ -4216,10 +4240,25 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "enum": [
-                "google",
-                "apple"
-              ],
+              "maxLength": 32,
+              "minLength": 3,
+              "not": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ldap",
+                      "oidc",
+                      "social",
+                      "callback",
+                      "test"
+                    ]
+                  },
+                  {
+                    "pattern": "--"
+                  }
+                ]
+              },
+              "pattern": "^[a-z][a-z0-9-]*[a-z0-9]$",
               "type": "string"
             }
           }
@@ -4277,10 +4316,25 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "enum": [
-                "google",
-                "apple"
-              ],
+              "maxLength": 32,
+              "minLength": 3,
+              "not": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ldap",
+                      "oidc",
+                      "social",
+                      "callback",
+                      "test"
+                    ]
+                  },
+                  {
+                    "pattern": "--"
+                  }
+                ]
+              },
+              "pattern": "^[a-z][a-z0-9-]*[a-z0-9]$",
               "type": "string"
             }
           }
@@ -4342,10 +4396,25 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "enum": [
-                "google",
-                "apple"
-              ],
+              "maxLength": 32,
+              "minLength": 3,
+              "not": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ldap",
+                      "oidc",
+                      "social",
+                      "callback",
+                      "test"
+                    ]
+                  },
+                  {
+                    "pattern": "--"
+                  }
+                ]
+              },
+              "pattern": "^[a-z][a-z0-9-]*[a-z0-9]$",
               "type": "string"
             }
           }
@@ -4422,10 +4491,29 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "enum": [
-                "google",
-                "apple"
-              ],
+              "maxLength": 32,
+              "minLength": 3,
+              "not": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "google",
+                      "apple",
+                      "microsoft",
+                      "github",
+                      "ldap",
+                      "oidc",
+                      "social",
+                      "callback",
+                      "test"
+                    ]
+                  },
+                  {
+                    "pattern": "--"
+                  }
+                ]
+              },
+              "pattern": "^[a-z][a-z0-9-]*[a-z0-9]$",
               "type": "string"
             }
           }

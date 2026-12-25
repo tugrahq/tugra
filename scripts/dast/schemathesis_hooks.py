@@ -66,7 +66,6 @@ SCHEMA_CANNOT_SAY = {
     "PUT /tenants/{tenant}/identity-providers/{provider}": "a new client id needs its secret, Google takes no team id and no key, Apple needs a team id, a key id and a key that parses, the roles of default_roles have to exist in the tenant, and the system realm has no providers",
     # Added 2026-12-25, issue #262: operations that came after the review above.
     "PUT /tenants/{tenant}/ldap": "a bind DN has to be a distinguished name, and the filter and the base have to parse",
-    "POST /tenants/{tenant}/identity-providers/{provider}/test": "only a generic OpenID Connect or SAML provider has something to test, and the path allows only google and apple (issue #380)",
     "POST /tenants/{tenant}/clients/{client}/secrets": "a public client has no secrets, which depends on the client and not on the request",
     "PUT /tenants/{tenant}/clients/{client}/roles/{role}": "a public client has no roles, which depends on the client and not on the request",
     "PUT /tenants/{tenant}/sms": "a secret is required when there are no settings yet, and the webhook must be https with no user name",
@@ -119,19 +118,6 @@ def _mutated_path_tenant(case):
     return name == "tenant" and str(getattr(where, "value", where)) == "path"
 
 
-def _only_lax_email(case):
-    """True if every mutation of the negative case is on the email of a body.
-
-    The document says `format: email`, and the server accepts any text with one
-    "@" between a local part and a domain (identity.Email). Whether the server
-    should be stricter is open (issue #380); the check stays for
-    every other field. Reviewed 2026-12-25.
-    """
-    phase = getattr(getattr(case, "meta", None), "phase", None)
-    mutations = getattr(getattr(phase, "data", None), "mutations", None) or ()
-    return bool(mutations) and all(getattr(m, "path", None) and m.path[0] == "email" for m in mutations)
-
-
 ZERO_IS_DEFAULT = ("expires_in_seconds", "invitation_ttl_seconds")
 
 
@@ -166,6 +152,6 @@ def invalid_data_rejected(ctx, response, case):
     # internal/api/api_test.go. Reviewed 2026-12-24, issue #317.
     if _mutated_path_tenant(case):
         return None
-    if _only_lax_email(case) or _only_zero_integer(case):
+    if _only_zero_integer(case):
         return None
     return negative_data_rejection(ctx, response, case)

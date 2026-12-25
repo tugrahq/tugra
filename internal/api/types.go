@@ -264,7 +264,7 @@ type passwordBody struct {
 type roleInput struct {
 	ID          string   `json:"id" doc:"1 to 64 lower case letters, digits and inner _.-" rule:"role_id"`
 	Name        string   `json:"name,omitempty" rule:"name"`
-	Permissions []string `json:"permissions" item:"permission" optional:"yes"`
+	Permissions []string `json:"permissions" item:"role_permission" optional:"yes"`
 }
 
 type roleBody struct {
@@ -279,7 +279,7 @@ type roleList struct {
 
 type updateRoleBody struct {
 	Name        string   `json:"name,omitempty" rule:"name"`
-	Permissions []string `json:"permissions" doc:"replaces the permissions of the role" item:"permission" optional:"yes"`
+	Permissions []string `json:"permissions" doc:"replaces the permissions of the role" item:"role_permission" optional:"yes"`
 }
 
 type permissionInput struct {
