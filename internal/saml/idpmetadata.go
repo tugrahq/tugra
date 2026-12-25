@@ -154,6 +154,9 @@ func ParseSPMetadata(doc []byte, now time.Time) (SPDescriptor, error) {
 				continue // other bindings are ignored
 			}
 			item := indexed{url: clean(a.Location), index: i}
+			if item.url == "" {
+				return SPDescriptor{}, ErrNotSP // an address that is nothing
+			}
 			item.explicit = a.IsDefault == "true" || a.IsDefault == "1"
 			acs = append(acs, item)
 		}

@@ -71,6 +71,16 @@ func TestBuildIdPMetadataEscapesAndParses(t *testing.T) {
 }
 
 // FuzzParseSPMetadata does the same for the metadata of an application.
+// An assertion consumer service without an address was accepted, with an empty
+// default (found by the fuzz job).
+func TestParseSPMetadataRefusesAnEmptyAddress(t *testing.T) {
+	i := samltest.New(t, "x")
+	doc := spDoc(t, "0", `<md:AssertionConsumerService index="0" Binding="`+saml.BindingPost+`" Location="  "/>`, i.Cert.Raw)
+	if m, err := saml.ParseSPMetadata([]byte(doc), time.Now()); err == nil {
+		t.Errorf("accepted %+v", m)
+	}
+}
+
 func FuzzParseSPMetadata(f *testing.F) {
 	i := samltest.New(f, "x")
 	f.Add(spDoc(f, "https://a/sp", `<md:AssertionConsumerService index="0" Binding="`+saml.BindingPost+`" Location="https://a/acs"/>`, i.Cert.Raw))
