@@ -551,7 +551,8 @@ button.link:hover:not(:disabled) {
 
 .tabs {
   display: flex;
-  gap: 1.25rem;
+  flex-wrap: wrap;
+  column-gap: 1.25rem;
 }
 
 .tabs a {
