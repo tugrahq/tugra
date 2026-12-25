@@ -224,3 +224,25 @@ func TestKeyRotationOfTheEncryptionKey(t *testing.T) {
 		t.Errorf("unreadable %d %v", n, err)
 	}
 }
+
+func TestDropPreparedAndNames(t *testing.T) {
+	_, keys, _ := setup(t)
+	if keys.Name() == "" {
+		t.Error("no name")
+	}
+	if err := keys.DropPrepared(ctx, "acme"); !errors.Is(err, samlidp.ErrNothingPrepared) {
+		t.Errorf("%v", err)
+	}
+	if err := keys.Ensure(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.Prepare(ctx, "acme", 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.DropPrepared(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := keys.List(ctx, "acme"); len(l) != 1 || l[0].State != samlidp.StateActive {
+		t.Errorf("%+v", l)
+	}
+}
