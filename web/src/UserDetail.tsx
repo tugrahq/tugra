@@ -372,7 +372,6 @@ export function PasskeyRow(props: { passkey: Passkey; editable: boolean; onRemov
   );
 }
 
-/** The accounts at Google or Apple that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
 /** The accounts at Google, Apple, Microsoft, GitHub or another provider that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
 function IdentitiesSection(props: Omit<SectionProps, "user"> & { user: User }) {
   const { ctx, user, editable } = props;
