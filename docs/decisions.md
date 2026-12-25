@@ -966,3 +966,15 @@ Status: built in two parts of #331: (a) registration, management, administrator 
 **Rate limits.** `passkey_start` per client, address and tenant; `passkey_finish` per client and address. A ceremony is a row for 5 minutes, so a start limit is also the bound of the table.
 
 **Browser pages.** The sign-in page has a second form with the button "Sign in with a passkey" (a POST with the CSRF token of the page), which shows the ceremony page, and the second step has "Use a passkey". Both reuse the one hashed script, in `get` mode. The conditional UI (autofill) is not used: a page that starts a ceremony on load would create a row for each visit.
+
+## LDAP and Active Directory sign-in
+
+Status: built (issue #330, epic #340). The guide is [ldap-sign-in.md](ldap-sign-in.md).
+
+- **A library.** `github.com/go-ldap/ldap/v3` (MIT) speaks the protocol. Writing BER and the LDAP messages by hand is a source of bugs in the one place where a mistake means a bypass of the password check; the library is widely used and keeps to the standard library for TLS. It brings `go-asn1-ber` and `go-ntlmssp` (MIT) as dependencies. The dial, TLS and timeouts are Tugra's own: the connection comes from `internal/egress`, so the host guard, one name resolution and the metric are the same as for every other outgoing request.
+- **One hook.** `signin.Authenticator` is where passwords are checked for every flow, so the directory is asked there and nowhere else. Changing a password stays local.
+- **Own table.** The settings are one row per tenant in `ldap_settings`, not an entry of `identity_providers`: they have a bind account, a search and no redirect, and the provider registry stays untouched. `ldap` is a reserved provider key.
+- **Subject, not `uid`.** The issue named `uid` as the identity attribute. A login can be renamed or reused, so the identity is the `subject_attribute` (`entryUUID` or `objectGUID`).
+- **TLS is not optional.** `ldap://` always means StartTLS, and the certificate is always verified. The only exception is an installation flag for tests.
+- **A fake server in the tests.** An in-process fake (`internal/ldapauth/ldaptest`) is used, because the CI runner has no LDAP service and the cases that matter (referrals, hangs, certificates, two entries) cannot be made on demand with a real one.
+- **Not done.** Group sync to roles, password change in LDAP, declarative-config support, and the `idp` session claim for LDAP sign-ins.

@@ -39,6 +39,7 @@ type Authenticator struct {
 	pool    *pgxpool.Pool
 	limiter *ratelimit.Limiter
 	logger  *slog.Logger
+	ldap    *LDAPOptions
 }
 
 // NewAuthenticator returns an Authenticator.
@@ -100,7 +101,21 @@ func (a *Authenticator) Reject(ctx context.Context, secret string, ip netip.Addr
 // limits of the account and of ip, which may be invalid if it is not known; then
 // only the account counts. It returns a *ratelimit.LimitedError if a limit is
 // reached and ErrBadCredentials if the credentials are wrong.
+//
+// If the tenant has an LDAP server set up (see LDAPOptions) the password is
+// checked there for a person without a local password, and for everybody if the
+// tenant says so. AuthenticateLocal never asks the server.
 func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret string, ip netip.Addr) (directory.User, error) {
+	return a.authenticate(ctx, tenant, login, secret, ip, true)
+}
+
+// AuthenticateLocal is Authenticate for the local password only. A change of
+// the password uses it: a password that the directory owns is not changed here.
+func (a *Authenticator) AuthenticateLocal(ctx context.Context, tenant, login, secret string, ip netip.Addr) (directory.User, error) {
+	return a.authenticate(ctx, tenant, login, secret, ip, false)
+}
+
+func (a *Authenticator) authenticate(ctx context.Context, tenant, login, secret string, ip netip.Addr, withLDAP bool) (directory.User, error) {
 	attempt, err := a.limiter.Begin(ctx, tenant, login, ip)
 	if err != nil {
 		return directory.User{}, err
@@ -110,7 +125,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 	// time tell them apart. Over this limit the answer is the one of a wrong
 	// password: a 429 would tell that two logins belong to one user.
 	var byID *ratelimit.Attempt
-	user, err := directory.AuthenticateUserWithin(ctx, a.pool, tenant, login, secret, func(id string) (bool, error) {
+	admit := func(id string) (bool, error) {
 		if id == "" {
 			id = "login:" + identity.Normalize(login)
 		}
@@ -121,7 +136,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, tenant, login, secret 
 			return false, nil
 		}
 		return err == nil, err
-	}, func(ctx context.Context) (bool, error) { return a.withinBudget(ctx, tenant) })
+	}
+	budget := func(ctx context.Context) (bool, error) { return a.withinBudget(ctx, tenant) }
+	user, err := a.check(ctx, tenant, login, secret, admit, budget, withLDAP)
 	if errors.Is(err, directory.ErrBadLogin) {
 		return directory.User{}, ErrBadCredentials
 	}

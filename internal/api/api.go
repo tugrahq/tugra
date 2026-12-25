@@ -33,6 +33,7 @@ import (
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/ldapauth"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
@@ -65,21 +66,23 @@ const retryAfter = "5"
 
 // API is the management API.
 type API struct {
-	pool      *pgxpool.Pool
-	auth      *management.Authenticator
-	keys      *keys.Store
-	publicURL string
-	audit     *audit.Recorder
-	logger    *slog.Logger
-	mail      Mail
-	factors   *totp.Store
-	passkeys  *passkey.Store
-	idps      *idpstore.Store
-	oidc      *idp.OIDC
-	outbound  *egress.Policy
-	phones    *phone.Service
-	sms       *sms.Store
-	smsSender *sms.Sender
+	pool       *pgxpool.Pool
+	auth       *management.Authenticator
+	keys       *keys.Store
+	publicURL  string
+	audit      *audit.Recorder
+	logger     *slog.Logger
+	mail       Mail
+	factors    *totp.Store
+	passkeys   *passkey.Store
+	idps       *idpstore.Store
+	oidc       *idp.OIDC
+	outbound   *egress.Policy
+	phones     *phone.Service
+	sms        *sms.Store
+	smsSender  *sms.Sender
+	ldapStore  *ldapauth.Store
+	ldapClient *ldapauth.Client
 	// guards limits the changes that hold the management lock. Each pins a
 	// connection while it waits for the lock, and its work needs another one, so
 	// without a limit enough waiting changes would take every connection and
@@ -325,7 +328,7 @@ func (a *API) lock(ctx context.Context, tenant string) (unlock func(), err error
 
 // targetParams names the path parameter that identifies the target of an action.
 var targetParams = map[string]string{
-	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "sms": "tenant", "invitation": "user", "idp": "provider", "identity": "identity", "pat": "token", "passkey": "passkey",
+	"tenant": "tenant", "settings": "tenant", "user": "user", "role": "role", "permission": "permission", "client": "client", "key": "tenant", "session": "session", "smtp": "tenant", "sms": "tenant", "ldap": "tenant", "invitation": "user", "idp": "provider", "identity": "identity", "pat": "token", "passkey": "passkey",
 }
 
 // record stores the audit event of a change. Reads have none.

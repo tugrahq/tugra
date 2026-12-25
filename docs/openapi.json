@@ -1036,6 +1036,277 @@
         ],
         "type": "object"
       },
+      "ldapBody": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_sign_up": {
+            "type": "boolean"
+          },
+          "allowed_domains": {
+            "description": "the domains that may sign in; empty if every address may",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bind_dn": {
+            "type": "string"
+          },
+          "bind_password_set": {
+            "description": "a password of the service account is stored; it is never returned",
+            "type": "boolean"
+          },
+          "ca_cert": {
+            "type": "string"
+          },
+          "default_roles": {
+            "description": "the roles of a user that a sign-in creates; empty if there are none",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "group_filter": {
+            "type": "string"
+          },
+          "ldap_first": {
+            "type": "boolean"
+          },
+          "link_by_email": {
+            "type": "boolean"
+          },
+          "mail_attribute": {
+            "type": "string"
+          },
+          "max_connections": {
+            "type": "integer"
+          },
+          "name_attribute": {
+            "type": "string"
+          },
+          "subject_attribute": {
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user_base": {
+            "type": "string"
+          },
+          "user_filter": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "url",
+          "bind_dn",
+          "user_base",
+          "user_filter",
+          "mail_attribute",
+          "name_attribute",
+          "subject_attribute",
+          "timeout_seconds",
+          "max_connections",
+          "ldap_first",
+          "allow_sign_up",
+          "link_by_email",
+          "default_roles",
+          "allowed_domains",
+          "bind_password_set"
+        ],
+        "type": "object"
+      },
+      "ldapInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_sign_up": {
+            "description": "whether a person of the directory who has no account here gets one at the first sign-in; false if left out",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "allowed_domains": {
+            "description": "if there are any, only an entry with an address of one of these domains may sign in; lower case; at most 50",
+            "items": {
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "bind_dn": {
+            "description": "the distinguished name of the service account that searches for people; it needs read access to the attributes below and no more",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "bind_password": {
+            "description": "write only; left out, the stored password stays if url and bind_dn do, and a change of one needs a new one",
+            "maxLength": 1024,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "ca_cert": {
+            "description": "PEM of the certificates that the server certificate has to chain to, for the internal authority of a company; when it is set, only these are trusted. Left out, the system roots are. TLS is always verified",
+            "maxLength": 16384,
+            "nullable": true,
+            "pattern": "^[\\x09\\x0a\\x0d\\x20-\\x7e]*$",
+            "type": "string"
+          },
+          "default_roles": {
+            "description": "ids of roles that a user gets when a sign-in creates it, and no other user; at most 20; each has to exist, and the caller has to be allowed to assign it",
+            "items": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "enabled": {
+            "description": "whether the tenant signs people in with the server; false if left out. Off, the settings stay and nobody is looked up there",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "group_filter": {
+            "description": "a second filter that the entry has to match too, without placeholders, such as (memberOf=cn=tugra,ou=groups,dc=example,dc=com); for nested groups in Active Directory (memberOf:1.2.840.113556.1.4.1941:=cn=...)",
+            "maxLength": 1024,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "ldap_first": {
+            "description": "also check the server first for a person who has a local password, which stays the second chance. Without it a person with a local password signs in with it, and the server is for the others",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "link_by_email": {
+            "description": "link the entry to the existing user that has its address, at the first sign-in. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "mail_attribute": {
+            "description": "the attribute with the address; mail if left out",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^([A-Za-z][A-Za-z0-9-]{0,63})?$",
+            "type": "string"
+          },
+          "max_connections": {
+            "description": "how many sign-ins of the tenant one instance runs at the server at once; 5 if left out",
+            "maximum": 20,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "name_attribute": {
+            "description": "the attribute with the display name; displayName if left out",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^([A-Za-z][A-Za-z0-9-]{0,63})?$",
+            "type": "string"
+          },
+          "subject_attribute": {
+            "description": "the attribute with the stable identifier that the identity is linked by, one value that does not change and is not reused: entryUUID (OpenLDAP, the default), objectGUID (Active Directory); never the DN or the login",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^([A-Za-z][A-Za-z0-9-]{0,63})?$",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "description": "the time of one sign-in at the server, connect, TLS, search and bind together; 5 if left out",
+            "maximum": 30,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "url": {
+            "description": "ldaps://host[:636], or ldap://host[:389], which is upgraded with StartTLS before anything is sent. The operator of Tugra has to allow the host and the port for outgoing connections: a server in a private network needs an entry of the operator, and a port other than 389 and 636 needs host:port. No user info, path or query",
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "^ldaps?://[^\\s/?#@]+/?$",
+            "type": "string"
+          },
+          "user_base": {
+            "description": "the distinguished name where the search starts, such as ou=people,dc=example,dc=com; the whole subtree is searched",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "user_filter": {
+            "description": "the search filter, with {login} (or {email}, the same) where the login that the person typed goes, such as (\u0026(objectClass=person)(mail={login})) or, for Active Directory, (\u0026(objectClass=user)(sAMAccountName={login})). The value is escaped, so it cannot add a condition. The search has to find exactly one entry",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "bind_dn",
+          "user_base",
+          "user_filter"
+        ],
+        "type": "object"
+      },
+      "ldapTestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "description": "what went wrong, as a class: blocked_address (the egress rules of the installation do not allow the host or the port), timeout, unreachable, tls_failed (the certificate is not trusted, or the server has no TLS), service_bind_failed, search_failed, busy, and with a login not_found, ambiguous or no_subject. Never a message, a name or an address of the server",
+            "enum": [
+              "blocked_address",
+              "blocked_scheme",
+              "too_large",
+              "timeout",
+              "unreachable",
+              "bad_response",
+              "tls_failed",
+              "service_bind_failed",
+              "search_failed",
+              "busy",
+              "not_found",
+              "ambiguous",
+              "no_subject"
+            ],
+            "type": "string"
+          },
+          "ok": {
+            "description": "true if the server was reached, the service account bound and, with a login, one entry was found",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ldapTestInput": {
+        "additionalProperties": false,
+        "properties": {
+          "login": {
+            "description": "if set, the search is made for this login too, and the answer says whether it finds exactly one entry; no password is tried",
+            "maxLength": 320,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "meBody": {
         "additionalProperties": false,
         "properties": {
@@ -3970,6 +4241,244 @@
         ],
         "x-tugra-permission": "tugra:users:write",
         "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/ldap": {
+      "delete": {
+        "operationId": "deleteLDAP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove the LDAP settings of a tenant",
+        "tags": [
+          "LDAP"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "get": {
+        "operationId": "getLDAP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ldapBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the LDAP or Active Directory settings of a tenant; the system realm has none",
+        "tags": [
+          "LDAP"
+        ],
+        "x-tugra-permission": "tugra:settings:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "put": {
+        "operationId": "putLDAP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ldapInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ldapBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create or replace the LDAP or Active Directory settings of a tenant",
+        "tags": [
+          "LDAP"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/ldap/test": {
+      "post": {
+        "operationId": "testLDAP",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ldapTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ldapTestBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Connect to the LDAP server of a tenant, bind as the service account and, with a login, search for it; never binds as a person",
+        "tags": [
+          "LDAP"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
         "x-tugra-system-only": false
       }
     },

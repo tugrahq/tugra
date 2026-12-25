@@ -105,7 +105,7 @@ test("the sign-in providers are set up, changed and removed, and the secret is n
   await asAdmin(page);
   const origin = info.project.use.baseURL ?? "";
   await page.goto(at("settings?view=providers"));
-  await expect(page.getByRole("navigation", { name: "Settings views" }).getByRole("link")).toHaveText(["Settings", "Email server", "Sign-in providers", "Tenants"]);
+  await expect(page.getByRole("navigation", { name: "Settings views" }).getByRole("link")).toHaveText(["Settings", "Email server", "Sign-in providers", "LDAP", "Tenants"]);
   const google = page.getByRole("region", { name: "Google" });
   const apple = page.getByRole("region", { name: "Apple" });
   // Nothing is set up: the screen says so, and already shows the address to register at the provider.

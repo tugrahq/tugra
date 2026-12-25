@@ -42,6 +42,7 @@
     "trustedProxies": {"type": "array", "items": {"type": "string", "minLength": 1, "not": {"pattern": "/0$"}}},
     "outboundAllowedHosts": {"type": "array", "items": {"type": "string", "minLength": 1, "not": {"pattern": "/0$"}}},
     "outboundAllowLoopbackHttp": {"type": "boolean"},
+    "ldapAllowPlain": {"type": "boolean"},
     "auditRetentionDays": {"type": ["integer", "null"], "minimum": 30, "maximum": 36500},
     "panel": {
       "type": "object",

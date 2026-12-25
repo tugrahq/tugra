@@ -1,0 +1,2 @@
+go test fuzz v1
+string("ldAp://0%8000")

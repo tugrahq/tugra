@@ -34,6 +34,7 @@ import (
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
+	"github.com/tugrahq/tugra/internal/ldapauth"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -209,7 +210,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	phones := phone.New(phone.Options{
 		Pool: pool, SMS: smsStore, Queue: smsQueue, Limiter: limiter, Key: box.Derive("phone-code"), Logger: logger,
 	})
-	secrets := []secretStore{signingKeys, smtp, emails, factors, idps, smsStore, smsQueue}
+	ldapClient := ldapauth.NewClient(ldapauth.Options{Policy: cfg.Outbound, AllowPlain: cfg.LDAPAllowPlain, Observe: meter.EgressRequest})
+	ldapStore := ldapauth.NewStore(pool, box, ldapClient.CheckReachable)
+	secrets := []secretStore{signingKeys, smtp, emails, factors, idps, ldapStore, smsStore, smsQueue}
 	// Before anything is written: a key that does not fit the database must not
 	// show up later, at the first sign-in that needs a stored secret.
 	if err := checkEncryptionKeys(ctx, secrets...); err != nil {
@@ -239,7 +242,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	// administrator named goes through the guard of internal/egress.
 	oidcProviders := idp.NewOIDC(idp.OIDCOptions{Policy: cfg.Outbound, Egress: meter.EgressRequest, Observer: meter.IDPRequest})
 	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment).
-		WithSocial(signin.SocialOptions{Providers: providers, Store: idps, Observe: meter.SocialNativeSignIn}).WithPasskeys(passkeys)
+		WithSocial(signin.SocialOptions{Providers: providers, Store: idps, Observe: meter.SocialNativeSignIn}).
+		WithLDAP(signin.LDAPOptions{Store: ldapStore, Client: ldapClient, Audit: recorder}).WithPasskeys(passkeys)
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
 	if err != nil {
 		return err
@@ -274,7 +278,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	// Requests that were answered already still queue their message.
 	defer resets.Wait()
-	authenticator := signin.NewAuthenticator(pool, limiter, logger)
+	authenticator := signin.NewAuthenticator(pool, limiter, logger).WithLDAP(signin.LDAPOptions{Store: ldapStore, Client: ldapClient, Audit: recorder})
 	pages := login.NewPages(login.Options{
 		Pool: pool, Store: logins, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
@@ -415,7 +419,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			},
 		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).WithPhones(phones, smsStore, smsSender).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithLDAP(ldapStore, ldapClient).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).WithPhones(phones, smsStore, smsSender).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
