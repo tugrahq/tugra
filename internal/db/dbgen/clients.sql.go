@@ -62,7 +62,7 @@ func (q *Queries) ClientIsLoginClient(ctx context.Context, arg ClientIsLoginClie
 }
 
 const clientIsPublic = `-- name: ClientIsPublic :one
-SELECT public FROM clients WHERE tenant_id = $1 AND id = $2
+SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc'
 `
 
 type ClientIsPublicParams struct {
@@ -113,7 +113,7 @@ func (q *Queries) ClientPermissions(ctx context.Context, arg ClientPermissionsPa
 
 const clientRedirectURIs = `-- name: ClientRedirectURIs :many
 SELECT redirect_uris FROM clients
-WHERE tenant_id = $1 AND NOT disabled AND 'authorization_code' = ANY(grants) AND cardinality(redirect_uris) > 0
+WHERE tenant_id = $1 AND kind = 'oidc' AND NOT disabled AND 'authorization_code' = ANY(grants) AND cardinality(redirect_uris) > 0
 `
 
 // The redirect URIs of every client that can be signed in to, for the CORS
@@ -248,7 +248,7 @@ func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) erro
 }
 
 const deleteClient = `-- name: DeleteClient :execrows
-DELETE FROM clients WHERE tenant_id = $1 AND id = $2
+DELETE FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc'
 `
 
 type DeleteClientParams struct {
@@ -265,7 +265,7 @@ func (q *Queries) DeleteClient(ctx context.Context, arg DeleteClientParams) (int
 }
 
 const getClient = `-- name: GetClient :one
-SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client, backchannel_logout_uri, backchannel_logout_session_required FROM clients WHERE tenant_id = $1 AND id = $2
+SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client, backchannel_logout_uri, backchannel_logout_session_required, kind FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc'
 `
 
 type GetClientParams struct {
@@ -273,6 +273,7 @@ type GetClientParams struct {
 	ID       string
 }
 
+// The reader of every OAuth path: a client of another kind (SAML) is not found.
 func (q *Queries) GetClient(ctx context.Context, arg GetClientParams) (Client, error) {
 	row := q.db.QueryRow(ctx, getClient, arg.TenantID, arg.ID)
 	var i Client
@@ -294,13 +295,50 @@ func (q *Queries) GetClient(ctx context.Context, arg GetClientParams) (Client, e
 		&i.LoginClient,
 		&i.BackchannelLogoutUri,
 		&i.BackchannelLogoutSessionRequired,
+		&i.Kind,
+	)
+	return i, err
+}
+
+const getClientAnyKind = `-- name: GetClientAnyKind :one
+SELECT tenant_id, id, name, public, grants, management_api, audience, disabled, created_at, updated_at, redirect_uris, post_logout_redirect_uris, scopes, login_url, login_client, backchannel_logout_uri, backchannel_logout_session_required, kind FROM clients WHERE tenant_id = $1 AND id = $2
+`
+
+type GetClientAnyKindParams struct {
+	TenantID string
+	ID       string
+}
+
+// The one generic reader, for the management API only.
+func (q *Queries) GetClientAnyKind(ctx context.Context, arg GetClientAnyKindParams) (Client, error) {
+	row := q.db.QueryRow(ctx, getClientAnyKind, arg.TenantID, arg.ID)
+	var i Client
+	err := row.Scan(
+		&i.TenantID,
+		&i.ID,
+		&i.Name,
+		&i.Public,
+		&i.Grants,
+		&i.ManagementApi,
+		&i.Audience,
+		&i.Disabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RedirectUris,
+		&i.PostLogoutRedirectUris,
+		&i.Scopes,
+		&i.LoginUrl,
+		&i.LoginClient,
+		&i.BackchannelLogoutUri,
+		&i.BackchannelLogoutSessionRequired,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const hasPublicCodeClients = `-- name: HasPublicCodeClients :one
 SELECT EXISTS (
-    SELECT 1 FROM clients WHERE tenant_id = $1 AND public AND NOT disabled AND 'authorization_code' = ANY(grants)
+    SELECT 1 FROM clients WHERE tenant_id = $1 AND kind = 'oidc' AND public AND NOT disabled AND 'authorization_code' = ANY(grants)
 )
 `
 
@@ -312,7 +350,7 @@ func (q *Queries) HasPublicCodeClients(ctx context.Context, tenantID string) (bo
 }
 
 const lockClient = `-- name: LockClient :one
-SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT public FROM clients WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc' FOR UPDATE
 `
 
 type LockClientParams struct {
@@ -367,7 +405,7 @@ const updateClient = `-- name: UpdateClient :execrows
 UPDATE clients SET name = $3, public = $4, grants = $5, management_api = $6, audience = $7,
     disabled = $8, redirect_uris = $9, post_logout_redirect_uris = $10, scopes = $11,
     login_url = $12, login_client = $13, backchannel_logout_uri = $14, backchannel_logout_session_required = $15, updated_at = now()
-WHERE tenant_id = $1 AND id = $2
+WHERE tenant_id = $1 AND id = $2 AND kind = 'oidc'
 `
 
 type UpdateClientParams struct {

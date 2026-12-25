@@ -242,6 +242,8 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		"identity_providers.client_secret": encrypted,
 		"identity_providers.apple_key":     encrypted,
 		"ldap_settings.bind_password":      encrypted,
+		"saml_signing_keys.private_key":    encrypted,
+		"saml_signing_keys.certificate":    plain,
 		"email_queue.payload":              encrypted,
 		"sms_settings.secret":              encrypted,
 		"sms_queue.payload":                encrypted,

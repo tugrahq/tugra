@@ -1,0 +1,68 @@
+package samlidp
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/logsafe"
+	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/ratelimit"
+)
+
+// Endpoint serves the pages of the identity provider.
+type Endpoint struct {
+	Service  *Service
+	Limiter  *ratelimit.Limiter
+	ClientIP *clientip.Resolver
+	Logger   *slog.Logger
+}
+
+// Metadata serves GET <issuer>/saml/<client>/idp-metadata: the metadata of
+// Tugra for one application. It is public and holds no secret: the entity id,
+// the address of the single sign-on service and the certificates. A client that
+// does not exist and one that is turned off answer alike.
+func (e *Endpoint) Metadata(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	id := r.PathValue("client")
+	notFound := func() { page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.") }
+	if !e.allow(w, r, tenant) {
+		return
+	}
+	if id == "" || len(id) > 64 {
+		notFound()
+		return
+	}
+	doc, err := e.Service.Metadata(r.Context(), tenant, issuerURL, id)
+	if errors.Is(err, directory.ErrNotFound) {
+		notFound()
+		return
+	}
+	if err != nil {
+		e.Logger.Error("cannot make the metadata of the SAML identity provider", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/samlmetadata+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(doc)
+}
+
+func (e *Endpoint) allow(w http.ResponseWriter, r *http.Request, tenant string) bool {
+	_, err := e.Limiter.Allow(r.Context(), ratelimit.SAMLSSO, tenant, ratelimit.Subjects{Source: e.ClientIP.Addr(r)})
+	var limited *ratelimit.LimitedError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		page.Error(w, http.StatusTooManyRequests, "Too many requests", "Wait a while and try again.")
+	default:
+		e.Logger.Error("cannot count a SAML request", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	}
+	return false
+}

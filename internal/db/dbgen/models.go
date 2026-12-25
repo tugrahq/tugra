@@ -73,6 +73,7 @@ type Client struct {
 	LoginClient                      string
 	BackchannelLogoutUri             string
 	BackchannelLogoutSessionRequired bool
+	Kind                             string
 }
 
 type ClientRole struct {
@@ -309,6 +310,38 @@ type SamlAssertion struct {
 	Provider      string
 	AssertionHash []byte
 	ExpiresAt     pgtype.Timestamptz
+}
+
+type SamlClient struct {
+	TenantID              string
+	ClientID              string
+	EntityID              string
+	AcsUrls               []string
+	DefaultAcs            string
+	NameIDFormat          string
+	Sign                  string
+	AttributeMap          []byte
+	RequiredRoles         []string
+	RequireSignedRequests bool
+	Certificates          []string
+	SessionSeconds        int32
+	MetadataUrl           string
+	MetadataReadAt        pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type SamlSigningKey struct {
+	TenantID    string
+	ID          pgtype.UUID
+	State       string
+	Certificate []byte
+	PrivateKey  []byte
+	NotAfter    pgtype.Timestamptz
+	PublishDays int32
+	CreatedAt   pgtype.Timestamptz
+	ActivatedAt pgtype.Timestamptz
+	RetiredAt   pgtype.Timestamptz
 }
 
 type Session struct {

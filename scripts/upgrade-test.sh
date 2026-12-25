@@ -200,6 +200,13 @@ jq -e --arg issuer "$issuer" '.issuer == $issuer and (.jwks_uri | startswith($is
   fail "the discovery document does not name the issuer"
 [[ "$(curl -fs "$(jq -er .jwks_uri <<< "$discovery")" | jq -S .)" == "$new_keys" ]] || fail "the keys of the discovery document differ"
 curl -fs "$base/readyz" > /dev/null || fail "not ready"
+
+# A SAML client (migration 00120) made by the current code, which the previous
+# release has to leave alone when it is started again (see the rollback below).
+curl -fs -H "Authorization: Bearer $manage" -H 'Content-Type: application/json' \
+  -d '{"id":"wiki","entity_id":"https://wiki.example.com/sp","acs_urls":["https://wiki.example.com/acs"],"default_acs":"https://wiki.example.com/acs"}' \
+  "$base/api/v1/tenants/acme/saml-clients" | jq -e '.id == "wiki"' > /dev/null || fail "a SAML client cannot be made"
+curl -fs "$issuer/saml/wiki/idp-metadata" | grep -q 'SingleSignOnService' || fail "the metadata of the SAML identity provider is not served"
 stop
 
 # Rolling back: the older release starts on the upgraded database and serves
@@ -208,5 +215,22 @@ echo "== Starting $previous again on the upgraded database"
 start "$work/tugra-previous" "$work/rollback.log"
 sign_in | jq -e .access_token > /dev/null || fail "sign-in does not work after the rollback"
 curl -fs -H "Authorization: Bearer $(management_token)" "$base/api/v1/tenants/acme" > /dev/null || fail "the tenant is gone after the rollback"
+
+# The previous release must not be able to change or remove a SAML client: it
+# does not know the kind, and the database refuses the write (trigger from
+# migration 00120). A release that knows SAML answers 404 for these routes.
+# Either way the client is intact afterwards.
+old_management="$(management_token)"
+code="$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $old_management" -H 'Content-Type: application/json' \
+  -d '{"grants":["client_credentials"]}' "$base/api/v1/tenants/acme/clients/wiki")"
+[[ "$code" != 2* ]] || fail "the previous release changed a SAML client (HTTP $code)"
+code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $old_management" "$base/api/v1/tenants/acme/clients/wiki")"
+[[ "$code" != 2* ]] || fail "the previous release deleted a SAML client (HTTP $code)"
+stop
+echo "== Starting the current code once more: the SAML client must be intact"
+start "$work/tugra-current" "$work/current2.log"
+curl -fs -H "Authorization: Bearer $(management_token)" "$base/api/v1/tenants/acme/saml-clients/wiki" |
+  jq -e '.entity_id == "https://wiki.example.com/sp" and (.acs_urls | length) == 1' > /dev/null || fail "the SAML client changed during the rollback"
+stop
 
 echo "OK: $previous -> $current_label"

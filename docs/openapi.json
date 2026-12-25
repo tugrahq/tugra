@@ -223,6 +223,14 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "description": "oidc for an application of OpenID Connect; saml for one that signs in with SAML, which the SAML routes manage and which has none of the settings of this body",
+            "enum": [
+              "oidc",
+              "saml"
+            ],
+            "type": "string"
+          },
           "locked": {
             "description": "the configuration file defines the client, so it cannot be changed or deleted here",
             "type": "boolean"
@@ -284,6 +292,7 @@
           "public",
           "management_api",
           "disabled",
+          "kind",
           "redirect_uris",
           "post_logout_redirect_uris",
           "scopes",
@@ -832,8 +841,9 @@
           "metadata_url": {
             "description": "SAML only: the https address of the metadata of the identity provider. It is fetched when the provider is saved and again before a sign-in once it is 12 hours old. Give this or metadata_xml; with neither, the stored metadata stays. The entity id of the identity provider, its single sign-on address (HTTP-Redirect binding) and its signing certificates (at most 5) are read from it",
             "maxLength": 1024,
+            "minLength": 1,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "pattern": "^https?://[\\x21-\\x7e]+$",
             "type": "string"
           },
           "metadata_xml": {
@@ -1648,6 +1658,42 @@
         ],
         "type": "object"
       },
+      "samlAttributeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "description": "the NameFormat of the attribute; basic if left out",
+            "enum": [
+              "basic",
+              "uri",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "friendly_name": {
+            "description": "an optional label",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "the name of the attribute in the assertion; each application reads another one (mail, email, a claim address, an OID)",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[\\x21-\\x7e]+$",
+            "type": "string"
+          },
+          "source": {
+            "description": "email, email_verified, name, username, roles (the role ids of the user, many values) or metadata.\u003ckey\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "name"
+        ],
+        "type": "object"
+      },
       "samlCertificateBody": {
         "additionalProperties": false,
         "properties": {
@@ -1663,6 +1709,422 @@
         "required": [
           "fingerprint"
         ],
+        "type": "object"
+      },
+      "samlClientBody": {
+        "additionalProperties": false,
+        "properties": {
+          "acs_urls": {
+            "description": "the only addresses that a response is sent to, POST binding; https; at most 5",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "attributes": {
+            "description": "what is released besides the name identifier; nothing if empty",
+            "items": {
+              "$ref": "#/components/schemas/samlAttributeBody"
+            },
+            "type": "array"
+          },
+          "certificates": {
+            "description": "PEM certificates of the application that verify its signed requests",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default_acs": {
+            "description": "one of acs_urls, used when the request names none",
+            "type": "string"
+          },
+          "disabled": {
+            "description": "an application that is turned off is unknown to the single sign-on service and to the metadata",
+            "type": "boolean"
+          },
+          "entity_id": {
+            "description": "what the application calls itself (the Issuer of its requests, the Audience of its assertions)",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "idp_entity_id": {
+            "description": "the entity id of Tugra for this tenant: the Issuer of the assertions",
+            "type": "string"
+          },
+          "idp_metadata_url": {
+            "description": "the metadata of Tugra for this application, with the certificates",
+            "type": "string"
+          },
+          "idp_sso_url": {
+            "description": "the single sign-on service of Tugra for this application; HTTP-Redirect binding only",
+            "type": "string"
+          },
+          "locked": {
+            "description": "the configuration file defines the client, so it cannot be changed or deleted here",
+            "type": "boolean"
+          },
+          "metadata_read_at": {
+            "description": "when the metadata was read",
+            "type": "string"
+          },
+          "metadata_url": {
+            "description": "where the metadata was fetched from; it is not fetched again by itself",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "name_id_format": {
+            "description": "persistent is the id of the user; emailAddress is the address, which has to be verified",
+            "enum": [
+              "persistent",
+              "emailAddress"
+            ],
+            "type": "string"
+          },
+          "require_signed_requests": {
+            "description": "the request has to be signed (HTTP-Redirect signature), with one of certificates",
+            "type": "boolean"
+          },
+          "required_roles": {
+            "description": "role ids; the user needs any one; every active user if empty; checked at every sign-in",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "session_seconds": {
+            "description": "the longest SessionNotOnOrAfter of an assertion, in seconds",
+            "type": "integer"
+          },
+          "sign": {
+            "description": "what is signed; with both the assertion is signed first, then the response",
+            "enum": [
+              "assertion",
+              "response",
+              "both"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "disabled",
+          "entity_id",
+          "acs_urls",
+          "default_acs",
+          "name_id_format",
+          "sign",
+          "attributes",
+          "required_roles",
+          "require_signed_requests",
+          "certificates",
+          "session_seconds",
+          "locked",
+          "idp_entity_id",
+          "idp_sso_url",
+          "idp_metadata_url"
+        ],
+        "type": "object"
+      },
+      "samlClientCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "acs_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/samlAttributeBody"
+            },
+            "type": "array"
+          },
+          "certificates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default_acs": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+            "type": "string"
+          },
+          "metadata_url": {
+            "description": "fetched once, now, through the egress rules of the installation; it fills entity_id, acs_urls, default_acs and certificates, which are then not given. Nothing fetches it again: a change at the application is a new request here",
+            "type": "string"
+          },
+          "metadata_xml": {
+            "description": "pasted metadata instead of metadata_url; read and not kept",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "name_id_format": {
+            "description": "persistent if left out",
+            "enum": [
+              "persistent",
+              "emailAddress"
+            ],
+            "type": "string"
+          },
+          "require_signed_requests": {
+            "type": "boolean"
+          },
+          "required_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "session_seconds": {
+            "description": "300 to 86400; 28800 (8 hours) if left out",
+            "type": "integer"
+          },
+          "sign": {
+            "description": "assertion if left out",
+            "enum": [
+              "assertion",
+              "response",
+              "both"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "samlClientInput": {
+        "additionalProperties": false,
+        "properties": {
+          "acs_urls": {
+            "items": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "pattern": "^https?://[\\x21-\\x7e]+$",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/samlAttributeBody"
+            },
+            "maxItems": 20,
+            "nullable": true,
+            "type": "array"
+          },
+          "certificates": {
+            "items": {
+              "maxLength": 16384,
+              "pattern": "^[\\x09\\x0a\\x0d\\x20-\\x7e]*$",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "default_acs": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^https?://[\\x21-\\x7e]+$",
+            "type": "string"
+          },
+          "disabled": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "entity_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^[\\x21-\\x7e]+$",
+            "type": "string"
+          },
+          "metadata_url": {
+            "description": "fetched once, now, through the egress rules of the installation; it fills entity_id, acs_urls, default_acs and certificates, which are then not given. Nothing fetches it again: a change at the application is a new request here",
+            "maxLength": 1024,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^https?://[\\x21-\\x7e]+$",
+            "type": "string"
+          },
+          "metadata_xml": {
+            "description": "pasted metadata instead of metadata_url; read and not kept",
+            "maxLength": 262144,
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+            "type": "string"
+          },
+          "name_id_format": {
+            "description": "persistent if left out",
+            "enum": [
+              "persistent",
+              "emailAddress",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "require_signed_requests": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "required_roles": {
+            "items": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "nullable": true,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "session_seconds": {
+            "description": "300 to 86400; 28800 (8 hours) if left out",
+            "maximum": 86400,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "sign": {
+            "description": "assertion if left out",
+            "enum": [
+              "assertion",
+              "response",
+              "both",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "samlClientList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/samlClientBody"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "samlKeyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "activatable_at": {
+            "description": "for a prepared key: the earliest activation",
+            "type": "string"
+          },
+          "activated_at": {
+            "type": "string"
+          },
+          "certificate": {
+            "description": "PEM",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "not_after": {
+            "type": "string"
+          },
+          "publish_days": {
+            "description": "for a prepared key: how many days it has to be published before it may be activated",
+            "type": "integer"
+          },
+          "retired_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "prepared keys are published and sign nothing; the active key signs; a retired key stays published for 30 days",
+            "enum": [
+              "prepared",
+              "active",
+              "retired"
+            ],
+            "type": "string"
+          },
+          "warning": {
+            "description": "the certificate ends within 60 days, or has ended; an application cannot sign in while the active one has ended",
+            "enum": [
+              "expires_soon",
+              "expired"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "certificate",
+          "not_after"
+        ],
+        "type": "object"
+      },
+      "samlKeyList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/samlKeyBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "samlPrepareInput": {
+        "additionalProperties": false,
+        "properties": {
+          "publish_days": {
+            "description": "how many days the new key is published before it may be activated, 1 to 90; 14 if left out. The metadata lists it at once, but only the active key signs, so an application that pinned the certificate needs this time",
+            "maximum": 90,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "secretBody": {
@@ -5043,6 +5505,568 @@
         ],
         "x-tugra-permission": "tugra:roles:write",
         "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/saml-clients": {
+      "get": {
+        "operationId": "listSAMLClients",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the previous page.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/samlClientList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the applications that sign in with SAML 2.0 (Tugra is their identity provider); the system realm has none",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:clients:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "post": {
+        "operationId": "createSAMLClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/samlClientCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/samlClientBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Register an application that signs in with SAML 2.0, from metadata (a fetched address or pasted XML) or by hand; the first one of a tenant makes its signing key",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:clients:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/saml-clients/{client}": {
+      "delete": {
+        "operationId": "deleteSAMLClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove a SAML client",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:clients:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "get": {
+        "operationId": "getSAMLClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/samlClientBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read a SAML client with the values that the application needs from Tugra",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:clients:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      },
+      "put": {
+        "operationId": "putSAMLClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/samlClientInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/samlClientBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replace the settings of a SAML client; metadata is read now and never again by itself, so an address or an entity id changes only by this call",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:clients:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/saml-signing-keys": {
+      "get": {
+        "operationId": "listSAMLKeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/samlKeyList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the SAML signing certificates of a tenant: the active one, the prepared one and the retired ones that are still published",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:settings:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/saml-signing-keys/activate": {
+      "post": {
+        "operationId": "activateSAMLKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Make the prepared key the one that signs; refused until it has been published for the days it was prepared with",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/saml-signing-keys/prepare": {
+      "post": {
+        "operationId": "prepareSAMLKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/samlPrepareInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/samlKeyBody"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Make the next signing key and publish it in the metadata; it signs nothing until it is activated",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/saml-signing-keys/prepared": {
+      "delete": {
+        "operationId": "dropSAMLKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete the prepared key, which has signed nothing",
+        "tags": [
+          "SAML clients"
+        ],
+        "x-tugra-permission": "tugra:settings:write",
+        "x-tugra-serializable": false,
         "x-tugra-system-only": false
       }
     },

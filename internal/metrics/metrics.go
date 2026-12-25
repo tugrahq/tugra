@@ -107,6 +107,13 @@ func (m *Metrics) ReportBackchannelQueue(depth func(context.Context) (int64, err
 	m.registry.MustRegister(queueCollector(depth))
 }
 
+// ReportSAMLSigningCertExpiry adds the seconds until the earliest end of an
+// active SAML signing certificate, negative once one has ended. seconds is asked
+// at every scrape; ok false (no tenant has a key) leaves the series out.
+func (m *Metrics) ReportSAMLSigningCertExpiry(seconds func(context.Context) (float64, bool, error)) {
+	m.registry.MustRegister(samlExpiryCollector(seconds))
+}
+
 // Handler serves the metrics.
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
@@ -362,5 +369,21 @@ func (c queueCollector) Collect(ch chan<- prometheus.Metric) {
 	// empty queue is not read from a zero.
 	if n, err := c(ctx); err == nil {
 		ch <- prometheus.MustNewConstMetric(queueDesc, prometheus.GaugeValue, float64(n))
+	}
+}
+
+// samlExpiryCollector reports how long the SAML signing certificates last.
+type samlExpiryCollector func(context.Context) (float64, bool, error)
+
+var samlExpiryDesc = prometheus.NewDesc("tugra_saml_signing_cert_expiry_seconds",
+	"Seconds until the earliest end of an active SAML signing certificate of any tenant; negative when one has ended.", nil, nil)
+
+func (samlExpiryCollector) Describe(ch chan<- *prometheus.Desc) { ch <- samlExpiryDesc }
+
+func (c samlExpiryCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if v, ok, err := c(ctx); err == nil && ok {
+		ch <- prometheus.MustNewConstMetric(samlExpiryDesc, prometheus.GaugeValue, v)
 	}
 }
