@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
@@ -31,6 +32,7 @@ import (
 	"github.com/tugrahq/tugra/internal/saml"
 	"github.com/tugrahq/tugra/internal/samlidp"
 	"github.com/tugrahq/tugra/internal/sso"
+	"github.com/tugrahq/tugra/internal/suspicious"
 	"github.com/tugrahq/tugra/internal/totp"
 )
 
@@ -564,4 +566,73 @@ func selfSigned(t *testing.T, key *rsa.PrivateKey) []byte {
 		t.Fatal(err)
 	}
 	return der
+}
+
+func TestSSOAttributeLimitsAndBadValues(t *testing.T) {
+	f := newSSO(t)
+	f.ep.Now = time.Now
+	f.update(func(c *directory.SAMLClient) {
+		c.Attributes = []directory.SAMLAttribute{{Source: directory.AttrName, Name: "cn"}, {Source: directory.AttrEmailVerified, Name: "verified"}}
+	})
+	_, cookies := f.session()
+	// A long value is cut at a character boundary, never in the middle of one.
+	if _, err := f.svc.Pool.Exec(ctx, `UPDATE users SET name = $1 WHERE id = $2`, strings.Repeat("é", 2000), f.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	id := saml.NewRequestID()
+	_, resp, _ := posted(t, f.get(query(t, id, wikiEntity, wikiACS, nil), cookies))
+	a, err := saml.Validate(f.settings(), resp, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Attributes["cn"][0]; len(got) > 2048 || len(got) < 2046 || !utf8.ValidString(got) || a.Attributes["verified"][0] != "true" {
+		t.Errorf("%d %v", len(got), a.Attributes["verified"])
+	}
+	// A value that XML cannot carry: no response, and the reason is in the audit log.
+	if _, err := f.svc.Pool.Exec(ctx, `UPDATE users SET name = E'Ada\x01' WHERE id = $1`, f.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.get(query(t, saml.NewRequestID(), wikiEntity, wikiACS, nil), cookies); w.Code != 403 || strings.Contains(w.Body.String(), "SAMLResponse") {
+		t.Errorf("%d", w.Code)
+	}
+	if !strings.Contains(strings.Join(f.failures(), " "), "bad_value") {
+		t.Errorf("%v", f.failures())
+	}
+}
+
+func TestSSOSessionWithASecondFactorAndLimits(t *testing.T) {
+	f := newSSO(t)
+	f.ep.Watch = suspicious.New(suspicious.Options{Pool: f.svc.Pool})
+	w := httptest.NewRecorder()
+	if _, err := f.sessions.EstablishFor(ctx, w, "acme", f.user.ID, sso.SignIn{AMR: []string{sso.Password, sso.MFA}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(query(t, saml.NewRequestID(), wikiEntity, wikiACS, nil), w.Result().Cookies()); !strings.Contains(got.Body.String(), "SAMLResponse") {
+		t.Errorf("a session with a second factor: %d", got.Code)
+	}
+	// Sign-in requests are counted: one source cannot store them without end.
+	limited := false
+	for range 200 {
+		if f.get(query(t, saml.NewRequestID(), wikiEntity, wikiACS, nil), nil).Code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Error("never limited")
+	}
+	// A stored request that cannot be read is refused.
+	out := httptest.NewRecorder()
+	f.ep.Continue(out, httptest.NewRequest(http.MethodPost, "/", nil), login.Completed{Tenant: "acme", IssuerURL: issuerURL, Request: login.Request{ClientID: "wiki", Data: []byte("%zz")}, Session: sso.Session{UserID: f.user.ID}})
+	if out.Code != 400 {
+		t.Errorf("%d", out.Code)
+	}
+	out = httptest.NewRecorder()
+	f.ep.Deny(out, httptest.NewRequest(http.MethodGet, "/", nil), "acme", login.Request{ClientID: "ghost", Data: []byte("saml_sso=1&acs=x")}, "", "")
+	if out.Code != 400 || strings.Contains(out.Body.String(), "SAMLResponse") {
+		t.Errorf("an unknown client: %d", out.Code)
+	}
+	if samlidp.IsRequest([]byte("%zz")) || samlidp.IsRequest([]byte("a=b")) {
+		t.Error("IsRequest")
+	}
 }

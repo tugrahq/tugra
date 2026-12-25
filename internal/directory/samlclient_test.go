@@ -294,3 +294,33 @@ func TestSAMLClientValidationErrors(t *testing.T) {
 		t.Errorf("a good client: %v", err)
 	}
 }
+
+func TestSAMLNameIDIsRecordedOncePerUserAndUniquePerClient(t *testing.T) {
+	pool, ada, _ := tenants(t)
+	if err := CreateSAMLClient(ctx, pool, "acme", samlSP("wiki"), SAMLOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := CreateUser(ctx, pool, "acme", NewUser{Profile: Profile{Username: "grace"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := SAMLNameID(ctx, pool, "acme", "wiki", ada, "ada@acme.com")
+	if err != nil || first != "ada@acme.com" {
+		t.Fatalf("%q %v", first, err)
+	}
+	// The same user gets the first value, whatever the address is now.
+	if again, err := SAMLNameID(ctx, pool, "acme", "wiki", ada, "ada.l@acme.com"); err != nil || again != "ada@acme.com" {
+		t.Errorf("%q %v", again, err)
+	}
+	// Another user may not get an identifier that was given to somebody else.
+	if _, err := SAMLNameID(ctx, pool, "acme", "wiki", other.ID, "ada@acme.com"); !errors.Is(err, ErrNameIDTaken) {
+		t.Errorf("%v", err)
+	}
+	if got, err := SAMLNameID(ctx, pool, "acme", "wiki", other.ID, "grace@acme.com"); err != nil || got != "grace@acme.com" {
+		t.Errorf("%q %v", got, err)
+	}
+	pool.Close()
+	if _, err := SAMLNameID(ctx, pool, "acme", "wiki", ada, "x@y.z"); err == nil || errors.Is(err, ErrNameIDTaken) {
+		t.Errorf("%v", err)
+	}
+}

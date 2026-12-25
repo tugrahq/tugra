@@ -235,3 +235,28 @@ func TestPasskeyPageRunsOnlyItsOwnScript(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderAutoPostLimitsTheFormAndTheScript(t *testing.T) {
+	tmpl := page.MustParse(`{{define "content"}}<form id="post-form" method="post" action="{{.}}"></form>{{end}}`)
+	w := httptest.NewRecorder()
+	if !tmpl.RenderAutoPost(w, http.StatusOK, "Signing in", "https://app.example.com/acs", "https://app.example.com/acs") {
+		t.Fatal("not rendered")
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	sum := sha256.Sum256([]byte(page.AutoSubmitScript))
+	if !strings.Contains(csp, "form-action https://app.example.com") || !strings.Contains(csp, "script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") ||
+		strings.Contains(csp, "unsafe-inline") || !strings.Contains(w.Body.String(), "<script>"+page.AutoSubmitScript+"</script>") {
+		t.Errorf("%q\n%s", csp, w.Body.String())
+	}
+	for _, bad := range []string{"", "/acs", "javascript:alert(1)", "ftp://a.example.com/x", "https://", "%zz"} {
+		w := httptest.NewRecorder()
+		if tmpl.RenderAutoPost(w, http.StatusOK, "x", "", bad) || w.Body.Len() != 0 {
+			t.Errorf("rendered for %q", bad)
+		}
+	}
+	failing := page.MustParse(`{{define "content"}}{{.Missing.Field}}{{end}}`)
+	w = httptest.NewRecorder()
+	if !failing.RenderAutoPost(w, http.StatusOK, "x", struct{ Missing *struct{ Field string } }{}, "https://a.example.com/") || w.Code != http.StatusInternalServerError {
+		t.Errorf("a template that fails: %d", w.Code)
+	}
+}
