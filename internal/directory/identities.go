@@ -409,6 +409,27 @@ func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 	if _, err := q.ClearUnverifiedAccount(ctx, dbgen.ClearUnverifiedAccountParams{TenantID: tenant, ID: id}); err != nil {
 		return err
 	}
+	return dropSecondFactors(ctx, q, tenant, id)
+}
+
+// dropCredentials removes what somebody who made an account with an address
+// that was not verified may hold, other than the password, which the caller
+// clears: sessions and tokens, second factors, passkeys, links that were
+// mailed, and the identities that are linked to the account. The user row is
+// locked.
+func dropCredentials(ctx context.Context, q *dbgen.Queries, tenant string, id pgtype.UUID) error {
+	if err := dropSecondFactors(ctx, q, tenant, id); err != nil {
+		return err
+	}
+	if err := revokePersonalTokens(ctx, q, tenant, id); err != nil {
+		return err
+	}
+	return q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenant, UserID: id})
+}
+
+// dropSecondFactors ends the sessions of the user and removes the second
+// factors, the passkeys and the one-time tokens.
+func dropSecondFactors(ctx context.Context, q *dbgen.Queries, tenant string, id pgtype.UUID) error {
 	if err := EndSessions(ctx, q, tenant, id); err != nil {
 		return err
 	}

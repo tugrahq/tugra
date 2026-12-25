@@ -476,6 +476,16 @@ The rule: when an identity is linked to an account whose `email_verified` is fal
 
 The person can set a password later with the password reset, which a verified address allows. The audit event `identity.link` records `email_verified_before: false`, `password_cleared`, and `sessions_ended`, and the user gets the security notice for ended sessions that exists today when the tenant has it on. A linking to an account with a verified address does none of this: whoever verified that address held it.
 
+#### SCIM follows the same rule
+
+The tenant setting `scim_email_verified` (`off` by default) lets an administrator say that the identity source is authoritative for addresses. With `on`, an address that SCIM creates or changes is marked verified. This is a second way to verify an address that nobody proved to Tugra, so the takeover rule applies to it, and it is not weaker than the social one:
+
+- SCIM never adopts an account by creating: a `POST` with an address that a user holds is `409 uniqueness`. A source that wants to manage an account that exists finds it with the filter and writes it by id.
+- When a write marks an address verified that was **not** verified before, and the user is `active` or `suspended` (so they may hold a password or sessions), the same transaction does what the link of an identity does: the password is removed, all sessions and refresh tokens end, the second factors, enrolment codes, passkeys, unused one-time tokens and queued mails with a link go. It also removes the personal access tokens and the linked identities of the user, which a person can set up on an unverified account too. An `active` user then becomes `invited` and gets an invitation, because nothing is left to sign in with. A suspended user who is made active again goes through the same, and is invited.
+- An `invited` user holds nothing (no password, no session), so the address is only marked verified and the invitation stays valid. A user whose address was already verified, and who gets another one from the source, keeps everything: the source says that the new address is theirs.
+- The audit event `user.update` has `email_verified_by_source`, `email_verified_before` and `account_cleaned`.
+- The setting is not retroactive. An address becomes verified at the next write of that user through SCIM, which an identity source does for every user on a full sync. An administrator who does not want the clean-up for an account that is in use verifies its address first with the management API.
+
 What this does not cover: a provider account that was **not** verified to its real owner (the provider's own flaw) and an address that changed hands at the provider (a person who later gets the same address at the provider gets a different `sub`, and links by email only if the first account was never linked). The second case is the reason that a known `sub` always wins over the address. It is listed in the risks.
 
 ### Sign-up and the default of `allow_sign_up`

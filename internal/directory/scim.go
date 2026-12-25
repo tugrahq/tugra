@@ -105,7 +105,10 @@ func externalText(s string) (pgtype.Text, error) {
 }
 
 // CreateSCIMUser adds a user that an identity source provisions. The user has
-// no password: an active one is invited, an inactive one is suspended.
+// no password: an active one is invited, an inactive one is suspended. The
+// address counts as verified if the tenant setting scim_email_verified is on,
+// and the answer says whether it does. An address that a user holds already is
+// ErrIdentifierTaken: SCIM never takes over an account that exists.
 func CreateSCIMUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, profile Profile, externalID string, active bool) (User, error) {
 	fields, err := profile.fields()
 	if err != nil {
@@ -119,8 +122,13 @@ func CreateSCIMUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, pr
 	if !active {
 		state = stateSuspended
 	}
+	verified, err := SCIMEmailVerified(ctx, pool, tenantID)
+	if err != nil {
+		return User{}, err
+	}
 	row, err := dbgen.New(pool).CreateSCIMUser(ctx, dbgen.CreateSCIMUserParams{
 		TenantID: tenantID, Email: fields.email, Username: fields.username, Name: fields.name, ExternalID: external, State: state,
+		EmailVerified: verified && fields.email.Valid,
 	})
 	if err != nil {
 		return User{}, translate(err)
@@ -134,6 +142,15 @@ type SCIMChange struct {
 	Before, After User
 	// EmailChanged says that the address is another one.
 	EmailChanged bool
+	// EmailVerified says that this change marked the address verified, because
+	// the tenant trusts the identity source for it.
+	EmailVerified bool
+	// AccountCleaned says that the address was not verified before and the user
+	// could sign in or had signed in: the password, the sessions, the second
+	// factors, the passkeys, the linked identities and the tokens of the user
+	// were removed (the rule against pre-registration takeover). An active user
+	// is invited again.
+	AccountCleaned bool
 }
 
 // UpdateSCIMUser replaces the profile and the external id of a user, and makes
@@ -141,6 +158,11 @@ type SCIMChange struct {
 // email address ends the unused one-time tokens of the user, like UpdateUser. A
 // suspension ends the sessions, like SetState. A user who is made active again
 // is active if they can sign in and invited if they cannot.
+//
+// If the tenant setting scim_email_verified is on, the address of the user is
+// verified afterwards. An account whose address was not verified before is
+// cleaned first, as when an identity is linked to it: the person who made it
+// may know the password. See docs/decisions.md.
 func UpdateSCIMUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id pgtype.UUID, profile Profile, externalID string, active bool) (SCIMChange, error) {
 	fields, err := profile.fields()
 	if err != nil {
@@ -178,6 +200,9 @@ func UpdateSCIMUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id
 				return err
 			}
 		}
+		if err := verifySCIMEmail(ctx, q, tenantID, before, &row, &change); err != nil {
+			return err
+		}
 		switch {
 		case !active && before.State != stateSuspended:
 			err = changeState(ctx, q, tenantID, id, stateSuspended)
@@ -203,4 +228,63 @@ func UpdateSCIMUser(ctx context.Context, pool *pgxpool.Pool, tenantID string, id
 		return SCIMChange{}, translate(err)
 	}
 	return change, nil
+}
+
+// verifySCIMEmail marks the address of the user verified if the tenant trusts
+// the identity source. before is the user as it was, row is the user after the
+// change and is updated. An address that was not verified before comes with an
+// account that somebody else may have made, so the account is cleaned too.
+// A user who is only invited holds nothing: no password, no session, and the
+// invitation stays valid.
+func verifySCIMEmail(ctx context.Context, q *dbgen.Queries, tenantID string, before dbgen.User, row *dbgen.User, change *SCIMChange) error {
+	setting, err := q.TenantSettings(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if SCIMEmailVerifiedPolicy(setting.ScimEmailVerified) != SCIMEmailVerifiedOn || !row.Email.Valid || row.EmailVerified {
+		return nil
+	}
+	clean := !before.EmailVerified && before.State != stateInvited
+	verified, err := q.VerifySCIMEmail(ctx, dbgen.VerifySCIMEmailParams{TenantID: tenantID, ID: row.ID, Clear: clean})
+	if err != nil {
+		return err
+	}
+	*row = verified
+	change.EmailVerified = true
+	if !clean {
+		return nil
+	}
+	if err := dropCredentials(ctx, q, tenantID, row.ID); err != nil {
+		return err
+	}
+	change.AccountCleaned = true
+	if row.State == stateActive {
+		// Nothing is left to sign in with. The invitation is how the person
+		// chooses a password.
+		if err := changeState(ctx, q, tenantID, row.ID, stateInvited); err != nil {
+			return err
+		}
+		row.State = stateInvited
+	}
+	return nil
+}
+
+// GroupRef is a role that a user holds, as the groups attribute of SCIM shows it.
+type GroupRef struct{ ID, Name string }
+
+// SCIMUserGroups returns the roles that each of the users holds, by user id, in
+// the order of the role ids.
+func SCIMUserGroups(ctx context.Context, pool *pgxpool.Pool, tenantID string, users []pgtype.UUID) (map[pgtype.UUID][]GroupRef, error) {
+	out := make(map[pgtype.UUID][]GroupRef, len(users))
+	if len(users) == 0 {
+		return out, nil
+	}
+	rows, err := dbgen.New(pool).SCIMUserRoles(ctx, dbgen.SCIMUserRolesParams{TenantID: tenantID, UserIds: users})
+	if err != nil {
+		return nil, translate(err)
+	}
+	for _, r := range rows {
+		out[r.UserID] = append(out[r.UserID], GroupRef{ID: r.RoleID, Name: r.Name})
+	}
+	return out, nil
 }

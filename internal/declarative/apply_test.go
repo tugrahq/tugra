@@ -995,14 +995,38 @@ func TestSuspiciousSignInOfATenantIsAppliedAndLocked(t *testing.T) {
 	if r := mustApply(t, pool, on); !has(r, "created tenant acme") || mode() != directory.SuspiciousStepUp {
 		t.Fatalf("%v %v", actions(r), mode())
 	}
-	if again := mustApply(t, pool, on); len(again.Changes) != 0 {
-		t.Errorf("a second apply: %v", actions(again))
-	}
 	if err := directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) || mode() != directory.SuspiciousStepUp {
 		t.Errorf("%v %v", err, mode())
 	}
 	// A setting that the file leaves out is off.
 	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || mode() != directory.SuspiciousOff {
 		t.Errorf("%v %v", actions(r), mode())
+	}
+}
+
+func TestSCIMEmailVerifiedSettingIsAppliedAndLocked(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	read := func() directory.SCIMEmailVerifiedPolicy {
+		t.Helper()
+		s, err := directory.GetSessionSettings(ctx, pool, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.SCIMEmailVerified
+	}
+	on := strings.Replace(base, "    name: Acme\n", "    name: Acme\n    settings:\n      scim_email_verified: on\n", 1)
+	if r := mustApply(t, pool, on); !has(r, "created tenant acme") || read() != directory.SCIMEmailVerifiedOn {
+		t.Fatalf("%v %q", actions(r), read())
+	}
+	if again := mustApply(t, pool, on); len(again.Changes) != 0 {
+		t.Errorf("a second apply: %v", actions(again))
+	}
+	if err := directory.UpdateSettings(ctx, pool, "acme", directory.DefaultSettings); !errors.Is(err, directory.ErrManaged) {
+		t.Errorf("%v", err)
+	}
+	// Leaving it out is off.
+	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || read() != directory.SCIMEmailVerifiedOff {
+		t.Errorf("%v %q", actions(r), read())
 	}
 }

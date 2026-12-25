@@ -60,6 +60,7 @@ function Sections(props: { ctx: Context; settings: TenantSettings; canWrite: boo
       <SwitchSection {...common} {...accountSwitch} />
       <SwitchSection {...common} {...permissionsSwitch} />
       {ctx.tenant !== "system" && <SwitchSection {...common} {...personalTokensSwitch} />}
+      {ctx.tenant !== "system" && <SwitchSection {...common} {...scimEmailSwitch} />}
       {ctx.caller.system && <KeySection tenant={ctx.tenant} />}
     </>
   );
@@ -504,7 +505,7 @@ function PillValue(props: { on: boolean; word: string; help: string }) {
 
 interface SwitchKind {
   title: string;
-  name: "securityNotices" | "accountPage" | "tokenPermissions" | "personalTokens";
+  name: "securityNotices" | "accountPage" | "tokenPermissions" | "personalTokens" | "scimEmailVerified";
   /** What the setting does, for each value. */
   help: Record<Switch, string>;
   /** Added to the value line for the system realm, if it differs. */
@@ -545,6 +546,15 @@ export const personalTokensSwitch: SwitchKind = {
   help: {
     on: "Users can make tokens on their account page for scripts and tools. A token never gives more than its user may do. The longest life and what a password change does to tokens are set through the API or the configuration file.",
     off: "Users cannot make personal access tokens, and tokens that exist are refused.",
+  },
+};
+
+export const scimEmailSwitch: SwitchKind = {
+  title: "SCIM email verified",
+  name: "scimEmailVerified",
+  help: {
+    on: "An email address that SCIM creates or changes counts as verified, because your identity source is authoritative for it. A user who was active with an unverified address has the password, sessions and second factors removed first.",
+    off: "An address that SCIM provisions stays unverified until the user proves it with the link in the invitation or an email.",
   },
 };
 

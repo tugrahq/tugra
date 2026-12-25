@@ -55,10 +55,10 @@ Access tokens last 10 minutes. An identity source that can fetch a token with th
 
 In answers, `userName` is the username if the user has one, otherwise the email address.
 
-- A user that SCIM creates has no password and an email address that is **not verified**. The user is `invited`, and gets the invitation email if the tenant has [SMTP](../installation.md#email-smtp) set up. The user sets a password from the link, or signs in with Google or Apple if the address matches.
+- A user that SCIM creates has no password and an email address that is **not verified**, unless the tenant sets [email verified by the source](#email-verified-by-the-source). The user is `invited`, and gets the invitation email if the tenant has [SMTP](../installation.md#email-smtp) set up. The user sets a password from the link, or signs in with Google or Apple if the address matches.
 - A user that is made active again is `active` if they can sign in, and `invited` (with a new invitation) if they cannot.
 - `DELETE` does what the management API does: the user is anonymised, loses sessions and role assignments, and stays out of every list. The same user name and external id can be used again.
-- A change of the email address through SCIM makes the new address unverified and invalidates the links that were sent to the old one.
+- A change of the email address through SCIM makes the new address unverified (unless the tenant sets [email verified by the source](#email-verified-by-the-source)) and invalidates the links that were sent to the old one.
 
 ## How groups map
 
@@ -70,7 +70,21 @@ A group is a role. Its `id` is the id of the role, and `members[].value` is the 
 - Changing the members gives the role to users, or takes it from them. A member has to be a user of the tenant who is not deleted (`400` otherwise). `add`, `remove` (with a filter such as `members[value eq "..."]`, or with the members in the value, as Entra sends it) and `replace` all work; deleting a user takes the roles from them.
 - The escalation rules apply: a role that holds a `tugra:` permission that the client lacks cannot be renamed, deleted or given to anyone, and a user who holds such a permission cannot be added or removed. Both are `403`, with a `denied` event in the audit log.
 - Reading a role needs `tugra:scim:read` only, so the client sees the members of every role of the tenant.
-- The `groups` attribute of a user is not served. Read the groups to see who holds which role.
+- The `groups` attribute of a user is served and read only: it lists the roles that the user holds, with `value` (the id of the role), `display` (its name), `$ref` and `type` `direct`. It is in `GET /Users` and in each user that a write returns. A `groups` in a `PUT` or a `PATCH` is ignored; change the roles of a user through the group, as its members.
+- `externalId` of a group is accepted and ignored: a role has no external id.
+
+## Email verified by the source
+
+By default the address of a user that SCIM provisions is not verified, so the user proves it with the link of the invitation. If your identity source is authoritative for addresses (it only holds addresses that people proved), set the tenant setting `scim_email_verified` to `on`, in the management API (`PUT /tenants/{tenant}/settings`), the admin panel under Settings, or the configuration file (`settings.scim_email_verified`, see [the configuration file](../declarative-config.md#scim-email-verified)). With `on`:
+
+- A user that SCIM creates with an address has it verified. The user is still `invited` and chooses a password from the invitation, or signs in with Google or Apple, which then links without any clean-up.
+- A write that gives an existing user an address (a new one, or the same one again) marks it verified. A user without an address has nothing to verify.
+- Tugra does not trust an account that somebody else may have made. If the address of an `active` or `suspended` user was **not** verified before, the write first removes their password, sessions, second factors, passkeys, personal access tokens and linked identities, makes the user `invited` and sends an invitation (the rule against [pre-registration takeover](../decisions.md#pre-registration-takeover), the same as when a Google account is linked). A user whose address was verified keeps everything, also when the source changes the address. To avoid the clean-up for an account that is in use, verify its address first through the management API.
+- A user is never merged: `POST` with an address that a user holds is `409`.
+- Only SCIM sets it. The setting is not retroactive: an address is verified at the next write of that user, which most sources do on every sync. Turning it off does not unverify anything.
+- The audit event `user.update` has `email_verified_by_source`, `email_verified_before` and `account_cleaned`. The event `user.create` has `email_verified`.
+
+`phoneNumbers` stays ignored. A number that a source sends would be unverified anyway, and a missing attribute cannot be told from a number to remove, so Tugra leaves numbers to the users, see [phone numbers](sms.md).
 
 ## Microsoft Entra ID
 

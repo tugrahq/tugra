@@ -79,6 +79,8 @@ export interface TenantSettings {
   personalTokenPasswordChange: "revoke" | "keep";
   /** What to do with a sign-in from an unseen network or browser. */
   suspiciousSignIn: SuspiciousPolicy;
+  /** An email address that SCIM provisions counts as verified. Off by default, and has no effect for the system realm. */
+  scimEmailVerified: Switch;
   claims: string[];
   pageTitle: string;
   /** As the server sent it. It is shown only after `safeLogo` has accepted it. */
@@ -105,6 +107,7 @@ export function readSettings(o: Raw): TenantSettings {
     personalTokenMaxDays: typeof o.personal_access_token_max_days === "number" ? Math.trunc(o.personal_access_token_max_days) : 365,
     personalTokenPasswordChange: text(o, "personal_access_token_password_change") === "keep" ? "keep" : "revoke",
     suspiciousSignIn: suspiciousOf(text(o, "suspicious_sign_in")),
+    scimEmailVerified: text(o, "scim_email_verified") === "on" ? "on" : "off",
     claims: strings(o, "token_metadata_claims"),
     pageTitle: text(o, "page_title"),
     logo: text(o, "logo"),
@@ -139,6 +142,7 @@ export function settingsBody(current: TenantSettings, patch: Partial<TenantSetti
   body.personal_access_token_max_days = s.personalTokenMaxDays;
   body.personal_access_token_password_change = s.personalTokenPasswordChange;
   body.suspicious_sign_in = s.suspiciousSignIn;
+  body.scim_email_verified = s.scimEmailVerified;
   if (s.pageTitle !== "") {
     body.page_title = s.pageTitle;
   }

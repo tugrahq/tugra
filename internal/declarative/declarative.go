@@ -282,6 +282,7 @@ type rawSettings struct {
 	PersonalAccessTokens              *string `yaml:"personal_access_tokens"`
 	PersonalAccessTokenMaxDays        *int    `yaml:"personal_access_token_max_days"`
 	PersonalAccessTokenPasswordChange *string `yaml:"personal_access_token_password_change"`
+	SCIMEmailVerified                 *string `yaml:"scim_email_verified"`
 
 	SuspiciousSignIn *string `yaml:"suspicious_sign_in"`
 
@@ -776,6 +777,10 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	if s.SuspiciousSignIn != nil {
 		v.check(path+".suspicious_sign_in", directory.ValidSuspiciousSignInPolicy(directory.SuspiciousSignInPolicy(*s.SuspiciousSignIn)))
 		out.SuspiciousSignIn = directory.SuspiciousSignInPolicy(*s.SuspiciousSignIn)
+	}
+	if s.SCIMEmailVerified != nil {
+		v.check(path+".scim_email_verified", directory.ValidSCIMEmailVerifiedPolicy(directory.SCIMEmailVerifiedPolicy(*s.SCIMEmailVerified)))
+		out.SCIMEmailVerified = directory.SCIMEmailVerifiedPolicy(*s.SCIMEmailVerified)
 	}
 	for _, f := range []struct {
 		key string

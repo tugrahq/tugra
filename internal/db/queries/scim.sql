@@ -1,6 +1,8 @@
 -- name: CreateSCIMUser :one
-INSERT INTO users (tenant_id, email, username, name, external_id, state)
-VALUES (@tenant_id, @email, @username, @name, @external_id, @state)
+-- email_verified is true when the tenant trusts the identity source for the
+-- address, and the user has one.
+INSERT INTO users (tenant_id, email, username, name, external_id, state, email_verified)
+VALUES (@tenant_id, @email, @username, @name, @external_id, @state, @email_verified)
 RETURNING *;
 
 -- name: UpdateSCIMUser :one
@@ -65,3 +67,18 @@ SELECT ur.role_id, ur.user_id FROM user_roles ur
 JOIN users u ON u.tenant_id = ur.tenant_id AND u.id = ur.user_id
 WHERE ur.tenant_id = @tenant_id AND ur.role_id = ANY(@role_ids::text[]) AND u.state <> 'deleted'
 ORDER BY ur.role_id COLLATE "C", ur.user_id;
+
+-- name: VerifySCIMEmail :one
+-- The tenant trusts the identity source for the address. clear is set when the
+-- address was not verified before: whoever made the account may know its
+-- password, so the password goes with it.
+UPDATE users SET email_verified = true, password_hash = CASE WHEN @clear::boolean THEN NULL ELSE password_hash END, updated_at = now()
+WHERE tenant_id = @tenant_id AND id = @id AND state <> 'deleted' AND email IS NOT NULL
+RETURNING *;
+
+-- name: SCIMUserRoles :many
+-- The roles that the users hold, with their names, for the groups attribute.
+SELECT ur.user_id, ur.role_id, r.name FROM user_roles ur
+JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id
+WHERE ur.tenant_id = @tenant_id AND ur.user_id = ANY(@user_ids::uuid[])
+ORDER BY ur.user_id, ur.role_id COLLATE "C";
