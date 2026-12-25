@@ -327,7 +327,7 @@ type createClientBody struct {
 	ID            string   `json:"id" rule:"role_id"`
 	Name          string   `json:"name,omitempty" rule:"name"`
 	Audience      string   `json:"audience,omitempty" rule:"audience"`
-	Grants        []string `json:"grants" item:"grant"`
+	Grants        []string `json:"grants" item:"grant" optional:"yes" doc:"a client without grants can do nothing yet; the same as an empty list"`
 	Public        bool     `json:"public,omitempty"`
 	ManagementAPI bool     `json:"management_api,omitempty"`
 	Disabled      bool     `json:"disabled,omitempty"`

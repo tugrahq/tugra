@@ -64,7 +64,10 @@ SCHEMA_CANNOT_SAY = {
     "PUT /tenants/{tenant}/settings": "the idle lifetimes may not be longer than the maximum ones: two fields depend on each other",
     "PUT /tenants/{tenant}/smtp": "a password needs a username, and only the system takes allowed_sender_domains",
     "PUT /tenants/{tenant}/identity-providers/{provider}": "a new client id needs its secret, Google takes no team id and no key, Apple needs a team id, a key id and a key that parses, the roles of default_roles have to exist in the tenant, and the system realm has no providers",
-    # Added 2026-12-25, issue #262: operations that came after the review above.
+    # Added 2026-12-25, issues #262 and #391: operations that came after the review above.
+    "POST /tenants/{tenant}/saml-clients": "metadata_url or metadata_xml excludes entity_id, acs_urls, default_acs and certificates (two sources that are not mixed), default_acs has to be one of acs_urls, a certificate has to parse as an X.509 certificate (the schema has only its characters), require_signed_requests needs a certificate, and the roles have to be role ids that fit",
+    "PUT /tenants/{tenant}/saml-clients/{client}": "the same rules between the fields of a SAML client",
+    "POST /tenants/{tenant}/saml-signing-keys/activate": "a prepared key may be activated only after its publish days have passed, which depends on the time and on the state of the tenant and not on the request (it has no body)",
     "PUT /tenants/{tenant}/ldap": "a bind DN has to be a distinguished name, and the filter and the base have to parse",
     "POST /tenants/{tenant}/clients/{client}/secrets": "a public client has no secrets, which depends on the client and not on the request",
     "PUT /tenants/{tenant}/clients/{client}/roles/{role}": "a public client has no roles, which depends on the client and not on the request",
@@ -118,17 +121,17 @@ def _mutated_path_tenant(case):
     return name == "tenant" and str(getattr(where, "value", where)) == "path"
 
 
-ZERO_IS_DEFAULT = ("expires_in_seconds", "invitation_ttl_seconds")
+ZERO_IS_DEFAULT = ("expires_in_seconds", "invitation_ttl_seconds", "sso_idle_seconds", "sso_max_seconds")
 
 
 def _only_zero_integer(case):
     """True if the body of the negative case holds the integer 0 in a field that reads 0 as "the default".
 
     Schemathesis calls that 0 "Incorrect type" when its type mutation picked
-    it, although 0 is an integer (invitation_ttl_seconds of PUT .../settings,
-    expires_in_seconds of POST .../invitations; the server answers 2xx for the
+    it, although 0 is an integer (invitation_ttl_seconds, sso_idle_seconds and
+    sso_max_seconds of PUT .../settings, expires_in_seconds of POST .../invitations; the server answers 2xx for the
     value, as the document of both fields says: none means the default).
-    Any other mutation is still checked. Reviewed 2026-12-25.
+    Any other mutation is still checked. Reviewed 2026-12-25, issue #391.
     """
     body = case.body if isinstance(case.body, dict) else {}
     phase = getattr(getattr(case, "meta", None), "phase", None)

@@ -187,8 +187,12 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 		}
 		for i := 0; i < len(fields); i++ {
 			if fields[i].Anonymous {
+				// The request that embeds another request (samlClientCreate
+				// adds an id to samlClientInput) keeps the rules of the
+				// embedded fields: only the type that has no rule of its own is
+				// an answer.
 				for f := range fields[i].Type.Fields() {
-					answers[f.Name] = true
+					answers[f.Name] = !isRequest
 				}
 				fields = slices.Concat(fields[:i], slices.Collect(fields[i].Type.Fields()), fields[i+1:])
 				i--
@@ -232,7 +236,10 @@ func schemaOf(t reflect.Type, schemas map[string]any) map[string]any {
 					for _, v := range list {
 						values = append(values, v)
 					}
-					prop["enum"] = append(values, nil)
+					// The empty string is the empty value as well (Go reads a
+					// left out string and "" the same), so a value of the enum
+					// may also be "".
+					prop["enum"] = append(values, "", nil)
 				}
 			}
 			if item := f.Tag.Get("item"); item != "" && !answers[f.Name] {

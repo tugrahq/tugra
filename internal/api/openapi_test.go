@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,4 +131,42 @@ func TestOpenAPIUsesOnlyTheKeywordsOfVersion3_0(t *testing.T) {
 		}
 	}
 	walk("", doc, false)
+}
+
+// A request that embeds another request keeps the rules of the embedded
+// fields (the SAML client of a create adds an id to the input of an update), and
+// grants of a new client may be left out, as the server reads them.
+func TestOpenAPIRequestRulesAndOptionalGrants(t *testing.T) {
+	raw, err := api.OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string                  `json:"required"`
+				Properties map[string]map[string]any `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"samlClientCreate", "samlClientInput"} {
+		schema, ok := doc.Components.Schemas[name]
+		if !ok {
+			continue
+		}
+		if schema.Properties["entity_id"]["minLength"] != float64(1) || schema.Properties["certificates"]["maxItems"] == nil {
+			t.Errorf("%s lost the rules of its fields: %v", name, schema.Properties["entity_id"])
+		}
+	}
+	create := doc.Components.Schemas["samlClientCreate"]
+	if create.Properties["entity_id"]["minLength"] != float64(1) {
+		t.Errorf("samlClientCreate has no rule for entity_id: %v", create.Properties["entity_id"])
+	}
+	clients := doc.Components.Schemas["createClientBody"]
+	if slices.Contains(clients.Required, "grants") || clients.Properties["grants"]["nullable"] != true {
+		t.Errorf("grants of a new client are not optional: required %v", clients.Required)
+	}
 }
