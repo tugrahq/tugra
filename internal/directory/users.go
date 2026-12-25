@@ -134,30 +134,24 @@ func ResetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID, token, sec
 			return onetime.ErrInvalid
 		}
 		before, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenantID, ID: id})
+		if err == nil {
+			row, err = q.ResetUserPassword(ctx, dbgen.ResetUserPasswordParams{TenantID: tenantID, ID: id, PasswordHash: text(hash), AddressHash: used.Data})
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return onetime.ErrInvalid
 		}
 		if err != nil {
 			return err
-		}
-		row, err = q.ResetUserPassword(ctx, dbgen.ResetUserPasswordParams{TenantID: tenantID, ID: id, PasswordHash: text(hash), AddressHash: used.Data})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return onetime.ErrInvalid
-		}
-		if err != nil {
-			return err
-		}
-		if !before.EmailVerified {
-			// The link verified the address. Whoever made the account before that
-			// keeps nothing but what the new password gives the person who holds it.
-			if err := dropCredentials(ctx, q, tenantID, id); err != nil {
-				return err
-			}
 		}
 		if err := revokePersonalTokensOnPasswordChange(ctx, q, tenantID, id); err != nil {
 			return err
 		}
-		return EndSessions(ctx, q, tenantID, id)
+		if before.EmailVerified {
+			return EndSessions(ctx, q, tenantID, id)
+		}
+		// The link verified the address. Whoever made the account before that
+		// keeps nothing but what the new password gives the person who holds it.
+		return dropCredentials(ctx, q, tenantID, id)
 	})
 	if err != nil {
 		return User{}, err
