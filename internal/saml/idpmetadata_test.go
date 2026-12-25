@@ -70,7 +70,6 @@ func TestBuildIdPMetadataEscapesAndParses(t *testing.T) {
 	}
 }
 
-// FuzzParseSPMetadata does the same for the metadata of an application.
 // An assertion consumer service without an address was accepted, with an empty
 // default (found by the fuzz job).
 func TestParseSPMetadataRefusesAnEmptyAddress(t *testing.T) {
@@ -81,6 +80,7 @@ func TestParseSPMetadataRefusesAnEmptyAddress(t *testing.T) {
 	}
 }
 
+// FuzzParseSPMetadata does the same for the metadata of an application.
 func FuzzParseSPMetadata(f *testing.F) {
 	i := samltest.New(f, "x")
 	f.Add(spDoc(f, "https://a/sp", `<md:AssertionConsumerService index="0" Binding="`+saml.BindingPost+`" Location="https://a/acs"/>`, i.Cert.Raw))
@@ -92,4 +92,44 @@ func FuzzParseSPMetadata(f *testing.F) {
 			t.Fatalf("accepted an incomplete description: %+v", m)
 		}
 	})
+}
+
+func TestParseSPMetadataOddDocuments(t *testing.T) {
+	i := samltest.New(t, "x")
+	post := saml.BindingPost
+	one := `<md:AssertionConsumerService index="0" Binding="` + post + `" Location="https://a.example/acs"/>`
+	// Two equal addresses are one; an encryption key is not a signing key.
+	doc := spDoc(t, "e", one+`<md:AssertionConsumerService index="1" Binding="`+post+`" Location="https://a.example/acs"/>`, i.Cert.Raw)
+	doc = strings.Replace(doc, `</md:SPSSODescriptor>`, `<md:KeyDescriptor use="encryption"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>`+base64.StdEncoding.EncodeToString(i.Cert.Raw)+`</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor></md:SPSSODescriptor>`, 1)
+	m, err := saml.ParseSPMetadata([]byte(doc), time.Now())
+	if err != nil || len(m.ACSURLs) != 1 || len(m.Certificates) != 1 {
+		t.Fatalf("%+v %v", m, err)
+	}
+	var many strings.Builder
+	for n := range 51 {
+		many.WriteString(`<md:AssertionConsumerService index="` + strings.Repeat("1", 1) + `" Binding="` + post + `" Location="https://a.example/` + strings.Repeat("x", n+1) + `"/>`)
+	}
+	badKey := strings.Replace(spDoc(t, "e", one, i.Cert.Raw), "<ds:X509Certificate>", "<ds:X509Certificate>!!", 1)
+	notCert := spDoc(t, "e", one, []byte("not a certificate"))
+	for name, bad := range map[string]string{
+		"too many addresses": spDoc(t, "e", many.String(), i.Cert.Raw),
+		"bad base64":         badKey,
+		"not a certificate":  notCert,
+		"bad valid until":    strings.Replace(spDoc(t, "e", one, i.Cert.Raw), `entityID="e"`, `entityID="e" validUntil="soon"`, 1),
+		"not xml":            "nothing",
+	} {
+		if _, err := saml.ParseSPMetadata([]byte(bad), time.Now()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A descriptor of another protocol before ours is skipped.
+	other := strings.Replace(spDoc(t, "e", one, i.Cert.Raw), `<md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">`, `<md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:1.1:protocol"></md:SPSSODescriptor><md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">`, 1)
+	if _, err := saml.ParseSPMetadata([]byte(other), time.Now()); err != nil {
+		t.Errorf("a second descriptor: %v", err)
+	}
+	// A built description may end.
+	built, err := saml.BuildIdPMetadata(saml.IdPDescriptor{EntityID: "e", SSOURL: "https://t.example/sso", Certificates: [][]byte{i.Cert.Raw}, ValidUntil: time.Now().Add(time.Hour)})
+	if err != nil || !strings.Contains(string(built), "validUntil=") {
+		t.Errorf("%v", err)
+	}
 }

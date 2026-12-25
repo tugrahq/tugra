@@ -90,3 +90,27 @@ func TestServiceRegistersFromMetadataAndDescribesTugra(t *testing.T) {
 		t.Errorf("limit: %d", w.Code)
 	}
 }
+
+func TestMetadataEndpointErrors(t *testing.T) {
+	pool, keys, _ := setup(t)
+	svc := &samlidp.Service{Pool: pool, Keys: keys}
+	limiter := ratelimit.New(pool, make([]byte, 32))
+	ep := &samlidp.Endpoint{Service: svc, Limiter: limiter, ClientIP: clientip.New(nil), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	get := func(client string) int {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.SetPathValue("client", client)
+		w := httptest.NewRecorder()
+		ep.Metadata(w, r, "acme", "https://t.example/t/acme")
+		return w.Code
+	}
+	if c := get(strings.Repeat("a", 65)); c != 404 {
+		t.Errorf("long id: %d", c)
+	}
+	if c := get(""); c != 404 {
+		t.Errorf("no id: %d", c)
+	}
+	pool.Close()
+	if c := get("wiki"); c != 500 {
+		t.Errorf("a limiter that cannot count: %d", c)
+	}
+}
