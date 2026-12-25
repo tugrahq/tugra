@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tugrahq/tugra/internal/passkey/passkeytest"
@@ -241,5 +242,55 @@ func TestPasskeyChallengeEdges(t *testing.T) {
 	f.exec(t, "UPDATE users SET state = 'suspended' WHERE id = '"+f.ada.Subject()+"'")
 	if r := f.passkeySignIn(t, answer2); r.status != 401 {
 		t.Errorf("suspended: %d %s", r.status, r.raw)
+	}
+}
+
+func TestPasskeysOffAndDead(t *testing.T) {
+	for _, mode := range []string{"off", "dead"} {
+		f := newFixtureWith(t, mode)
+		opts := f.post(t, "/t/acme/sign-in/passkey/options", "backend", map[string]any{})
+		sign := f.post(t, "/t/acme/sign-in/passkey", "backend", map[string]any{"passkey": map[string]any{"ceremony": "x", "credential": json.RawMessage(`{}`)}})
+		mfa := f.post(t, "/t/acme/sign-in/mfa/passkey", "backend", map[string]any{"challenge": "x"})
+		if mode == "off" {
+			for name, r := range map[string]response{"options": opts, "sign-in": sign, "mfa": mfa} {
+				if r.status != 404 || r.body["error"] != "not_found" {
+					t.Errorf("%s %s: %d %s", mode, name, r.status, r.raw)
+				}
+			}
+			// A password sign-in is as it was: no passkey is offered.
+			if res := f.backend(t, login("ada", "correct horse battery")); res.status != 200 || res.body["status"] != "authenticated" {
+				t.Errorf("password: %d %s", res.status, res.raw)
+			}
+			continue
+		}
+		if opts.status != 500 || strings.Contains(opts.raw, "closed") {
+			t.Errorf("%s options: %d %s", mode, opts.status, opts.raw)
+		}
+		if sign.status != 401 {
+			t.Errorf("%s sign-in: %d %s", mode, sign.status, sign.raw)
+		}
+	}
+}
+
+func TestPasskeyCallsAreLimited(t *testing.T) {
+	f := newFixture(t)
+	for _, path := range []string{"/t/acme/sign-in/passkey/options", "/t/acme/sign-in/passkey"} {
+		body := map[string]any{"ip": "203.0.113.9"}
+		if strings.HasSuffix(path, "/passkey") {
+			body["passkey"] = map[string]any{"ceremony": "x", "credential": json.RawMessage(`{}`)}
+		}
+		var last response
+		for range 130 {
+			if last = f.post(t, path, "backend", body); last.status == 429 {
+				break
+			}
+		}
+		if last.status != 429 || last.header.Get("Retry-After") == "" || last.body["error"] != "too_many_attempts" {
+			t.Errorf("%s: %d %s", path, last.status, last.raw)
+		}
+	}
+	// A wrong ip is refused as everywhere.
+	if r := f.post(t, "/t/acme/sign-in/passkey/options", "backend", map[string]any{"ip": "nope"}); r.status != 400 {
+		t.Errorf("ip: %d %s", r.status, r.raw)
 	}
 }

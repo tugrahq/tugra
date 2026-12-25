@@ -1,7 +1,14 @@
 package login_test
 
 import (
+	"log/slog"
+	"net/http/httptest"
+
 	"context"
+	"github.com/tugrahq/tugra/internal/clientip"
+	"github.com/tugrahq/tugra/internal/login"
+	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"html"
 	"net/http"
 	"net/url"
@@ -444,5 +451,68 @@ func TestSecondStepRefusesAPasskeyThatTheUserDoesNotHave(t *testing.T) {
 	v.Set("response", "{}")
 	if r := f.submit(t, s, v); r.StatusCode == http.StatusSeeOther {
 		t.Errorf("an answer without a ceremony: %d", r.StatusCode)
+	}
+}
+
+// A replica whose passkey store lost its database answers with a generic error
+// at every step of a passkey sign-in, and starts no session.
+func TestPasskeyStepsWithoutADatabaseAreAGenericError(t *testing.T) {
+	f := newFixture(t)
+	closed := newPool(t)
+	closed.Close()
+	dead, err := passkey.NewStore(closed, publicURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	keys := [][]byte{[]byte("0123456789abcdef0123456789abcdef")}
+	second := login.NewSecondFactor(login.SecondOptions{
+		Pool: f.pool, Factors: f.factors, Steps: onetime.New(f.pool), SSO: f.sso, Audit: audit.NewRecorder(f.pool, logger),
+		Passkeys: dead, PublicURL: publicURL, CSRFKeys: keys, Logger: logger,
+	})
+	pages := login.NewPages(login.Options{
+		Pool: f.pool, Second: second, Store: f.store, Authenticator: f.auth, SSO: f.sso, Audit: audit.NewRecorder(f.pool, logger),
+		Passkeys: dead, ClientIP: clientip.New(nil), PublicURL: publicURL, CSRFKeys: keys, Logger: logger,
+		Continue: func(http.ResponseWriter, *http.Request, login.Completed) { t.Error("continued") },
+	})
+	id := f.request(t, "acme", "")
+	page := httptest.NewRecorder()
+	pages.Show(page, httptest.NewRequest(http.MethodGet, "/t/acme/login?request="+id, nil), "acme", publicURL+"/t/acme")
+	form := fields(t, page.Body.String())
+	post := func(h func(http.ResponseWriter, *http.Request, string, string), form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/t/acme/login", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		h(w, r, "acme", publicURL+"/t/acme")
+		return w
+	}
+	form.Set("passkey_start", "1")
+	if w := post(pages.Submit, form); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "data-mode") {
+		t.Errorf("start: %d", w.Code)
+	}
+	form.Del("passkey_start")
+	form.Set("passkey_finish", "1")
+	form.Set("ceremony", "x")
+	form.Set("response", "{}")
+	if w := post(pages.Submit, form); w.Code < 400 || w.Header().Get("Location") != "" {
+		t.Errorf("finish: %d", w.Code)
+	}
+}
+
+func TestPasskeyPagesCountAttemptsPerAddress(t *testing.T) {
+	f := newFixture(t)
+	f.registered(t, passkeytest.New(publicURL))
+	id := f.request(t, "acme", "")
+	form := fields(t, f.get(t, "acme", id).body)
+	form.Set("passkey_start", "1")
+	var last response
+	for range 125 {
+		if last = f.post(t, "acme", form); last.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if last.StatusCode != http.StatusTooManyRequests || last.Header.Get("Retry-After") == "" {
+		t.Errorf("no limit on the starts: %d", last.StatusCode)
 	}
 }

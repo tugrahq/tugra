@@ -89,7 +89,11 @@ type fixture struct {
 
 // newFixture serves tenant acme, which has the user ada, and tenant globex.
 // Backend clients: "backend" may sign users in, "worker" and "web" may not.
-func newFixture(t *testing.T) fixture {
+func newFixture(t *testing.T) fixture { return newFixtureWith(t, "on") }
+
+// newFixtureWith is newFixture with the passkeys "on", "off" (the endpoint has
+// none) or "dead" (their store lost its database).
+func newFixtureWith(t *testing.T, passkeys string) fixture {
 	t.Helper()
 	ctx := context.Background()
 	logs := &syncBuffer{}
@@ -156,9 +160,19 @@ func newFixture(t *testing.T) fixture {
 	f.observed = &observed{}
 	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger).WithEnrolment(f.kit.Service).
 		WithSocial(signin.SocialOptions{Providers: f.fake.Registry(), Store: f.idps, Observe: f.observed.add})
-	f.passkeys, err = passkey.NewStore(pool, publicURL)
-	must(err)
-	direct.WithPasskeys(f.passkeys)
+	switch passkeys {
+	case "on":
+		f.passkeys, err = passkey.NewStore(pool, publicURL)
+		must(err)
+		direct.WithPasskeys(f.passkeys)
+	case "dead":
+		closed, err := db.Open(ctx, dbtest.New(t), logger)
+		must(err)
+		closed.Close()
+		dead, err := passkey.NewStore(closed, publicURL)
+		must(err)
+		direct.WithPasskeys(dead)
+	}
 	direct.ClientIP = clientip.New(nil)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{

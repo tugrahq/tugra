@@ -262,3 +262,33 @@ func TestTheLastWayToSignInIsNotRemoved(t *testing.T) {
 		t.Errorf("%d left", n)
 	}
 }
+
+func TestResponsesOfTheWrongSizeAreRefused(t *testing.T) {
+	s, ada, _ := setup(t)
+	if _, err := register(t, s, ada, passkeytest.New(publicURL), ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, response := range map[string][]byte{"empty": nil, "huge": []byte(repeat("a", 1<<20))} {
+		_, token, _ := s.BeginLogin(ctx, "acme")
+		if _, err := s.FinishLogin(ctx, "acme", token, response); !errors.Is(err, passkey.ErrAssertion) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestACorruptRecordDoesNotSignIn(t *testing.T) {
+	s, pool, ada, _ := setupPool(t)
+	a := passkeytest.New(publicURL)
+	if _, err := register(t, s, ada, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE passkeys SET credential = '"nope"'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signIn(t, s, "acme", a); !errors.Is(err, passkey.ErrAssertion) {
+		t.Errorf("corrupt: %v", err)
+	}
+	if _, _, err := s.BeginAssertion(ctx, "acme", ada.ID); err == nil {
+		t.Error("an assertion over a corrupt record")
+	}
+}
