@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.2.0](https://github.com/tugrahq/tugra/compare/v1.1.0...v1.2.0) (2026-12-25)
+
+
+### Features
+
+* add personal access tokens ([#362](https://github.com/tugrahq/tugra/issues/362)) ([17820cd](https://github.com/tugrahq/tugra/commit/17820cdd8a43e3640d0d583ad1c944036f2539e0))
+* Apple server-to-server notifications (consent revoked, account deleted, email changes) ([#358](https://github.com/tugrahq/tugra/issues/358)) ([a065d04](https://github.com/tugrahq/tugra/commit/a065d04e1a70afff1687f55e3eee53b586661ccd)), refs [#342](https://github.com/tugrahq/tugra/issues/342)
+* default roles and allowed domains per identity provider ([#339](https://github.com/tugrahq/tugra/issues/339)) ([#355](https://github.com/tugrahq/tugra/issues/355)) ([ab9d356](https://github.com/tugrahq/tugra/commit/ab9d356dc7f02a6bec2fd569154175452f84f6bb))
+* generic OpenID Connect providers in the data model, API and file ([#328](https://github.com/tugrahq/tugra/issues/328)) ([#361](https://github.com/tugrahq/tugra/issues/361)) ([0e45cde](https://github.com/tugrahq/tugra/commit/0e45cdec3f9b934706026a8a30d185d2e4d8fe1c))
+* internal/egress, one SSRF-safe HTTP client and dialer ([#347](https://github.com/tugrahq/tugra/issues/347)) ([ee12ea4](https://github.com/tugrahq/tugra/commit/ee12ea43ac3abbe483a171b0757d29bf03af5b85))
+* MFA recovery codes ([#351](https://github.com/tugrahq/tugra/issues/351)) ([b9d164d](https://github.com/tugrahq/tugra/commit/b9d164d1a735de1d4c7b61893254cf143ee7208d))
+* Microsoft and GitHub as fixed-host sign-in providers ([#343](https://github.com/tugrahq/tugra/issues/343)) ([#368](https://github.com/tugrahq/tugra/issues/368)) ([158183c](https://github.com/tugrahq/tugra/commit/158183cb947d1c37f3d5112cc587bab970d2b363))
+* native ID token sign-in for Google and Apple ([#349](https://github.com/tugrahq/tugra/issues/349)) ([d866dc0](https://github.com/tugrahq/tugra/commit/d866dc02c2fe4ac11556d32c0b9f1d86848ee376))
+* OpenID Connect Back-Channel Logout ([#324](https://github.com/tugrahq/tugra/issues/324)) ([#352](https://github.com/tugrahq/tugra/issues/352)) ([b583eed](https://github.com/tugrahq/tugra/commit/b583eed4d96abd1a76b7819328a2657970b9c226))
+* passkeys (WebAuthn) registration and administrator removal (part a of [#331](https://github.com/tugrahq/tugra/issues/331)) ([#360](https://github.com/tugrahq/tugra/issues/360)) ([4de0bae](https://github.com/tugrahq/tugra/commit/4de0baedd028b53c116815a718fe064c6b4187d0))
+* roles-only token claims ([#348](https://github.com/tugrahq/tugra/issues/348)) ([21db930](https://github.com/tugrahq/tugra/commit/21db9303934e7faa3ad6daa79625ab56d7c817dc))
+* SAML identity provider data model, signing keys and management API (part a of [#334](https://github.com/tugrahq/tugra/issues/334)) ([#382](https://github.com/tugrahq/tugra/issues/382)) ([e743e3f](https://github.com/tugrahq/tugra/commit/e743e3f8282548598ff35c9cf3ec2c8a57912a20))
+* SAML identity provider single sign-on, assertion signing, panel and guides (part b of [#334](https://github.com/tugrahq/tugra/issues/334)) ([#389](https://github.com/tugrahq/tugra/issues/389)) ([23d5dc4](https://github.com/tugrahq/tugra/commit/23d5dc4c74f40e51322b453bcf250b46f3a0513b))
+* SAML metadata of Tugra, panel screen and guides (part c of [#329](https://github.com/tugrahq/tugra/issues/329)) ([#376](https://github.com/tugrahq/tugra/issues/376)) ([4b73abc](https://github.com/tugrahq/tugra/commit/4b73abc8569991d6cc57a0c4e414699f3240acf6))
+* SAML metadata of Tugra, panel screen and guides for Entra ID and AD FS (part c of [#329](https://github.com/tugrahq/tugra/issues/329)) ([4b73abc](https://github.com/tugrahq/tugra/commit/4b73abc8569991d6cc57a0c4e414699f3240acf6))
+* SAML service provider sign-in and assertion consumer service (part b of [#329](https://github.com/tugrahq/tugra/issues/329)) ([#373](https://github.com/tugrahq/tugra/issues/373)) ([a9aef3e](https://github.com/tugrahq/tugra/commit/a9aef3e31728e7a2a4d449b9c6d59b3329d17363))
+* SCIM 2.0 provisioning of users ([#350](https://github.com/tugrahq/tugra/issues/350)) ([6663911](https://github.com/tugrahq/tugra/commit/66639116f4a0837e97498f38d28a1e86f9e44da6))
+* SCIM email verified by the source and User groups attribute ([#356](https://github.com/tugrahq/tugra/issues/356)) ([#378](https://github.com/tugrahq/tugra/issues/378)) ([869748f](https://github.com/tugrahq/tugra/commit/869748fe593ed3369ebc53e979dffd87e4cfec2b))
+* SCIM groups mapped to roles ([#354](https://github.com/tugrahq/tugra/issues/354)) ([ac3f4b4](https://github.com/tugrahq/tugra/commit/ac3f4b40f490c615cf6ef31cbe1d26ac02ce6daf)), refs [#327](https://github.com/tugrahq/tugra/issues/327)
+* self-service link and unlink of Google and Apple on the account page ([#353](https://github.com/tugrahq/tugra/issues/353)) ([db6b0f5](https://github.com/tugrahq/tugra/commit/db6b0f5a8560603659a92f428471c1a97e052b34))
+* sign in with a passkey and passkey as a second factor (part b of [#331](https://github.com/tugrahq/tugra/issues/331)) ([#369](https://github.com/tugrahq/tugra/issues/369)) ([8a1aea5](https://github.com/tugrahq/tugra/commit/8a1aea51f70150d2f9a386f187dc158ea249eaa3))
+* sign in with generic OpenID Connect providers ([#328](https://github.com/tugrahq/tugra/issues/328)) ([#365](https://github.com/tugrahq/tugra/issues/365)) ([db7688b](https://github.com/tugrahq/tugra/commit/db7688b5e83b721cff877416f3421704118a4998))
+* sign in with LDAP or Active Directory bind ([#330](https://github.com/tugrahq/tugra/issues/330)) ([#370](https://github.com/tugrahq/tugra/issues/370)) ([39d4680](https://github.com/tugrahq/tugra/commit/39d46801bb319ce0cbacda12ea4bbc33f3c758f5))
+* suspicious sign-in detection ([#332](https://github.com/tugrahq/tugra/issues/332)) ([#375](https://github.com/tugrahq/tugra/issues/375)) ([5adae58](https://github.com/tugrahq/tugra/commit/5adae58675dfa61c755ce51b4db24a29396702c7))
+* verify phone numbers through a configurable message sender ([#359](https://github.com/tugrahq/tugra/issues/359)) ([e40ad76](https://github.com/tugrahq/tugra/commit/e40ad76dc0de939648784456019f18f14b0f6bc5)), refs [#333](https://github.com/tugrahq/tugra/issues/333)
+
+
+### Bug Fixes
+
+* **api:** answer 404 or 401 for a malformed tenant id instead of 500 ([#345](https://github.com/tugrahq/tugra/issues/345)) ([25e1da5](https://github.com/tugrahq/tugra/commit/25e1da58d5096dc4b84daeb8cc876e941e081756)), refs [#322](https://github.com/tugrahq/tugra/issues/322)
+* **api:** Schemathesis failures of SAML clients, client grants and smtp ([#391](https://github.com/tugrahq/tugra/issues/391)) ([#392](https://github.com/tugrahq/tugra/issues/392)) ([af5ec38](https://github.com/tugrahq/tugra/commit/af5ec38b47512e22fd6a9ed692520c4e27b110e9))
+* **api:** the document allows every provider key, tugra: role permissions and the emails of the server ([#390](https://github.com/tugrahq/tugra/issues/390)) ([d424db6](https://github.com/tugrahq/tugra/commit/d424db626c635c1e7a0848ab1b066c2f114fbf49))
+* **api:** the document keeps the rules of an embedded request, grants of a client are optional, empty enum values, and the Schemathesis cases of SAML clients ([#391](https://github.com/tugrahq/tugra/issues/391)) ([af5ec38](https://github.com/tugrahq/tugra/commit/af5ec38b47512e22fd6a9ed692520c4e27b110e9))
+* clean-up of an unverified account removes tokens and identities ([#384](https://github.com/tugrahq/tugra/issues/384)) ([#385](https://github.com/tugrahq/tugra/issues/385)) ([72d9750](https://github.com/tugrahq/tugra/commit/72d9750f8a2404ba457e003f9ea4d5478317f3d6))
+* **deps:** update module github.com/beevik/etree to v1.8.1 ([#371](https://github.com/tugrahq/tugra/issues/371)) ([4185991](https://github.com/tugrahq/tugra/commit/4185991c01cadf5bdcba2a8a4d0a2166911a032e))
+* **deps:** update module github.com/zitadel/oidc/v3 to v3.56.0 ([#318](https://github.com/tugrahq/tugra/issues/318)) ([0ac7bfb](https://github.com/tugrahq/tugra/commit/0ac7bfb28e5d3bec81cc5ff7b4c619508abfc265))
+* email verification link keeps a password only for a person who shows it ([#388](https://github.com/tugrahq/tugra/issues/388)) ([93eac87](https://github.com/tugrahq/tugra/commit/93eac87e6c3acfabfdb5fa1edd3bd88c7d41ba72))
+* keep the Authorization header out of the personal token audit event ([#364](https://github.com/tugrahq/tugra/issues/364)) ([a69b160](https://github.com/tugrahq/tugra/commit/a69b160fb9215ecfb480847a67fae8069a3b5457))
+* name a personal token in the audit event by the stored id, not the header ([a69b160](https://github.com/tugrahq/tugra/commit/a69b160fb9215ecfb480847a67fae8069a3b5457))
+* remove the duplicate personal access token migration ([#366](https://github.com/tugrahq/tugra/issues/366)) ([d9ff338](https://github.com/tugrahq/tugra/commit/d9ff33845995db4fe3187e5abaedce51fc1eca0c))
+* remove the duplicate personal access token migration 00047 ([d9ff338](https://github.com/tugrahq/tugra/commit/d9ff33845995db4fe3187e5abaedce51fc1eca0c))
+* renumber the personal access token migration to 00050 ([#363](https://github.com/tugrahq/tugra/issues/363)) ([cd6a12f](https://github.com/tugrahq/tugra/commit/cd6a12f80ff641112010e2ce1e7150ac2bdc32d5))
+
 ## [1.1.0](https://github.com/tugrahq/tugra/compare/v1.0.0...v1.1.0) (2026-12-23)
 
 
