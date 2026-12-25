@@ -84,6 +84,10 @@ type Settings struct {
 	// and a second factor where it would be skipped. Empty is only valid when
 	// settings are replaced: the current value then stays.
 	SuspiciousSignIn SuspiciousSignInPolicy
+	// SCIMEmailVerified says whether an email address that SCIM provisions
+	// counts as verified. It is off unless the tenant sets it. Empty is only
+	// valid when settings are replaced: the current value then stays.
+	SCIMEmailVerified SCIMEmailVerifiedPolicy
 	// Branding is what the built-in pages show. It is empty unless the tenant
 	// sets it.
 	Branding
@@ -91,7 +95,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke, SuspiciousSignIn: SuspiciousOff}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke, SuspiciousSignIn: SuspiciousOff, SCIMEmailVerified: SCIMEmailVerifiedOff}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -149,7 +153,43 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
+	if s.SCIMEmailVerified != "" {
+		if err := ValidSCIMEmailVerifiedPolicy(s.SCIMEmailVerified); err != nil {
+			return err
+		}
+	}
 	return validateBranding(s.Branding)
+}
+
+// SCIMEmailVerifiedPolicy says whether the email address of a user that SCIM
+// creates or changes counts as verified.
+type SCIMEmailVerifiedPolicy string
+
+// The two values of the setting.
+const (
+	// SCIMEmailVerifiedOff leaves the address unverified until the user proves it.
+	SCIMEmailVerifiedOff SCIMEmailVerifiedPolicy = "off"
+	// SCIMEmailVerifiedOn marks the address verified: the identity source is
+	// authoritative for it.
+	SCIMEmailVerifiedOn SCIMEmailVerifiedPolicy = "on"
+)
+
+// ValidSCIMEmailVerifiedPolicy checks the value of the setting.
+func ValidSCIMEmailVerifiedPolicy(p SCIMEmailVerifiedPolicy) error {
+	if p != SCIMEmailVerifiedOn && p != SCIMEmailVerifiedOff {
+		return fmt.Errorf("%w: scim_email_verified is on or off", ErrInvalid)
+	}
+	return nil
+}
+
+// SCIMEmailVerified says whether the tenant trusts the addresses that SCIM
+// provisions.
+func SCIMEmailVerified(ctx context.Context, pool *pgxpool.Pool, tenantID string) (bool, error) {
+	row, err := dbgen.New(pool).TenantSettings(ctx, tenantID)
+	if err != nil {
+		return false, translate(err)
+	}
+	return SCIMEmailVerifiedPolicy(row.ScimEmailVerified) == SCIMEmailVerifiedOn, nil
 }
 
 // TokenClaimsPolicy says which authorization claims a tenant puts into tokens.
@@ -355,7 +395,8 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 		PersonalTokenMaxDays:        new(int(row.PersonalAccessTokenMaxDays)),
 		PersonalTokenPasswordChange: PersonalTokenPasswordPolicy(row.PersonalAccessTokenPasswordChange),
 
-		SuspiciousSignIn: SuspiciousSignInPolicy(row.SuspiciousSignIn),
+		SuspiciousSignIn:  SuspiciousSignInPolicy(row.SuspiciousSignIn),
+		SCIMEmailVerified: SCIMEmailVerifiedPolicy(row.ScimEmailVerified),
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -403,7 +444,8 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 			PersonalAccessTokenMaxDays:        maxDays(s.PersonalTokenMaxDays),
 			PersonalAccessTokenPasswordChange: string(s.PersonalTokenPasswordChange),
 
-			SuspiciousSignIn: string(s.SuspiciousSignIn),
+			SuspiciousSignIn:  string(s.SuspiciousSignIn),
+			ScimEmailVerified: string(s.SCIMEmailVerified),
 		})
 		return translate(err)
 	})

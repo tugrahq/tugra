@@ -65,20 +65,23 @@ func (q *Queries) CountSCIMUsers(ctx context.Context, arg CountSCIMUsersParams) 
 }
 
 const createSCIMUser = `-- name: CreateSCIMUser :one
-INSERT INTO users (tenant_id, email, username, name, external_id, state)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO users (tenant_id, email, username, name, external_id, state, email_verified)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
 `
 
 type CreateSCIMUserParams struct {
-	TenantID   string
-	Email      pgtype.Text
-	Username   pgtype.Text
-	Name       string
-	ExternalID pgtype.Text
-	State      string
+	TenantID      string
+	Email         pgtype.Text
+	Username      pgtype.Text
+	Name          string
+	ExternalID    pgtype.Text
+	State         string
+	EmailVerified bool
 }
 
+// email_verified is true when the tenant trusts the identity source for the
+// address, and the user has one.
 func (q *Queries) CreateSCIMUser(ctx context.Context, arg CreateSCIMUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, createSCIMUser,
 		arg.TenantID,
@@ -87,6 +90,7 @@ func (q *Queries) CreateSCIMUser(ctx context.Context, arg CreateSCIMUserParams) 
 		arg.Name,
 		arg.ExternalID,
 		arg.State,
+		arg.EmailVerified,
 	)
 	var i User
 	err := row.Scan(
@@ -295,6 +299,45 @@ func (q *Queries) SCIMRoleMembers(ctx context.Context, arg SCIMRoleMembersParams
 	return items, nil
 }
 
+const sCIMUserRoles = `-- name: SCIMUserRoles :many
+SELECT ur.user_id, ur.role_id, r.name FROM user_roles ur
+JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id
+WHERE ur.tenant_id = $1 AND ur.user_id = ANY($2::uuid[])
+ORDER BY ur.user_id, ur.role_id COLLATE "C"
+`
+
+type SCIMUserRolesParams struct {
+	TenantID string
+	UserIds  []pgtype.UUID
+}
+
+type SCIMUserRolesRow struct {
+	UserID pgtype.UUID
+	RoleID string
+	Name   string
+}
+
+// The roles that the users hold, with their names, for the groups attribute.
+func (q *Queries) SCIMUserRoles(ctx context.Context, arg SCIMUserRolesParams) ([]SCIMUserRolesRow, error) {
+	rows, err := q.db.Query(ctx, sCIMUserRoles, arg.TenantID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SCIMUserRolesRow
+	for rows.Next() {
+		var i SCIMUserRolesRow
+		if err := rows.Scan(&i.UserID, &i.RoleID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setUserInvited = `-- name: SetUserInvited :exec
 UPDATE users SET state = 'invited', updated_at = now() WHERE tenant_id = $1 AND id = $2
 `
@@ -370,4 +413,39 @@ func (q *Queries) UserCanSignIn(ctx context.Context, arg UserCanSignInParams) (p
 	var column_1 pgtype.Bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const verifySCIMEmail = `-- name: VerifySCIMEmail :one
+UPDATE users SET email_verified = true, password_hash = CASE WHEN $1::boolean THEN NULL ELSE password_hash END, updated_at = now()
+WHERE tenant_id = $2 AND id = $3 AND state <> 'deleted' AND email IS NOT NULL
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+`
+
+type VerifySCIMEmailParams struct {
+	Clear    bool
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// The tenant trusts the identity source for the address. clear is set when the
+// address was not verified before: whoever made the account may know its
+// password, so the password goes with it.
+func (q *Queries) VerifySCIMEmail(ctx context.Context, arg VerifySCIMEmailParams) (User, error) {
+	row := q.db.QueryRow(ctx, verifySCIMEmail, arg.Clear, arg.TenantID, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Name,
+		&i.Metadata,
+		&i.EmailVerified,
+		&i.ExternalID,
+	)
+	return i, err
 }

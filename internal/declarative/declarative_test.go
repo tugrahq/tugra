@@ -553,3 +553,16 @@ func TestSuspiciousSignInNeedsAKnownValue(t *testing.T) {
 		}
 	}
 }
+
+func TestSCIMEmailVerifiedNeedsAKnownValue(t *testing.T) {
+	for _, v := range []string{"maybe", "true", "''"} {
+		_, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {scim_email_verified: "+v+"}\n", env(nil, nil))
+		if err == nil || !strings.Contains(err.Error(), "scim_email_verified") {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	f, err := parse(t, header+"tenants:\n  - id: acme\n    settings: {scim_email_verified: on}\n", env(nil, nil))
+	if err != nil || f.Tenants[0].Settings.SCIMEmailVerified != directory.SCIMEmailVerifiedOn {
+		t.Errorf("%+v %v", f, err)
+	}
+}

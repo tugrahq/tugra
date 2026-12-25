@@ -2299,6 +2299,16 @@
             "minimum": 60,
             "type": "integer"
           },
+          "scim_email_verified": {
+            "description": "whether an email address that SCIM creates or changes counts as verified because the identity source is authoritative for it: on or off; off for a new tenant, and a request that leaves it out keeps the current value. With on, SCIM marks the address verified and removes the password, sessions and second factors of an active user whose address was not verified before",
+            "enum": [
+              "on",
+              "off",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "security_notices": {
             "description": "whether users get an email when their password, second factor or email address changes, or when someone else ends all their sessions: on or off; on for a new tenant, and a request that leaves it out keeps the current value. The message has no link",
             "enum": [
