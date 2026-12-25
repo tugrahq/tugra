@@ -678,6 +678,10 @@
             },
             "type": "array"
           },
+          "sp_metadata_url": {
+            "description": "SAML only, read only: the address of the metadata of Tugra as a service provider, which the administrator of the identity provider can import. It is public. A good entity id (client_id) is this address",
+            "type": "string"
+          },
           "sso_url": {
             "description": "SAML only: the single sign-on address of the identity provider, from the metadata",
             "type": "string"

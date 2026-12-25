@@ -454,7 +454,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
-		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS,
+		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS, SAMLMetadata: socialSignIn.Metadata,
 		SocialNotify: socialSignIn.Notify,
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,

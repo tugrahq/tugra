@@ -927,7 +927,9 @@ One expand-only migration: a `saml` flag and the settings above are added to `id
 
 ### Metadata of Tugra, signed requests (third step)
 
-`GET /t/<tenant>/saml/<slug>/metadata` is the metadata of Tugra as a service provider: entity id, the assertion consumer service with the POST binding, `WantAssertionsSigned`, and the signing certificate when requests are signed. The endpoint needs no login. It does not say whether the provider is enabled. Signed requests are an option of the provider (`sign_requests`): Tugra makes a key pair (ECDSA P-256), keeps the key encrypted, signs the query of the redirect (`SigAlg` and `Signature`) and publishes the certificate in the metadata. Turning it off deletes the key.
+`GET /t/<tenant>/saml/<slug>/metadata` is the metadata of Tugra as a service provider: entity id, the assertion consumer service with the POST binding and `WantAssertionsSigned`. The endpoint needs no login and holds nothing secret. It exists for a provider that is turned off too, because the identity provider is set up before it is turned on, and it does not say whether the provider is enabled. The API shows its address as `sp_metadata_url`.
+
+**Signed requests are not built.** The issue lists them as optional. They need a key pair per provider, kept encrypted, with its re-encryption, the key check and the restore test, and a signature over the query of the redirect. Entra ID, AD FS, Okta and Keycloak accept unsigned requests by default, and the response is what carries the trust, so the first release has none. The metadata says `AuthnRequestsSigned="false"`. If an identity provider has to have signed requests, it is a follow-up with its own migration; the shape above (a `sign_requests` option, ECDSA P-256, the certificate in the metadata) still holds.
 
 ### Management API, file and panel
 

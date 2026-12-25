@@ -303,6 +303,9 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			tenantOnly(http.MethodPost, login.SAMLPath+"/{provider}/acs", pages(o.SAMLACS))
 		}
 	}
+	if o.SAMLMetadata != nil {
+		tenantOnly(http.MethodGet, login.SAMLMetadataPath+"/{provider}/metadata", pages(o.SAMLMetadata))
+	}
 	if o.SocialNotify != nil {
 		tenantOnly(http.MethodPost, login.SocialPath+"/apple/notifications", o.SocialNotify)
 	}

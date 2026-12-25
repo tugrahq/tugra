@@ -225,7 +225,7 @@ func newFixture(t *testing.T, mods ...func(*server.Options)) *fixture {
 	opts := server.Options{
 		Ready: pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
 		Token: tokenEndpoint.Serve, LoginPage: pages.Show, LoginSubmit: pages.Submit, LoginMFAPage: second.Show, LoginMFASubmit: second.Submit,
-		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue, SocialNotify: flow.Notify, SAMLACS: flow.ACS,
+		SocialStart: flow.Start, SocialCallback: flow.Callback, SocialContinue: flow.Continue, SocialNotify: flow.Notify, SAMLACS: flow.ACS, SAMLMetadata: flow.Metadata,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
 		AllowOrigin: func(context.Context, string, string) (bool, error) { return false, nil },
 	}
