@@ -35,3 +35,19 @@ WHERE u.tenant_id = p.tenant_id AND u.id = p.user_id AND u.state = 'deleted';
 -- name: PasskeyRelyingParties :many
 -- Runs over all tenants: the relying party IDs that credentials were made for.
 SELECT DISTINCT rp_id FROM passkeys;
+
+-- name: GetPasskeyByCredential :one
+SELECT p.id, p.user_id, p.credential, p.sign_count, u.state
+FROM passkeys p JOIN users u ON u.tenant_id = p.tenant_id AND u.id = p.user_id
+WHERE p.tenant_id = @tenant_id AND p.credential_id = @credential_id;
+
+-- name: LockPasskey :one
+SELECT sign_count FROM passkeys WHERE tenant_id = @tenant_id AND id = @id FOR UPDATE;
+
+-- name: UsePasskey :exec
+UPDATE passkeys SET sign_count = @sign_count, credential = @credential, backup_state = @backup_state,
+  last_used_at = now()
+WHERE tenant_id = @tenant_id AND id = @id;
+
+-- name: FlagPasskeyClone :exec
+UPDATE passkeys SET clone_warning = true WHERE tenant_id = @tenant_id AND id = @id;

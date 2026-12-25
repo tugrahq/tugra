@@ -232,6 +232,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 		signin.MFAPath: o.SignInMFA, signin.MFAEnrollPath: o.SignInMFAEnroll, signin.MFAConfirmPath: o.SignInMFAConfirm,
 		signin.SelfEnrollPath: o.MFAEnroll, signin.SelfConfirmPath: o.MFAConfirm, signin.SelfRemovePath: o.MFARemove, signin.SelfRecoveryPath: o.MFARecoveryCodes,
 		signin.MFAEnrolCodePath: o.SignInMFAEnrolCode, signin.SelfEnrolCodePath: o.MFAEnrolCode,
+		signin.PasskeyOptionsPath: o.SignInPasskeyOptions, signin.PasskeyPath: o.SignInPasskey, signin.MFAPasskeyPath: o.SignInMFAPasskey,
 		signin.SocialPath: o.SignInSocial, signin.SocialNoncePath: o.SignInSocialNonce,
 	} {
 		if h != nil {

@@ -21,12 +21,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
+	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/enrolcode"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
@@ -73,6 +75,8 @@ const (
 	SourceInvitation = "invitation"
 	// SourceSocial is a sign-in with Google or Apple.
 	SourceSocial = "social"
+	// SourcePasskey is a sign-in with a passkey that did not check the user.
+	SourcePasskey = "passkey"
 )
 
 // stepData is what the one-time token of a step holds, besides the user, which
@@ -87,6 +91,9 @@ type stepData struct {
 	Binding  []byte `json:"binding"`
 	// Payload is what the source needs to go on. The step does not read it.
 	Payload []byte `json:"payload"`
+	// Second is the amr of a passkey that answered the step. It is set by Submit
+	// only, in memory, to hand it to the source.
+	Second []string `json:"-"`
 	// Proved says that the first factor needs no enrolment code: the step was
 	// made right after the user proved control of the email address, by
 	// accepting an invitation.
@@ -104,6 +111,19 @@ type Passed struct {
 	Client string
 	// Payload is what the source gave to Begin.
 	Payload []byte
+	// Second is the amr of the second step when it was not a code of the
+	// authenticator app: a passkey. It is empty for a code.
+	Second []string
+}
+
+// AMR is the amr of the sign-in. first is what the sign-in would have after a
+// code of the app (such as session.PasswordAndTOTP): the first step, then otp
+// and mfa. A passkey in place of the code replaces them.
+func (p Passed) AMR(first []string) []string {
+	if len(p.Second) == 0 {
+		return first
+	}
+	return append([]string{first[0]}, p.Second...)
 }
 
 // Finisher goes on with a sign-in whose second factor worked. It starts the
@@ -127,6 +147,12 @@ type SecondOptions struct {
 	Enrol *enrolcode.Service
 	SSO   *sso.Service
 	Audit *audit.Recorder
+	// Passkeys lets a user answer with a passkey. It may be nil.
+	Passkeys *passkey.Store
+	// Limiter counts the starts and the answers of passkeys. It may be nil.
+	Limiter *ratelimit.Limiter
+	// ClientIP finds the address of the browser.
+	ClientIP *clientip.Resolver
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
 	PublicURL string
 	// CSRFKeys sign the tokens of the forms.
@@ -161,7 +187,23 @@ func (s *SecondFactor) HandleRefusal(source string, f Refusal) { s.refusals[sour
 // is a confirmed factor, whatever the policy says, and set one up if the tenant
 // requires it.
 func (s *SecondFactor) Needs(ctx context.Context, tenant string, user pgtype.UUID) (Step, error) {
+	return s.needs(ctx, tenant, user, true)
+}
+
+// NeedsAfterPasskey is Needs for a user who signed in with a passkey that did
+// not check the user: a passkey does not answer for another one, so only a code
+// of the app, or the policy, asks for more.
+func (s *SecondFactor) NeedsAfterPasskey(ctx context.Context, tenant string, user pgtype.UUID) (Step, error) {
+	return s.needs(ctx, tenant, user, false)
+}
+
+func (s *SecondFactor) needs(ctx context.Context, tenant string, user pgtype.UUID, passkeys bool) (Step, error) {
 	confirmed, err := s.o.Factors.Confirmed(ctx, tenant, user)
+	if err == nil && !confirmed && passkeys && s.o.Passkeys != nil {
+		var n int
+		n, err = s.o.Passkeys.Count(ctx, tenant, user)
+		confirmed = n > 0
+	}
 	if err != nil {
 		return StepNone, err
 	}
@@ -234,11 +276,12 @@ func hashOf(s string) []byte {
 	return sum[:]
 }
 
-var verifyPage = page.MustParse(`{{define "content"}}{{if .Recovery}}<h1>Use a recovery code</h1>
+var verifyPage = page.MustParse(`{{define "content"}}{{if not .Code}}<h1>Use your passkey</h1>
+<p>Use the passkey of this account to finish signing in.</p>{{else if .Recovery}}<h1>Use a recovery code</h1>
 <p>Type one of the recovery codes that you saved when you set up your second factor. Each code works once.</p>{{else}}<h1>Enter your code</h1>
 <p>Open your authenticator app and type the 6-digit code it shows.</p>{{end}}
 {{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
-{{end}}<form method="post" action="mfa{{if .Recovery}}?recovery=1{{end}}">
+{{end}}{{if .Code}}<form method="post" action="mfa{{if .Recovery}}?recovery=1{{end}}">
 <input type="hidden" name="step" value="{{.Step}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Recovery}}<label for="code">Recovery code</label>
@@ -246,7 +289,12 @@ var verifyPage = page.MustParse(`{{define "content"}}{{if .Recovery}}<h1>Use a r
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required autofocus{{if .Error}} aria-describedby="error"{{end}}>{{end}}
 <button type="submit">Continue</button>
 </form>
-{{if .Recovery}}<p><a href="mfa?step={{.Step}}">Use the code of the app</a></p>{{else}}<p><a href="mfa?step={{.Step}}&amp;recovery=1">Use a recovery code</a></p>{{end}}{{end}}`)
+{{if .Recovery}}<p><a href="mfa?step={{.Step}}">Use the code of the app</a></p>{{else}}<p><a href="mfa?step={{.Step}}&amp;recovery=1">Use a recovery code</a></p>{{end}}{{end}}{{if .Passkey}}<form method="post" action="mfa">
+<input type="hidden" name="step" value="{{.Step}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="action" value="passkey_start">
+<button type="submit"{{if .Code}} class="secondary"{{end}}>Use a passkey</button>
+</form>{{end}}{{end}}`)
 
 // codesPage shows the recovery codes of a factor that was just set up. They are
 // not stored anywhere that can be read back, so this is the only time.
@@ -325,6 +373,9 @@ type stepForm struct {
 	Step, CSRF, Error string
 	// Recovery asks for a recovery code instead of the code of the app.
 	Recovery bool
+	// Code says that the user has the app (or a recovery code); Passkey, that
+	// the user may answer with a passkey. At least one is true.
+	Code, Passkey bool
 }
 
 type codesForm struct {
@@ -395,6 +446,24 @@ func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int
 		}
 		startPage.Render(w, status, "Set up a second factor", f)
 		return
+	}
+	// A passkey does not follow a passkey.
+	f.Code, f.Passkey = true, false
+	if s.o.Passkeys != nil && data.Source != SourcePasskey {
+		n, err := s.o.Passkeys.Count(r.Context(), tenant, user)
+		if err != nil {
+			s.serverError(w, "cannot read the passkeys", tenant, err)
+			return
+		}
+		f.Passkey = n > 0
+	}
+	if f.Passkey {
+		confirmed, err := s.o.Factors.Confirmed(r.Context(), tenant, user)
+		if err != nil {
+			s.serverError(w, "cannot read the second factor", tenant, err)
+			return
+		}
+		f.Code = confirmed
 	}
 	verifyPage.Render(w, status, "Enter your code", f)
 }
@@ -472,6 +541,15 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 		}
 	}
 	switch {
+	case data.Kind == StepVerify && values.Get("action") == "passkey_start":
+		s.passkeyStart(w, r, tenant, step, data, user)
+		return
+	case data.Kind == StepVerify && values.Get("action") == "passkey":
+		var second []string
+		if second, ok = s.passkeyFinish(w, r, tenant, step, data, user, values.Get("ceremony"), values.Get("response")); !ok {
+			return
+		}
+		data.Second = second
 	case data.Kind == StepVerify:
 		if err := s.o.Factors.Verify(r.Context(), tenant, user, code); err != nil {
 			s.refused(w, r, tenant, step, data, user, "user.mfa_verify", err)
@@ -539,7 +617,7 @@ func (s *SecondFactor) complete(w http.ResponseWriter, r *http.Request, tenant, 
 		s.serverError(w, "cannot use the second step", tenant, err)
 		return
 	}
-	finish(w, r, Passed{Tenant: tenant, IssuerURL: issuerURL, User: user, Client: data.Client, Payload: data.Payload})
+	finish(w, r, Passed{Tenant: tenant, IssuerURL: issuerURL, User: user, Client: data.Client, Payload: data.Payload, Second: data.Second})
 }
 
 // refused answers a code that does not work, or a user who tried too often.

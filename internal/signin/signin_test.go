@@ -33,6 +33,7 @@ import (
 	"github.com/tugrahq/tugra/internal/keys"
 	"github.com/tugrahq/tugra/internal/notice/noticetest"
 	"github.com/tugrahq/tugra/internal/oauth"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -82,11 +83,17 @@ type fixture struct {
 	idps *idpstore.Store
 	// observed are the results that the native sign-in counted.
 	observed *observed
+	// passkeys is the store of the passkey sign-in.
+	passkeys *passkey.Store
 }
 
 // newFixture serves tenant acme, which has the user ada, and tenant globex.
 // Backend clients: "backend" may sign users in, "worker" and "web" may not.
-func newFixture(t *testing.T) fixture {
+func newFixture(t *testing.T) fixture { return newFixtureWith(t, "on") }
+
+// newFixtureWith is newFixture with the passkeys "on", "off" (the endpoint has
+// none) or "dead" (their store lost its database).
+func newFixtureWith(t *testing.T, passkeys string) fixture {
 	t.Helper()
 	ctx := context.Background()
 	logs := &syncBuffer{}
@@ -153,6 +160,19 @@ func newFixture(t *testing.T) fixture {
 	f.observed = &observed{}
 	direct := signin.NewEndpoint(pool, sessions, limiter, f.factors, recorder, logger).WithEnrolment(f.kit.Service).
 		WithSocial(signin.SocialOptions{Providers: f.fake.Registry(), Store: f.idps, Observe: f.observed.add})
+	switch passkeys {
+	case "on":
+		f.passkeys, err = passkey.NewStore(pool, publicURL)
+		must(err)
+		direct.WithPasskeys(f.passkeys)
+	case "dead":
+		closed, err := db.Open(ctx, dbtest.New(t), logger)
+		must(err)
+		closed.Close()
+		dead, err := passkey.NewStore(closed, publicURL)
+		must(err)
+		direct.WithPasskeys(dead)
+	}
 	direct.ClientIP = clientip.New(nil)
 	f.sessionService = sessions
 	srv := httptest.NewServer(server.Handler(server.Options{
@@ -166,6 +186,7 @@ func newFixture(t *testing.T) fixture {
 		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove, MFARecoveryCodes: direct.SelfRecoveryCodes,
 		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
 		SignInSocial: direct.SocialSignIn, SignInSocialNonce: direct.SocialNonce,
+		SignInPasskeyOptions: direct.PasskeyOptions, SignInPasskey: direct.PasskeySignIn, SignInMFAPasskey: direct.MFAPasskeyOptions,
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

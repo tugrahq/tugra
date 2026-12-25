@@ -12,9 +12,9 @@ const fakeBuild = true
 // Default points Google and Apple at it. A release build does not contain this
 // file or the name; CI checks that.
 
-func defaultEndpoints() (google, apple Endpoints) {
+func defaultEndpoints() fixedEndpoints {
 	if base := os.Getenv("TUGRA_FAKEIDP_URL"); base != "" {
-		return EndpointsAt(base, "google"), EndpointsAt(base, "apple")
+		return fixedEndpoints{EndpointsAt(base, "google"), EndpointsAt(base, "apple"), EndpointsAt(base, "microsoft"), EndpointsAt(base, "github")}
 	}
-	return googleEndpoints, appleEndpoints
+	return fixedEndpoints{googleEndpoints, appleEndpoints, microsoftEndpoints, githubEndpoints}
 }

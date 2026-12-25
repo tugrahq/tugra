@@ -1,4 +1,4 @@
-// The calls of the sign-in providers screen (Google and Apple, per tenant) and of
+// The calls of the sign-in providers screen (Google, Apple, Microsoft, GitHub and generic OpenID Connect, per tenant) and of
 // the linked accounts of a user to the management API, and the small rules
 // around them. The server decides what is allowed. A secret is write only: the
 // panel never receives it, only the fact that one is stored. Values are read
@@ -12,23 +12,38 @@ type Raw = Record<string, unknown>;
 
 const text = (o: Raw, key: string): string => (typeof o[key] === "string" ? (o[key] as string) : "");
 
-/** The guide that explains how to register the application at Google and Apple. */
+/** The guide that explains how to register the application at the providers. */
 export const socialGuideUrl = "https://github.com/tugrahq/tugra/blob/main/docs/social-login.md";
 
-export type ProviderName = "google" | "apple";
+export type ProviderName = "google" | "apple" | "microsoft" | "github";
 
-export const providerNames: readonly ProviderName[] = ["google", "apple"];
+export const providerNames: readonly ProviderName[] = ["google", "apple", "microsoft", "github"];
 
-export const providerTitle: Record<ProviderName, string> = { google: "Google", apple: "Apple" };
+export const providerTitle: Record<ProviderName, string> = { google: "Google", apple: "Apple", microsoft: "Microsoft", github: "GitHub" };
 
-/** What a provider is: Google, Apple, or a generic OpenID Connect provider (its key is a slug). */
-export type ProviderKind = "google" | "apple" | "oidc";
+/** What a provider is: one of the four fixed ones, or a generic OpenID Connect provider (its key is a slug). */
+export type ProviderKind = ProviderName | "oidc";
+
+/** The values of the tenant setting of Microsoft, besides the id of one directory. */
+export const microsoftTenants: readonly string[] = ["common", "organizations", "consumers"];
+
+const directoryId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Whether a text is a tenant setting of Microsoft, as the server checks it. */
+export function isMicrosoftTenant(value: string): boolean {
+  return microsoftTenants.includes(value) || directoryId.test(value);
+}
+
+/** Whether the setting lets any directory in, so that allowed domains are required. */
+export function isMultiTenant(value: string): boolean {
+  return value === "common" || value === "organizations";
+}
 
 /** The most generic providers a tenant may have. */
 export const maxGenericProviders = 10;
 
 const slugPattern = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
-const reservedSlugs = ["google", "apple", "oidc", "social", "callback", "test"];
+const reservedSlugs = ["google", "apple", "microsoft", "github", "oidc", "social", "callback", "test"];
 
 /** Whether a text can be the slug of a generic provider, as the server checks it. */
 export function isSlug(value: string): boolean {
@@ -37,15 +52,15 @@ export function isSlug(value: string): boolean {
 
 /** The kind of a provider from its key. */
 export function kindOf(key: string): ProviderKind {
-  return key === "google" || key === "apple" ? key : "oidc";
+  return providerOf(key) ?? "oidc";
 }
 
-/** The name of a fixed provider as the server sent it, or null for one that is not Google or Apple. */
+/** The name of a fixed provider as the server sent it, or null for one that is not fixed. */
 export function providerOf(value: string): ProviderName | null {
   return providerNames.find((p) => p === value) ?? null;
 }
 
-/** The label of a provider for people: "Google", "Apple", or the text as it came. */
+/** The label of a provider for people: "Google", "Apple", "Microsoft", "GitHub", or the text as it came. */
 export function providerLabel(value: string): string {
   const name = providerOf(value);
   return name === null ? value : providerTitle[name];
@@ -79,6 +94,8 @@ export interface Provider {
   allowedDomains: string[];
   teamId: string;
   keyId: string;
+  /** Microsoft: common, organizations, consumers or the id of one directory. */
+  microsoftTenant: string;
   /** Generic providers: the issuer, the extra scopes, the button text, and how addresses are trusted and linked. */
   issuer: string;
   scopes: string[];
@@ -103,7 +120,7 @@ function strings(v: unknown): string[] {
 export function readProvider(o: Raw): Provider | null {
   const provider = text(o, "provider");
   const kind = kindOf(provider);
-  // A key that is not Google or Apple is a generic provider only if the server says so.
+  // A key that is not a fixed one is a generic provider only if the server says so.
   if (kind === "oidc" && (text(o, "type") !== "oidc" || !isSlug(provider))) {
     return null;
   }
@@ -118,6 +135,7 @@ export function readProvider(o: Raw): Provider | null {
     allowedDomains: strings(o.allowed_domains),
     teamId: text(o, "team_id"),
     keyId: text(o, "key_id"),
+    microsoftTenant: text(o, "microsoft_tenant"),
     issuer: text(o, "issuer"),
     scopes: strings(o.scopes),
     buttonLabel: text(o, "button_label"),
@@ -138,6 +156,8 @@ export interface ProviderForm {
   secret: string;
   teamId: string;
   keyId: string;
+  /** Microsoft: the tenant setting. */
+  microsoftTenant: string;
   allowSignUp: boolean;
   /** One client id per line. */
   additionalClientIds: string;
@@ -170,6 +190,7 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
     secret: "",
     teamId: stored?.teamId ?? "",
     keyId: stored?.keyId ?? "",
+    microsoftTenant: stored?.microsoftTenant || "common",
     allowSignUp: stored?.allowSignUp ?? false,
     additionalClientIds: (stored?.additionalClientIds ?? []).join("\n"),
     defaultRoles: (stored?.defaultRoles ?? []).join("\n"),
@@ -209,7 +230,7 @@ export function providerBody(name: string, form: ProviderForm): Record<string, u
   const body: Record<string, unknown> = { enabled: form.enabled, client_id: form.clientId.trim(), allow_sign_up: form.allowSignUp };
   const kind = kindOf(name);
   // The audiences are for the native sign-in, which a generic provider does not have.
-  const audiences = kind === "oidc" ? [] : clientIdLines(form.additionalClientIds);
+  const audiences = kind !== "google" && kind !== "apple" ? [] : clientIdLines(form.additionalClientIds);
   if (audiences.length > 0) {
     body.additional_client_ids = audiences;
   }
@@ -239,7 +260,10 @@ export function providerBody(name: string, form: ProviderForm): Record<string, u
       body.email_trust = "allowed_domains";
     }
   }
-  if (name === "google" || kind === "oidc") {
+  if (kind === "microsoft") {
+    body.microsoft_tenant = form.microsoftTenant.trim();
+  }
+  if (kind !== "apple") {
     if (secret !== "") {
       body.client_secret = secret;
     }

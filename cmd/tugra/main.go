@@ -239,7 +239,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	// administrator named goes through the guard of internal/egress.
 	oidcProviders := idp.NewOIDC(idp.OIDCOptions{Policy: cfg.Outbound, Egress: meter.EgressRequest, Observer: meter.IDPRequest})
 	direct := signin.NewEndpoint(pool, sessions, limiter, factors, recorder, logger).WithEnrolment(enrolment).
-		WithSocial(signin.SocialOptions{Providers: providers, Store: idps, Observe: meter.SocialNativeSignIn})
+		WithSocial(signin.SocialOptions{Providers: providers, Store: idps, Observe: meter.SocialNativeSignIn}).WithPasskeys(passkeys)
 	ssoSessions, err := sso.NewService(pool, cfg.PublicURL)
 	if err != nil {
 		return err
@@ -257,6 +257,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	oneTime := onetime.New(pool)
 	secondFactor := login.NewSecondFactor(login.SecondOptions{
 		Pool: pool, Factors: factors, Steps: oneTime, Enrol: enrolment, SSO: ssoSessions, Audit: recorder,
+		Passkeys: passkeys, Limiter: limiter, ClientIP: resolver,
 		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 	})
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
@@ -277,7 +278,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	pages := login.NewPages(login.Options{
 		Pool: pool, Store: logins, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder,
 		ClientIP: resolver, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
-		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available,
+		Second: secondFactor, Continue: authorize.Continue, ResetAvailable: resets.Available, Passkeys: passkeys, Limiter: limiter,
 		Providers: func(ctx context.Context, tenant string) []login.Button {
 			buttons, err := idps.Buttons(ctx, tenant)
 			if err != nil {
@@ -440,6 +441,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		ChangePassword: direct.ChangePassword,
 		SignInMFA:      direct.MFA, SignInMFAEnroll: direct.MFAEnroll, SignInMFAConfirm: direct.MFAConfirm,
 		SignInSocial: direct.SocialSignIn, SignInSocialNonce: direct.SocialNonce,
+		SignInPasskeyOptions: direct.PasskeyOptions, SignInPasskey: direct.PasskeySignIn, SignInMFAPasskey: direct.MFAPasskeyOptions,
 		SignInMFAEnrolCode: direct.MFAEnrolCode, MFAEnrolCode: direct.SelfEnrolCode,
 		MFAEnroll: direct.SelfEnroll, MFAConfirm: direct.SelfConfirm, MFARemove: direct.SelfRemove, MFARecoveryCodes: direct.SelfRecoveryCodes,
 		LoginChallenge: authorize.LoginChallenge,

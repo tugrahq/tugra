@@ -84,7 +84,7 @@ type identityProviderTest struct {
 
 type identityProviderInput struct {
 	Enabled     bool   `json:"enabled,omitempty" doc:"whether the sign-in page and idp_hint offer the provider; false if left out"`
-	ClientID    string `json:"client_id" doc:"the client id of the application at Google or at a generic provider, or the Services ID of Apple; for a SAML provider the entity id of Tugra, which is the audience of the assertion" rule:"idp_client_id"`
+	ClientID    string `json:"client_id" doc:"the client id of the application at Google, Microsoft (the application id), GitHub or at a generic provider, or the Services ID of Apple; for a SAML provider the entity id of Tugra, which is the audience of the assertion" rule:"idp_client_id"`
 	AllowSignUp bool   `json:"allow_sign_up,omitempty" doc:"whether a person who has no account may sign in with the provider and so get one; false if left out"`
 
 	AdditionalClientIDs []string `json:"additional_client_ids,omitempty" doc:"more audiences that the ID token of a native app may have: the Android and iOS client ids of Google, the bundle id of an iOS app for Apple; at most 10, used by the native sign-in only (POST /sign-in/social)" rule:"idp_client_ids" item:"idp_client_id"`
@@ -92,7 +92,7 @@ type identityProviderInput struct {
 	DefaultRoles   []string `json:"default_roles,omitempty" doc:"ids of roles that a user gets when a sign-in with the provider creates it, and no other user; at most 20; each has to exist, and the caller has to be allowed to assign it (a role with a tugra: permission needs the same permission)" rule:"idp_roles" item:"role_id"`
 	AllowedDomains []string `json:"allowed_domains,omitempty" doc:"if there are any, only a verified address of one of these domains may sign in with the provider, new users and existing ones alike; lower case, no subdomain of a listed domain matches; for Google the hd claim of the token has to be in the list too, so a consumer Google account is refused; at most 50" rule:"idp_domains" item:"idp_domain"`
 
-	ClientSecret string `json:"client_secret,omitempty" doc:"Google and generic providers, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one" rule:"idp_client_secret"`
+	ClientSecret string `json:"client_secret,omitempty" doc:"every provider but Apple, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one" rule:"idp_client_secret"`
 
 	Issuer      string   `json:"issuer,omitempty" doc:"generic providers only, required for them: the issuer URL, https, no query, fragment or trailing slash; its /.well-known/openid-configuration is the discovery document, and the iss of every ID token has to equal it. The multi-tenant issuers of Microsoft (common, organizations, consumers) are refused: use https://login.microsoftonline.com/<tenant id>/v2.0. It cannot change while people have identities at the provider" rule:"idp_issuer"`
 	Scopes      []string `json:"scopes,omitempty" doc:"generic providers only: scopes to ask for besides openid, email and profile; at most 10" rule:"idp_scopes" item:"idp_scope"`
@@ -100,7 +100,8 @@ type identityProviderInput struct {
 	LinkByEmail bool     `json:"link_by_email,omitempty" doc:"generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way"`
 	EmailTrust  string   `json:"email_trust,omitempty" enum:"claim,allowed_domains" doc:"generic providers only: how an address counts as verified. claim (default): the email_verified claim of the ID token, or xms_edov of Microsoft. allowed_domains: any address of allowed_domains, which then has to be set; for a provider that sends no such claim, and it says that the directory of the provider is authoritative for those domains"`
 
-	Type string `json:"type,omitempty" enum:"oidc,saml" doc:"the type of a provider that has a slug: oidc (a generic OpenID Connect provider; the default) or saml (a SAML 2.0 identity provider). It is chosen when the provider is created and cannot change. google and apple have their own type"`
+	MicrosoftTenant string `json:"microsoft_tenant,omitempty" doc:"Microsoft only, required for it: the directory that may sign in: common (any directory and personal accounts), organizations (any directory), consumers (personal accounts) or the id of one directory, in lower case. common and organizations need allowed_domains, because the address of a person of another directory is set by the administrator of that directory. An address of a work account counts as verified only if the token has xms_edov (add it as an optional claim of the application)" rule:"idp_microsoft_tenant"`
+	Type            string `json:"type,omitempty" enum:"oidc,saml" doc:"the type of a provider that has a slug: oidc (a generic OpenID Connect provider; the default) or saml (a SAML 2.0 identity provider). It is chosen when the provider is created and cannot change. google and apple have their own type"`
 
 	MetadataURL      string `json:"metadata_url,omitempty" doc:"SAML only: the https address of the metadata of the identity provider. It is fetched when the provider is saved and again before a sign-in once it is 12 hours old. Give this or metadata_xml; with neither, the stored metadata stays. The entity id of the identity provider, its single sign-on address (HTTP-Redirect binding) and its signing certificates (at most 5) are read from it" rule:"saml_url"`
 	MetadataXML      string `json:"metadata_xml,omitempty" doc:"SAML only, write only: the metadata of the identity provider as a document, an EntityDescriptor; it is read when the provider is saved and not kept, so it is not fetched again" rule:"saml_xml"`
@@ -114,8 +115,8 @@ type identityProviderInput struct {
 }
 
 type identityProviderBody struct {
-	Provider    string `json:"provider" doc:"google, apple, or the slug of a generic provider"`
-	Type        string `json:"type" enum:"google,apple,oidc,saml"`
+	Provider    string `json:"provider" doc:"google, apple, microsoft, github, or the slug of a generic provider"`
+	Type        string `json:"type" enum:"google,apple,microsoft,github,oidc,saml"`
 	Enabled     bool   `json:"enabled"`
 	ClientID    string `json:"client_id"`
 	AllowSignUp bool   `json:"allow_sign_up"`
@@ -127,6 +128,8 @@ type identityProviderBody struct {
 
 	TeamID string `json:"team_id,omitempty" doc:"Apple only"`
 	KeyID  string `json:"key_id,omitempty" doc:"Apple only"`
+
+	MicrosoftTenant string `json:"microsoft_tenant,omitempty" doc:"Microsoft only"`
 
 	Issuer      string   `json:"issuer,omitempty" doc:"generic providers only"`
 	Scopes      []string `json:"scopes,omitempty" doc:"generic providers only"`
@@ -144,7 +147,7 @@ type identityProviderBody struct {
 	SubjectAttribute string                `json:"subject_attribute,omitempty" doc:"SAML only"`
 	ACSURL           string                `json:"acs_url,omitempty" doc:"SAML only, read only: the assertion consumer service address to register at the identity provider (HTTP-POST binding), built from the public URL of Tugra. The entity id of Tugra is client_id"`
 
-	ClientSecretSet bool `json:"client_secret_set" doc:"a client secret of Google or of a generic provider is stored; it is never returned"`
+	ClientSecretSet bool `json:"client_secret_set" doc:"a client secret of Google, Microsoft, GitHub or of a generic provider is stored; it is never returned"`
 	PrivateKeySet   bool `json:"private_key_set" doc:"an Apple private key is stored; it is never returned"`
 	Locked          bool `json:"locked" doc:"defined by the configuration file, so it cannot be changed here"`
 
@@ -164,7 +167,7 @@ type identityProviderList struct {
 
 type identityBody struct {
 	ID           string `json:"id"`
-	Provider     string `json:"provider" doc:"google, apple, or the slug of a generic provider"`
+	Provider     string `json:"provider" doc:"google, apple, microsoft, github, or the slug of a generic provider"`
 	Email        string `json:"email,omitempty" doc:"the address that the provider gave at the last sign-in; for information only"`
 	CreatedAt    string `json:"created_at" doc:"RFC 3339: when the identity was linked"`
 	LastSignInAt string `json:"last_sign_in_at" doc:"RFC 3339"`

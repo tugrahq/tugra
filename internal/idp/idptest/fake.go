@@ -1,5 +1,5 @@
-// Package idptest is a fake OpenID Connect provider for tests: Google and
-// Apple in one server. It has an authorization endpoint (answers with a
+// Package idptest is a fake OpenID Connect provider for tests: Google, Apple,
+// Microsoft and GitHub (OAuth 2.0 with an API, no ID token) in one server. It has an authorization endpoint (answers with a
 // redirect, or with the auto-submitted form of Apple's form_post), a token
 // endpoint that checks the client secret (Google) or the ES256 client secret
 // JWT (Apple), PKCE and the single use of the code, and a JWKS endpoint with
@@ -32,6 +32,14 @@ const (
 	AppleClientID      = "com.example.tugra.web"
 	AppleTeamID        = "TEAM123456"
 	AppleKeyID         = "KEY1234567"
+
+	MicrosoftClientID     = "00000000-1111-2222-3333-444444444444"
+	MicrosoftClientSecret = "microsoft-secret-for-tests"
+	GitHubClientID        = "github-client-for-tests"
+	GitHubClientSecret    = "github-secret-for-tests"
+	// MicrosoftDirectory is the id of the directory (tid) of the Microsoft user
+	// of the fake until a test sets another.
+	MicrosoftDirectory = "7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d"
 )
 
 // User is the person who signs in at the fake.
@@ -42,6 +50,23 @@ type User struct {
 	PrivateEmail bool
 	// HostedDomain sets hd (Google).
 	HostedDomain string
+	// TenantID is the tid claim (Microsoft); MicrosoftDirectory if empty.
+	// XmsEdov sets xms_edov: the directory proved that it owns the domain of
+	// the address. Microsoft sends no email_verified.
+	TenantID string
+	XmsEdov  bool
+	// Login is the login name (GitHub). Subject is the numeric id there.
+	// GitHubEmails replaces the addresses of the account; nil means the one
+	// address Email, primary, verified as EmailVerified says.
+	Login        string
+	GitHubEmails []GitHubEmail
+}
+
+// GitHubEmail is an entry of GET /user/emails.
+type GitHubEmail struct {
+	Email    string `json:"email"`
+	Primary  bool   `json:"primary"`
+	Verified bool   `json:"verified"`
 }
 
 // Fake is the fake provider.
@@ -61,6 +86,7 @@ type Fake struct {
 	manual    bool
 	redirects []string // registered redirect URIs
 	counts    map[string]int
+	tokens    map[string]User // access tokens of GitHub
 	srv       *httptest.Server
 }
 
@@ -75,9 +101,12 @@ func NewFake() *Fake {
 		appleKey: k, defects: map[Defect]bool{}, seen: map[string]bool{}, codes: map[string]*code{},
 		counts: map[string]int{}, maxAge: 3600,
 		users: map[string]User{
-			"google": {Subject: "google-sub-1", Email: "person@example.com", Name: "Pat Person", EmailVerified: true},
-			"apple":  {Subject: "apple-sub-1", Email: "person@example.com", EmailVerified: true},
+			"google":    {Subject: "google-sub-1", Email: "person@example.com", Name: "Pat Person", EmailVerified: true},
+			"apple":     {Subject: "apple-sub-1", Email: "person@example.com", EmailVerified: true},
+			"microsoft": {Subject: "microsoft-sub-1", Email: "person@example.com", Name: "Pat Person", XmsEdov: true},
+			"github":    {Subject: "4242", Email: "person@example.com", Name: "Pat Person", EmailVerified: true, Login: "patperson"},
 		},
+		tokens:  map[string]User{},
 		signing: 0, published: []int{0, 1}, nextKey: 2,
 	}
 	return f
@@ -132,13 +161,19 @@ func (f *Fake) Client() *http.Client {
 	return f.srv.Client()
 }
 
-// Endpoints returns the endpoints of "google" or "apple" at the fake.
+// Endpoints returns the endpoints of "google", "apple", "microsoft" or "github"
+// at the fake.
 func (f *Fake) Endpoints(provider string) idp.Endpoints { return idp.EndpointsAt(f.URL(), provider) }
 
 // Config returns the client settings that the fake accepts for a provider.
 func (f *Fake) Config(provider string) idp.ClientConfig {
-	if provider == "google" {
+	switch provider {
+	case "google":
 		return idp.ClientConfig{ClientID: GoogleClientID, ClientSecret: []byte(GoogleClientSecret)}
+	case "microsoft":
+		return idp.ClientConfig{ClientID: MicrosoftClientID, ClientSecret: []byte(MicrosoftClientSecret), MicrosoftTenant: "common"}
+	case "github":
+		return idp.ClientConfig{ClientID: GitHubClientID, ClientSecret: []byte(GitHubClientSecret)}
 	}
 	return idp.ClientConfig{ClientID: AppleClientID, TeamID: AppleTeamID, KeyID: AppleKeyID, PrivateKey: f.ApplePrivateKeyPEM()}
 }
@@ -156,15 +191,18 @@ type registry map[string]idp.Provider
 
 func (r registry) Provider(name string) (idp.Provider, bool) { p, ok := r[name]; return p, ok }
 
-// Registry returns Google and Apple pointed at the fake.
+// Registry returns the four fixed providers pointed at the fake.
 func (f *Fake) Registry(opts ...idp.Option) idp.Registry {
 	return registry{
-		"google": idp.NewGoogle(f.Endpoints("google"), f.Client(), opts...),
-		"apple":  idp.NewApple(f.Endpoints("apple"), f.Client(), opts...),
+		"google":    idp.NewGoogle(f.Endpoints("google"), f.Client(), opts...),
+		"apple":     idp.NewApple(f.Endpoints("apple"), f.Client(), opts...),
+		"microsoft": idp.NewMicrosoft(f.Endpoints("microsoft"), f.Client(), opts...),
+		"github":    idp.NewGitHub(f.Endpoints("github"), f.Client(), opts...),
 	}
 }
 
-// SetUser sets who signs in at provider ("google" or "apple") from now on. With
+// SetUser sets who signs in at provider ("google", "apple", "microsoft" or
+// "github") from now on. With
 // "google/<tenant>" it sets who signs in for that tenant only (the tenant of
 // the redirect URI), which wins over the setting for the provider.
 func (f *Fake) SetUser(provider string, u User) {

@@ -226,7 +226,7 @@ func TestPutValidates(t *testing.T) {
 	pemOf := func(typ string, der []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}) }
 
 	cases := map[string]func(*idpstore.Config){
-		"unknown provider":        func(c *idpstore.Config) { c.Provider = "github" },
+		"unknown provider":        func(c *idpstore.Config) { c.Provider = "gitlab" },
 		"no client id":            func(c *idpstore.Config) { c.ClientID = "" },
 		"client id with control":  func(c *idpstore.Config) { c.ClientID = "a\nb" },
 		"client id with space":    func(c *idpstore.Config) { c.ClientID = "a b" },
@@ -350,17 +350,17 @@ func TestDelete(t *testing.T) {
 	if n := rowCount(t, pool); n != 0 {
 		t.Errorf("%d rows left", n)
 	}
-	if err := s.Delete(ctx, "acme", "github"); !errors.Is(err, directory.ErrNotFound) {
+	if err := s.Delete(ctx, "acme", "gitlab"); !errors.Is(err, directory.ErrNotFound) {
 		t.Errorf("unknown provider: %v", err)
 	}
 }
 
 func TestEffectiveOfAnUnknownProvider(t *testing.T) {
 	s := idpstore.NewStore(newPool(t), box(t, 0))
-	if _, err := s.Effective(ctx, "acme", "github"); !errors.Is(err, directory.ErrNotFound) {
+	if _, err := s.Effective(ctx, "acme", "gitlab"); !errors.Is(err, directory.ErrNotFound) {
 		t.Errorf("Effective: %v", err)
 	}
-	if _, err := s.Get(ctx, "acme", "github"); !errors.Is(err, directory.ErrNotFound) {
+	if _, err := s.Get(ctx, "acme", "gitlab"); !errors.Is(err, directory.ErrNotFound) {
 		t.Errorf("Get: %v", err)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -79,6 +80,10 @@ type Options struct {
 	// Providers returns the identity providers that the tenant offers, in the
 	// order of the buttons. It may be nil: no buttons.
 	Providers func(ctx context.Context, tenant string) []Button
+	// Passkeys adds the button "Sign in with a passkey". It may be nil.
+	Passkeys *passkey.Store
+	// Limiter counts the starts and the answers of passkeys. It may be nil.
+	Limiter *ratelimit.Limiter
 	// Second is the second step of a sign-in. Pages registers itself as the
 	// source of its sign-ins.
 	Second *SecondFactor
@@ -98,6 +103,7 @@ func NewPages(o Options) *Pages {
 	p := &Pages{o: o, csrf: page.NewCSRF(o.CSRFKeys...)}
 	if o.Second != nil {
 		o.Second.Handle(SourcePassword, p.passed)
+		o.Second.Handle(SourcePasskey, p.passedPasskey)
 	}
 	return p
 }
@@ -112,7 +118,13 @@ var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Login}} autofocus{{end}}{{if .Error}} aria-describedby="error"{{end}}>
 <button type="submit">Sign in</button>
-</form>{{if .Social}}
+</form>{{if .Passkey}}
+<form method="post" action="login" class="after-form">
+<input type="hidden" name="request" value="{{.Request}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="passkey_start" value="1">
+<button type="submit" class="secondary">Sign in with a passkey</button>
+</form>{{end}}{{if .Social}}
 <p class="muted after-form">Or</p>
 <nav aria-label="Other ways to sign in">{{range .Social}}<a class="social" href="{{.Href}}">Continue with {{.Name}}</a>
 {{end}}</nav>{{end}}{{if .Reset}}
@@ -122,6 +134,8 @@ type form struct {
 	Request, CSRF, Login, Error string
 	// Reset links to the page that sends a reset link.
 	Reset bool
+	// Passkey shows the button of the sign-in with a passkey.
+	Passkey bool
 	// Social are the buttons of the providers.
 	Social []socialLink
 }
@@ -134,8 +148,8 @@ type socialLink struct{ Name, Href string }
 // chose for a generic provider; it may be empty.
 type Button struct{ Key, Label string }
 
-// socialNames are the names of Google and Apple for people.
-var socialNames = map[string]string{"google": "Google", "apple": "Apple"}
+// socialNames are the names of the fixed providers for people.
+var socialNames = map[string]string{"google": "Google", "apple": "Apple", "microsoft": "Microsoft", "github": "GitHub"}
 
 // Text is the name of the provider on a button: the label, or the name of
 // Google or Apple, or the key.
@@ -209,6 +223,14 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		p.serverError(w, "cannot read the sign-in request", tenant, err)
 		return
 	}
+	switch {
+	case p.o.Passkeys != nil && values.Has("passkey_start"):
+		p.startPasskey(w, r, tenant, id)
+		return
+	case p.o.Passkeys != nil && values.Has("passkey_finish"):
+		p.finishPasskey(w, r, tenant, issuerURL, id, req, values.Get("ceremony"), values.Get("response"))
+		return
+	}
 	user, secret := values.Get("login"), values.Get("password")
 	if !signin.ValidLogin(user) || !signin.ValidPassword(secret) {
 		p.render(w, r, http.StatusBadRequest, tenant, id, user, wrongMessage)
@@ -267,7 +289,7 @@ func (p *Pages) passed(w http.ResponseWriter, r *http.Request, pass Passed) {
 		p.serverError(w, "cannot read the sign-in request", pass.Tenant, err)
 		return
 	}
-	p.complete(w, r, pass.Tenant, pass.IssuerURL, pass.Payload, req, account, session.PasswordAndTOTP, expired)
+	p.complete(w, r, pass.Tenant, pass.IssuerURL, pass.Payload, req, account, pass.AMR(session.PasswordAndTOTP), expired)
 }
 
 const wrongMessage = "The email address, username or password is not right."
@@ -343,7 +365,7 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenan
 			social = append(social, socialLink{Name: b.Text(), Href: "login/social/" + b.Key + "?" + url.Values{"request": {id}, "origin": {"page"}}.Encode()})
 		}
 	}
-	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset, Social: social})
+	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset, Social: social, Passkey: p.o.Passkeys != nil})
 }
 
 // available answers and returns false if the pages cannot finish a sign-in, so

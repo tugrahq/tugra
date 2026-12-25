@@ -36,10 +36,10 @@ func invalid(format string, a ...any) error {
 // rawClaims are the claims of a token as read, before the rules are applied.
 // A zero time means the claim is absent.
 type rawClaims struct {
-	iss, sub, azp, nonce, email, name, hd string
-	aud                                   []string
-	exp, iat, nbf                         time.Time
-	emailVerified, privateEmail           bool
+	iss, sub, azp, nonce, email, name, hd, tid string
+	aud                                        []string
+	exp, iat, nbf                              time.Time
+	emailVerified, privateEmail                bool
 	// verifiedSet says that the token has an email_verified claim, true or not.
 	// xmsEdov is the claim of Microsoft Entra ID: the domain of the address is
 	// owned by the tenant of the account.
@@ -90,7 +90,7 @@ func decodeClaims(payload []byte) (rawClaims, error) {
 	}
 
 	var c rawClaims
-	for name, dst := range map[string]*string{"iss": &c.iss, "sub": &c.sub, "azp": &c.azp, "nonce": &c.nonce, "email": &c.email, "name": &c.name, "hd": &c.hd} {
+	for name, dst := range map[string]*string{"iss": &c.iss, "sub": &c.sub, "azp": &c.azp, "nonce": &c.nonce, "email": &c.email, "name": &c.name, "hd": &c.hd, "tid": &c.tid} {
 		if raw, ok := fields[name]; ok && !isNull(raw) {
 			if err := json.Unmarshal(raw, dst); err != nil {
 				return rawClaims{}, invalid("claim %s is not a string", name)
@@ -169,6 +169,9 @@ type tokenRules struct {
 	// that the nonce claim may have (the SHA-256 of nonce, see Apple).
 	extraAudiences []string
 	altNonce       string
+	// microsoftTenant is the tenant setting of Microsoft, see
+	// microsoftTenantMatches. It is read only by a verifier with msIssuer.
+	microsoftTenant string
 }
 
 // audienceOK says whether a is one of the audiences that are accepted.
@@ -257,6 +260,11 @@ type verifier struct {
 	// microsoft makes xms_edov count as a verified address when the token has
 	// no email_verified claim (Microsoft Entra ID).
 	microsoft bool
+	// msIssuer is the issuer template of Microsoft ({tid} is the tid claim).
+	// It replaces issuers: the token is from the directory of its tid, and that
+	// directory has to be one that the tenant setting allows. An address counts
+	// as verified only by xms_edov or email_verified, or for a personal account.
+	msIssuer string
 }
 
 var rs256 = []jose.SignatureAlgorithm{jose.RS256}
@@ -279,10 +287,19 @@ func (v *verifier) verifyWith(ctx context.Context, raw string, rules tokenRules)
 		return Claims{}, err
 	}
 	rules.issuers = v.issuers
+	if v.msIssuer != "" {
+		if !microsoftTenantMatches(rules.microsoftTenant, rc.tid) {
+			return Claims{}, invalid("directory")
+		}
+		rules.issuers = []string{strings.ReplaceAll(v.msIssuer, "{tid}", rc.tid)}
+	}
 	if err := rules.check(rc, v.now()); err != nil {
 		return Claims{}, err
 	}
 	claims := rc.claims()
+	if v.msIssuer != "" {
+		claims.EmailVerified = microsoftVerified(rc)
+	}
 	if v.microsoft && !rc.verifiedSet && rc.xmsEdov {
 		claims.EmailVerified = true
 	}

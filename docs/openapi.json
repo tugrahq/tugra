@@ -527,7 +527,7 @@
             "type": "string"
           },
           "provider": {
-            "description": "google, apple, or the slug of a generic provider",
+            "description": "google, apple, microsoft, github, or the slug of a generic provider",
             "type": "string"
           }
         },
@@ -594,7 +594,7 @@
             "type": "string"
           },
           "client_secret_set": {
-            "description": "a client secret of Google or of a generic provider is stored; it is never returned",
+            "description": "a client secret of Google, Microsoft, GitHub or of a generic provider is stored; it is never returned",
             "type": "boolean"
           },
           "default_roles": {
@@ -647,6 +647,10 @@
             "description": "SAML only: validUntil of the metadata, RFC 3339; empty if it has none",
             "type": "string"
           },
+          "microsoft_tenant": {
+            "description": "Microsoft only",
+            "type": "string"
+          },
           "name_attribute": {
             "description": "SAML only",
             "type": "string"
@@ -660,7 +664,7 @@
             "type": "boolean"
           },
           "provider": {
-            "description": "google, apple, or the slug of a generic provider",
+            "description": "google, apple, microsoft, github, or the slug of a generic provider",
             "type": "string"
           },
           "redirect_uri": {
@@ -690,6 +694,8 @@
             "enum": [
               "google",
               "apple",
+              "microsoft",
+              "github",
               "oidc",
               "saml"
             ],
@@ -753,14 +759,14 @@
             "type": "string"
           },
           "client_id": {
-            "description": "the client id of the application at Google or at a generic provider, or the Services ID of Apple; for a SAML provider the entity id of Tugra, which is the audience of the assertion",
+            "description": "the client id of the application at Google, Microsoft (the application id), GitHub or at a generic provider, or the Services ID of Apple; for a SAML provider the entity id of Tugra, which is the audience of the assertion",
             "maxLength": 255,
             "minLength": 1,
             "pattern": "^[\\x21-\\x7e]{1,255}$",
             "type": "string"
           },
           "client_secret": {
-            "description": "Google and generic providers, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one",
+            "description": "every provider but Apple, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one",
             "maxLength": 1024,
             "nullable": true,
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
@@ -830,6 +836,13 @@
             "description": "SAML only, write only: the metadata of the identity provider as a document, an EntityDescriptor; it is read when the provider is saved and not kept, so it is not fetched again",
             "maxLength": 262144,
             "nullable": true,
+            "type": "string"
+          },
+          "microsoft_tenant": {
+            "description": "Microsoft only, required for it: the directory that may sign in: common (any directory and personal accounts), organizations (any directory), consumers (personal accounts) or the id of one directory, in lower case. common and organizations need allowed_domains, because the address of a person of another directory is set by the administrator of that directory. An address of a work account counts as verified only if the token has xms_edov (add it as an optional claim of the application)",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^((common|organizations|consumers|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?$",
             "type": "string"
           },
           "name_attribute": {

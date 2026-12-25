@@ -122,7 +122,7 @@ func (e *Endpoint) StartLink(w http.ResponseWriter, r *http.Request, tenant, iss
 	challenge := sha256.Sum256([]byte(verifier))
 	to := prov.AuthURL(idp.AuthParams{
 		ClientID: cfg.ClientID, RedirectURI: redirectURI(issuerURL, provider), State: state, Nonce: nonce,
-		CodeChallenge: base64.RawURLEncoding.EncodeToString(challenge[:]), Reauth: true,
+		CodeChallenge: base64.RawURLEncoding.EncodeToString(challenge[:]), Reauth: true, MicrosoftTenant: cfg.MicrosoftTenant,
 	})
 	http.SetCookie(w, e.o.SSO.Cookies().Binding(tenant, cookieID, cookie, stateTTL))
 	page.Headers(w)

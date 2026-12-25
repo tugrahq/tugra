@@ -136,7 +136,7 @@ func (e *Endpoint) passed(w http.ResponseWriter, r *http.Request, p login.Passed
 		e.serverError(w, "cannot read the user", p.Tenant, err)
 		return
 	}
-	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request, saml: pass.SAML}, user, session.FederatedAndTOTP)
+	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request, saml: pass.SAML}, user, p.AMR(session.FederatedAndTOTP))
 }
 
 // refused counts and audits a second factor that did not work: a wrong code, or

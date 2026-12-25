@@ -147,7 +147,7 @@ tenants:
 - A tenant is owned with its settings, as before: while the tenant is in the file, the API answers `409 managed_by_configuration` to a change of its settings, `mfa` included.
 - A `system.settings` block replaces the settings of the system realm and locks them as a whole, like an `smtp` block. What the block leaves out has its default, so `mfa` is `off` again if you remove the key. No `adopt` is needed. When the block leaves the file, the settings stay as they are and the API can change them again.
 - A value that is not `off`, `optional` or `required` stops startup.
-- **Identity providers:** like SMTP. A `google` or `apple` block replaces what was set through the API and is locked. When it leaves the file, it is released and stays.
+- **Identity providers:** like SMTP. A `google`, `apple`, `microsoft` or `github` block replaces what was set through the API and is locked. When it leaves the file, it is released and stays.
 - While a value is locked, only the file changes it. If everybody is locked out, edit the file and restart.
 
 ## SMTP
@@ -171,7 +171,7 @@ The file is trusted, so the server can be in a private network, and a tenant can
 
 ## Identity providers
 
-`tenants[].identity_providers` sets up "Sign in with Google" and "Sign in with Apple" for a tenant (the [guide](social-login.md) has the steps at the providers). The system realm has none. A block is the whole definition of that provider, and the secret is part of it.
+`tenants[].identity_providers` sets up "Sign in with Google", Apple, Microsoft and GitHub for a tenant (the [guide](social-login.md) has the steps at the providers). The system realm has none. A block is the whole definition of that provider, and the secret is part of it.
 
 ```yaml
 tenants:
@@ -192,6 +192,14 @@ tenants:
         key_id: FGHIJ67890
         private_key: ${file:/secrets/apple-key.p8}   # the .p8 file
         additional_client_ids: [com.acme.app]        # bundle id of the iOS app, optional
+      microsoft:
+        client_id: 00000000-0000-0000-0000-000000000000
+        client_secret: ${MICROSOFT_CLIENT_SECRET}
+        tenant: organizations           # common, organizations, consumers or a directory id
+        allowed_domains: [acme.example] # required for common and organizations
+      github:
+        client_id: Iv1.0123456789abcdef
+        client_secret: ${GITHUB_CLIENT_SECRET}
       oidc:                             # generic OpenID Connect providers, by slug
         corp-entra:
           issuer: https://login.microsoftonline.com/<tenant id>/v2.0
@@ -215,6 +223,7 @@ tenants:
 ```
 
 - `client_secret` (Google) and `private_key` (Apple) are required and take `${NAME}` and `${file:path}` references like the SMTP password. They are never printed. Google takes no `team_id`, `key_id` or `private_key`, and Apple takes no `client_secret`. A key that is not an EC P-256 key in PKCS#8 PEM, or a value that is not allowed (see [the API](management-api.md#identity-providers)), is an error at the line of the block.
+- `microsoft` takes `tenant` (required) and, for `common` and `organizations`, needs `allowed_domains`. `microsoft` and `github` take `client_id` and `client_secret` (required), `enabled`, `allow_sign_up`, `default_roles` and `allowed_domains`.
 - A generic provider is a key of `oidc`, its slug (3 to 32 lower case letters, digits and hyphens; not a reserved word). It needs `issuer`, `client_id` and `client_secret`, and takes `scopes`, `button_label`, `link_by_email`, `email_trust`, `allow_sign_up`, `default_roles` and `allowed_domains` as the [API](management-api.md#identity-providers) describes them. The file may turn on `link_by_email` (it is the operator), but the rule that it needs `allowed_domains` holds.
 - A SAML provider is a key of `saml`, its slug. It needs `entity_id` and one of `metadata_url` and `metadata_xml`, and takes no secret. The other keys are `email_attribute`, `name_attribute`, `subject_attribute`, `button_label`, `link_by_email`, `email_trust`, `allow_sign_up`, `default_roles` and `allowed_domains`. The single sign-on address and the certificates come from the metadata. See [SAML providers](social-login.md#saml-providers).
 - Any other key is an error. In particular, no key names an endpoint: the endpoints of Google and Apple are part of the code, and those of a generic provider come from its discovery document.

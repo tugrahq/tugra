@@ -105,6 +105,8 @@ SELECT provider, button_label, saml FROM identity_providers
 WHERE tenant_id = $1 AND enabled AND client_id <> ''
   AND ((provider = 'google' AND client_secret <> ''::bytea)
     OR (provider = 'apple' AND apple_key <> ''::bytea)
+    OR (provider = 'github' AND client_secret <> ''::bytea)
+    OR (provider = 'microsoft' AND client_secret <> ''::bytea AND microsoft_tenant <> '')
     OR (type = 'oidc' AND NOT saml AND client_secret <> ''::bytea AND issuer <> '')
     OR (saml AND saml_sso_url <> '' AND cardinality(saml_certs) > 0))
 ORDER BY provider
@@ -139,7 +141,7 @@ func (q *Queries) EnabledIdentityProviders(ctx context.Context, tenantID string)
 }
 
 const getIdentityProvider = `-- name: GetIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr, microsoft_tenant
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2
 `
 
@@ -175,6 +177,7 @@ type GetIdentityProviderRow struct {
 	SamlEmailAttr       string
 	SamlNameAttr        string
 	SamlSubjectAttr     string
+	MicrosoftTenant     string
 }
 
 func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProviderParams) (GetIdentityProviderRow, error) {
@@ -207,6 +210,7 @@ func (q *Queries) GetIdentityProvider(ctx context.Context, arg GetIdentityProvid
 		&i.SamlEmailAttr,
 		&i.SamlNameAttr,
 		&i.SamlSubjectAttr,
+		&i.MicrosoftTenant,
 	)
 	return i, err
 }
@@ -253,7 +257,7 @@ func (q *Queries) IdentityProviderSecretsToReencrypt(ctx context.Context, curren
 }
 
 const listIdentityProviders = `-- name: ListIdentityProviders :many
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr, microsoft_tenant
 FROM identity_providers WHERE tenant_id = $1 ORDER BY provider
 `
 
@@ -284,6 +288,7 @@ type ListIdentityProvidersRow struct {
 	SamlEmailAttr       string
 	SamlNameAttr        string
 	SamlSubjectAttr     string
+	MicrosoftTenant     string
 }
 
 func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([]ListIdentityProvidersRow, error) {
@@ -322,6 +327,7 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 			&i.SamlEmailAttr,
 			&i.SamlNameAttr,
 			&i.SamlSubjectAttr,
+			&i.MicrosoftTenant,
 		); err != nil {
 			return nil, err
 		}
@@ -334,7 +340,7 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, tenantID string) ([
 }
 
 const lockIdentityProvider = `-- name: LockIdentityProvider :one
-SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr
+SELECT provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr, microsoft_tenant
 FROM identity_providers WHERE tenant_id = $1 AND provider = $2 FOR UPDATE
 `
 
@@ -370,6 +376,7 @@ type LockIdentityProviderRow struct {
 	SamlEmailAttr       string
 	SamlNameAttr        string
 	SamlSubjectAttr     string
+	MicrosoftTenant     string
 }
 
 // Like GetIdentityProvider, and holds the row until the change is written.
@@ -403,6 +410,7 @@ func (q *Queries) LockIdentityProvider(ctx context.Context, arg LockIdentityProv
 		&i.SamlEmailAttr,
 		&i.SamlNameAttr,
 		&i.SamlSubjectAttr,
+		&i.MicrosoftTenant,
 	)
 	return i, err
 }
@@ -510,8 +518,8 @@ func (q *Queries) ReencryptIdentityProviderSecrets(ctx context.Context, arg Reen
 }
 
 const setIdentityProvider = `-- name: SetIdentityProvider :exec
-INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13::text[], $14, $15::text[], $16, $17, $18, $19, $20, $21, $22::text[], $23, $24, $25, $26, $27)
+INSERT INTO identity_providers (tenant_id, provider, enabled, client_id, client_secret, apple_team_id, apple_key_id, apple_key, allow_sign_up, config_locked, additional_client_ids, default_roles, allowed_domains, issuer, scopes, button_label, link_by_email, email_trust, saml, saml_metadata_url, saml_sso_url, saml_certs, saml_valid_until, saml_fetched_at, saml_email_attr, saml_name_attr, saml_subject_attr, microsoft_tenant)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13::text[], $14, $15::text[], $16, $17, $18, $19, $20, $21, $22::text[], $23, $24, $25, $26, $27, $28)
 ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, client_id = excluded.client_id,
     client_secret = excluded.client_secret, apple_team_id = excluded.apple_team_id, apple_key_id = excluded.apple_key_id,
     apple_key = excluded.apple_key, allow_sign_up = excluded.allow_sign_up, config_locked = excluded.config_locked, additional_client_ids = excluded.additional_client_ids,
@@ -520,7 +528,7 @@ ON CONFLICT (tenant_id, provider) DO UPDATE SET enabled = excluded.enabled, clie
     link_by_email = excluded.link_by_email, email_trust = excluded.email_trust,
     saml = excluded.saml, saml_metadata_url = excluded.saml_metadata_url, saml_sso_url = excluded.saml_sso_url,
     saml_certs = excluded.saml_certs, saml_valid_until = excluded.saml_valid_until, saml_fetched_at = excluded.saml_fetched_at,
-    saml_email_attr = excluded.saml_email_attr, saml_name_attr = excluded.saml_name_attr, saml_subject_attr = excluded.saml_subject_attr,
+    saml_email_attr = excluded.saml_email_attr, saml_name_attr = excluded.saml_name_attr, saml_subject_attr = excluded.saml_subject_attr, microsoft_tenant = excluded.microsoft_tenant,
     updated_at = now()
 `
 
@@ -552,6 +560,7 @@ type SetIdentityProviderParams struct {
 	SamlEmailAttr       string
 	SamlNameAttr        string
 	SamlSubjectAttr     string
+	MicrosoftTenant     string
 }
 
 func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProviderParams) error {
@@ -583,6 +592,7 @@ func (q *Queries) SetIdentityProvider(ctx context.Context, arg SetIdentityProvid
 		arg.SamlEmailAttr,
 		arg.SamlNameAttr,
 		arg.SamlSubjectAttr,
+		arg.MicrosoftTenant,
 	)
 	return err
 }

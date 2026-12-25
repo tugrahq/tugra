@@ -6,4 +6,6 @@ package idp
 const fakeBuild = false
 
 // defaultEndpoints are the constants. A normal build has no other way.
-func defaultEndpoints() (google, apple Endpoints) { return googleEndpoints, appleEndpoints }
+func defaultEndpoints() fixedEndpoints {
+	return fixedEndpoints{googleEndpoints, appleEndpoints, microsoftEndpoints, githubEndpoints}
+}

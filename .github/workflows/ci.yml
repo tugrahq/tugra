@@ -177,6 +177,7 @@ jobs:
           ./internal/declarative FuzzExpandString
           ./internal/idp FuzzDecodeClaims
           ./internal/idp FuzzParseAppleUser
+          ./internal/idp FuzzMicrosoftTenant
           ./internal/idp FuzzParseDiscovery
           ./internal/idp FuzzDecodeEventClaims
           ./internal/egress FuzzParseAllowList

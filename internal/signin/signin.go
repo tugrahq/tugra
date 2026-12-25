@@ -25,6 +25,7 @@ import (
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/token"
@@ -58,6 +59,7 @@ type Endpoint struct {
 	logger        *slog.Logger
 	limiter       *ratelimit.Limiter
 	social        *SocialOptions
+	passkeys      *passkey.Store
 	// ClientIP says where a request comes from, for the limit of the client
 	// authentication. Without it only the client is counted. Set it before the
 	// endpoint is used.
