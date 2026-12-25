@@ -191,9 +191,17 @@ def _headers():
         return {"Authorization": "Bearer " + _token["value"]}
 
 
+_local = threading.local()
+
+
 def _api(method, path, body=None):
+    # One session for each thread: a new connection for every request used up
+    # the local ports of the machine (seen once in 8 runs).
+    session = getattr(_local, "session", None)
+    if session is None:
+        session = _local.session = requests.Session()
     url = os.environ["SCAN_TOKEN_URL"].replace("/system/oauth/token", "/api/v1") + path
-    return requests.request(method, url, json=body, headers=_headers(), timeout=30)
+    return session.request(method, url, json=body, headers=_headers(), timeout=30)
 
 
 # What makes a new object for a path parameter: the path of the collection

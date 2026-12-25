@@ -132,6 +132,30 @@ def _only_lax_email(case):
     return bool(mutations) and all(getattr(m, "path", None) and m.path[0] == "email" for m in mutations)
 
 
+ZERO_IS_DEFAULT = ("expires_in_seconds", "invitation_ttl_seconds")
+
+
+def _only_zero_integer(case):
+    """True if the body of the negative case holds the integer 0 in a field that reads 0 as "the default".
+
+    Schemathesis calls that 0 "Incorrect type" when its type mutation picked
+    it, although 0 is an integer (invitation_ttl_seconds of PUT .../settings,
+    expires_in_seconds of POST .../invitations; the server answers 2xx for the
+    value, as the document of both fields says: none means the default).
+    Any other mutation is still checked. Reviewed 2026-12-25.
+    """
+    body = case.body if isinstance(case.body, dict) else {}
+    phase = getattr(getattr(case, "meta", None), "phase", None)
+    mutations = getattr(getattr(phase, "data", None), "mutations", None) or ()
+    return bool(mutations) and all(
+        getattr(m, "path", None)
+        and m.path[0] in ZERO_IS_DEFAULT
+        and type(body.get(m.path[0])) is int
+        and body[m.path[0]] == 0
+        for m in mutations
+    )
+
+
 @schemathesis.check
 def invalid_data_rejected(ctx, response, case):
     if case.operation.label in ENCODED_NAME:
@@ -142,6 +166,6 @@ def invalid_data_rejected(ctx, response, case):
     # internal/api/api_test.go. Reviewed 2026-12-24, issue #317.
     if _mutated_path_tenant(case):
         return None
-    if _only_lax_email(case):
+    if _only_lax_email(case) or _only_zero_integer(case):
         return None
     return negative_data_rejection(ctx, response, case)
