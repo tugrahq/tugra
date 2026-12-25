@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/api"
@@ -141,7 +142,7 @@ func (f *fixture) want(t *testing.T, status int, code, method, path string, body
 
 func (f *fixture) user(t *testing.T, name string) string {
 	t.Helper()
-	out := f.want(t, 201, "", "POST", "/users", map[string]any{"email": name + "@acme.com", "password": "correct horse battery"})
+	out := f.want(t, 201, "", "POST", "/users", map[string]any{"email": name + "@acme.com", "password": userPassword})
 	if out["email_verified"] != false {
 		t.Fatalf("a new user: %v", out)
 	}
@@ -235,13 +236,24 @@ func (b browser) open(t *testing.T, link string) (clean string, status int, csrf
 // page.
 func (b browser) confirm(t *testing.T, link string) int {
 	t.Helper()
+	return b.confirmWith(t, link, url.Values{"password": {userPassword}}).StatusCode
+}
+
+// confirmWith opens the link and sends the form with the fields, and returns
+// the last response. A status other than 200 of the page stops it.
+func (b browser) confirmWith(t *testing.T, link string, fields url.Values) *http.Response {
+	t.Helper()
 	clean, status, csrf := b.open(t, link)
 	if status != http.StatusOK {
-		return status
+		return &http.Response{StatusCode: status}
 	}
-	res, _ := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}}, "same-origin")
-	return res.StatusCode
+	fields.Set("csrf", csrf)
+	res, body := b.do(t, http.MethodPost, clean, fields, "same-origin")
+	res.Header.Set("X-Test-Body", body)
+	return res
 }
+
+const userPassword = "correct horse battery"
 
 func TestLinkVerifiesOnce(t *testing.T) {
 	f := newFixture(t)
@@ -276,7 +288,7 @@ func TestLinkVerifiesOnce(t *testing.T) {
 	if f.verified(t, ada) {
 		t.Fatal("a refused form verified the address")
 	}
-	res, body := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}}, "same-origin")
+	res, body := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}, "password": {userPassword}}, "same-origin")
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "Email address verified") || !f.verified(t, ada) {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
@@ -381,4 +393,157 @@ func TestManagementAPI(t *testing.T) {
 		f.send(t, ada)
 	}
 	f.want(t, 429, "rate_limited", "POST", "/users/"+ada+"/email-verification", nil)
+}
+
+func (f *fixture) uuid(t *testing.T, id string) pgtype.UUID {
+	t.Helper()
+	var u pgtype.UUID
+	if err := u.Scan(id); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func (f *fixture) canSignIn(t *testing.T, email, secret string) bool {
+	t.Helper()
+	_, err := directory.AuthenticateUser(ctx, f.pool, "acme", email, secret, nil)
+	return err == nil
+}
+
+// A person who signs up with a password and verifies the address with the
+// password keeps everything; the one who is shown the password page of someone
+// else's account loses it.
+func TestPreRegisteredAccount(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+
+	// Honest sign-up: the person knows the password they chose.
+	ada := f.user(t, "ada")
+	if _, err := f.pool.Exec(ctx, "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', $1, 'google', 'sub-ada')", f.uuid(t, ada)); err != nil {
+		t.Fatal(err)
+	}
+	link := f.send(t, ada)
+	// A page that is asked for the password, a wrong one and none verify nothing,
+	// and do not use the link up.
+	for _, fields := range []url.Values{{"password": {"not the password at all"}}, {}} {
+		res := newBrowser(t).confirmWith(t, link, fields)
+		if res.StatusCode != http.StatusUnprocessableEntity || f.verified(t, ada) || !f.canSignIn(t, "ada@acme.com", userPassword) {
+			t.Fatalf("without the password: %d", res.StatusCode)
+		}
+	}
+	res := newBrowser(t).confirmWith(t, link, url.Values{"password": {userPassword}})
+	if res.StatusCode != http.StatusOK || !f.verified(t, ada) || !f.canSignIn(t, "ada@acme.com", userPassword) {
+		t.Fatalf("with the password: %d", res.StatusCode)
+	}
+	var identities int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM user_identities WHERE user_id = $1", f.uuid(t, ada)).Scan(&identities); err != nil || identities != 1 {
+		t.Errorf("identities of the honest user: %d %v", identities, err)
+	}
+
+	// Pre-hijack: the attacker made the account with a password and an identity;
+	// the victim opens the link and does not know the password.
+	victim := f.user(t, "victim")
+	if _, err := f.pool.Exec(ctx, "INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', $1, 'google', 'sub-attacker')", f.uuid(t, victim)); err != nil {
+		t.Fatal(err)
+	}
+	link = f.send(t, victim)
+	res = newBrowser(t).confirmWith(t, link, url.Values{"action": {"discard"}})
+	if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("X-Test-Body"), "password reset") {
+		t.Fatalf("the victim: %d", res.StatusCode)
+	}
+	if !f.verified(t, victim) || f.canSignIn(t, "victim@acme.com", userPassword) {
+		t.Fatal("the attacker keeps the password, or the address is not verified")
+	}
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM user_identities WHERE user_id = $1", f.uuid(t, victim)).Scan(&identities); err != nil || identities != 0 {
+		t.Errorf("identities of the victim: %d %v", identities, err)
+	}
+
+	var events string
+	if err := f.pool.QueryRow(ctx, "SELECT string_agg(row_to_json(a)::text, E'\n') FROM audit_events a WHERE action = 'user.email_verify'").Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"account_cleaned": false`, `"account_cleaned": true`} {
+		if !strings.Contains(events, want) {
+			t.Errorf("no event with %s in %s", want, events)
+		}
+	}
+	if strings.Contains(events, userPassword) || strings.Contains(events, "argon2") {
+		t.Error("a secret is in an event")
+	}
+}
+
+// Ten wrong passwords lock the page for the user.
+func TestPasswordGuessesAreLimited(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	ada := f.user(t, "ada")
+	link := f.send(t, ada)
+	b := newBrowser(t)
+	clean, _, csrf := b.open(t, link)
+	var last int
+	for i := 0; i < 11; i++ {
+		res, _ := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}, "password": {"guess number " + strings.Repeat("x", i+1)}}, "same-origin")
+		last = res.StatusCode
+	}
+	if last != http.StatusTooManyRequests || f.verified(t, ada) {
+		t.Fatalf("the eleventh guess: %d", last)
+	}
+	// Not even the right password works while it is locked.
+	res, _ := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}, "password": {userPassword}}, "same-origin")
+	if res.StatusCode != http.StatusTooManyRequests || f.verified(t, ada) {
+		t.Fatalf("the right password in the lockout: %d", res.StatusCode)
+	}
+}
+
+// A user without a password (invited) and one whose address an administrator
+// verified keep their state.
+func TestNoPasswordNoQuestion(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	out := f.want(t, 201, "", "POST", "/users", map[string]any{"email": "ivy@acme.com"})
+	ivy := out["id"].(string)
+	link := f.send(t, ivy)
+	if _, status, _ := newBrowser(t).open(t, link); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	res := newBrowser(t).confirmWith(t, link, url.Values{})
+	if res.StatusCode != http.StatusOK || !f.verified(t, ivy) {
+		t.Fatalf("an invited user: %d", res.StatusCode)
+	}
+}
+
+// A database that fails shows the generic error page, and a link of a user who
+// has no row is not valid.
+func TestDatabaseFailureAndMissingUser(t *testing.T) {
+	f := newFixture(t)
+	f.configureSMTP()
+	ada, bob := f.user(t, "ada"), f.user(t, "bob")
+	gone := f.send(t, bob)
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"SET LOCAL session_replication_role = replica", "DELETE FROM users WHERE id = '" + bob + "'"} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status := newBrowser(t).confirm(t, gone); status != http.StatusBadRequest {
+		t.Errorf("a user without a row: %d", status)
+	}
+	link := f.send(t, ada)
+	b := newBrowser(t)
+	clean, _, csrf := b.open(t, link)
+	if _, err := f.pool.Exec(ctx, "ALTER TABLE users RENAME TO users_away"); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := b.do(t, http.MethodGet, clean, nil, ""); res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("page: %d", res.StatusCode)
+	}
+	if res, _ := b.do(t, http.MethodPost, clean, url.Values{"csrf": {csrf}, "password": {userPassword}}, "same-origin"); res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("form: %d", res.StatusCode)
+	}
 }

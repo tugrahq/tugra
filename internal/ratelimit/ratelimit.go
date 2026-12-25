@@ -327,6 +327,13 @@ var (
 		Name: "phone_proof",
 		User: Rule{Max: 20, Window: time.Hour, Lockout: time.Hour},
 	}
+	// VerifyPassword limits the tries of the password that the page of a
+	// verification link asks for, per user, so that a link cannot be used to
+	// guess the password of an account.
+	VerifyPassword = Purpose{
+		Name: "verify_password",
+		User: Rule{Max: 10, Window: 15 * time.Minute, Lockout: 15 * time.Minute},
+	}
 	// EmailVerification limits requests for a new verification email.
 	EmailVerification = Purpose{
 		Name:    "email_verification",

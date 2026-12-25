@@ -23,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/maillink"
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/password"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
@@ -113,16 +114,34 @@ func (s *Service) Send(ctx context.Context, tenant string, user directory.User) 
 	})
 }
 
+// pageData is what the forms of the page need.
+type pageData struct {
+	CSRF string
+	// Password is true when the person has to show the password of the account,
+	// or say that it is not theirs.
+	Password bool
+	// Error is a message for the form.
+	Error string
+}
+
 var (
 	confirmPage = page.MustParse(`{{define "content"}}<h1>Verify your email address</h1>
 <p>Confirm that the email address that got the link is yours.</p>
+{{with .Error}}<p role="alert">{{.}}</p>{{end}}
 <form method="post" action="verify-email">
-<input type="hidden" name="csrf" value="{{.}}">
-<button type="submit">Verify email address</button>
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Password}}<p>An account with this address already has a password. Enter it to keep it, or say that it is not yours.</p>
+<p><label>Password <input type="password" name="password" autocomplete="current-password"></label></p>
+<button type="submit" name="action" value="keep">Verify email address</button>
+<button type="submit" name="action" value="discard">I did not choose a password</button>
+{{else}}<button type="submit">Verify email address</button>{{end}}
 </form>{{end}}`)
 
 	donePage = page.MustParse(`{{define "content"}}<h1>Email address verified</h1>
 <p>Thank you. You can close this window.</p>{{end}}`)
+
+	clearedPage = page.MustParse(`{{define "content"}}<h1>Email address verified</h1>
+<p>The old password and the sign-ins of this account were removed. Use the password reset to choose a new password.</p>{{end}}`)
 )
 
 // Show serves GET. A link moves its token out of the address first; the page
@@ -132,18 +151,52 @@ func (s *Service) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		return
 	}
 	token := s.links.Token(r, tenant)
-	_, err := s.tokens.Peek(r.Context(), tenant, purpose, token)
-	switch {
-	case errors.Is(err, onetime.ErrInvalid):
+	user, err := s.pending(r.Context(), tenant, token)
+	if errors.Is(err, onetime.ErrInvalid) {
 		s.invalid(w, tenant)
-	case err != nil:
-		s.serverError(w, tenant, err)
-	default:
-		confirmPage.Render(w, http.StatusOK, "Verify your email address", s.csrf.Token(tenant, token))
+		return
 	}
+	if err != nil {
+		s.serverError(w, tenant, err)
+		return
+	}
+	confirmPage.Render(w, http.StatusOK, "Verify your email address", pageData{CSRF: s.csrf.Token(tenant, token), Password: holdsPassword(user)})
 }
 
-// Submit serves POST: it uses the token up and marks the address verified.
+// pending returns the user that a token that has not been used is for, or
+// onetime.ErrInvalid.
+func (s *Service) pending(ctx context.Context, tenant, token string) (dbgen.User, error) {
+	peeked, err := s.tokens.Peek(ctx, tenant, purpose, token)
+	if err != nil {
+		return dbgen.User{}, err
+	}
+	var id pgtype.UUID
+	if err := id.Scan(peeked.Subject); err != nil {
+		return dbgen.User{}, onetime.ErrInvalid
+	}
+	user, err := dbgen.New(s.o.Pool).GetUser(ctx, dbgen.GetUserParams{TenantID: tenant, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dbgen.User{}, onetime.ErrInvalid
+	}
+	return user, err
+}
+
+// holdsPassword says that the link has to be shown the password: somebody may
+// have chosen it before the address was verified, and the link only proves the
+// mailbox.
+func holdsPassword(u dbgen.User) bool {
+	return u.State == "active" && !u.EmailVerified && u.PasswordHash.Valid
+}
+
+// Credentials says what happened to the credentials of the account.
+const (
+	credentialsNone    = "none"
+	credentialsKept    = "kept"
+	credentialsCleared = "cleared"
+)
+
+// Submit serves POST: it uses the token up and marks the address verified. An
+// account that holds a password keeps it only for a person who shows it.
 func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	token := s.links.Token(r, tenant)
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -151,7 +204,35 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		page.Error(w, http.StatusForbidden, "Cannot verify the address", "The form is not valid. Open the link in the email again.")
 		return
 	}
-	subject, err := s.verify(r.Context(), tenant, token)
+	user, err := s.pending(r.Context(), tenant, token)
+	if errors.Is(err, onetime.ErrInvalid) {
+		s.invalid(w, tenant)
+		return
+	}
+	if err != nil {
+		s.serverError(w, tenant, err)
+		return
+	}
+	proven := ""
+	if holdsPassword(user) && r.PostFormValue("action") != "discard" {
+		ok, err := s.showsPassword(r.Context(), tenant, directory.UUIDString(user.ID), user.PasswordHash.String, r.PostFormValue("password"))
+		var limited *ratelimit.LimitedError
+		switch {
+		case errors.As(err, &limited):
+			page.Error(w, http.StatusTooManyRequests, "Too many tries", "Try again later.")
+			return
+		case err != nil:
+			s.serverError(w, tenant, err)
+			return
+		case !ok:
+			confirmPage.Render(w, http.StatusUnprocessableEntity, "Verify your email address", pageData{
+				CSRF: s.csrf.Token(tenant, token), Password: true, Error: "The password is not right.",
+			})
+			return
+		}
+		proven = user.PasswordHash.String
+	}
+	subject, outcome, err := s.verify(r.Context(), tenant, token, proven)
 	switch {
 	case errors.Is(err, onetime.ErrInvalid):
 		s.invalid(w, tenant)
@@ -164,15 +245,33 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		Tenant: tenant, Action: "user.email_verify", Outcome: audit.Success,
 		Actor:   audit.Actor{Type: audit.User, ID: subject, Realm: tenant},
 		Target:  audit.Target{Type: "user", ID: subject},
-		Details: map[string]any{"via": "link"},
+		Details: map[string]any{"via": "link", "account_cleaned": outcome == credentialsCleared},
 	})
 	s.links.Forget(w, tenant)
+	if outcome == credentialsCleared {
+		clearedPage.Render(w, http.StatusOK, "Email address verified", nil)
+		return
+	}
 	donePage.Render(w, http.StatusOK, "Email address verified", nil)
 }
 
+// showsPassword counts the try and checks the password.
+func (s *Service) showsPassword(ctx context.Context, tenant, subject, hash, secret string) (bool, error) {
+	if _, err := s.o.Limiter.Allow(ctx, ratelimit.VerifyPassword, tenant, ratelimit.Subjects{User: subject}); err != nil {
+		return false, err
+	}
+	if secret == "" {
+		return false, nil
+	}
+	return password.Verify(ctx, hash, secret)
+}
+
 // verify consumes the token and marks the address in one transaction. A token
-// of an address that the user no longer has is invalid.
-func (s *Service) verify(ctx context.Context, tenant, token string) (subject string, err error) {
+// of an address that the user no longer has is invalid. proven is the password
+// hash that the person showed, if any: an account whose address was not
+// verified keeps its credentials only if it still holds that very hash,
+// otherwise they are removed like those of any pre-registered account.
+func (s *Service) verify(ctx context.Context, tenant, token, proven string) (subject, credentials string, err error) {
 	err = pgx.BeginFunc(ctx, s.o.Pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		used, err := onetime.Consume(ctx, q, tenant, purpose, token)
@@ -183,14 +282,31 @@ func (s *Service) verify(ctx context.Context, tenant, token string) (subject str
 		if err := id.Scan(used.Subject); err != nil {
 			return onetime.ErrInvalid
 		}
+		subject = used.Subject
+		user, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenant, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return onetime.ErrInvalid
+		}
+		if err != nil {
+			return err
+		}
+		credentials = credentialsNone
+		if holdsPassword(user) {
+			credentials = credentialsKept
+			if proven == "" || proven != user.PasswordHash.String {
+				credentials = credentialsCleared
+				if err := directory.CleanUnverifiedAccount(ctx, q, tenant, id); err != nil {
+					return err
+				}
+			}
+		}
 		n, err := q.VerifyEmailAddress(ctx, dbgen.VerifyEmailAddressParams{TenantID: tenant, ID: id, AddressHash: used.Data})
 		if err == nil && n == 0 {
 			err = onetime.ErrInvalid
 		}
-		subject = used.Subject
 		return err
 	})
-	return subject, err
+	return subject, credentials, err
 }
 
 func (s *Service) invalid(w http.ResponseWriter, tenant string) {

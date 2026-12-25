@@ -414,6 +414,13 @@ func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 	return dropCredentials(ctx, q, tenant, id)
 }
 
+// CleanUnverifiedAccount is the clean-up of an account whose address was never
+// verified, for the caller that verifies the address: see cleanUnverified. The
+// caller holds the lock of the user row.
+func CleanUnverifiedAccount(ctx context.Context, q *dbgen.Queries, tenant string, id pgtype.UUID) error {
+	return cleanUnverified(ctx, q, tenant, id)
+}
+
 // dropCredentials removes what somebody who made an account with an address
 // that was not verified may hold, other than the password, which the caller
 // clears: sessions and tokens, second factors, passkeys, links that were
