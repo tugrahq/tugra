@@ -228,6 +228,16 @@ type PersonalAccessToken struct {
 	LastUsedIp *netip.Addr
 }
 
+type PhoneCode struct {
+	TenantID  string
+	UserID    pgtype.UUID
+	Phone     string
+	CodeHash  []byte
+	Failures  int16
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
 type RateLimit struct {
 	TenantID      string
 	Key           []byte
@@ -282,6 +292,22 @@ type SigningKey struct {
 	PublicKey  []byte
 	CreatedAt  pgtype.Timestamptz
 	RetiredAt  pgtype.Timestamptz
+}
+
+type SmsQueue struct {
+	TenantID      string
+	ID            string
+	UserID        pgtype.UUID
+	Payload       []byte
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+}
+
+type SmsSetting struct {
+	TenantID   string
+	WebhookUrl string
+	Secret     []byte
 }
 
 type SmtpSetting struct {
@@ -368,6 +394,14 @@ type UserIdentity struct {
 	CreatedAt    pgtype.Timestamptz
 	LastSignInAt pgtype.Timestamptz
 	Issuer       string
+}
+
+type UserPhone struct {
+	TenantID   string
+	UserID     pgtype.UUID
+	Phone      string
+	Verified   bool
+	VerifiedAt pgtype.Timestamptz
 }
 
 type UserRole struct {

@@ -8,6 +8,8 @@ import (
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
+	"github.com/tugrahq/tugra/internal/phone"
+	"github.com/tugrahq/tugra/internal/sms"
 )
 
 // The value rules of the description. A field names its rule in the tag
@@ -146,6 +148,9 @@ var rules = map[string]map[string]any{
 	"smtp_username":        {"maxLength": mail.MaxUsername, "pattern": directory.NoControlPattern},
 	"smtp_password":        {"maxLength": mail.MaxPassword, "pattern": directory.NoControlPattern},
 	"from_name":            {"maxLength": mail.MaxFromName, "pattern": directory.NoControlPattern},
+	"sms_url":              {"minLength": 1, "maxLength": sms.MaxURL, "format": "uri"},
+	"sms_secret":           {"minLength": sms.MinSecret, "maxLength": sms.MaxSecret, "pattern": directory.NoControlPattern},
+	"phone_number":         {"minLength": 8, "maxLength": phone.MaxRaw, "pattern": `^[+0-9 ().-]+$`},
 	"domain":               {"maxLength": mail.MaxHost, "pattern": mail.HostNamePattern},
 	"domains":              {"maxItems": mail.MaxDomains},
 	"idp_client_ids":       {"maxItems": idpstore.MaxAdditionalClientIDs, "uniqueItems": true},

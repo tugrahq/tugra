@@ -165,7 +165,7 @@ test("the sign-in providers are set up, changed and removed, and the secret is n
 
   // The system realm has no authorization endpoint and so no providers.
   await page.goto("/admin/settings");
-  await expect(page.getByRole("navigation", { name: "Settings views" }).getByRole("link")).toHaveText(["Settings", "Email server", "Tenants"]);
+  await expect(page.getByRole("navigation", { name: "Settings views" }).getByRole("link")).toHaveText(["Settings", "Email server", "Text messages", "Tenants"]);
   await page.goto("/admin/settings?view=providers");
   await expect(page.getByRole("region", { name: "MFA policy" })).toBeVisible();
 });

@@ -35,6 +35,12 @@ An event has a time, an `action`, an `outcome`, the actor, the target, and a few
 | `user.password_reset` | A user set a new password with a reset link. All their sessions ended. A link that does not work leaves no event. |
 | `user.email_verify_request` | Management API: a verification link was sent. `failure` has a `reason`: `not_configured`, `rate_limited`, `no_recipient` or `already_verified`. The address is not recorded. |
 | `user.email_verify` | An email address was marked as verified. `via: link`: the user used the link and is the actor. `via: management`: an administrator marked it. A link that does not work leaves no event. |
+| `user.phone_set` | A phone number was set or changed, on the account page (`via: account`, the actor is the user) or in the management API. `failure` has a `reason` for a number that is not valid. A number that did not change leaves no event. The number is never recorded. |
+| `user.phone_remove` | A phone number was removed, on the account page or in the management API. |
+| `user.phone_verify_request` | A code was sent to the number of a user, on the account page or in the management API. `failure` has a `reason`: `not_configured`, `rate_limited`, `no_recipient` or `already_verified`. The answer is the same for a number that another user has verified, and then no message is sent and no event says so. |
+| `user.phone_verify` | A user typed the code of the number. `failure` has a `reason`: `invalid_code` or `rate_limited`. The code and the number are never recorded. |
+| `sms.update` | Management API, system realm: the SMS webhook was replaced or removed (`removed: true`). Details: `secret_changed`. The address and the secret are never recorded. |
+| `sms.test` | Management API, system realm: a test message was sent. `failure` has a `reason`: `sms_failed` or `rate_limited`. The number is not recorded. |
 | `invitation.create` | Management API: a person was invited. `failure` with `reason: no_recipient`: the address belongs to a user that the invitation leaves alone, so nothing was sent. Other failures: `not_configured`, `rate_limited`. `denied`: the roles break an escalation rule. The address is not recorded. |
 | `invitation.resend`, `invitation.revoke` | Management API. A resend that fails has a `reason`: `not_configured`, `rate_limited`, `no_recipient` or `not_invited`. |
 | `invitation.accept` | An invited user chose a password with the link, on the built-in page or through the direct API, and is active now. A link that does not work leaves no event. |

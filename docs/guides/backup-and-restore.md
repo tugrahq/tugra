@@ -29,6 +29,9 @@ Every value that Tugra has to read back is encrypted with AES-256-GCM and record
 | SMTP passwords | `smtp_settings.password` | Mail cannot be sent until the password is set again. |
 | Client secrets and private keys of sign-in providers (Google, Apple) | `identity_providers.client_secret`, `identity_providers.apple_key` | Sign-in with that provider does not work until the secret is saved again. |
 | Queued emails | `email_queue.payload` | The messages that wait are gone. |
+| The secret of the SMS webhook | `sms_settings.secret` | No text message can be sent until the webhook is set again. The setting is deleted after a loss of the key, and phone verification is off until then. |
+| Queued text messages | `sms_queue.payload` | The messages that wait are gone. |
+| Codes of phone numbers | `phone_codes.code_hash` (a keyed hash, derived from the key) | The codes that wait cannot be checked. Users ask for new ones. |
 | Successors of used refresh tokens | `refresh_tokens.successor_sealed` | Nothing of lasting value: they live a few seconds. They are not in the start check. |
 
 Everything else does not need the key and survives its loss: users, password hashes (argon2id), client secret hashes, roles, permissions, tenants, settings, session and refresh token records (stored as hashes), one-time token hashes, public signing keys and the audit log. The test `TestEveryBinaryColumnIsAccountedFor` fails when someone adds a column of bytes without deciding to which of the two groups it belongs.
@@ -145,6 +148,9 @@ Steps, with the old instance stopped, against the restored database:
    DELETE FROM mfa_recovery_codes;
    DELETE FROM totp_factors;
    DELETE FROM email_queue;
+   DELETE FROM sms_queue;
+   DELETE FROM phone_codes;
+   DELETE FROM sms_settings;
    UPDATE smtp_settings SET password = '' WHERE password <> ''::bytea;
    UPDATE identity_providers SET client_secret = ''::bytea, apple_key = ''::bytea, enabled = false;
    COMMIT;

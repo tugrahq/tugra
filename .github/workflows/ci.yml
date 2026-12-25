@@ -184,6 +184,8 @@ jobs:
           ./internal/egress FuzzCheckURL
           ./internal/idpstore FuzzCheckIssuer
           ./internal/idpstore FuzzSlug
+          ./internal/saml FuzzValidate
+          ./internal/saml FuzzParseIdPMetadata
           ./internal/social FuzzCallbackParams
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID
@@ -196,6 +198,9 @@ jobs:
           ./internal/onetime FuzzParse
           ./internal/pat FuzzParse
           ./internal/mail FuzzValidAddress
+          ./internal/phone FuzzNormalize
+          ./internal/phone FuzzCode
+          ./internal/sms FuzzVerify
           ./internal/oauth FuzzLoginBody
           ./internal/oauth FuzzParseAuthorize
           ./internal/oauth FuzzRequestValues

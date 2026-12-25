@@ -180,7 +180,10 @@ type userBody struct {
 	State    string         `json:"state" enum:"invited,active,suspended,deleted"`
 	// EmailVerified is false again after the address changes.
 	EmailVerified bool `json:"email_verified"`
-	MFAEnabled    bool `json:"mfa_enabled" doc:"the user has set up a second factor"`
+	// PhoneNumber is the number in E.164 form, left out if the user has none.
+	PhoneNumber   string `json:"phone_number,omitempty" doc:"the phone number in E.164 form; left out if there is none"`
+	PhoneVerified bool   `json:"phone_number_verified" doc:"the user typed the code that was sent to the number; false again after the number changes"`
+	MFAEnabled    bool   `json:"mfa_enabled" doc:"the user has set up a second factor"`
 	// RecoveryCodesLeft is a count and nothing else: nobody can read the codes.
 	RecoveryCodesLeft int `json:"recovery_codes_left" doc:"how many recovery codes the user has left; 0 for a user without a second factor"`
 	// PasskeyCount is a count and nothing else: nobody can read key material.

@@ -19,11 +19,12 @@ const (
 	ScopeOpenID        = "openid"
 	ScopeProfile       = "profile"
 	ScopeEmail         = "email"
+	ScopePhone         = "phone"
 	ScopeOfflineAccess = "offline_access"
 )
 
 // Scopes are the scopes Tugra knows. A client lists the ones it may request.
-var Scopes = []string{ScopeEmail, ScopeOfflineAccess, ScopeOpenID, ScopeProfile}
+var Scopes = []string{ScopeEmail, ScopeOfflineAccess, ScopeOpenID, ScopePhone, ScopeProfile}
 
 const (
 	// maxURIs bounds each list of redirect URIs of a client.

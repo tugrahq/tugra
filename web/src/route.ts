@@ -125,7 +125,7 @@ function tenantQuery(tenant: string): string {
   return query(tenant, {});
 }
 
-export type SettingsView = "settings" | "smtp" | "providers" | "tenants";
+export type SettingsView = "settings" | "smtp" | "sms" | "providers" | "tenants";
 
 /** The address of the settings screen. `view` is the tab: the settings, the email server, the sign-in providers (tenants only) or (system only) the tenants. */
 export function settingsPath(tenant: string, view: SettingsView = "settings"): string {

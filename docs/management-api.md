@@ -1,6 +1,6 @@
 # Management API
 
-The management API manages tenants, settings, SMTP settings, identity providers (Google, Apple and generic OpenID Connect), users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
+The management API manages tenants, settings, SMTP settings, the SMS webhook, identity providers (Google, Apple and generic OpenID Connect), users, roles, permissions and clients over HTTP and JSON. It is served below `/api/v1`. [openapi.json](openapi.json) describes every endpoint, and CI fails if it differs from the code: it is generated from the route table and the request and response types.
 
 ## Calling it
 
@@ -84,6 +84,10 @@ An [invitation](tokens.md#invitations) is an invited user with a link that still
 `POST` and `resend` answer `409 smtp_not_configured` without SMTP settings, `429 rate_limited` with `Retry-After` over the limit, and `400` for the tenant `system`.
 
 The tenant setting `invitation_ttl_seconds` (300 to 2592000, 7 days if left out) is how long a link works.
+
+## Phone numbers and the SMS webhook
+
+`PUT` and `DELETE /api/v1/tenants/{tenant}/users/{user}/phone` set and remove the phone number of a user (`tugra:users:write`). A new number is not verified. `POST .../users/{user}/phone/verification` sends the user a code (`409 sms_not_configured` without a webhook, `429 rate_limited` over the limits, `409 conflict` if the number is verified). `GET` of a user shows `phone_number` and `phone_number_verified`. `GET`, `PUT` and `DELETE /api/v1/tenants/system/sms` read, replace and remove the webhook of the installation, and `POST .../sms/test` sends one test message. They need a system administrator and `tugra:settings:read` or `write`. See [Phone verification by text message](guides/sms.md).
 
 ## SMTP
 
