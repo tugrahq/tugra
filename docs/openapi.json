@@ -1772,6 +1772,7 @@
           },
           "locked": {
             "description": "read only: the configuration file defines the settings, for a tenant with the tenant, so they cannot be changed here. A request may send it back, as it was read, and it is ignored",
+            "nullable": true,
             "type": "boolean"
           },
           "logo": {
@@ -1901,15 +1902,14 @@
               "type": "string"
             },
             "maxItems": 50,
+            "nullable": true,
             "type": "array",
             "uniqueItems": true
           }
         },
         "required": [
           "refresh_idle_seconds",
-          "refresh_max_seconds",
-          "token_metadata_claims",
-          "locked"
+          "refresh_max_seconds"
         ],
         "type": "object"
       },

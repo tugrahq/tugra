@@ -42,12 +42,12 @@ type settingsBody struct {
 	SuspiciousSignIn  string `json:"suspicious_sign_in,omitempty" enum:"off,notify,step_up" doc:"what happens when a user signs in from a network or browser they have not used before, after the account has some history: off, notify (the user gets an email without a link; the audit log gets signin.unusual) or step_up (as notify, and a user who has a second factor has to give it where it would be skipped, such as when an earlier single sign-on session would be reused); off for a new tenant, and a request that leaves it out keeps the current value. While it is off, nothing is stored about where users sign in"`
 	SCIMEmailVerified string `json:"scim_email_verified,omitempty" enum:"on,off" doc:"whether an email address that SCIM creates or changes counts as verified because the identity source is authoritative for it: on or off; off for a new tenant, and a request that leaves it out keeps the current value. With on, SCIM marks the address verified and removes the password, sessions and second factors of an active user whose address was not verified before"`
 
-	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list" rule:"claim_keys" item:"claim_key"`
+	TokenMetadataClaims []string `json:"token_metadata_claims" doc:"keys of the user's metadata that go into access tokens, ID tokens and UserInfo, as the metadata claim; at most 50 keys of at most 128 characters; none if left out, so a request that replaces the settings and leaves it out removes the list" rule:"claim_keys" item:"claim_key" optional:"yes"`
 
 	PageTitle string `json:"page_title,omitempty" doc:"title shown on the built-in pages; at most 100 characters; none if left out" rule:"page_title"`
 	Logo      string `json:"logo,omitempty" doc:"logo of the built-in pages as a data URI, data:image/png;base64,... or data:image/jpeg;base64,...; an image of at most 32 KiB and 1024 by 1024 pixels; none if left out" rule:"logo"`
 
-	Locked bool `json:"locked" doc:"read only: the configuration file defines the settings, for a tenant with the tenant, so they cannot be changed here. A request may send it back, as it was read, and it is ignored"`
+	Locked bool `json:"locked" doc:"read only: the configuration file defines the settings, for a tenant with the tenant, so they cannot be changed here. A request may send it back, as it was read, and it is ignored" optional:"yes"`
 }
 
 type smtpBody struct {
