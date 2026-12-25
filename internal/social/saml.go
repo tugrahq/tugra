@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/idp"
 	"github.com/tugrahq/tugra/internal/idpstore"
@@ -37,6 +38,40 @@ var (
 	badAssertion = failure{reasonAssertion, "access_denied"}
 	replayed     = failure{reasonReplay, "access_denied"}
 )
+
+// Metadata serves GET <issuer>/saml/<provider>/metadata: the metadata of Tugra
+// as a service provider, for the administrator of the identity provider. It is
+// public and holds nothing that is secret: the entity id and the address of the
+// assertion consumer service. A provider that is turned off has it too, because
+// the identity provider is set up before it is turned on.
+func (e *Endpoint) Metadata(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
+	name := r.PathValue("provider")
+	if !idpstore.Slug(name) {
+		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		return
+	}
+	if !e.allow(w, r, tenant, ratelimit.SocialCallback) {
+		return
+	}
+	stored, err := e.o.Store.Get(r.Context(), tenant, name)
+	if errors.Is(err, directory.ErrNotFound) || (err == nil && stored.SAML == nil) {
+		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		return
+	}
+	if err != nil {
+		e.serverError(w, "cannot read the settings of an identity provider", tenant, err)
+		return
+	}
+	doc, err := saml.SPMetadata(stored.ClientID, acsURL(issuerURL, name))
+	if err != nil {
+		e.serverError(w, "cannot make the metadata of a service provider", tenant, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/samlmetadata+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(doc)
+}
 
 // acsURL is the address that the response goes to. It is built from the public
 // URL and never from the request: it is the destination that the response has to

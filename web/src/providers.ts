@@ -21,8 +21,8 @@ export const providerNames: readonly ProviderName[] = ["google", "apple", "micro
 
 export const providerTitle: Record<ProviderName, string> = { google: "Google", apple: "Apple", microsoft: "Microsoft", github: "GitHub" };
 
-/** What a provider is: one of the four fixed ones, or a generic OpenID Connect provider (its key is a slug). */
-export type ProviderKind = ProviderName | "oidc";
+/** What a provider is: one of the four fixed ones, a generic OpenID Connect provider or a SAML provider (their key is a slug). */
+export type ProviderKind = ProviderName | "oidc" | "saml";
 
 /** The values of the tenant setting of Microsoft, besides the id of one directory. */
 export const microsoftTenants: readonly string[] = ["common", "organizations", "consumers"];
@@ -39,8 +39,9 @@ export function isMultiTenant(value: string): boolean {
   return value === "common" || value === "organizations";
 }
 
-/** The most generic providers a tenant may have. */
+/** The most generic providers a tenant may have, and the most SAML providers. */
 export const maxGenericProviders = 10;
+export const maxSamlProviders = 10;
 
 const slugPattern = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 const reservedSlugs = ["google", "apple", "microsoft", "github", "oidc", "social", "callback", "test"];
@@ -73,7 +74,7 @@ export const testFailures: Record<string, string> = {
   too_large: "The answer of the server is too large.",
   timeout: "The server did not answer in time.",
   unreachable: "The server cannot be reached.",
-  bad_response: "The answer is not a valid discovery document, or it names another issuer, or its keys are not usable.",
+  bad_response: "The answer is not a valid discovery document or valid metadata, or it names another issuer, or its keys are not usable.",
 };
 
 // ---- Provider settings ------------------------------------------------------
@@ -109,8 +110,29 @@ export interface Provider {
   locked: boolean;
   /** The address to register at the provider, as the server builds it from the public URL. */
   redirectUri: string;
+  /** SAML only: the metadata address, when the metadata comes from one. */
+  metadataUrl: string;
+  /** SAML only: when the metadata was read, and until when it is valid (RFC 3339, or empty). */
+  metadataFetchedAt: string;
+  metadataValidUntil: string;
+  /** SAML only: the single sign-on address and the signing certificates, from the metadata. */
+  ssoUrl: string;
+  certificates: SamlCertificate[];
+  /** SAML only: the names of the attributes to read. Empty: the usual ones. */
+  emailAttribute: string;
+  nameAttribute: string;
+  subjectAttribute: string;
+  /** SAML only: the addresses to give to the identity provider, as the server builds them. */
+  acsUrl: string;
+  spMetadataUrl: string;
   /** Apple only: the address of the server-to-server notifications, as the server builds it. Empty for Google. */
   notificationUrl: string;
+}
+
+/** A signing certificate of a SAML identity provider: its SHA-256 fingerprint and the end of its validity. */
+export interface SamlCertificate {
+  fingerprint: string;
+  notAfter: string;
 }
 
 function strings(v: unknown): string[] {
@@ -119,10 +141,14 @@ function strings(v: unknown): string[] {
 
 export function readProvider(o: Raw): Provider | null {
   const provider = text(o, "provider");
-  const kind = kindOf(provider);
-  // A key that is not a fixed one is a generic provider only if the server says so.
-  if (kind === "oidc" && (text(o, "type") !== "oidc" || !isSlug(provider))) {
-    return null;
+  let kind = kindOf(provider);
+  // A key that is not a fixed one is a generic or SAML provider only if the server says so.
+  if (kind === "oidc") {
+    const type = text(o, "type");
+    if ((type !== "oidc" && type !== "saml") || !isSlug(provider)) {
+      return null;
+    }
+    kind = type;
   }
   return {
     provider,
@@ -144,6 +170,18 @@ export function readProvider(o: Raw): Provider | null {
     secretSet: o.client_secret_set === true || o.private_key_set === true,
     locked: o.locked === true,
     redirectUri: text(o, "redirect_uri"),
+    metadataUrl: text(o, "metadata_url"),
+    metadataFetchedAt: text(o, "metadata_fetched_at"),
+    metadataValidUntil: text(o, "metadata_valid_until"),
+    ssoUrl: text(o, "sso_url"),
+    certificates: Array.isArray(o.certificates)
+      ? o.certificates.filter((c): c is Raw => typeof c === "object" && c !== null).map((c) => ({ fingerprint: text(c, "fingerprint"), notAfter: text(c, "not_after") }))
+      : [],
+    emailAttribute: text(o, "email_attribute"),
+    nameAttribute: text(o, "name_attribute"),
+    subjectAttribute: text(o, "subject_attribute"),
+    acsUrl: text(o, "acs_url"),
+    spMetadataUrl: text(o, "sp_metadata_url"),
     notificationUrl: text(o, "notification_url"),
   };
 }
@@ -173,6 +211,12 @@ export interface ProviderForm {
   linkByEmail: boolean;
   /** Count the addresses of the allowed domains as verified. */
   trustDomains: boolean;
+  /** SAML: where the metadata is fetched from, or the pasted metadata. At most one is sent. */
+  metadataUrl: string;
+  metadataXml: string;
+  emailAttribute: string;
+  nameAttribute: string;
+  subjectAttribute: string;
 }
 
 /** The ids of a text with one per line: trimmed, no empty lines. */
@@ -200,6 +244,11 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
     buttonLabel: stored?.buttonLabel ?? "",
     linkByEmail: stored?.linkByEmail ?? false,
     trustDomains: stored?.emailTrust === "allowed_domains",
+    metadataUrl: stored?.metadataUrl ?? "",
+    metadataXml: "",
+    emailAttribute: stored?.emailAttribute ?? "",
+    nameAttribute: stored?.nameAttribute ?? "",
+    subjectAttribute: stored?.subjectAttribute ?? "",
   };
 }
 
@@ -209,7 +258,11 @@ export function providerFormOf(stored: Provider | null): ProviderForm {
  * Apple the team id and the key id). The server keeps a stored secret only for
  * the same application, so that nobody can send it to another one.
  */
-export function secretNeeded(name: string, stored: Provider | null, form: ProviderForm): boolean {
+export function secretNeeded(name: string, stored: Provider | null, form: ProviderForm, kind: ProviderKind = stored?.kind ?? kindOf(name)): boolean {
+  // A SAML provider has no secret: the certificates in its metadata are public.
+  if (kind === "saml") {
+    return false;
+  }
   if (form.secret.trim() !== "") {
     return false;
   }
@@ -226,9 +279,9 @@ export function secretNeeded(name: string, stored: Provider | null, form: Provid
 }
 
 /** The body of a PUT. A blank secret is left out, which keeps the stored one. */
-export function providerBody(name: string, form: ProviderForm): Record<string, unknown> {
+export function providerBody(name: string, form: ProviderForm, type: ProviderKind = kindOf(name)): Record<string, unknown> {
   const body: Record<string, unknown> = { enabled: form.enabled, client_id: form.clientId.trim(), allow_sign_up: form.allowSignUp };
-  const kind = kindOf(name);
+  const kind = type;
   // The audiences are for the native sign-in, which a generic provider does not have.
   const audiences = kind !== "google" && kind !== "apple" ? [] : clientIdLines(form.additionalClientIds);
   if (audiences.length > 0) {
@@ -244,6 +297,32 @@ export function providerBody(name: string, form: ProviderForm): Record<string, u
     body.allowed_domains = domains;
   }
   const secret = form.secret.trim();
+  if (kind === "saml") {
+    body.type = "saml";
+    // The metadata comes from an address or is pasted, never both. Left out, the stored copy stays.
+    if (form.metadataXml.trim() !== "") {
+      body.metadata_xml = form.metadataXml.trim();
+    } else if (form.metadataUrl.trim() !== "") {
+      body.metadata_url = form.metadataUrl.trim();
+    }
+    for (const [key, value] of [
+      ["email_attribute", form.emailAttribute],
+      ["name_attribute", form.nameAttribute],
+      ["subject_attribute", form.subjectAttribute],
+      ["button_label", form.buttonLabel],
+    ] as const) {
+      if (value.trim() !== "") {
+        body[key] = value.trim();
+      }
+    }
+    if (form.linkByEmail) {
+      body.link_by_email = true;
+    }
+    if (form.trustDomains) {
+      body.email_trust = "allowed_domains";
+    }
+    return body;
+  }
   if (kind === "oidc") {
     body.issuer = form.issuer.trim();
     const scopes = clientIdLines(form.scopes);
@@ -287,6 +366,11 @@ export function expectedRedirectUri(origin: string, tenant: string, name: string
   return `${origin}/t/${enc(tenant)}/login/social/${name}/callback`;
 }
 
+/** The addresses to give to a SAML identity provider, as expected before the provider is saved. */
+export function expectedSamlAddresses(origin: string, tenant: string, name: string): { acsUrl: string; spMetadataUrl: string } {
+  return { acsUrl: `${origin}/t/${enc(tenant)}/login/saml/${name}/acs`, spMetadataUrl: `${origin}/t/${enc(tenant)}/saml/${name}/metadata` };
+}
+
 /** The address of the server-to-server notifications of Apple, as expected before the provider is saved. */
 export function expectedNotificationUrl(origin: string, tenant: string): string {
   return `${origin}/t/${enc(tenant)}/login/social/apple/notifications`;
@@ -306,8 +390,8 @@ export async function listProviders(tenant: string): Promise<Provider[]> {
   }
 }
 
-export async function saveProvider(tenant: string, name: string, form: ProviderForm): Promise<void> {
-  await send("PUT", `/tenants/${enc(tenant)}/identity-providers/${enc(name)}`, { body: providerBody(name, form) });
+export async function saveProvider(tenant: string, name: string, form: ProviderForm, type?: ProviderKind): Promise<void> {
+  await send("PUT", `/tenants/${enc(tenant)}/identity-providers/${enc(name)}`, { body: providerBody(name, form, type) });
 }
 
 export async function removeProvider(tenant: string, name: string): Promise<void> {

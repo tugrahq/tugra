@@ -145,6 +145,7 @@ type identityProviderBody struct {
 	EmailAttribute   string                `json:"email_attribute,omitempty" doc:"SAML only"`
 	NameAttribute    string                `json:"name_attribute,omitempty" doc:"SAML only"`
 	SubjectAttribute string                `json:"subject_attribute,omitempty" doc:"SAML only"`
+	SPMetadataURL    string                `json:"sp_metadata_url,omitempty" doc:"SAML only, read only: the address of the metadata of Tugra as a service provider, which the administrator of the identity provider can import. It is public. A good entity id (client_id) is this address"`
 	ACSURL           string                `json:"acs_url,omitempty" doc:"SAML only, read only: the assertion consumer service address to register at the identity provider (HTTP-POST binding), built from the public URL of Tugra. The entity id of Tugra is client_id"`
 
 	ClientSecretSet bool `json:"client_secret_set" doc:"a client secret of Google, Microsoft, GitHub or of a generic provider is stored; it is never returned"`

@@ -87,6 +87,7 @@ func (c *call) samlBody(s idpstore.Stored) identityProviderBody {
 		MetadataURL: m.MetadataURL, MetadataFetched: at(m.FetchedAt), MetadataValidTo: at(m.ValidUntil), SSOURL: m.SSOURL, Certificates: certs,
 		EmailAttribute: m.EmailAttribute, NameAttribute: m.NameAttribute, SubjectAttribute: m.SubjectAttribute,
 		Locked: s.Locked, ACSURL: c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/saml/" + s.Provider + "/acs",
+		SPMetadataURL: c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/saml/" + s.Provider + "/metadata",
 	}
 }
 

@@ -72,6 +72,9 @@ type Options struct {
 	// SAMLACS is the assertion consumer service of SAML providers: the POST of
 	// a response, below login.SAMLPath. It is served when the social flow is.
 	SAMLACS IssuerHandler
+	// SAMLMetadata serves the metadata of Tugra for a SAML provider, below
+	// login.SAMLMetadataPath. Nil turns the route off.
+	SAMLMetadata IssuerHandler
 	// LoginMFAPage and LoginMFASubmit are the second step of that sign-in, and
 	// AccountMFAPage and AccountMFASubmit the page where a user who is signed in
 	// manages the second factor. Each pair is needed, or neither is served.

@@ -659,7 +659,7 @@ func TestSAMLIdentityProvider(t *testing.T) {
 	for _, r := range []reply{put, got} {
 		certs, _ := r.body["certificates"].([]any)
 		if r.body["type"] != "saml" || r.body["issuer"] != "https://idp.example.com/entity" || r.body["sso_url"] != "https://idp.example.com/sso" ||
-			len(certs) != 1 || r.body["email_attribute"] != "mail" || r.body["acs_url"] != publicURL+"/t/acme/login/saml/okta/acs" ||
+			len(certs) != 1 || r.body["email_attribute"] != "mail" || r.body["acs_url"] != publicURL+"/t/acme/login/saml/okta/acs" || r.body["sp_metadata_url"] != publicURL+"/t/acme/saml/okta/metadata" ||
 			r.body["client_secret_set"] != false || r.body["metadata_fetched_at"] == nil || strings.Contains(r.raw, "metadata_xml") ||
 			r.body["email_trust"] != "claim" {
 			t.Errorf("saml provider: %s", r.raw)

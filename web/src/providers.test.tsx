@@ -7,6 +7,7 @@ import { ProviderFormView, ProviderSections } from "./Providers";
 import {
   expectedNotificationUrl,
   expectedRedirectUri,
+  expectedSamlAddresses,
   isMicrosoftTenant,
   isMultiTenant,
   isSlug,
@@ -123,6 +124,11 @@ test("a new provider starts on and with sign-up off", () => {
     buttonLabel: "",
     linkByEmail: false,
     trustDomains: false,
+    metadataUrl: "",
+    metadataXml: "",
+    emailAttribute: "",
+    nameAttribute: "",
+    subjectAttribute: "",
   });
 });
 
@@ -389,4 +395,95 @@ test("the screen offers Microsoft with its tenant and GitHub with its callback a
   const github = renderToString(<ProviderFormView ctx={ctx} name="github" stored={null} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
   expect(github).not.toContain("Tenant");
   expect(github).not.toContain("Native app audiences");
+});
+
+const okta: Provider = readProvider({
+  provider: "okta",
+  type: "saml",
+  enabled: true,
+  client_id: "https://id.example/t/acme/saml/okta/metadata",
+  issuer: "https://idp.example.com/entity",
+  sso_url: "https://idp.example.com/sso",
+  metadata_url: "https://idp.example.com/metadata",
+  metadata_fetched_at: "2030-01-02T03:04:05Z",
+  metadata_valid_until: "2031-01-02T03:04:05Z",
+  certificates: [{ fingerprint: "ab".repeat(32), not_after: "2040-01-01T00:00:00Z" }, "junk"],
+  email_attribute: "mail",
+  acs_url: "https://id.example/t/acme/login/saml/okta/acs",
+  sp_metadata_url: "https://id.example/t/acme/saml/okta/metadata",
+  button_label: "Okta",
+  email_trust: "allowed_domains",
+})!;
+
+test("a SAML provider is read with its metadata, certificates and addresses", () => {
+  expect(okta.kind).toBe("saml");
+  expect(okta.certificates).toEqual([{ fingerprint: "ab".repeat(32), notAfter: "2040-01-01T00:00:00Z" }]);
+  expect(okta.acsUrl).toContain("/login/saml/okta/acs");
+  expect(okta.emailTrust).toBe("allowed_domains");
+  // Another type under a slug, or no type, is not a provider of the panel.
+  expect(readProvider({ provider: "okta", type: "ldap" })).toBeNull();
+  expect(readProvider({ provider: "okta" })).toBeNull();
+  expect(readProvider({ provider: "Bad_Slug", type: "saml" })).toBeNull();
+});
+
+test("a SAML provider never needs a secret, and its body has the metadata and no secret", () => {
+  const form = providerFormOf(okta);
+  expect(secretNeeded("okta", okta, form)).toBe(false);
+  expect(secretNeeded("okta", null, form, "saml")).toBe(false);
+  expect(providerBody("okta", form, "saml")).toEqual({
+    type: "saml",
+    enabled: true,
+    client_id: "https://id.example/t/acme/saml/okta/metadata",
+    allow_sign_up: false,
+    metadata_url: "https://idp.example.com/metadata",
+    email_attribute: "mail",
+    button_label: "Okta",
+    email_trust: "allowed_domains",
+  });
+  // Pasted XML wins, and the address is then left out. Nothing at all keeps the stored metadata.
+  const pasted = providerBody("okta", { ...form, metadataXml: " <EntityDescriptor/> " }, "saml");
+  expect(pasted).toMatchObject({ metadata_xml: "<EntityDescriptor/>" });
+  expect(pasted).not.toHaveProperty("metadata_url");
+  const kept = providerBody("okta", { ...form, metadataUrl: "" }, "saml");
+  expect(kept).not.toHaveProperty("metadata_url");
+  expect(kept).not.toHaveProperty("metadata_xml");
+  expect(JSON.stringify(pasted)).not.toContain("client_secret");
+  expect(expectedSamlAddresses("https://id.example", "acme", "okta")).toEqual({ acsUrl: "https://id.example/t/acme/login/saml/okta/acs", spMetadataUrl: "https://id.example/t/acme/saml/okta/metadata" });
+});
+
+test("the screen lists a SAML provider with its certificates, the two addresses and a test", () => {
+  const html = renderToString(<ProviderSections ctx={ctx} providers={[google, okta]} origin="https://id.example" canWrite reload={() => {}} />);
+  for (const text of ["Okta", "https://idp.example.com/entity", "https://idp.example.com/sso", "abababababababab", "until 2040-01-01", ">Test<", "https://id.example/t/acme/login/saml/okta/acs", "https://id.example/t/acme/saml/okta/metadata", "Add a SAML provider", "Add SAML provider"]) {
+    expect(html).toContain(text);
+  }
+  const alone = renderToString(<ProviderSections ctx={ctx} providers={[okta]} origin="https://id.example" canWrite reload={() => {}} />);
+  expect(alone.slice(alone.indexOf('aria-label="Okta"'), alone.indexOf('aria-label="Add an OpenID'))).not.toContain("Client secret");
+  // Pasted metadata has no address to test.
+  const pasted = { ...okta, metadataUrl: "" };
+  const without = renderToString(<ProviderSections ctx={ctx} providers={[pasted]} origin="https://id.example" canWrite reload={() => {}} />);
+  expect(without).not.toContain(">Test<");
+  expect(without).toContain("Pasted");
+  const reader = renderToString(<ProviderSections ctx={ctx} providers={[okta]} origin="https://id.example" canWrite={false} reload={() => {}} />);
+  expect(reader).not.toContain("Add SAML provider");
+});
+
+test("the form of a SAML provider has the metadata and the attributes, no secret and described fields", () => {
+  const html = renderToString(<ProviderFormView ctx={ctx} name="okta" stored={okta} onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  for (const text of ["Entity ID of Tugra", "Metadata address", "Metadata XML", "Email attribute", "Subject attribute", "Count addresses of the allowed domains as verified"]) {
+    expect(html).toContain(text);
+  }
+  expect(html).not.toContain("Client secret");
+  expect(html).not.toContain('type="password"');
+  const described = [...html.matchAll(/aria-describedby="([^"]+)"/g)].map((m) => m[1] as string);
+  expect(described.length).toBeGreaterThan(5);
+  for (const id of described) expect(html).toContain(`id="${id}"`);
+  // A new SAML provider proposes the metadata address of Tugra as its entity id.
+  const fresh = renderToString(<ProviderFormView ctx={ctx} name="adfs" kind="saml" stored={null} origin="https://id.example" onCancel={() => {}} onSaved={() => {}} onLocked={() => {}} />);
+  expect(fresh).toContain("https://id.example/t/acme/saml/adfs/metadata");
+});
+
+test("saving a SAML provider sends type saml", async () => {
+  const fetchMock = stub(answer(200, {}));
+  await saveProvider("acme", "okta", { ...providerFormOf(okta), metadataUrl: "https://idp.example.com/m" }, "saml");
+  expect(sent(fetchMock, 0)).toMatchObject({ method: "PUT", body: { type: "saml", metadata_url: "https://idp.example.com/m" } });
 });

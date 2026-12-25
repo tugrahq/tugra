@@ -581,3 +581,39 @@ func TestSAMLIssuerChanged(t *testing.T) {
 		t.Errorf("metrics %v", got)
 	}
 }
+
+func TestSAMLServiceProviderMetadata(t *testing.T) {
+	f := newFixture(t)
+	i := newIdP(t)
+	f.configureSAML(i, func(c *idpstore.Config) { c.Enabled = false })
+	url := publicURL + "/t/acme/saml/okta/metadata"
+	// A provider that is turned off has it, so that the identity provider can be set up first.
+	res := f.browser().get(url)
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "application/samlmetadata+xml") ||
+		res.Header.Get("Cache-Control") != "no-store" || !strings.Contains(res.body, `entityID="`+samlSP+`"`) || !strings.Contains(res.body, `Location="`+samlACS+`"`) {
+		t.Fatalf("%d %v\n%s", res.StatusCode, res.Header, res.body)
+	}
+	// It has nothing of the settings.
+	for _, secret := range []string{samlEntity, samlSSO, "BEGIN", "CERTIFICATE"} {
+		if strings.Contains(res.body, secret) {
+			t.Errorf("the metadata has %q", secret)
+		}
+	}
+	// Not for a provider of another type, one that does not exist, another tenant, a bad slug or another method.
+	f.configureOIDC(nil)
+	for name, u := range map[string]string{
+		"oidc":       publicURL + "/t/acme/saml/corp/metadata",
+		"none":       publicURL + "/t/acme/saml/nobody/metadata",
+		"google":     publicURL + "/t/acme/saml/google/metadata",
+		"bad slug":   publicURL + "/t/acme/saml/Bad_Slug/metadata",
+		"the system": publicURL + "/t/system/saml/okta/metadata",
+		"globex":     publicURL + "/t/globex/saml/okta/metadata",
+	} {
+		if r := f.browser().get(u); r.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	if r := f.browser().do(http.MethodPost, url, visit{form: map[string][]string{"a": {"b"}}}); r.StatusCode != http.StatusMethodNotAllowed && r.StatusCode != http.StatusNotFound {
+		t.Errorf("POST: %d", r.StatusCode)
+	}
+}

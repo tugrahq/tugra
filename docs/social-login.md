@@ -378,6 +378,8 @@ You give Tugra an entity id of your choice (`client_id`) and the metadata of the
 - **Address.** A SAML response has no verified flag, so the address counts as unverified unless the administrator lists `allowed_domains` and sets `email_trust: allowed_domains`. Linking by address, and the rules of `account_exists`, `account_privileged` and `issuer_changed`, are those of generic providers. The entity id of the identity provider is the issuer of a link.
 - **Attributes.** The address is read from `email_attribute`, else from an email-format NameID, else from the usual attribute names (`email`, `mail`, the Microsoft claim). The name likewise. The subject is the NameID, or `subject_attribute`.
 - **Metrics** count all SAML providers as `saml`.
+- **Metadata of Tugra.** `GET <issuer>/saml/<slug>/metadata` is the metadata of Tugra as a service provider: the entity id, the assertion consumer service with the POST binding and `WantAssertionsSigned`. It is public and has no secret, and it exists as soon as the provider is saved, also while it is turned off. Import it at the identity provider, or enter the two addresses by hand. Requests are not signed, so there is no certificate in it.
+- **Guides** for [Microsoft Entra ID](guides/saml-entra-id.md) and [AD FS](guides/saml-adfs.md).
 
 ## Security notes
 

@@ -36,6 +36,10 @@ const SocialPath = "/login/social"
 // below the issuer: SAMLPath/<provider>/acs.
 const SAMLPath = "/login/saml"
 
+// SAMLMetadataPath is where the metadata of Tugra as a service provider is,
+// below the issuer: SAMLMetadataPath/<provider>/metadata.
+const SAMLMetadataPath = "/saml"
+
 // ReauthParam names, in a stored request, that the application asked for a new
 // sign-in (prompt=login, or a max_age). The sign-in with a provider passes the
 // wish on where the provider can honour it.
