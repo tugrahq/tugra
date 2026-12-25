@@ -327,7 +327,7 @@ Tugra becomes the OpenID Connect relying party of Google and of Apple, for each 
 | Topic | Decision | Reason |
 |---|---|---|
 | When to link | Only if the provider says the email address is verified. | An unverified address says nothing about who holds it. Linking on it is account takeover. |
-| Account with an unverified address | Linking clears its password hash, ends all its sessions, removes its second factors and enrolment codes, and marks the address verified. | Closes the pre-registration takeover, see [Pre-registration takeover](#pre-registration-takeover). |
+| Account with an unverified address | Linking clears its password hash, ends all its sessions, removes its second factors, enrolment codes, passkeys, personal access tokens and linked identities, and marks the address verified. | Closes the pre-registration takeover, see [Pre-registration takeover](#pre-registration-takeover). |
 | Several identities | A user may have any number of linked identities, at most one per provider and subject. | A person may use Google and Apple. |
 | Unlinking | Not allowed for the last way to sign in (a password, or another identity). Management API and panel; the user on the account page too, see [Self-service link and unlink](#self-service-link-and-unlink). | A user must not lock themselves out. |
 | Second factor | The tenant policy and the factors of the user still apply after a social sign-in. Tugra does not trust the second factor of Google or Apple. | Tugra cannot see how Google or Apple signed the person in. The policy is a promise of the tenant to its applications. |
@@ -470,7 +470,8 @@ The attack: an attacker creates an account with the victim's email address and a
 The rule: when an identity is linked to an account whose `email_verified` is false, in the same transaction Tugra
 - sets `password_hash` to `NULL`,
 - ends all sessions of the user and their single sign-on sessions (refresh tokens stop working),
-- removes the second factors and enrolment codes of the user (the attacker may have enrolled one under the `optional` policy),
+- removes the second factors and enrolment codes of the user (the attacker may have enrolled one under the `optional` policy), and the passkeys,
+- removes the personal access tokens and the identities that were linked before (an attacker can make both on an account that is not verified); one function does this for social sign-in, the generic providers (OpenID Connect, LDAP, SAML, Microsoft, GitHub) and SCIM,
 - deletes the unused one-time tokens of the user (reset, verification, invitation),
 - marks the email address verified.
 

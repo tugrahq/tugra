@@ -351,6 +351,8 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 	f.exec("INSERT INTO totp_factors (tenant_id, user_id, secret, confirmed_at) VALUES ('acme', $1, 'x', now()), ('acme', $2, 'x', now())", victim.ID, other.ID)
 	f.exec("INSERT INTO passkeys (tenant_id, user_id, credential_id, rp_id, name, credential) VALUES ('acme', $1, '\\x01', 'id.example.com', 'k', '{}'), ('acme', $2, '\\x02', 'id.example.com', 'k', '{}')", victim.ID, other.ID)
 	f.exec("INSERT INTO mfa_enrolment_codes (tenant_id, user_id, source, code_hash, expires_at) VALUES ('acme', $1, 'email', 'x', now() + interval '1 hour'), ('acme', $2, 'email', 'x', now() + interval '1 hour')", victim.ID, other.ID)
+	f.exec("INSERT INTO personal_access_tokens (id, tenant_id, user_id, name, secret_hash, scopes) VALUES ('aaaaaaaaaaaaaaaa', 'acme', $1, 'ci', sha256('a'::bytea), '{openid}'), ('bbbbbbbbbbbbbbbb', 'acme', $2, 'ci', sha256('b'::bytea), '{openid}')", victim.ID, other.ID)
+	f.exec("INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', $1, 'google', 'attacker-sub'), ('acme', $2, 'google', 'other-sub')", victim.ID, other.ID)
 	tokens := onetime.New(f.pool)
 	for _, user := range []User{victim, other} {
 		for _, purpose := range []string{PurposePasswordReset, PurposeInvitation, "email_verification", PurposeMFAChallenge} {
@@ -380,6 +382,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		"open sso sessions": "SELECT count(*) FROM sso_sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"second factors":    "SELECT count(*) FROM totp_factors WHERE user_id = $1",
 		"passkeys":          "SELECT count(*) FROM passkeys WHERE user_id = $1",
+		"personal tokens":   "SELECT count(*) FROM personal_access_tokens WHERE user_id = $1",
 		"enrolment codes":   "SELECT count(*) FROM mfa_enrolment_codes WHERE user_id = $1",
 		"one-time tokens":   "SELECT count(*) FROM one_time_tokens WHERE subject = $1::text",
 		"mails with a link": "SELECT count(*) FROM email_queue WHERE user_id = $1 AND kind NOT LIKE 'notice\\_%'",
@@ -391,6 +394,17 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		if n := f.count(query, arg); n != 0 {
 			t.Errorf("%s left: %d", name, n)
 		}
+	}
+	// An identity that was linked before is gone; the one of this sign-in is
+	// the only one left, and the identity of another user stays.
+	if f.count("SELECT count(*) FROM user_identities WHERE subject = 'attacker-sub'") != 0 {
+		t.Error("an identity that was linked before the clean-up is still linked")
+	}
+	if f.count("SELECT count(*) FROM user_identities WHERE user_id = $1", victim.ID) != 1 {
+		t.Error("the identity of this sign-in is not the only one")
+	}
+	if f.count("SELECT count(*) FROM user_identities WHERE subject = 'other-sub'") != 1 {
+		t.Error("the identity of another user was removed")
 	}
 	if f.count("SELECT count(*) FROM email_queue WHERE user_id = $1", victim.ID) != 1 {
 		t.Error("the security notice was dropped")
@@ -405,6 +419,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		"factors":  "SELECT count(*) FROM totp_factors WHERE user_id = $1",
 		"codes":    "SELECT count(*) FROM mfa_enrolment_codes WHERE user_id = $1",
 		"passkeys": "SELECT count(*) FROM passkeys WHERE user_id = $1",
+		"tokens":   "SELECT count(*) FROM personal_access_tokens WHERE user_id = $1",
 	} {
 		if f.count(query, other.ID) != 1 {
 			t.Errorf("%s of another user were touched", name)
