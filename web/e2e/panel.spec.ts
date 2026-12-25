@@ -367,11 +367,11 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   const authorize = `/t/${tenant}/authorize?response_type=code&client_id=app&redirect_uri=${encodeURIComponent(`${origin}/cb`)}&scope=openid&state=s&code_challenge=${challenge}&code_challenge_method=S256`;
 
   await page.goto(authorize);
-  await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^sign in$/i })).toBeVisible();
   await inspect(page, info, "builtin-sign-in");
   await page.getByLabel(/email or username/i).fill(`bob-${suffix}@e2e.test`);
   await page.getByLabel(/password/i).fill(password.bob);
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.getByRole("button", { name: /^sign in$/i }).click();
   // The password is not enough: the page asks for a code first.
   await expect(page.getByRole("heading", { name: "Confirm that it is you" })).toBeVisible();
   await inspect(page, info, "builtin-mfa-proof");
@@ -412,7 +412,7 @@ test("the built-in pages of the tenant have no violation, and the second factor 
   await page.goto(authorize);
   await page.getByLabel(/email or username/i).fill(`bob-${suffix}@e2e.test`);
   await page.getByLabel(/password/i).fill(password.bob);
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.getByRole("button", { name: /^sign in$/i }).click();
   await expect(page.getByLabel(/code/i)).toBeVisible();
   await inspect(page, info, "builtin-mfa-code");
 });
@@ -461,7 +461,7 @@ test("the code for the first second factor comes by email, in the panel and on t
     await eve.goto(`/t/${tenant}/authorize?response_type=code&client_id=app&redirect_uri=${encodeURIComponent(`${origin}/cb`)}&scope=openid&state=s&code_challenge=${challenge}&code_challenge_method=S256`);
     await eve.getByLabel(/email or username/i).fill(mail("eve"));
     await eve.getByLabel(/password/i).fill(password.eve);
-    await eve.getByRole("button", { name: /sign in/i }).click();
+    await eve.getByRole("button", { name: /^sign in$/i }).click();
     await eve.getByRole("button", { name: "Send a code by email" }).click();
     await expect(eve.getByText("A code was sent to your email address")).toBeVisible();
     const first = await sink.code(mail("eve"));

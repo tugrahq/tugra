@@ -176,11 +176,11 @@ test("the built-in pages", async ({ page }) => {
   // The client "app" of the previous test is public, with this redirect address.
   const authorize = `/t/${realm}/authorize?response_type=code&client_id=app&redirect_uri=${encodeURIComponent("https://app.example.test/callback")}&scope=openid&state=s&code_challenge=${challenge}&code_challenge_method=S256`;
   await page.goto(authorize);
-  await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^sign in$/i })).toBeVisible();
   await shot(page, "builtin-sign-in");
   await page.getByLabel(/email or username/i).fill("bob@visual.test");
   await page.getByLabel(/password/i).fill("not-the-password");
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.getByRole("button", { name: /^sign in$/i }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await shot(page, "builtin-sign-in-wrong");
   for (const [name, path] of [
@@ -205,7 +205,7 @@ test("the built-in pages", async ({ page }) => {
   await page.getByLabel(/email or username/i).fill("bob@visual.test");
   await page.getByLabel(/password/i).fill(password.bob);
   const signedIn = page.waitForResponse((r) => r.url().endsWith(`/t/${realm}/login`) && r.status() === 303);
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.getByRole("button", { name: /^sign in$/i }).click();
   await signedIn;
   await page.goto(`/t/${realm}/account`).catch(() => undefined);
   await page.waitForURL(`**/t/${realm}/account`);
