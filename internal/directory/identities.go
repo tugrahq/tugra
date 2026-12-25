@@ -404,6 +404,10 @@ func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 	if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: id}); err != nil {
 		return err
 	}
+	// Whoever made the account before its address was verified keeps no passkey.
+	if err := q.DeleteUserPasskeys(ctx, dbgen.DeleteUserPasskeysParams{TenantID: tenant, UserID: id}); err != nil {
+		return err
+	}
 	// Reset, verification and invitation links, and what is left of a sign-in.
 	if err := onetime.Invalidate(ctx, q, tenant, UUIDString(id)); err != nil {
 		return err
@@ -619,4 +623,95 @@ func linkIdentity(ctx context.Context, q *dbgen.Queries, tenant string, user pgt
 	}
 	now := time.Now()
 	return Identity{ID: id, Provider: c.Provider, Email: seen.String, CreatedAt: now, LastSignInAt: now}, nil
+}
+
+// staleMargin is how much later than an event an identity may have been linked
+// and still be the one the event is about: the clock of the provider is not ours.
+const staleMargin = 2 * time.Minute
+
+// Revoked is what RevokeProviderIdentity did.
+type Revoked struct {
+	// Found is false when the tenant has no such identity: nobody signed in with
+	// it, or it was unlinked before. Nothing else is set then.
+	Found bool
+	// Stale is true when the identity was linked after the event happened, so
+	// it is a new consent that the event does not speak of. Nothing was changed.
+	Stale bool
+	// User is the user that the identity belonged to.
+	User pgtype.UUID
+	// Suspended is true when the identity was the user's last way to sign in, so
+	// the user was suspended (not deleted) and all the sessions ended.
+	Suspended bool
+}
+
+// RevokeProviderIdentity ends the link between a user and an account at a
+// provider that the provider itself has ended: the person withdrew consent or
+// deleted the account (an Apple server-to-server notification). It removes the
+// identity, and ends the sessions and the refresh tokens that the provider
+// signed in, as well as the browser sessions it signed in. The rule of
+// RequireOtherSignInMethod does not stop it, because the way to sign in is gone
+// whatever Tugra does: a user who is left with no other way is suspended, not
+// deleted, so that an administrator can decide. Doing it twice does nothing.
+//
+// at is when the provider says it happened (zero if it does not say). An
+// identity that was linked more than staleMargin after that is left alone: the
+// person gave consent again, and an event that arrived late is not about it.
+func RevokeProviderIdentity(ctx context.Context, pool *pgxpool.Pool, tenant, provider, subject string, at time.Time) (Revoked, error) {
+	var out Revoked
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		out = Revoked{}
+		q := dbgen.New(tx)
+		known, err := q.IdentityBySubject(ctx, dbgen.IdentityBySubjectParams{TenantID: tenant, Provider: provider, Subject: subject})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// The row of the user first, as every change to a user's ways to sign in.
+		row, err := q.GetUserForUpdate(ctx, dbgen.GetUserForUpdateParams{TenantID: tenant, ID: known.UserID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.State == stateDeleted) {
+			return q.DeleteIdentity(ctx, dbgen.DeleteIdentityParams{TenantID: tenant, ID: known.ID})
+		}
+		if err != nil {
+			return err
+		}
+		linked, err := q.ListUserIdentities(ctx, dbgen.ListUserIdentitiesParams{TenantID: tenant, UserID: row.ID})
+		if err != nil {
+			return err
+		}
+		for _, l := range linked {
+			if l.ID == known.ID && !at.IsZero() && l.CreatedAt.Time.After(at.Add(staleMargin)) {
+				out = Revoked{Stale: true}
+				return nil
+			}
+		}
+		left, err := countMethods(ctx, q, tenant, row.ID, SignInMethod{Kind: MethodIdentity, ID: known.ID})
+		if err != nil {
+			return err
+		}
+		n, err := q.DeleteUserIdentity(ctx, dbgen.DeleteUserIdentityParams{TenantID: tenant, UserID: row.ID, ID: known.ID})
+		if err != nil {
+			return err
+		}
+		if n == 0 { // unlinked at the same moment
+			return nil
+		}
+		out = Revoked{Found: true, User: row.ID}
+		if err := q.EndUserProviderSSOSessions(ctx, dbgen.EndUserProviderSSOSessionsParams{TenantID: tenant, UserID: row.ID, Idp: provider}); err != nil {
+			return err
+		}
+		if err := q.EndUserProviderSessions(ctx, dbgen.EndUserProviderSessionsParams{TenantID: tenant, UserID: row.ID, Idp: provider}); err != nil {
+			return err
+		}
+		if left == 0 && row.State == stateActive {
+			out.Suspended = true
+			return changeState(ctx, q, tenant, row.ID, stateSuspended)
+		}
+		return nil
+	})
+	if err != nil {
+		return Revoked{}, err
+	}
+	return out, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/tugrahq/tugra/internal/egress"
 	"github.com/tugrahq/tugra/internal/idp"
 	"github.com/tugrahq/tugra/internal/idpstore"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
 
@@ -42,6 +43,15 @@ func (c *call) redirectURI(provider string) string {
 	return c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/social/" + provider + "/callback"
 }
 
+// notificationURL is the address that the owner enters at Apple for the
+// server-to-server notifications. Google has none.
+func (c *call) notificationURL(provider string) string {
+	if provider != idpstore.Apple {
+		return ""
+	}
+	return c.publicURL + "/t/" + url.PathEscape(c.tenant) + "/login/social/apple/notifications"
+}
+
 func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 	return identityProviderBody{
 		Provider: s.Provider, Type: s.Type, Enabled: s.Enabled, ClientID: s.ClientID, AllowSignUp: s.AllowSignUp, AdditionalClientIDs: s.AdditionalClientIDs,
@@ -49,7 +59,7 @@ func (c *call) identityProviderBody(s idpstore.Stored) identityProviderBody {
 		TeamID: s.TeamID, KeyID: s.KeyID,
 		Issuer: s.Issuer, Scopes: s.Scopes, ButtonLabel: s.ButtonLabel, LinkByEmail: s.LinkByEmail, EmailTrust: genericTrust(s),
 		ClientSecretSet: s.ClientSecretSet, PrivateKeySet: s.PrivateKeySet, Locked: s.Locked,
-		RedirectURI: c.redirectURI(s.Provider),
+		RedirectURI: c.redirectURI(s.Provider), NotificationURL: c.notificationURL(s.Provider),
 	}
 }
 
@@ -229,4 +239,66 @@ func testIdentityProvider(c *call) (any, error) {
 		c.details["error"] = out.Error
 	}
 	return out, nil
+}
+
+// WithPasskeys gives the API the passkeys, which it lists and removes.
+func (a *API) WithPasskeys(s *passkey.Store) *API {
+	a.passkeys = s
+	return a
+}
+
+func listPasskeys(c *call) (any, error) {
+	id, err := userID(c.param("user"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.user(id); err != nil {
+		return nil, err
+	}
+	out := passkeyList{Items: []passkeyBody{}}
+	if c.passkeys == nil {
+		return out, nil
+	}
+	list, err := c.passkeys.List(c.ctx(), c.tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range list {
+		out.Items = append(out.Items, toPasskeyBody(p))
+	}
+	return out, nil
+}
+
+// removePasskey removes one passkey of a user. The user keeps the others and
+// every other way to sign in; whether the last way to sign in goes is decided
+// by the store, as for an identity.
+func removePasskey(c *call) (any, error) {
+	passkeyID, err := userID(c.param("passkey")) // a passkey id is a uuid too
+	if err != nil {
+		return nil, err
+	}
+	user, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	if c.passkeys == nil {
+		return nil, directory.ErrNotFound
+	}
+	c.details = map[string]any{"user": directory.UUIDString(user)}
+	_, err = c.passkeys.Remove(c.ctx(), c.tenant, user, passkeyID)
+	return nil, err
+}
+
+func toPasskeyBody(p passkey.Passkey) passkeyBody {
+	out := passkeyBody{
+		ID: directory.UUIDString(p.ID), Name: p.Name, CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339),
+		Transports: p.Transports, BackupEligible: p.BackupEligible, BackupState: p.BackupState, UserVerified: p.UserVerified, CloneWarning: p.CloneWarning,
+	}
+	if out.Transports == nil {
+		out.Transports = []string{}
+	}
+	if !p.LastUsedAt.IsZero() {
+		out.LastUsedAt = p.LastUsedAt.UTC().Format(time.RFC3339)
+	}
+	return out
 }

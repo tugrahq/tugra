@@ -111,7 +111,11 @@ type Options struct {
 	Deny     func(w http.ResponseWriter, r *http.Request, tenant string, req login.Request, code, description string)
 	// Observe counts how a sign-in ended: success or a reason. It may be nil.
 	Observe func(provider, result string)
-	Logger  *slog.Logger
+	// ObserveNotification counts a server-to-server notification of Apple: the
+	// event type (unknown for one that is not known, empty if there was none) and
+	// how it ended. It may be nil.
+	ObserveNotification func(event, result string)
+	Logger              *slog.Logger
 }
 
 // Endpoint serves the three steps of every tenant.

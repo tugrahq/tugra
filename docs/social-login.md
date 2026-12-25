@@ -196,6 +196,31 @@ The same rules as the browser flow apply: linking by a verified address, `allow_
 
 Audit: `user.sign_in` with `via: social`, `idp` and `client`; failures have a `reason`, see [audit.md](audit.md). Metric: `tugra_social_native_sign_ins_total`.
 
+## Apple notifications
+
+Apple tells Tugra when a person stops using Sign in with Apple with your app (**Settings, Apple ID, Sign in with Apple, Stop using Apple ID**), deletes the Apple account, or turns the private email relay off or on. Tugra reads these messages at
+
+```
+<public url>/t/<tenant>/login/social/apple/notifications
+```
+
+The panel (**Settings, Sign-in providers**) and the `notification_url` of the API show the exact address. Enter it at Apple as the **Server-to-Server Notification Endpoint** of the primary App ID, see [Apple Developer](#apple-developer). The address needs no other setting. It works for a tenant that has set Apple up, also while the provider is turned off.
+
+What happens:
+
+| Event | Result |
+|---|---|
+| `consent-revoked`, `account-delete` | The Apple account is unlinked from the user. The sessions and refresh tokens that were started with Apple end, so the access tokens stop being renewed. Sessions started with a password stay. The user gets a [security notice](tokens.md#security-notices). If Apple was the only way the user could sign in, the user is **suspended, not deleted**: an administrator decides what to do with the account. |
+| `email-disabled`, `email-enabled` | Only the audit log has them. The address of the account is not changed. |
+
+Details that matter:
+
+- The message is a token that Apple signed. Tugra verifies the signature with the keys of Apple, the issuer, the audience (the Services ID, or one of the additional client ids) and the age (at most 24 hours). Everything else is answered with `400` and no text. A well-formed signed event is always answered with `200`, also for a person that Tugra does not know.
+- Each event is used once: the `jti` is kept in the database for a day, so a copy that is sent again changes nothing, on every replica. An event for an account that was linked again after the event is ignored.
+- If Tugra cannot do the work, it answers `500` or `503` and Apple tries again.
+- The rate limit is 600 requests in 5 minutes per address and 3000 per tenant (`429`).
+- Audit: `idp.notification`, `identity.revoke` and, for a suspension, `user.state_set`, see [audit.md](audit.md). Metric: `tugra_social_notifications_total`.
+
 ## Set it up in Tugra
 
 You need the credentials of the provider first, see the two sections below. Register the **redirect address** of the tenant at the provider. It is
@@ -269,6 +294,7 @@ One OAuth client can serve many tenants if each one's address is registered. Use
 You need an [Apple Developer Program](https://developer.apple.com/programs/) membership. Apple accepts only a real domain with `https`: no `localhost`, no IP address. Sign in at [developer.apple.com](https://developer.apple.com/account) and open **Certificates, Identifiers & Profiles**.
 
 1. **App ID.** Under **Identifiers**, add an **App IDs** identifier of type App (any bundle ID you own, for example `com.example.acme`), and turn on the capability **Sign in with Apple**. If the app is a website only, you still need this App ID: it is the "primary" ID of the next steps.
+   Optional but recommended: in the configuration of this App ID, under **Sign in with Apple**, **Edit**, set the **Server-to-Server Notification Endpoint**: the notification address of the tenant, for example `https://id.example.com/t/acme/login/social/apple/notifications`. It is optional, but without it a person who stops using Sign in with Apple stays linked here until they sign in again. Apple takes one address for each App ID, so tenants that share an App ID cannot all receive notifications: use an App ID for each tenant that needs them. See [Apple notifications](#apple-notifications).
 2. **Services ID.** Under **Identifiers**, add a **Services IDs** identifier, for example `com.example.acme.signin`. This identifier is the **client ID** in Tugra. Open it, turn on **Sign in with Apple**, and choose **Configure**:
    - **Primary App ID:** the App ID of step 1.
    - **Domains and Subdomains:** the host of `TUGRA_PUBLIC_URL`, for example `id.example.com`, without `https://`.
@@ -325,6 +351,7 @@ An error before the state is known (the page of Tugra) shows "Cannot sign in" an
 | "Cannot sign in", `429` | Too many attempts from the address. Wait a few minutes. |
 | The same person gets a second account | They shared a different address with the provider (Apple "Hide My Email", or another Google account). Ask them to use the first one, or set the right address on the account. |
 | A first sign-in is refused though the person has a Google account | The account has no verified address, or `allow_sign_up` is off and no user has that address. |
+| Apple does not seem to send notifications | Check that the notification address is entered at the primary App ID and answers over `https`. The metric `tugra_social_notifications_total` and the `idp.notification` events of the tenant show what arrives: `invalid` with the reasons `token_invalid` (wrong Services ID or additional client id) or `provider_not_set_up` (no Apple settings in this tenant). |
 | Sign-in works but no mail reaches an Apple user | The sender domain is not registered for Apple's relay, see [Apple Developer](#apple-developer), step 6. |
 
 The audit log of the tenant has `user.sign_in` with `via: social`, `idp`, and for a failure a `reason`. The reasons are `state_invalid`, `binding_failed`, `provider_denied`, `provider_unavailable`, `token_invalid`, `email_missing`, `email_not_verified`, `sign_up_disabled`, `user_not_usable`, `domain_not_allowed` and `mfa_failed` (a wrong second-factor code, or too many tries). A request that the rate limit refuses leaves no audit event, so that a flood cannot fill the log; it is counted in the metric. When a link cleared an account whose address was not verified, the audit event `session.end` has the reason `account_cleaned`. The metric `tugra_social_sign_ins_total{provider,result}` counts the sign-ins by the same reasons and also has `rate_limited`.

@@ -178,6 +178,7 @@ jobs:
           ./internal/idp FuzzDecodeClaims
           ./internal/idp FuzzParseAppleUser
           ./internal/idp FuzzParseDiscovery
+          ./internal/idp FuzzDecodeEventClaims
           ./internal/egress FuzzParseAllowList
           ./internal/egress FuzzCheckURL
           ./internal/idpstore FuzzCheckIssuer
@@ -188,6 +189,8 @@ jobs:
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID
           ./internal/login FuzzReadForm
+          ./internal/passkey FuzzCleanName
+          ./internal/passkey FuzzParseCreation
           ./internal/page FuzzSameOrigin
           ./internal/page FuzzCSRFValid
           ./internal/directory FuzzLogo

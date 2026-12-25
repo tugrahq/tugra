@@ -167,6 +167,17 @@ func TestEveryChangeQueuesOneNoticeWithoutALink(t *testing.T) {
 		{"second factor added", func(r *rig) audit.Event { return self("acme", r.ada, "user.mfa_enroll") }, "second factor was added"},
 		{"second factor removed", func(r *rig) audit.Event { return self("acme", r.ada, "user.mfa_remove") }, "second factor was removed"},
 		{"second factor reset by an administrator", func(r *rig) audit.Event { return byAdmin("acme", r.bob, r.ada, "user.mfa_reset") }, "second factor was reset by an administrator"},
+		{"passkey added", func(r *rig) audit.Event {
+			e := self("acme", r.ada, "passkey.register")
+			e.Target = audit.Target{Type: "passkey", ID: "5b6cf5b6-0a8c-4b0e-8c0c-0c7f3f6b9d11"}
+			return e
+		}, "passkey was added"},
+		{"passkey removed by the user", func(r *rig) audit.Event {
+			e := self("acme", r.ada, "passkey.remove")
+			e.Target = audit.Target{Type: "passkey", ID: "5b6cf5b6-0a8c-4b0e-8c0c-0c7f3f6b9d11"}
+			e.Details = map[string]any{"self": true}
+			return e
+		}, "passkey was removed"},
 		{"sessions ended by someone else", func(r *rig) audit.Event {
 			e := byAdmin("acme", r.bob, r.ada, "session.end")
 			e.Target.Type, e.Details = "user", map[string]any{"via": "management", "user": r.ada.Subject()}
@@ -386,5 +397,16 @@ func TestAnAddressOfTheUserIsNotChangedByTheOverride(t *testing.T) {
 	if err := r.queue.Enqueue(ctx, mail.Email{Tenant: "acme", User: r.ada.ID, Kind: "test", TTL: time.Hour,
 		Content: mail.Content{Subject: "Hello", Path: "/x"}}); err == nil {
 		t.Error("a link without a label was queued")
+	}
+}
+
+func TestAnAdministratorRemovingAPasskeyIsNotATwoWayNotice(t *testing.T) {
+	r := newRig(t)
+	e := byAdmin("acme", r.bob, r.ada, "passkey.remove")
+	e.Target = audit.Target{Type: "passkey", ID: "5b6cf5b6-0a8c-4b0e-8c0c-0c7f3f6b9d11"}
+	e.Details = map[string]any{"user": r.ada.Subject()}
+	r.recorder.Record(ctx, e)
+	if r.queued(t) != 0 {
+		t.Errorf("%d queued: the administrator would be told as the user", r.queued(t))
 	}
 }

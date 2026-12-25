@@ -48,6 +48,7 @@ import (
 	"github.com/tugrahq/tugra/internal/panel"
 	"github.com/tugrahq/tugra/internal/panelauth"
 	"github.com/tugrahq/tugra/internal/panelsession"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
@@ -171,6 +172,24 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	limiter := ratelimit.New(pool, box.Derive("ratelimit"))
 	recorder.Limiter = limiter
 	factors := totp.NewStore(pool, box, limiter, logger).WithRecoveryAudit(recorder)
+	// A change of the host of the public URL breaks every passkey: refuse it
+	// here, before anything is served, while passkeys exist.
+	passkeys, err := passkey.NewStore(pool, cfg.PublicURL)
+	switch {
+	case errors.Is(err, passkey.ErrNoDomain):
+		// A browser gives no passkey to an address: the installation has none.
+		logger.Info("passkeys are off: the host of TUGRA_PUBLIC_URL is an IP address")
+		passkeys = nil
+		if err := passkey.CheckRelyingParty(ctx, pool, ""); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		if err := passkeys.CheckRelyingParty(ctx); err != nil {
+			return err
+		}
+	}
 	// The second proof for the first second factor under the required policy.
 	enrolStore := enrolcode.NewStore(pool, box.Derive("enrolment-code"))
 	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
@@ -262,11 +281,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Pool: pool, Providers: providers, OIDC: oidcProviders, Store: idps,
 		Logins: logins, Tokens: oneTime, SSO: ssoSessions, Second: secondFactor, Box: box, Audit: recorder,
 		Limiter: limiter, ClientIP: resolver, Continue: authorize.Continue, Deny: authorize.Deny,
-		Observe: meter.SocialSignIn, Logger: logger,
+		Observe: meter.SocialSignIn, ObserveNotification: meter.SocialNotification, Logger: logger,
 	})
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Limiter: limiter, Enrol: enrolment,
-		Links: socialSignIn, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
+		Links: socialSignIn, Passkeys: passkeys, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	verification, err := emailverify.New(emailverify.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
@@ -309,6 +328,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "back-channel logouts", Run: logouts.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
+			maintenance.Task{Name: "passkeys of deleted users", Run: func(ctx context.Context) error { return passkey.Purge(ctx, pool) }},
 			maintenance.Task{Name: "enrolment codes", Run: enrolStore.Purge},
 			maintenance.Task{Name: "identities of deleted users", Run: func(ctx context.Context) error { return directory.PurgeDeletedUserIdentities(ctx, pool) }},
 			maintenance.Task{Name: "rate limits", Run: func(ctx context.Context) error { return ratelimit.Purge(ctx, pool) }},
@@ -372,7 +392,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			},
 		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -407,6 +427,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
 		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue,
+		SocialNotify: socialSignIn.Notify,
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,

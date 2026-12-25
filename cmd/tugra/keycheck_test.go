@@ -246,6 +246,7 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		// configured key, so a rotation keeps them working, and a key that is
 		// dropped makes the codes made under it useless: users make new ones.
 		"mfa_recovery_codes.code_hash": plain,
+		"passkeys.credential_id":       plain,
 		"login_requests.data":          plain,
 		"one_time_tokens.data":         plain,
 		"sso_sessions.token_hash":      plain,

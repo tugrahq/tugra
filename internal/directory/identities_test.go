@@ -349,6 +349,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 	f.exec("INSERT INTO sso_sessions (tenant_id, user_id, token_hash) VALUES ('acme', $1, 'a'), ('acme', $2, 'b')", victim.ID, other.ID)
 	f.exec("INSERT INTO sessions (tenant_id, user_id, client_id) VALUES ('acme', $1, 'backend'), ('acme', $2, 'backend')", victim.ID, other.ID)
 	f.exec("INSERT INTO totp_factors (tenant_id, user_id, secret, confirmed_at) VALUES ('acme', $1, 'x', now()), ('acme', $2, 'x', now())", victim.ID, other.ID)
+	f.exec("INSERT INTO passkeys (tenant_id, user_id, credential_id, rp_id, name, credential) VALUES ('acme', $1, '\\x01', 'id.example.com', 'k', '{}'), ('acme', $2, '\\x02', 'id.example.com', 'k', '{}')", victim.ID, other.ID)
 	f.exec("INSERT INTO mfa_enrolment_codes (tenant_id, user_id, source, code_hash, expires_at) VALUES ('acme', $1, 'email', 'x', now() + interval '1 hour'), ('acme', $2, 'email', 'x', now() + interval '1 hour')", victim.ID, other.ID)
 	tokens := onetime.New(f.pool)
 	for _, user := range []User{victim, other} {
@@ -378,6 +379,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		"open sessions":     "SELECT count(*) FROM sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"open sso sessions": "SELECT count(*) FROM sso_sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"second factors":    "SELECT count(*) FROM totp_factors WHERE user_id = $1",
+		"passkeys":          "SELECT count(*) FROM passkeys WHERE user_id = $1",
 		"enrolment codes":   "SELECT count(*) FROM mfa_enrolment_codes WHERE user_id = $1",
 		"one-time tokens":   "SELECT count(*) FROM one_time_tokens WHERE subject = $1::text",
 		"mails with a link": "SELECT count(*) FROM email_queue WHERE user_id = $1 AND kind NOT LIKE 'notice\\_%'",
@@ -402,6 +404,7 @@ func TestResolveSocialCleansAnUnverifiedAccount(t *testing.T) {
 		"sso":      "SELECT count(*) FROM sso_sessions WHERE user_id = $1 AND ended_at IS NULL",
 		"factors":  "SELECT count(*) FROM totp_factors WHERE user_id = $1",
 		"codes":    "SELECT count(*) FROM mfa_enrolment_codes WHERE user_id = $1",
+		"passkeys": "SELECT count(*) FROM passkeys WHERE user_id = $1",
 	} {
 		if f.count(query, other.ID) != 1 {
 			t.Errorf("%s of another user were touched", name)
@@ -818,4 +821,93 @@ func TestPurgeDeletedUserIdentities(t *testing.T) {
 	if err := PurgeDeletedUserIdentities(ctx, f.pool); err != nil {
 		t.Errorf("a second run: %v", err)
 	}
+}
+
+func TestRevokeProviderIdentity(t *testing.T) {
+	link := func(f *socialFixture, email, provider, sub string) {
+		t.Helper()
+		if _, err := ResolveSocial(ctx, f.pool, "acme", SocialClaims{Provider: provider, Subject: sub, Email: email, EmailVerified: true}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := func(f *socialFixture, user pgtype.UUID, idp string) {
+		f.exec(`INSERT INTO sessions (tenant_id, user_id, client_id, amr, idp) VALUES ('acme', $1, 'backend', '{fed}', NULLIF($2, ''))`, user, idp)
+	}
+	t.Run("a user with a password keeps the account and the other sessions", func(t *testing.T) {
+		f := newSocial(t)
+		ada := f.user("ada@example.com", stateActive, true)
+		link(f, "ada@example.com", "apple", "a-1")
+		session(f, ada.ID, "apple")
+		session(f, ada.ID, "")
+		got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "apple", "a-1", time.Time{})
+		if err != nil || !got.Found || got.Suspended || got.User != ada.ID {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+		if f.count("SELECT count(*) FROM user_identities") != 0 || f.count("SELECT count(*) FROM sessions WHERE ended_at IS NULL") != 1 || f.get(ada.ID).State != stateActive {
+			t.Error("wrong result")
+		}
+		// Twice, and a person that is not known, change nothing.
+		for _, sub := range []string{"a-1", "other"} {
+			if got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "apple", sub, time.Time{}); err != nil || got.Found {
+				t.Errorf("%s: %+v, %v", sub, got, err)
+			}
+		}
+	})
+	t.Run("the last way to sign in suspends the user", func(t *testing.T) {
+		f := newSocial(t)
+		ada := f.user("ada@example.com", stateActive, true)
+		link(f, "ada@example.com", "apple", "a-1")
+		f.exec("UPDATE users SET password_hash = NULL WHERE id = $1", ada.ID)
+		session(f, ada.ID, "")
+		got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "apple", "a-1", time.Time{})
+		if err != nil || !got.Found || !got.Suspended {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+		if f.get(ada.ID).State != stateSuspended || f.count("SELECT count(*) FROM sessions WHERE ended_at IS NULL") != 0 {
+			t.Error("the user is not suspended with every session ended")
+		}
+	})
+	t.Run("another identity of the user counts as a way in", func(t *testing.T) {
+		f := newSocial(t)
+		ada := f.user("ada@example.com", stateActive, true)
+		link(f, "ada@example.com", "apple", "a-1")
+		link(f, "ada@example.com", "google", "g-1")
+		f.exec("UPDATE users SET password_hash = NULL WHERE id = $1", ada.ID)
+		got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "apple", "a-1", time.Time{})
+		if err != nil || !got.Found || got.Suspended || f.get(ada.ID).State != stateActive {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+	})
+	t.Run("a tenant only touches its own", func(t *testing.T) {
+		f := newSocial(t)
+		f.user("ada@example.com", stateActive, true)
+		link(f, "ada@example.com", "apple", "a-1")
+		if got, err := RevokeProviderIdentity(ctx, f.pool, "globex", "apple", "a-1", time.Time{}); err != nil || got.Found {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+		if f.count("SELECT count(*) FROM user_identities") != 1 {
+			t.Error("an identity of another tenant went")
+		}
+	})
+	t.Run("an identity that was linked after the event stays", func(t *testing.T) {
+		f := newSocial(t)
+		f.user("ada@example.com", stateActive, true)
+		link(f, "ada@example.com", "apple", "a-1")
+		got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "apple", "a-1", time.Now().Add(-time.Hour))
+		if err != nil || got.Found || !got.Stale || f.count("SELECT count(*) FROM user_identities") != 1 {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+		// An event a little before the link is the one.
+		if got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "apple", "a-1", time.Now().Add(-time.Minute)); err != nil || !got.Found {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+	})
+	t.Run("the identity of a deleted user is only cleaned up", func(t *testing.T) {
+		f := newSocial(t)
+		f.leftByThePreviousRelease("ada@example.com")
+		got, err := RevokeProviderIdentity(ctx, f.pool, "acme", "google", "sub-ada@example.com", time.Time{})
+		if err != nil || got.Found || f.count("SELECT count(*) FROM user_identities") != 0 {
+			t.Fatalf("revoked = %+v, %v", got, err)
+		}
+	})
 }

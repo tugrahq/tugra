@@ -50,3 +50,18 @@ func TestIsolateWindow(t *testing.T) {
 		t.Errorf("Cross-Origin-Opener-Policy = %q", got)
 	}
 }
+
+func TestAllowPasskeysOpensOnlyThePasskeyFeaturesToThePage(t *testing.T) {
+	h := http.Header{}
+	secheaders.Default(h)
+	secheaders.AllowPasskeys(h)
+	policy := h.Get("Permissions-Policy")
+	for _, want := range []string{"publickey-credentials-create=(self)", "publickey-credentials-get=(self)", "camera=()", "usb=()", "payment=()"} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("%q is missing from %q", want, policy)
+		}
+	}
+	if strings.Contains(policy, "*") || strings.Contains(policy, "http") || strings.Count(policy, "(self)") != 2 {
+		t.Errorf("more is allowed than the passkeys: %q", policy)
+	}
+}

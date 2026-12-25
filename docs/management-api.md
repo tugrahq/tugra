@@ -133,7 +133,7 @@ The body of a `PUT`:
 | `team_id`, `key_id` | Apple | Letters and digits, at most 64. |
 | `private_key` | Apple | Write only: the `.p8` file, a PKCS#8 PEM of an EC P-256 key. It is checked when it is saved, and the error says only that it is not valid. |
 
-The answer has `provider`, `type` (`google`, `apple` or `oidc`), `enabled`, `client_id`, `allow_sign_up`, `default_roles` and `allowed_domains` (always lists), `team_id` and `key_id` (Apple), `issuer`, `scopes`, `button_label`, `link_by_email` and `email_trust` (generic), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
+The answer has `provider`, `type` (`google`, `apple` or `oidc`), `enabled`, `client_id`, `allow_sign_up`, `default_roles` and `allowed_domains` (always lists), `team_id` and `key_id` (Apple), `notification_url` (Apple: the address to enter at Apple for the [server-to-server notifications](social-login.md#apple-notifications)), `issuer`, `scopes`, `button_label`, `link_by_email` and `email_trust` (generic), `client_secret_set` and `private_key_set`, `locked` and `redirect_uri`. A secret is never returned, logged or put into an audit event. `redirect_uri` is read only. It is `<public url>/t/<tenant>/login/social/<provider>/callback`, built from `TUGRA_PUBLIC_URL`, and is the address to register at Google (authorized redirect URI) or Apple (return URL).
 
 - A `PUT` without the secret keeps the stored one only if `client_id` stays the same, and for Apple `team_id` and `key_id` too. Otherwise send it again, so that nobody can have a stored secret sent to an application of their choice. This is the rule of the [SMTP](#smtp) password. `400 invalid_request` says which secret is missing.
 - Google takes no `team_id`, `key_id` or `private_key`, Apple takes no `client_secret`, and only a generic provider takes the settings marked generic.
@@ -149,6 +149,13 @@ An identity is the account of a person at a provider, linked to a user. It is li
 
 - `GET /api/v1/tenants/{tenant}/users/{user}/identities` (`tugra:users:read`) answers `{"items": [...]}`, oldest first. An item has `id`, `provider`, `email` (the address that the provider gave at the last sign-in, for information; absent if none), `created_at` and `last_sign_in_at`. The subject of the provider is not shown. `404` for a user that does not exist or is deleted.
 - `DELETE .../users/{user}/identities/{identity}` (`tugra:users:write`) unlinks it and answers `204`. It follows the rule of the other changes of a user: a user who holds a `tugra:` permission that the caller lacks answers `403 escalation`. It answers `409 last_sign_in_method` if it is the last way the user can sign in: no password and no other identity. It does not end sessions: use the [session endpoints](#user-sessions) for that. The audit event is `identity.unlink`, with the provider.
+
+### Passkeys
+
+A user adds a passkey on the account page, never through the API. See [Passkeys](guides/passkeys.md).
+
+- `GET /api/v1/tenants/{tenant}/users/{user}/passkeys` (`tugra:users:read`) answers `{"items": [...]}`, oldest first. An item has `id`, `name`, `created_at`, `last_used_at` (absent if never used), `transports`, `backup_eligible` (a synced passkey), `backup_state`, `user_verified` and `clone_warning`. There is no key material, no credential id and no user handle in any answer. The user list and the user have `passkey_count`.
+- `DELETE .../users/{user}/passkeys/{passkey}` (`tugra:users:write`) removes it and answers `204`, for example after a lost device. It follows the escalation rule of the other changes of a user. Sessions stay. The event is `passkey.remove`, with the user in its details.
 
 ## Settings and the MFA policy
 

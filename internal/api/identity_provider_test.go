@@ -78,13 +78,14 @@ func TestIdentityProviders(t *testing.T) {
 	for _, r := range []reply{put, got} {
 		if r.body["provider"] != "google" || r.body["enabled"] != true || r.body["client_id"] != googleID || r.body["allow_sign_up"] != true ||
 			r.body["client_secret_set"] != true || r.body["private_key_set"] != false || r.body["locked"] != false ||
-			r.body["redirect_uri"] != publicURL+"/t/acme/login/social/google/callback" ||
+			r.body["redirect_uri"] != publicURL+"/t/acme/login/social/google/callback" || r.body["notification_url"] != nil ||
 			strings.Contains(r.raw, googleSecret) || r.body["client_secret"] != nil || r.body["private_key"] != nil {
 			t.Errorf("google: %s", r.raw)
 		}
 	}
 	if r := f.expect(t, 200, f.root, "PUT", base+"/apple", apple(key)); r.body["private_key_set"] != true || r.body["team_id"] != "TEAM123456" ||
 		r.body["key_id"] != "KEY1234567" || r.body["redirect_uri"] != publicURL+"/t/acme/login/social/apple/callback" ||
+		r.body["notification_url"] != publicURL+"/t/acme/login/social/apple/notifications" ||
 		r.body["allow_sign_up"] != false || strings.Contains(r.raw, "PRIVATE KEY") {
 		t.Errorf("apple: %s", r.raw)
 	}

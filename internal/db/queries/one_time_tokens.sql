@@ -34,3 +34,8 @@ SELECT pg_advisory_xact_lock(hashtextextended(@tenant_id::text || E'\x1f' || @su
 SELECT subject, data, created_at, now()::timestamptz AS now FROM one_time_tokens
 WHERE tenant_id = @tenant_id AND hash = @hash AND purpose = @purpose
   AND consumed_at IS NULL AND expires_at > now();
+
+-- name: DeleteOneTimeToken :execrows
+-- Takes back a token of Seen, for an event whose work failed and that its sender
+-- may deliver again.
+DELETE FROM one_time_tokens WHERE tenant_id = @tenant_id AND hash = @hash AND purpose = @purpose;

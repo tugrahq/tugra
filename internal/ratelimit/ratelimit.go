@@ -205,6 +205,14 @@ var (
 		Source: Rule{Max: 120, Window: 5 * time.Minute, Lockout: time.Minute},
 		Tenant: Rule{Max: 20000, Window: 5 * time.Minute, Lockout: time.Minute},
 	}
+	// SocialNotification limits the server-to-server notifications of a
+	// provider, per IP address and per tenant. Each one may fetch the keys of the
+	// provider and writes rows. Apple sends from a few addresses, and retries.
+	SocialNotification = Purpose{
+		Name:   "social_notification",
+		Source: Rule{Max: 600, Window: 5 * time.Minute, Lockout: time.Minute},
+		Tenant: Rule{Max: 3000, Window: 5 * time.Minute, Lockout: time.Minute},
+	}
 	// TokenClient limits the authentication of confidential clients at the token
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a

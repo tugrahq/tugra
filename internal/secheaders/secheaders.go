@@ -19,7 +19,10 @@
 // it.
 package secheaders
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // PermissionsPolicy turns off every browser feature that has a policy name and
 // could be used by a page: none of the pages of Tugra needs one, and a feature
@@ -38,6 +41,15 @@ const PermissionsPolicy = "accelerometer=(), autoplay=(), bluetooth=(), browsing
 func Default(h http.Header) {
 	h.Set("Permissions-Policy", PermissionsPolicy)
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+}
+
+// AllowPasskeys lets the page itself, and no frame, make and use passkeys. It is
+// for the pages that run the script of a passkey ceremony, and for nothing else.
+func AllowPasskeys(h http.Header) {
+	h.Set("Permissions-Policy", strings.NewReplacer(
+		"publickey-credentials-create=()", "publickey-credentials-create=(self)",
+		"publickey-credentials-get=()", "publickey-credentials-get=(self)",
+	).Replace(PermissionsPolicy))
 }
 
 // ReadableByOtherOrigins marks an answer that applications of other origins are

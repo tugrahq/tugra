@@ -42,6 +42,7 @@ import (
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/management"
 	"github.com/tugrahq/tugra/internal/notice"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -62,6 +63,7 @@ type fixture struct {
 	mail                                    *mail.Store
 	idps                                    *idpstore.Store
 	oidc                                    *idptest.OIDC
+	passkeys                                *passkey.Store
 	// queue holds the notices; it sends nothing until a test delivers it.
 	queue *mail.Queue
 	// roots makes the API trust the certificate of a test SMTP server.
@@ -123,6 +125,10 @@ func newFixture(t *testing.T) fixture {
 	loopback, err := egress.ParsePolicy(nil, true) // the fake of the generic provider is plain http on loopback
 	must(err)
 	probe := idp.NewOIDC(idp.OIDCOptions{Policy: loopback})
+	var perr error
+	if f.passkeys, perr = passkey.NewStore(pool, publicURL); perr != nil {
+		t.Fatal(perr)
+	}
 	smtp := api.Mail{Store: f.mail, Limiter: ratelimit.New(pool, box.Derive("ratelimit")), EnrolCodes: enrolcode.NewStore(pool, box.Derive("enrolment-code"))}
 	resolve := func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
@@ -140,7 +146,7 @@ func newFixture(t *testing.T) fixture {
 	serve = func(smtp api.Mail) {
 		auth := management.NewAuthenticator(pool, store, discard)
 		auth.AcceptPersonalTokens(pat.NewService(pat.Options{Pool: pool, Limiter: smtp.Limiter, Audit: recorder, ClientIP: clientip.New(nil), Logger: discard}))
-		handler.Store(api.New(pool, auth, store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).WithIdentityProbe(probe).Handler())
+		handler.Store(api.New(pool, auth, store, smtp, totp.NewStore(pool, box, smtp.Limiter, discard), publicURL, recorder, discard).WithIdentityProviders(f.idps).WithIdentityProbe(probe).WithPasskeys(f.passkeys).Handler())
 	}
 	serve(smtp)
 	srv := httptest.NewServer(server.Handler(server.Options{Ready: pool.Ping, PublicURL: publicURL, PublicKeys: store.Public,

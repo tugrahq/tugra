@@ -82,7 +82,7 @@ const layout = wordmark + `<!doctype html>
 {{if or .Name .Logo}}<header class="brand">{{with .Logo}}<img src="{{.}}" alt="{{if not $.Name}}Logo{{end}}">{{end}}{{with .Name}}<p>{{.}}</p>{{end}}</header>
 {{else}}{{template "wordmark"}}
 {{end}}{{template "content" .Data}}
-</main>
+</main>{{.Script}}
 </body>
 </html>
 `
@@ -132,35 +132,54 @@ type frame struct {
 	Name  string
 	Logo  template.URL
 	Style template.CSS
-	Data  any
+	// Script is the script of a passkey page, empty for any other.
+	Script template.HTML
+	Data   any
 }
 
 // Render sends the page with the status. The page is rendered before anything
 // is written, so an error in the template never sends half a page.
 func (t *Template) Render(w http.ResponseWriter, status int, title string, data any) {
-	t.render(w, status, title, data, false)
+	t.render(w, status, title, data, false, false)
 }
 
 // RenderWithImages is Render for a page that shows images that are part of the
 // page itself, as data URIs, such as a QR code.
 func (t *Template) RenderWithImages(w http.ResponseWriter, status int, title string, data any) {
-	t.render(w, status, title, data, true)
+	t.render(w, status, title, data, true, false)
 }
 
-func (t *Template) render(w http.ResponseWriter, status int, title string, data any, images bool) {
+// RenderWithPasskeyScript is Render for a page that makes or uses a passkey.
+// The page has the script of PasskeyScript, and only it may run: the policy
+// names its hash. The browser feature is turned on for this page alone.
+func (t *Template) RenderWithPasskeyScript(w http.ResponseWriter, status int, title string, data any) {
+	t.render(w, status, title, data, false, true)
+}
+
+func (t *Template) render(w http.ResponseWriter, status int, title string, data any, images, passkeys bool) {
 	brand := brandOf(w)
 	logo := logoURL(brand.Logo)
 	var buf bytes.Buffer
-	if err := t.t.Execute(&buf, frame{Title: title, Name: brand.Title, Logo: logo, Style: template.CSS(style), Data: data}); err != nil {
+	var script template.HTML
+	if passkeys {
+		script = passkeyScriptTag
+	}
+	if err := t.t.Execute(&buf, frame{Title: title, Name: brand.Title, Logo: logo, Style: template.CSS(style), Script: script, Data: data}); err != nil {
 		Headers(w)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	Headers(w)
+	csp := policy
 	if logo != "" || images {
 		// The images are part of the page itself; nothing loads from elsewhere.
-		w.Header().Set("Content-Security-Policy", policy+"; img-src data:")
+		csp += "; img-src data:"
 	}
+	if passkeys {
+		csp += "; script-src '" + passkeyScriptHash + "'"
+		secheaders.AllowPasskeys(w.Header())
+	}
+	w.Header().Set("Content-Security-Policy", csp)
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }
