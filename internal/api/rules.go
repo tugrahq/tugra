@@ -117,9 +117,17 @@ var rules = map[string]map[string]any{
 	"permission": {"minLength": 1, "maxLength": directory.MaxPermission, "pattern": permissionPattern()},
 	"name":       {"maxLength": directory.MaxName, "pattern": directory.NoControlPattern},
 	"text":       {"pattern": directory.NoControlPattern},
-	"email":      {"format": "email", "maxLength": identity.MaxEmail},
+	// The format "email" would be stricter than the server (identity.Email),
+	// which takes any text with one "@" between a local part and a domain.
+	"email": {"maxLength": identity.MaxEmail, "pattern": emailPattern},
 	// An empty email is the same as no email.
-	"email_or_empty": {"maxLength": identity.MaxEmail, "anyOf": []any{map[string]any{"format": "email"}, map[string]any{"maxLength": 0}}},
+	"email_or_empty": {"maxLength": identity.MaxEmail, "pattern": optional(emailPattern)},
+	// A role holds the names of application permissions and Tugra's own
+	// (tugra:users:read and the like), which a new permission may not be.
+	"role_permission": {"anyOf": []any{
+		map[string]any{"minLength": 1, "maxLength": directory.MaxPermission, "pattern": permissionPattern()},
+		map[string]any{"enum": directory.ManagementPermissions},
+	}},
 	// An empty username is the same as no username, like an empty email.
 	"username": {"maxLength": identity.MaxUsername, "pattern": optional(usernamePattern)},
 	// The limit is in bytes and a character takes at least one byte, so a longer
@@ -171,12 +179,43 @@ var rules = map[string]map[string]any{
 	"idp_microsoft_tenant": {"maxLength": 64, "pattern": optional(idpstore.MicrosoftTenantPattern)},
 	"idp_apple_id":         {"maxLength": idpstore.MaxAppleID, "pattern": optional(idpstore.AppleIDPattern)},
 	"idp_private_key":      {"maxLength": idpstore.MaxPrivateKey, "pattern": pemPattern},
-	"provider":             {"enum": []string{idpstore.Google, idpstore.Apple}},
-	"uuid":                 {"format": "uuid"},
+	// The key of a provider is a fixed name or a slug (idpstore.ValidKey): the
+	// slug pattern, without the reserved words that are not a fixed name and
+	// without two hyphens in a row.
+	"provider": providerKey(false),
+	// The key of a generic provider (OpenID Connect or SAML) is a slug: none of
+	// the reserved words, which hold the fixed names.
+	"provider_generic": providerKey(true),
+	"uuid":             {"format": "uuid"},
 	// A cursor may be empty: it is the first page.
 	"uuid_or_empty": {"pattern": `^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$`},
 	// The id of an audit event is a decimal number that fits in 63 bits.
 	"event_id": {"pattern": `^([1-9][0-9]{0,17})?$`},
+}
+
+// emailPattern is what identity.Email accepts, as far as a pattern can say it:
+// one "@" between a local part and a domain, neither empty, and no space or
+// invisible character, also not one that normalizes to a space or an "@"
+// (U+00A0, U+3000, U+FF20 and the like). The server trims the text and
+// normalizes it first.
+const emailPattern = `^` + emailChars + `+@` + emailChars + `+$`
+
+const emailChars = `[^@\x00-\x20\x7f-\xa0\xad\u1680\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\ufeff\ufe6b\uff20]`
+
+// providerKey is the schema of the key of a provider in a path. With generic
+// the fixed names are left out too.
+func providerKey(generic bool) map[string]any {
+	var words []string
+	for _, w := range directory.ReservedProviderKeys() {
+		if generic || !idpstore.Fixed(w) {
+			words = append(words, w)
+		}
+	}
+	return map[string]any{
+		"minLength": 3, "maxLength": 32,
+		"pattern": `^[a-z][a-z0-9-]*[a-z0-9]$`,
+		"not":     map[string]any{"anyOf": []any{map[string]any{"enum": words}, map[string]any{"pattern": "--"}}},
+	}
 }
 
 // noNULPattern is text without a NUL byte, which the database cannot store.

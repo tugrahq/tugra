@@ -67,6 +67,10 @@ func operation(rt route, schemas map[string]any) map[string]any {
 	for _, m := range pathParam.FindAllStringSubmatch(rt.path, -1) {
 		schema := map[string]any{"type": "string"}
 		if rule, ok := pathRules[m[1]]; ok {
+			// Only a generic provider (a slug) has something to test.
+			if m[1] == "provider" && strings.HasSuffix(rt.path, "/test") {
+				rule = "provider_generic"
+			}
 			apply(schema, rule)
 		}
 		if m[1] == "slot" {
