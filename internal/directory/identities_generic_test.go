@@ -194,3 +194,26 @@ func TestGenericIdentityCanBeLinkedAndListed(t *testing.T) {
 		t.Fatalf("again: %v", err)
 	}
 }
+
+// A generic provider (OpenID Connect, LDAP, SAML, Microsoft, GitHub) that links
+// by address runs the same clean-up as Google: what the maker of an unverified
+// account holds is gone, including personal access tokens and identities.
+func TestGenericProviderCleansAnUnverifiedAccountItLinksTo(t *testing.T) {
+	f := newSocial(t)
+	victim := f.user("unverified@example.com", stateActive, false)
+	f.exec("INSERT INTO personal_access_tokens (id, tenant_id, user_id, name, secret_hash, scopes) VALUES ('aaaaaaaaaaaaaaaa', 'acme', $1, 'ci', sha256('a'::bytea), '{openid}')", victim.ID)
+	f.exec("INSERT INTO user_identities (tenant_id, user_id, provider, subject) VALUES ('acme', $1, 'google', 'attacker-sub')", victim.ID)
+	res, err := ResolveSocialPolicy(ctx, f.pool, "acme", genericClaims("unverified@example.com"), SocialPolicy{LinkByEmail: true})
+	if err != nil || res.Outcome != OutcomeLinked || !res.PasswordCleared || !res.SessionsEnded || res.User.ID != victim.ID {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if f.hasPassword(victim.ID) || !f.get(victim.ID).EmailVerified {
+		t.Error("the account was not cleaned")
+	}
+	if n := f.count("SELECT count(*) FROM personal_access_tokens WHERE user_id = $1", victim.ID); n != 0 {
+		t.Errorf("%d personal access tokens left", n)
+	}
+	if n := f.count("SELECT count(*) FROM user_identities WHERE user_id = $1", victim.ID); n != 1 {
+		t.Errorf("%d identities, want only the new one", n)
+	}
+}

@@ -382,9 +382,9 @@ func linkExisting(ctx context.Context, q *dbgen.Queries, tenant string, row dbge
 			return SocialResult{}, err
 		}
 	case !row.EmailVerified:
-		// Whoever made this account may know its password, hold sessions or have
-		// set up a second factor: none of it may reach the person who holds the
-		// address.
+		// Whoever made this account may know its password, hold sessions, personal
+		// access tokens or identities, or have set up a second factor: none of it
+		// may reach the person who holds the address.
 		if err := cleanUnverified(ctx, q, tenant, row.ID); err != nil {
 			return SocialResult{}, err
 		}
@@ -404,12 +404,14 @@ func linkExisting(ctx context.Context, q *dbgen.Queries, tenant string, row dbge
 }
 
 // cleanUnverified takes everything away from an account whose address was never
-// verified, and verifies the address. The user row is locked.
+// verified, and verifies the address: the password, and everything that
+// dropCredentials removes, which SCIM removes the same way. The user row is
+// locked.
 func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pgtype.UUID) error {
 	if _, err := q.ClearUnverifiedAccount(ctx, dbgen.ClearUnverifiedAccountParams{TenantID: tenant, ID: id}); err != nil {
 		return err
 	}
-	return dropSecondFactors(ctx, q, tenant, id)
+	return dropCredentials(ctx, q, tenant, id)
 }
 
 // dropCredentials removes what somebody who made an account with an address
