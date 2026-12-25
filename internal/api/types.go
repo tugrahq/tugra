@@ -5,7 +5,7 @@ package api
 
 type tenantInput struct {
 	ID   string `json:"id" doc:"1 to 63 lower case letters, digits or inner hyphens; never system" rule:"tenant_id"`
-	Name string `json:"name" rule:"name"`
+	Name string `json:"name" doc:"may be left out: the tenant then has an empty name" rule:"name" optional:"yes"`
 }
 
 type tenantBody struct {
