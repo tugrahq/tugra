@@ -84,7 +84,7 @@ type identityProviderTest struct {
 
 type identityProviderInput struct {
 	Enabled     bool   `json:"enabled,omitempty" doc:"whether the sign-in page and idp_hint offer the provider; false if left out"`
-	ClientID    string `json:"client_id" doc:"the client id of the application at Google, Microsoft (the application id), GitHub or a generic provider, or the Services ID of Apple" rule:"idp_client_id"`
+	ClientID    string `json:"client_id" doc:"the client id of the application at Google, Microsoft (the application id), GitHub or at a generic provider, or the Services ID of Apple; for a SAML provider the entity id of Tugra, which is the audience of the assertion" rule:"idp_client_id"`
 	AllowSignUp bool   `json:"allow_sign_up,omitempty" doc:"whether a person who has no account may sign in with the provider and so get one; false if left out"`
 
 	AdditionalClientIDs []string `json:"additional_client_ids,omitempty" doc:"more audiences that the ID token of a native app may have: the Android and iOS client ids of Google, the bundle id of an iOS app for Apple; at most 10, used by the native sign-in only (POST /sign-in/social)" rule:"idp_client_ids" item:"idp_client_id"`
@@ -101,6 +101,13 @@ type identityProviderInput struct {
 	EmailTrust  string   `json:"email_trust,omitempty" enum:"claim,allowed_domains" doc:"generic providers only: how an address counts as verified. claim (default): the email_verified claim of the ID token, or xms_edov of Microsoft. allowed_domains: any address of allowed_domains, which then has to be set; for a provider that sends no such claim, and it says that the directory of the provider is authoritative for those domains"`
 
 	MicrosoftTenant string `json:"microsoft_tenant,omitempty" doc:"Microsoft only, required for it: the directory that may sign in: common (any directory and personal accounts), organizations (any directory), consumers (personal accounts) or the id of one directory, in lower case. common and organizations need allowed_domains, because the address of a person of another directory is set by the administrator of that directory. An address of a work account counts as verified only if the token has xms_edov (add it as an optional claim of the application)" rule:"idp_microsoft_tenant"`
+	Type            string `json:"type,omitempty" enum:"oidc,saml" doc:"the type of a provider that has a slug: oidc (a generic OpenID Connect provider; the default) or saml (a SAML 2.0 identity provider). It is chosen when the provider is created and cannot change. google and apple have their own type"`
+
+	MetadataURL      string `json:"metadata_url,omitempty" doc:"SAML only: the https address of the metadata of the identity provider. It is fetched when the provider is saved and again before a sign-in once it is 12 hours old. Give this or metadata_xml; with neither, the stored metadata stays. The entity id of the identity provider, its single sign-on address (HTTP-Redirect binding) and its signing certificates (at most 5) are read from it" rule:"saml_url"`
+	MetadataXML      string `json:"metadata_xml,omitempty" doc:"SAML only, write only: the metadata of the identity provider as a document, an EntityDescriptor; it is read when the provider is saved and not kept, so it is not fetched again" rule:"saml_xml"`
+	EmailAttribute   string `json:"email_attribute,omitempty" doc:"SAML only: the name of the attribute with the address; the usual names, and a name identifier of the format emailAddress, if left out" rule:"saml_attribute"`
+	NameAttribute    string `json:"name_attribute,omitempty" doc:"SAML only: the name of the attribute with the display name; the usual names if left out" rule:"saml_attribute"`
+	SubjectAttribute string `json:"subject_attribute,omitempty" doc:"SAML only: the name of the attribute that identifies the person at the provider; the name identifier if left out. A name identifier of the format transient is refused as a subject" rule:"saml_attribute"`
 
 	TeamID     string `json:"team_id,omitempty" doc:"Apple only: the team id, letters and digits" rule:"idp_apple_id"`
 	KeyID      string `json:"key_id,omitempty" doc:"Apple only: the id of the key, letters and digits" rule:"idp_apple_id"`
@@ -109,7 +116,7 @@ type identityProviderInput struct {
 
 type identityProviderBody struct {
 	Provider    string `json:"provider" doc:"google, apple, microsoft, github, or the slug of a generic provider"`
-	Type        string `json:"type" enum:"google,apple,microsoft,github,oidc"`
+	Type        string `json:"type" enum:"google,apple,microsoft,github,oidc,saml"`
 	Enabled     bool   `json:"enabled"`
 	ClientID    string `json:"client_id"`
 	AllowSignUp bool   `json:"allow_sign_up"`
@@ -130,6 +137,16 @@ type identityProviderBody struct {
 	LinkByEmail bool     `json:"link_by_email,omitempty" doc:"generic providers only"`
 	EmailTrust  string   `json:"email_trust,omitempty" enum:"claim,allowed_domains" doc:"generic providers only"`
 
+	MetadataURL      string                `json:"metadata_url,omitempty" doc:"SAML only: the address that the metadata is fetched from; empty if it was pasted"`
+	MetadataFetched  string                `json:"metadata_fetched_at,omitempty" doc:"SAML only: when the metadata was read, RFC 3339"`
+	MetadataValidTo  string                `json:"metadata_valid_until,omitempty" doc:"SAML only: validUntil of the metadata, RFC 3339; empty if it has none"`
+	SSOURL           string                `json:"sso_url,omitempty" doc:"SAML only: the single sign-on address of the identity provider, from the metadata"`
+	Certificates     []samlCertificateBody `json:"certificates,omitempty" doc:"SAML only: the signing certificates that Tugra trusts for the provider, from the metadata"`
+	EmailAttribute   string                `json:"email_attribute,omitempty" doc:"SAML only"`
+	NameAttribute    string                `json:"name_attribute,omitempty" doc:"SAML only"`
+	SubjectAttribute string                `json:"subject_attribute,omitempty" doc:"SAML only"`
+	ACSURL           string                `json:"acs_url,omitempty" doc:"SAML only, read only: the assertion consumer service address to register at the identity provider (HTTP-POST binding), built from the public URL of Tugra. The entity id of Tugra is client_id"`
+
 	ClientSecretSet bool `json:"client_secret_set" doc:"a client secret of Google, Microsoft, GitHub or of a generic provider is stored; it is never returned"`
 	PrivateKeySet   bool `json:"private_key_set" doc:"an Apple private key is stored; it is never returned"`
 	Locked          bool `json:"locked" doc:"defined by the configuration file, so it cannot be changed here"`
@@ -137,6 +154,11 @@ type identityProviderBody struct {
 	RedirectURI string `json:"redirect_uri" doc:"read only: the address to register at the provider as the redirect or return URL; it is built from the public URL of Tugra"`
 
 	NotificationURL string `json:"notification_url,omitempty" doc:"read only, Apple only: the address to enter as the server-to-server notification endpoint at Apple; it is built from the public URL of Tugra"`
+}
+
+type samlCertificateBody struct {
+	Fingerprint string `json:"fingerprint" doc:"SHA-256 of the certificate, lower case hex"`
+	NotAfter    string `json:"not_after,omitempty" doc:"the end of the certificate, RFC 3339"`
 }
 
 type identityProviderList struct {

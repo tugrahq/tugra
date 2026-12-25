@@ -45,14 +45,14 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 	}
 	cookie, err := r.Cookie(e.o.SSO.Cookies().BindingName(data.Cookie))
 	if err != nil || !sameHash(hashOf(cookie.Value), data.Binding) {
-		e.count(data.Provider, reasonBinding)
+		e.countFlow(flow{provider: data.Provider, saml: data.SAML}, reasonBinding)
 		e.audit(r, flow{tenant: tenant, provider: data.Provider}, "", reasonBinding)
 		unusable(w)
 		return
 	}
 	// The ticket is used up only now, by the browser that started the flow.
 	if _, err := e.o.Tokens.Consume(r.Context(), tenant, PurposeTicket, ticket); errors.Is(err, onetime.ErrInvalid) {
-		e.count(data.Provider, reasonBinding)
+		e.countFlow(flow{provider: data.Provider, saml: data.SAML}, reasonBinding)
 		unusable(w)
 		return
 	} else if err != nil {
@@ -69,7 +69,7 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.serverError(w, "cannot read the ticket of a sign-in", tenant, err)
 		return
 	}
-	f := flow{tenant: tenant, issuerURL: issuerURL, provider: data.Provider, origin: data.Origin, request: inside.Request, cookie: data.Cookie}
+	f := flow{tenant: tenant, issuerURL: issuerURL, provider: data.Provider, origin: data.Origin, request: inside.Request, cookie: data.Cookie, saml: data.SAML}
 	var userID pgtype.UUID
 	if err := userID.Scan(pending.Subject); err != nil {
 		e.serverError(w, "cannot read the ticket of a sign-in", tenant, err)
@@ -102,7 +102,7 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 		e.serverError(w, "cannot read the sign-in request", tenant, err)
 		return
 	}
-	payload, err := e.seal(tenant, "social_payload", passage{Provider: f.provider, Origin: f.origin, Sealed: data.Sealed})
+	payload, err := e.seal(tenant, "social_payload", passage{Provider: f.provider, Origin: f.origin, Sealed: data.Sealed, SAML: f.saml})
 	if err != nil {
 		e.serverError(w, "cannot store the second step", tenant, err)
 		return
@@ -136,7 +136,7 @@ func (e *Endpoint) passed(w http.ResponseWriter, r *http.Request, p login.Passed
 		e.serverError(w, "cannot read the user", p.Tenant, err)
 		return
 	}
-	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request}, user, p.AMR(session.FederatedAndTOTP))
+	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request, saml: pass.SAML}, user, p.AMR(session.FederatedAndTOTP))
 }
 
 // refused counts and audits a second factor that did not work: a wrong code, or
@@ -147,7 +147,7 @@ func (e *Endpoint) refused(r *http.Request, p login.Passed) {
 		e.o.Logger.Error("cannot read the second step", "tenant", logsafe.Clean(p.Tenant), "error", err.Error())
 		return
 	}
-	e.count(pass.Provider, reasonMFA)
+	e.countFlow(flow{provider: pass.Provider, saml: pass.SAML}, reasonMFA)
 	subject := directory.UUIDString(p.User)
 	e.o.Audit.Record(r.Context(), audit.Event{
 		Tenant: p.Tenant, Action: "user.sign_in", Outcome: audit.Failure,
@@ -196,6 +196,6 @@ func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, f flow, user d
 			e.o.Logger.Error("cannot end the earlier single sign-on session", "tenant", logsafe.Clean(f.tenant), "error", err.Error())
 		}
 	}
-	e.count(f.provider, "success")
+	e.countFlow(f, "success")
 	e.o.Continue(w, r, login.Completed{Tenant: f.tenant, IssuerURL: f.issuerURL, Request: req, User: user, Session: established})
 }

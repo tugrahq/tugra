@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/idpstore"
+	"github.com/tugrahq/tugra/internal/saml/samltest"
 )
 
 func idpStore(t *testing.T, pool *pgxpool.Pool) *idpstore.Store {
@@ -427,6 +429,72 @@ func TestMicrosoftAndGitHubBlocks(t *testing.T) {
 		"github tenant":               {"github: {client_id: a, client_secret: s, tenant: common}", "tenant"},
 	} {
 		if _, err := parse(c.block); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func samlFile(t *testing.T, extra string) (declarative.File, error) {
+	t.Helper()
+	i := samltest.New(t, "https://idp.example.com/entity")
+	i.SSOURL = "https://idp.example.com/sso"
+	xml, _ := json.Marshal(i.MetadataXML())
+	src := "version: 1\ntenants:\n  - id: acme\n    name: Acme\n    identity_providers:\n      saml:\n        okta:\n" +
+		"          entity_id: https://id.example.com/t/acme/saml/okta/metadata\n          metadata_xml: " + string(xml) + "\n" +
+		"          button_label: Okta\n          allow_sign_up: true\n          email_attribute: mail\n" + extra
+	return declarative.Parse([]byte(src), providerEnv(t))
+}
+
+func TestSAMLProviderOfTheFile(t *testing.T) {
+	ctx := context.Background()
+	f, err := samlFile(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Tenants[0].IdentityProviders
+	if len(got) != 1 || got[0].Provider != "okta" || got[0].SAML == nil || got[0].SAML.EmailAttribute != "mail" || got[0].ClientID == "" || !got[0].Enabled {
+		t.Fatalf("providers: %+v", got)
+	}
+	pool := newPool(t)
+	store := idpStore(t, pool)
+	apply := func(f declarative.File) declarative.Result {
+		t.Helper()
+		r, err := declarative.Apply(ctx, pool, f, mailStore(t, pool), store, audit.NewRecorder(pool, quiet), quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if got := actions(apply(f)); !slices.Equal(got, []string{"created tenant acme", "created idp okta"}) {
+		t.Fatalf("changes = %v", got)
+	}
+	s, err := store.Get(ctx, "acme", "okta")
+	if err != nil || s.Type != "saml" || !s.Locked || s.Issuer != "https://idp.example.com/entity" || len(s.Certificates) != 1 {
+		t.Fatalf("okta: %+v %v", s, err)
+	}
+	if got := apply(f); len(got.Changes) != 0 {
+		t.Errorf("applying twice: %v", actions(got))
+	}
+}
+
+func TestWrongSAMLBlocks(t *testing.T) {
+	for name, c := range map[string]struct{ extra, want string }{
+		"unknown key": {"          sso_url: https://evil.example.com\n", "sso_url"},
+		"link":        {"          link_by_email: true\n", "allowed_domains"},
+		"trust":       {"          email_trust: always\n", "email_trust"},
+	} {
+		if _, err := samlFile(t, c.extra); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	const head = "version: 1\ntenants:\n  - id: acme\n    identity_providers:\n      saml:\n"
+	for name, c := range map[string]struct{ block, want string }{
+		"empty block": {"        okta:\n", "empty"},
+		"bad slug":    {"        Okta: {entity_id: 'https://a.example/sp', metadata_url: 'https://a.example/m'}\n", "not a slug"},
+		"no metadata": {"        okta: {entity_id: 'https://a.example/sp'}\n", "metadata"},
+		"no entity":   {"        okta: {metadata_url: 'https://a.example/m'}\n", "entity"},
+	} {
+		if _, err := declarative.Parse([]byte(head+c.block), providerEnv(t)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

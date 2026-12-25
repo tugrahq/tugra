@@ -9,6 +9,7 @@ import (
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/phone"
+	"github.com/tugrahq/tugra/internal/saml"
 	"github.com/tugrahq/tugra/internal/sms"
 )
 
@@ -158,6 +159,9 @@ var rules = map[string]map[string]any{
 	"idp_roles":            {"maxItems": idpstore.MaxDefaultRoles, "uniqueItems": true},
 	"idp_domains":          {"maxItems": idpstore.MaxAllowedDomains, "uniqueItems": true},
 	"idp_domain":           {"maxLength": idpstore.MaxDomain, "pattern": idpstore.DomainPattern},
+	"saml_url":             {"maxLength": saml.MaxURL, "pattern": directory.NoControlPattern},
+	"saml_xml":             {"maxLength": saml.MaxMetadata},
+	"saml_attribute":       {"maxLength": idpstore.MaxAttribute, "pattern": directory.NoControlPattern},
 	"idp_issuer":           {"minLength": 1, "maxLength": idpstore.MaxIssuer, "pattern": directory.NoControlPattern},
 	"idp_scopes":           {"maxItems": idpstore.MaxScopes, "uniqueItems": true},
 	"idp_scope":            {"minLength": 1, "maxLength": 100, "pattern": idpstore.ScopePattern},

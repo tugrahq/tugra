@@ -262,6 +262,8 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		"one_time_tokens.hash":         plain,
 		// A plain SHA-256 of a random 256-bit secret: no key is involved.
 		"personal_access_tokens.secret_hash": plain,
+		// A plain SHA-256 of the issuer and the id of a public assertion: no key.
+		"saml_assertions.assertion_hash": plain,
 	}
 	rows, err := pool.Query(ctx, `SELECT table_name || '.' || column_name FROM information_schema.columns
 		WHERE table_schema = 'public' AND data_type = 'bytea' ORDER BY 1`)

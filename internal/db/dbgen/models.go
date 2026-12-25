@@ -139,6 +139,15 @@ type IdentityProvider struct {
 	EmailTrust          string
 	Type                pgtype.Text
 	MicrosoftTenant     string
+	Saml                bool
+	SamlMetadataUrl     string
+	SamlSsoUrl          string
+	SamlCerts           []string
+	SamlValidUntil      pgtype.Timestamptz
+	SamlFetchedAt       pgtype.Timestamptz
+	SamlEmailAttr       string
+	SamlNameAttr        string
+	SamlSubjectAttr     string
 }
 
 type LoginRequest struct {
@@ -269,6 +278,13 @@ type RolePermission struct {
 	RoleID                string
 	Permission            string
 	ApplicationPermission pgtype.Text
+}
+
+type SamlAssertion struct {
+	TenantID      string
+	Provider      string
+	AssertionHash []byte
+	ExpiresAt     pgtype.Timestamptz
 }
 
 type Session struct {

@@ -69,6 +69,9 @@ type Options struct {
 	// SocialNotify takes the server-to-server notifications of Apple below the
 	// issuer of every tenant. Nil turns the route off.
 	SocialNotify IssuerHandler
+	// SAMLACS is the assertion consumer service of SAML providers: the POST of
+	// a response, below login.SAMLPath. It is served when the social flow is.
+	SAMLACS IssuerHandler
 	// LoginMFAPage and LoginMFASubmit are the second step of that sign-in, and
 	// AccountMFAPage and AccountMFASubmit the page where a user who is signed in
 	// manages the second factor. Each pair is needed, or neither is served.

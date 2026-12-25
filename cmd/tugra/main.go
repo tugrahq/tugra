@@ -53,6 +53,7 @@ import (
 	"github.com/tugrahq/tugra/internal/pat"
 	"github.com/tugrahq/tugra/internal/phone"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/saml"
 	"github.com/tugrahq/tugra/internal/scim"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
@@ -196,7 +197,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	enrolStore := enrolcode.NewStore(pool, box.Derive("enrolment-code"))
 	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
 	// Every stored secret is in this list, so that a key rotation moves it.
-	idps := idpstore.NewStore(pool, box).WithOutbound(cfg.Outbound)
+	idps := idpstore.NewStore(pool, box).WithOutbound(cfg.Outbound).WithSAML(saml.NewFetcher(cfg.Outbound, meter.EgressRequest, nil))
 	// The text messages of the phone verification go to a webhook of the
 	// installation, through the one client for URLs that administrators supply.
 	smsOptions := egress.Options{Purpose: sms.Purpose, Policy: cfg.Outbound, Observe: meter.EgressRequest}
@@ -344,6 +345,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "sign-in requests", Run: func(ctx context.Context) error { return login.Purge(ctx, pool) }},
 			maintenance.Task{Name: "authorization codes", Run: func(ctx context.Context) error { return oauth.PurgeCodes(ctx, pool) }},
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
+			maintenance.Task{Name: "SAML assertions", Run: idps.PurgeAssertions},
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "back-channel logouts", Run: logouts.Purge},
 			maintenance.Task{Name: "text message queue", Run: smsQueue.Purge},
@@ -448,7 +450,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		CompleteLogin:  authorize.CompleteLogin,
 		LoginPage:      pages.Show,
 		LoginSubmit:    pages.Submit,
-		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue,
+		SocialStart:    socialSignIn.Start, SocialCallback: socialSignIn.Callback, SocialContinue: socialSignIn.Continue, SAMLACS: socialSignIn.ACS,
 		SocialNotify: socialSignIn.Notify,
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,

@@ -79,6 +79,10 @@ const (
 	reasonExists      = "account_exists"
 	reasonPrivileged  = "account_privileged"
 	reasonIssuer      = "issuer_changed"
+	reasonSignature   = "signature_invalid"
+	reasonResponse    = "response_invalid"
+	reasonAssertion   = "assertion_invalid"
+	reasonReplay      = "assertion_replayed"
 	reasonRate        = "rate_limited"
 	reasonMFA         = "mfa_failed"
 	reasonOther       = "other"
@@ -146,12 +150,18 @@ type stateData struct {
 	// Link is set for a flow that links an identity to a user who is signed in
 	// (see StartLink). Such a flow has no sign-in request.
 	Link *linkRef `json:"link,omitempty"`
+	// SAML is set when a SAML start made the state, so that it is used at the
+	// assertion consumer service and nowhere else.
+	SAML bool `json:"saml,omitempty"`
 }
 
 // secrets is what is sealed in the state.
 type secrets struct {
 	Request  string `json:"request"`
 	Verifier string `json:"verifier,omitempty"`
+	// SAMLRequest is the id of the authentication request that a SAML start
+	// sent: the response has to answer it.
+	SAMLRequest string `json:"saml_request,omitempty"`
 }
 
 // ticketData is what the ticket holds, next to the user as its subject.
@@ -168,6 +178,8 @@ type ticketData struct {
 	// provider said, sealed. The subject of the ticket is the user.
 	Link   *linkRef `json:"link,omitempty"`
 	Claims []byte   `json:"claims,omitempty"`
+	// SAML says that the provider is a SAML provider (the label of the metric).
+	SAML bool `json:"saml,omitempty"`
 }
 
 // passage is the payload of the second step.
@@ -175,6 +187,7 @@ type passage struct {
 	Provider string `json:"provider"`
 	Origin   string `json:"origin"`
 	Sealed   []byte `json:"sealed"`
+	SAML     bool   `json:"saml,omitempty"`
 }
 
 func (e *Endpoint) seal(tenant, use string, v any) ([]byte, error) {
@@ -241,6 +254,10 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	if !ok {
 		return
 	}
+	if cfg.SAML != nil {
+		e.startSAML(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: origin, request: id, saml: true}, cfg, reauth)
+		return
+	}
 	prov, fail := e.build(r, provider, cfg)
 	if fail != nil {
 		e.end(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: origin, request: id}, *fail)
@@ -280,13 +297,17 @@ func (e *Endpoint) lookup(w http.ResponseWriter, r *http.Request, tenant, name s
 		e.serverError(w, "cannot read the identity providers", tenant, err)
 		return idpstore.Config{}, false
 	}
-	if !contains(offered, name) || !e.canBuild(name) {
+	if !contains(offered, name) {
 		unusable(w)
 		return idpstore.Config{}, false
 	}
 	cfg, err := e.o.Store.Effective(r.Context(), tenant, name)
 	if err != nil {
 		e.serverError(w, "cannot read the settings of an identity provider", tenant, err)
+		return idpstore.Config{}, false
+	}
+	if cfg.SAML == nil && !e.canBuild(name) {
+		unusable(w)
 		return idpstore.Config{}, false
 	}
 	return cfg, true
@@ -357,6 +378,15 @@ func (e *Endpoint) count(provider, result string) {
 	}
 }
 
+// countFlow counts the end of a flow under the type of its provider.
+func (e *Endpoint) countFlow(f flow, result string) {
+	if f.saml && e.o.Observe != nil {
+		e.o.Observe(idpstore.TypeSAML, result)
+		return
+	}
+	e.count(f.provider, result)
+}
+
 func (e *Endpoint) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	e.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
@@ -370,11 +400,16 @@ func unusable(w http.ResponseWriter) {
 
 // readForm returns the fields of a small URL-encoded form body.
 func readForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	return readFormLimit(w, r, maxForm)
+}
+
+// readFormLimit is readForm with the size that the form may have.
+func readFormLimit(w http.ResponseWriter, r *http.Request, limit int64) (url.Values, bool) {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
 		unusable(w)
 		return nil, false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

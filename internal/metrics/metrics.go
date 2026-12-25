@@ -133,7 +133,7 @@ func (m *Metrics) SMS(outcome string, n int) {
 
 // idpProviders are the values of the label provider: the fixed providers and the
 // type of the generic ones.
-var idpProviders = []string{"google", "apple", "microsoft", "github", "oidc"}
+var idpProviders = []string{"google", "apple", "microsoft", "github", "oidc", "saml"}
 
 // IDPRequest times a request to an identity provider. provider is one of
 // idpProviders and endpoint is token, jwks or api (GitHub); anything else is counted as "other", so
@@ -247,6 +247,7 @@ var socialResults = []string{
 	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",
 	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "domain_not_allowed",
 	"rate_limited", "mfa_failed", "account_exists", "account_privileged", "issuer_changed",
+	"signature_invalid", "response_invalid", "assertion_invalid", "assertion_replayed",
 }
 
 // Middleware counts and times the requests that next answers.
