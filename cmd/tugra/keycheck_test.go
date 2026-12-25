@@ -234,12 +234,15 @@ func TestEveryBinaryColumnIsAccountedFor(t *testing.T) {
 		"identity_providers.client_secret": encrypted,
 		"identity_providers.apple_key":     encrypted,
 		"email_queue.payload":              encrypted,
+		"sms_settings.secret":              encrypted,
+		"sms_queue.payload":                encrypted,
 		"refresh_tokens.successor_sealed":  short,
 		"signing_keys.public_key":          plain,
 		"rate_limits.key":                  plain, // a keyed hash that the current key makes
 		// Keyed hashes that the current key makes. They live ten minutes; a key
 		// that changed in that time only makes the open codes useless.
 		"mfa_enrolment_codes.code_hash":  plain,
+		"phone_codes.code_hash":          plain,
 		"mfa_enrolment_codes.proved_for": plain,
 		// Keyed hashes that the encryption key makes (HMAC-SHA-256, with a key
 		// derived from each configured key). They are checked under every

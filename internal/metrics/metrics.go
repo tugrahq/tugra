@@ -26,6 +26,7 @@ type Metrics struct {
 	duration *prometheus.HistogramVec
 	events   *prometheus.CounterVec
 	emails   *prometheus.CounterVec
+	sms      *prometheus.CounterVec
 	idp      *prometheus.HistogramVec
 	social   *prometheus.CounterVec
 	notify   *prometheus.CounterVec
@@ -53,6 +54,9 @@ func New(pool *pgxpool.Pool) *Metrics {
 		emails: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "tugra_emails_total", Help: "Queued emails by what happened to them."},
 			[]string{"outcome"}),
+		sms: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tugra_sms_total", Help: "Queued text messages by what happened to them."},
+			[]string{"outcome"}),
 		idp: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "tugra_idp_request_duration_seconds", Help: "Time of requests to Google and Apple, by provider and endpoint.",
 			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10}},
@@ -79,7 +83,7 @@ func New(pool *pgxpool.Pool) *Metrics {
 			Name: "tugra_personal_access_token_uses_total", Help: "Requests with a personal access token by result."},
 			[]string{"result"}),
 	}
-	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.idp, m.social, m.notify, m.native, m.egress, m.scim, m.logouts, m.pats,
+	m.registry.MustRegister(m.requests, m.duration, m.events, m.emails, m.sms, m.idp, m.social, m.notify, m.native, m.egress, m.scim, m.logouts, m.pats,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		m.registry.MustRegister(poolCollector{pool})
@@ -120,6 +124,11 @@ func (m *Metrics) Backchannel(outcome string, n int) {
 		outcome = "other"
 	}
 	m.logouts.WithLabelValues(outcome).Add(float64(n))
+}
+
+// SMS counts n queued text messages with an outcome.
+func (m *Metrics) SMS(outcome string, n int) {
+	m.sms.WithLabelValues(outcome).Add(float64(n))
 }
 
 // IDPRequest times a request to an identity provider. provider is google or

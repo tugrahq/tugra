@@ -51,11 +51,13 @@ import (
 	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/passwordreset"
 	"github.com/tugrahq/tugra/internal/pat"
+	"github.com/tugrahq/tugra/internal/phone"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/scim"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
+	"github.com/tugrahq/tugra/internal/sms"
 	"github.com/tugrahq/tugra/internal/social"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/token"
@@ -195,7 +197,18 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	enrolment := &enrolcode.Service{Store: enrolStore, SMTP: smtp, Queue: emails, Limiter: limiter}
 	// Every stored secret is in this list, so that a key rotation moves it.
 	idps := idpstore.NewStore(pool, box).WithOutbound(cfg.Outbound)
-	secrets := []secretStore{signingKeys, smtp, emails, factors, idps}
+	// The text messages of the phone verification go to a webhook of the
+	// installation, through the one client for URLs that administrators supply.
+	smsOptions := egress.Options{Purpose: sms.Purpose, Policy: cfg.Outbound, Observe: meter.EgressRequest}
+	smsStore := sms.NewStore(pool, box, smsOptions)
+	smsSender := sms.NewSender(egress.NewClient(smsOptions))
+	smsQueue := sms.NewQueue(sms.QueueOptions{
+		Pool: pool, Store: smsStore, Box: box, Sender: smsSender, Logger: logger, Observe: meter.SMS,
+	})
+	phones := phone.New(phone.Options{
+		Pool: pool, SMS: smsStore, Queue: smsQueue, Limiter: limiter, Key: box.Derive("phone-code"), Logger: logger,
+	})
+	secrets := []secretStore{signingKeys, smtp, emails, factors, idps, smsStore, smsQueue}
 	// Before anything is written: a key that does not fit the database must not
 	// show up later, at the first sign-in that needs a stored secret.
 	if err := checkEncryptionKeys(ctx, secrets...); err != nil {
@@ -285,7 +298,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	})
 	account := login.NewAccount(login.AccountOptions{
 		Pool: pool, Factors: factors, Authenticator: authenticator, SSO: ssoSessions, Audit: recorder, ClientIP: resolver, Limiter: limiter, Enrol: enrolment,
-		Links: socialSignIn, Passkeys: passkeys, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
+		Links: socialSignIn, Passkeys: passkeys, PhoneOffered: phones.Offered, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
+	})
+	phonePage := phone.NewPage(phone.PageOptions{
+		Pool: pool, Service: phones, SSO: ssoSessions, Audit: recorder, ClientIP: resolver,
+		PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("phone-csrf"), Logger: logger,
 	})
 	verification, err := emailverify.New(emailverify.Options{
 		Pool: pool, SMTP: smtp, Queue: emails, Limiter: limiter, Audit: recorder,
@@ -316,6 +333,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	var background sync.WaitGroup
 	background.Go(func() { emails.Run(maintenanceCtx) })
 	background.Go(func() { logouts.Run(maintenanceCtx) })
+	background.Go(func() { smsQueue.Run(maintenanceCtx) })
 	go func() {
 		defer close(maintained)
 		maintenance.Run(maintenanceCtx, logger, time.Minute,
@@ -327,6 +345,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			maintenance.Task{Name: "one-time tokens", Run: func(ctx context.Context) error { return onetime.Purge(ctx, pool) }},
 			maintenance.Task{Name: "email queue", Run: emails.Purge},
 			maintenance.Task{Name: "back-channel logouts", Run: logouts.Purge},
+			maintenance.Task{Name: "text message queue", Run: smsQueue.Purge},
+			maintenance.Task{Name: "phone codes", Run: phones.Purge},
 			maintenance.Task{Name: "second factors", Run: factors.Purge},
 			maintenance.Task{Name: "passkeys of deleted users", Run: func(ctx context.Context) error { return passkey.Purge(ctx, pool) }},
 			maintenance.Task{Name: "enrolment codes", Run: enrolStore.Purge},
@@ -392,7 +412,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			},
 		}).Handler(),
 		API: api.New(pool, managers, signingKeys,
-			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).Handler(),
+			api.Mail{Store: smtp, Limiter: limiter, Verify: verification, Invitations: invitations, Notices: notices, EnrolCodes: enrolStore}, factors, cfg.PublicURL, recorder, logger).WithIdentityProviders(idps).WithOutbound(cfg.Outbound).WithIdentityProbe(oidcProviders).WithPasskeys(passkeys).WithPhones(phones, smsStore, smsSender).Handler(),
 		Token:          tokens.Serve,
 		Revoke:         tokens.Revoke,
 		TokenPreflight: tokens.Preflight,
@@ -431,6 +451,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		LoginMFAPage: secondFactor.Show, LoginMFASubmit: secondFactor.Submit,
 		AccountMFAPage: account.Show, AccountMFASubmit: account.Submit,
 		AccountPage: account.ShowHome, AccountSubmit: account.SubmitHome,
+		AccountPhonePage: phonePage.Show, AccountPhoneSubmit: phonePage.Submit,
 
 		VerifyEmailPage:   verification.Show,
 		VerifyEmailSubmit: verification.Submit,

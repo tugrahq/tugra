@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Context } from "./context";
 import { holds } from "./manage";
 import { ProvidersView } from "./Providers";
+import { SmsView } from "./Sms";
 import { SmtpView } from "./Smtp";
 import { settingsPath, type SettingsView } from "./route";
 import { TenantsView } from "./Tenants";
@@ -14,6 +15,10 @@ function Tabs(props: { ctx: Context; current: SettingsView }) {
     { view: "settings", label: "Settings" },
     { view: "smtp", label: "Email server" },
   ];
+  // The text message webhook belongs to the installation.
+  if (ctx.tenant === "system") {
+    tabs.push({ view: "sms", label: "Text messages" });
+  }
   // The system realm has no authorization endpoint of its own, so no providers.
   if (ctx.tenant !== "system") {
     tabs.push({ view: "providers", label: "Sign-in providers" });
@@ -36,7 +41,7 @@ function Tabs(props: { ctx: Context; current: SettingsView }) {
 export function SettingsScreen(props: { ctx: Context; view: SettingsView }) {
   const { ctx } = props;
   // Only a system administrator has the list of tenants.
-  const view: SettingsView = (props.view === "tenants" && !ctx.caller.system) || (props.view === "providers" && ctx.tenant === "system") ? "settings" : props.view;
+  const view: SettingsView = (props.view === "tenants" && !ctx.caller.system) || (props.view === "providers" && ctx.tenant === "system") || (props.view === "sms" && ctx.tenant !== "system") ? "settings" : props.view;
   const canRead = holds(ctx.caller, "tugra:settings:read");
   const canWrite = holds(ctx.caller, "tugra:settings:write");
   const [creating, setCreating] = useState(false);
@@ -59,6 +64,7 @@ export function SettingsScreen(props: { ctx: Context; view: SettingsView }) {
           {!canWrite && <p className="muted">You can read the settings but not change them.</p>}
           {view === "settings" && <TenantSettingsView ctx={ctx} canWrite={canWrite} />}
           {view === "smtp" && <SmtpView ctx={ctx} canWrite={canWrite} />}
+          {view === "sms" && <SmsView ctx={ctx} canWrite={canWrite} />}
           {view === "providers" && <ProvidersView ctx={ctx} canWrite={canWrite} />}
           {view === "tenants" && <TenantsView creating={creating} onDone={() => setCreating(false)} />}
         </>

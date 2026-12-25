@@ -510,6 +510,7 @@ Sending needs [SMTP settings](installation.md#email-smtp). At most 3 invitations
 | `openid` | `sub` |
 | `profile` | `name`, `preferred_username`, `roles`, `permissions` (not with [roles only](#roles-only)), `metadata` |
 | `email` | `email`, `email_verified` |
+| `phone` | `phone_number`, `phone_number_verified`, if the user has a number and the [installation sends text messages](guides/sms.md). The number is in the ID token and UserInfo only, never in the access token. `phone_number_verified` is `false` until the user typed the code |
 | `offline_access` | none; required to receive a refresh token through OpenID Connect. The session outlives the single sign-on session, see [Sessions and sign-out](#sessions-and-sign-out) |
 
 The direct API returns a refresh token if the client holds the `refresh_token` grant and issues no ID token.

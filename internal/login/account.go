@@ -51,6 +51,9 @@ type AccountOptions struct {
 	// Passkeys lists, makes and removes the passkeys of the user. Without it the
 	// page has no passkeys.
 	Passkeys *passkey.Store
+	// PhoneOffered says whether the installation can send a text message, so
+	// that the page links to the page of the phone number. It may be nil.
+	PhoneOffered func(ctx context.Context) bool
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
 	PublicURL string
 	// CSRFKeys sign the tokens of the forms.

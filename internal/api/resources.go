@@ -67,6 +67,11 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Remove the SMTP settings of a tenant, so that those of the system apply", status: 204, audit: "smtp.update", handle: deleteSMTP},
 		{method: "POST", path: tenant + "/smtp/test", permission: settingsWrite, tag: "SMTP", summary: "Send a test message with the settings that apply to a tenant", request: smtpTestBody{}, status: 204, sends: true, audit: "smtp.test", handle: testSMTP},
 
+		{method: "GET", path: tenant + "/sms", permission: settingsRead, tag: "SMS", summary: "Read the SMS webhook of the installation (system only); 404 without one, which turns phone verification off", response: smsBody{}, status: ok, systemOnly: true, handle: getSMS},
+		{method: "PUT", path: tenant + "/sms", permission: settingsWrite, tag: "SMS", summary: "Replace the SMS webhook of the installation (system only), which turns phone verification on", request: smsInput{}, response: smsBody{}, status: ok, systemOnly: true, audit: "sms.update", handle: putSMS},
+		{method: "DELETE", path: tenant + "/sms", permission: settingsWrite, tag: "SMS", summary: "Remove the SMS webhook of the installation (system only), which turns phone verification off", status: 204, systemOnly: true, audit: "sms.update", handle: deleteSMS},
+		{method: "POST", path: tenant + "/sms/test", permission: settingsWrite, tag: "SMS", summary: "Send a test message to one number through the SMS webhook (system only)", request: smsTestBody{}, status: 204, sends: true, systemOnly: true, audit: "sms.test", handle: testSMS},
+
 		{method: "GET", path: tenant + "/identity-providers", permission: settingsRead, tag: "Identity providers", summary: "List the identity providers (Google, Apple and generic OpenID Connect) that have settings in a tenant; the system realm has none", response: identityProviderList{}, status: ok, handle: listIdentityProviders},
 		{method: "GET", path: tenant + "/identity-providers/{provider}", permission: settingsRead, tag: "Identity providers", summary: "Read the settings of an identity provider of a tenant", response: identityProviderBody{}, status: ok, handle: getIdentityProvider},
 		{method: "PUT", path: tenant + "/identity-providers/{provider}", permission: settingsWrite, tag: "Identity providers", summary: "Create or replace the settings of an identity provider of a tenant", request: identityProviderInput{}, response: identityProviderBody{}, status: ok, audit: "idp.update", handle: putIdentityProvider},
@@ -82,6 +87,9 @@ func (a *API) routes() []route {
 		{method: "PUT", path: user + "/password", permission: usersWrite, tag: "Users", summary: "Set the password of a user, which ends their sessions", request: passwordBody{}, status: 204, guarded: true, audit: "user.password_set", handle: putUserPassword},
 		{method: "POST", path: user + "/email-verification", permission: usersWrite, tag: "Users", summary: "Send a user a link that verifies their email address", status: 204, limited: true, audit: "user.email_verify_request", handle: sendEmailVerification},
 		{method: "PUT", path: user + "/email-verified", permission: usersWrite, tag: "Users", summary: "Mark the email address of a user as verified, without a message", status: 204, guarded: true, audit: "user.email_verify", handle: markEmailVerified},
+		{method: "PUT", path: user + "/phone", permission: usersWrite, tag: "Users", summary: "Set the phone number of a user; a new number is not verified, and the code and messages for the old one end", request: phoneInput{}, response: phoneBody{}, status: ok, guarded: true, audit: "user.phone_set", handle: putPhone},
+		{method: "DELETE", path: user + "/phone", permission: usersWrite, tag: "Users", summary: "Remove the phone number of a user; 404 if there is none", status: 204, guarded: true, audit: "user.phone_remove", handle: deletePhone},
+		{method: "POST", path: user + "/phone/verification", permission: usersWrite, tag: "Users", summary: "Send a user a code at their phone number, which they type on the account page; the answer is the same for a number that another user has verified", status: 204, limited: true, audit: "user.phone_verify_request", handle: sendPhoneVerification},
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
 		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user, which ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
@@ -394,6 +402,9 @@ func (c *call) addFactors(users []directory.User, out []userBody) error {
 	}
 	enabled, err := totp.ConfirmedUsers(c.ctx(), c.pool, c.tenant, ids)
 	if err != nil {
+		return err
+	}
+	if err := c.addPhones(users, out); err != nil {
 		return err
 	}
 	// Only how many codes are left. The codes are not stored, so nobody can read them.

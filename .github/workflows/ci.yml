@@ -197,6 +197,9 @@ jobs:
           ./internal/onetime FuzzParse
           ./internal/pat FuzzParse
           ./internal/mail FuzzValidAddress
+          ./internal/phone FuzzNormalize
+          ./internal/phone FuzzCode
+          ./internal/sms FuzzVerify
           ./internal/oauth FuzzLoginBody
           ./internal/oauth FuzzParseAuthorize
           ./internal/oauth FuzzRequestValues
