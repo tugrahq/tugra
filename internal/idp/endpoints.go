@@ -13,6 +13,14 @@ type Endpoints struct {
 	Issuers []string
 	// Authorization, Token and JWKS are absolute https URLs.
 	Authorization, Token, JWKS string
+	// IssuerTemplate is the iss of a provider that has one issuer for each
+	// directory (Microsoft): {tid} stands for the tid claim of the token. Then
+	// Issuers is empty, and Authorization and Token hold {tenant}, which is
+	// replaced by the tenant setting.
+	IssuerTemplate string
+	// API is the base URL of the API that is called with the access token
+	// (GitHub), without a trailing slash.
+	API string
 }
 
 var googleEndpoints = Endpoints{
@@ -29,13 +37,34 @@ var appleEndpoints = Endpoints{
 	JWKS:          "https://appleid.apple.com/auth/keys",
 }
 
+var microsoftEndpoints = Endpoints{
+	IssuerTemplate: "https://login.microsoftonline.com/{tid}/v2.0",
+	Authorization:  "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
+	Token:          "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
+	// The keys of every directory are the ones of this document.
+	JWKS: "https://login.microsoftonline.com/common/discovery/v2.0/keys",
+}
+
+var githubEndpoints = Endpoints{
+	Authorization: "https://github.com/login/oauth/authorize",
+	Token:         "https://github.com/login/oauth/access_token",
+	API:           "https://api.github.com",
+}
+
 // appleAudience is the aud of the Apple client secret.
 const appleAudience = "https://appleid.apple.com"
 
-// EndpointsAt returns the endpoints of a provider ("google" or "apple") as the
-// fake provider of package idptest serves them below base.
+// EndpointsAt returns the endpoints of a provider ("google", "apple",
+// "microsoft" or "github") as the fake provider of package idptest serves them
+// below base.
 func EndpointsAt(base, provider string) Endpoints {
 	base = strings.TrimRight(base, "/") + "/" + provider
+	switch provider {
+	case "microsoft":
+		return Endpoints{IssuerTemplate: base + "/{tid}/v2.0", Authorization: base + "/{tenant}/auth", Token: base + "/{tenant}/token", JWKS: base + "/keys"}
+	case "github":
+		return Endpoints{Authorization: base + "/auth", Token: base + "/token", API: base + "/api"}
+	}
 	e := Endpoints{Issuers: []string{base}, Authorization: base + "/auth", Token: base + "/token", JWKS: base + "/keys"}
 	if provider == "google" {
 		if _, rest, ok := strings.Cut(base, "://"); ok {
@@ -46,10 +75,10 @@ func EndpointsAt(base, provider string) Endpoints {
 }
 
 // hosts returns the host names (with port) that requests may go to: those of
-// the token endpoint and the JWKS URI.
+// the token endpoint, the JWKS URI and the API.
 func (e Endpoints) hosts() []string {
 	var out []string
-	for _, raw := range []string{e.Token, e.JWKS} {
+	for _, raw := range []string{e.Token, e.JWKS, e.API} {
 		if u, err := url.Parse(raw); err == nil && u.Host != "" {
 			out = append(out, u.Host)
 		}

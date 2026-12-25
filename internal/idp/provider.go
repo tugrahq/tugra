@@ -75,11 +75,17 @@ func (p *provider) AuthURL(a AuthParams) string {
 	}
 	// Spaces as %20, which every provider reads. An endpoint that has a query of
 	// its own gets the parameters after it.
+	authorization, ok := atTenant(p.ep.Authorization, a.MicrosoftTenant)
+	if !ok {
+		// Not reachable through the settings, which are checked when they are
+		// written. Nobody can sign in at an address that does not exist.
+		authorization = strings.ReplaceAll(p.ep.Authorization, "{tenant}", "invalid")
+	}
 	sep := "?"
-	if strings.Contains(p.ep.Authorization, "?") {
+	if strings.Contains(authorization, "?") {
 		sep = "&"
 	}
-	return p.ep.Authorization + sep + strings.ReplaceAll(q.Encode(), "+", "%20")
+	return authorization + sep + strings.ReplaceAll(q.Encode(), "+", "%20")
 }
 
 func (p *provider) fetchKeys(ctx context.Context) (keySet, error) {
@@ -112,7 +118,11 @@ func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirec
 	if err := p.clientAuth(cfg, form, hdr); err != nil {
 		return Claims{}, err
 	}
-	req, err := http.NewRequest(http.MethodPost, p.ep.Token, strings.NewReader(form.Encode()))
+	tokenURL, ok := atTenant(p.ep.Token, cfg.MicrosoftTenant)
+	if !ok {
+		return Claims{}, ErrBadClient
+	}
+	req, err := http.NewRequest(http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return Claims{}, unavailable("bad request")
 	}
@@ -145,7 +155,7 @@ func (p *provider) Exchange(ctx context.Context, cfg ClientConfig, code, redirec
 		return Claims{}, unavailableClass(egress.BadResponse, "token answer is not valid")
 	}
 	// The access token of the provider is not read and is dropped with the body.
-	return p.ver.verify(ctx, tr.IDToken, cfg.ClientID, nonce)
+	return p.ver.verifyWith(ctx, tr.IDToken, tokenRules{audience: cfg.ClientID, nonce: nonce, microsoftTenant: cfg.MicrosoftTenant})
 }
 
 // VerifyIDToken validates the ID token of a native app. See Provider.
@@ -153,7 +163,7 @@ func (p *provider) VerifyIDToken(ctx context.Context, cfg ClientConfig, idToken,
 	if cfg.ClientID == "" {
 		return Claims{}, ErrBadClient
 	}
-	rules := tokenRules{audience: cfg.ClientID, extraAudiences: cfg.AdditionalClientIDs, nonce: nonce}
+	rules := tokenRules{audience: cfg.ClientID, extraAudiences: cfg.AdditionalClientIDs, nonce: nonce, microsoftTenant: cfg.MicrosoftTenant}
 	if p.hashedNonce && nonce != "" {
 		sum := sha256.Sum256([]byte(nonce))
 		rules.altNonce = hex.EncodeToString(sum[:])

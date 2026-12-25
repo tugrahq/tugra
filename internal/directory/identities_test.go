@@ -233,7 +233,7 @@ func TestResolveSocialLinkingRules(t *testing.T) {
 			allowSignUp: true, wantErr: ErrInvalid,
 		},
 		{
-			name: "unknown provider", claims: SocialClaims{Provider: "github", Subject: "s", Email: "a@example.com", EmailVerified: true},
+			name: "unknown provider", claims: SocialClaims{Provider: "gitlab", Subject: "s", Email: "a@example.com", EmailVerified: true},
 			allowSignUp: true, wantErr: ErrInvalid,
 		},
 	} {

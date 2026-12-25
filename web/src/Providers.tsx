@@ -20,18 +20,22 @@ import {
   type Provider,
   type ProviderForm,
   type ProbeResult,
+  microsoftTenants,
+  isMultiTenant,
+  providerOf,
 } from "./providers";
 import { Check, ConfirmButton, Field, Gate, Notice, Pill, Section, useAction, useLoad } from "./ui";
 
 /** The name of a provider on the screen: Google, Apple, or the label (else the slug) of a generic one. */
 function titleOf(name: string, stored: Provider | null): string {
-  if (name === "google" || name === "apple") {
-    return providerTitle[name];
+  const fixed = providerOf(name);
+  if (fixed !== null) {
+    return providerTitle[fixed];
   }
   return stored !== null && stored.buttonLabel !== "" ? stored.buttonLabel : name;
 }
 
-/** The sign-in providers of a tenant: Google and Apple, and generic OpenID Connect providers, each with its settings and the address to register. */
+/** The sign-in providers of a tenant: Google, Apple, Microsoft and GitHub, and generic OpenID Connect providers, each with its settings and the address to register. */
 export function ProvidersView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
   const { state, reload } = useLoad(() => listProviders(ctx.tenant), [ctx.tenant]);
@@ -48,7 +52,7 @@ export function ProviderSections(props: { ctx: Context; providers: Provider[]; o
   return (
     <>
       <p className="muted">
-        Let people sign in with their Google or Apple account, or with an OpenID Connect provider such as Microsoft Entra ID, Okta or Keycloak. Register the redirect address of each provider first, then enter what they give you. The{" "}
+        Let people sign in with their Google, Apple, Microsoft or GitHub account, or with an OpenID Connect provider such as Okta or Keycloak. Register the redirect address of each provider first, then enter what they give you. The{" "}
         <a href={socialGuideUrl} rel="noreferrer">
           guide
         </a>{" "}
@@ -75,7 +79,7 @@ function AddGeneric(props: { ctx: Context; origin: string; taken: string[]; full
   }
   if (!open) {
     return (
-      <Section title="Add an OpenID Connect provider" value="For Microsoft Entra ID, Okta, Keycloak and others.">
+      <Section title="Add an OpenID Connect provider" value="For Okta, Keycloak and others.">
         <div className="form-actions">
           <button type="button" onClick={() => setOpen(true)}>
             Add provider
@@ -225,6 +229,12 @@ function ProviderValue(props: { name: string; title: string; stored: Provider })
           <dt>{name === "apple" ? "Services ID" : "Client ID"}</dt>
           <dd>{stored.clientId}</dd>
         </div>
+        {name === "microsoft" && (
+          <div>
+            <dt>Tenant</dt>
+            <dd>{stored.microsoftTenant}</dd>
+          </div>
+        )}
         {name === "apple" && (
           <>
             <div>
@@ -291,7 +301,11 @@ function RedirectAddress(props: { name: string; title: string; address: string; 
           ? "Add this address to the authorized redirect URIs of the OAuth client at Google."
           : props.name === "apple"
             ? "Add this address to the return URLs of the Services ID at Apple. Apple accepts https only."
-            : "Add this address to the redirect URIs of the client at the provider."}
+            : props.name === "microsoft"
+              ? "Add this address as a Web redirect URI of the app registration at Microsoft Entra."
+              : props.name === "github"
+                ? "Set this address as the authorization callback URL of the OAuth app at GitHub."
+                : "Add this address to the redirect URIs of the client at the provider."}
       </p>
       {copied === "yes" && <Notice kind="ok">Copied.</Notice>}
       {copied === "no" && <Notice kind="error">The browser did not copy it. Select the text and copy it yourself.</Notice>}
@@ -333,6 +347,20 @@ export function ProviderFormView(props: { ctx: Context; name: string; stored: Pr
           </Field>
         </>
       )}
+      {name === "microsoft" && (
+        <Field
+          label="Tenant"
+          id={id("tenant")}
+          help="Who may sign in: organizations (work and school accounts of any directory), consumers (personal accounts), common (both), or the id of one directory. Work accounts say who they are, but an administrator of a directory can set any address, so for common and organizations the allowed domains below are required and an address counts as verified only if its domain is proved."
+        >
+          <input id={id("tenant")} required list={id("tenant-list")} aria-describedby={`${id("tenant")}-help`} autoComplete="off" spellCheck={false} value={f.microsoftTenant} onChange={(e) => set({ microsoftTenant: e.target.value.trim() })} />
+          <datalist id={id("tenant-list")}>
+            {microsoftTenants.map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+        </Field>
+      )}
       <Field label={name === "apple" ? "Services ID" : "Client ID"} id={id("client-id")} help={name === "apple" ? "The identifier of the Services ID at Apple, such as com.example.signin." : undefined}>
         <input id={id("client-id")} required aria-describedby={name === "apple" ? `${id("client-id")}-help` : undefined} autoComplete="off" spellCheck={false} value={f.clientId} onChange={(e) => set({ clientId: e.target.value })} />
       </Field>
@@ -369,7 +397,7 @@ export function ProviderFormView(props: { ctx: Context; name: string; stored: Pr
           <textarea id={id("scopes")} rows={2} aria-describedby={`${id("scopes")}-help`} autoComplete="off" spellCheck={false} value={f.scopes} onChange={(e) => set({ scopes: e.target.value })} />
         </Field>
       )}
-      {!generic && (
+      {(name === "google" || name === "apple") && (
       <Field
         label="Native app audiences"
         id={id("additional-client-ids")}
@@ -388,9 +416,9 @@ export function ProviderFormView(props: { ctx: Context; name: string; stored: Pr
       <Field
         label="Allowed domains"
         id={id("allowed-domains")}
-        help={`One per line, optional. If there are any, only a verified address of one of these domains may sign in, new people and existing ones alike. A subdomain does not match its parent.${name === "google" ? " The Google account has to belong to the Workspace of the domain: a private Google account is refused." : ""}`}
+        help={`${name === "microsoft" && isMultiTenant(f.microsoftTenant) ? "One per line, required for this tenant." : "One per line, optional."} If there are any, only a verified address of one of these domains may sign in, new people and existing ones alike. A subdomain does not match its parent.${name === "google" ? " The Google account has to belong to the Workspace of the domain: a private Google account is refused." : ""}`}
       >
-        <textarea id={id("allowed-domains")} rows={2} aria-describedby={`${id("allowed-domains")}-help`} autoComplete="off" spellCheck={false} value={f.allowedDomains} onChange={(e) => set({ allowedDomains: e.target.value })} />
+        <textarea id={id("allowed-domains")} rows={2} required={name === "microsoft" && isMultiTenant(f.microsoftTenant)} aria-describedby={`${id("allowed-domains")}-help`} autoComplete="off" spellCheck={false} value={f.allowedDomains} onChange={(e) => set({ allowedDomains: e.target.value })} />
       </Field>
       {generic && (
         <>

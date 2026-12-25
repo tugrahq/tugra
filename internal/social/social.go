@@ -1,4 +1,4 @@
-// Package social is the sign-in with Google and Apple: the start, the callback
+// Package social is the sign-in with Google, Apple, Microsoft, GitHub and generic providers: the start, the callback
 // and the last step of the browser flow, below the issuer of a tenant. The
 // providers and their ID tokens are the business of package idp, the rules that
 // link a person to a user are those of directory.ResolveSocial. This package
@@ -87,7 +87,7 @@ const (
 // Options are what the flow needs.
 type Options struct {
 	Pool *pgxpool.Pool
-	// Providers finds Google and Apple. OIDC makes the generic providers; it may
+	// Providers finds the fixed providers. OIDC makes the generic providers; it may
 	// be nil, and then they are not offered. Store has the settings of the
 	// tenant.
 	Providers idp.Registry
@@ -264,7 +264,7 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	challenge := sha256.Sum256([]byte(verifier))
 	to := prov.AuthURL(idp.AuthParams{
 		ClientID: cfg.ClientID, RedirectURI: redirectURI(issuerURL, provider), State: state, Nonce: nonce,
-		CodeChallenge: base64.RawURLEncoding.EncodeToString(challenge[:]), Reauth: reauth,
+		CodeChallenge: base64.RawURLEncoding.EncodeToString(challenge[:]), Reauth: reauth, MicrosoftTenant: cfg.MicrosoftTenant,
 	})
 	http.SetCookie(w, e.o.SSO.Cookies().Binding(tenant, cookieID, cookie, stateTTL))
 	page.Headers(w)
@@ -294,18 +294,18 @@ func (e *Endpoint) lookup(w http.ResponseWriter, r *http.Request, tenant, name s
 
 // canBuild says whether this server has the provider at all.
 func (e *Endpoint) canBuild(name string) bool {
-	if idpstore.Valid(name) {
+	if idpstore.Fixed(name) {
 		_, ok := e.o.Providers.Provider(name)
 		return ok
 	}
 	return e.o.OIDC != nil
 }
 
-// build makes the provider. Google and Apple are fixed. A generic provider
+// build makes the provider. Google, Apple, Microsoft and GitHub are fixed. A generic provider
 // needs the document of its issuer, which may not be reachable: that is a
 // failure of the provider, not of the request.
 func (e *Endpoint) build(r *http.Request, name string, cfg idpstore.Config) (idp.Provider, *failure) {
-	if idpstore.Valid(name) {
+	if idpstore.Fixed(name) {
 		prov, ok := e.o.Providers.Provider(name)
 		if !ok {
 			return nil, &misconfig

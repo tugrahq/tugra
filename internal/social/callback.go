@@ -67,7 +67,7 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 		return
 	}
 	want := http.MethodGet
-	if idpstore.Valid(name) {
+	if idpstore.Fixed(name) {
 		if prov, _ := e.o.Providers.Provider(name); prov.ResponseMode() == "form_post" {
 			want = http.MethodPost
 		}
@@ -217,6 +217,7 @@ func (e *Endpoint) settings(r *http.Request, f flow) (idpstore.Config, *failure)
 func (e *Endpoint) exchange(r *http.Request, f flow, prov idp.Provider, cfg idpstore.Config, code, verifier, nonce string) (idp.Claims, *failure) {
 	claims, err := prov.Exchange(r.Context(), idp.ClientConfig{
 		ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, TeamID: cfg.TeamID, KeyID: cfg.KeyID, PrivateKey: cfg.PrivateKey,
+		MicrosoftTenant: cfg.MicrosoftTenant,
 	}, code, redirectURI(f.issuerURL, f.provider), verifier, nonce)
 	switch {
 	case err == nil:

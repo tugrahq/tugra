@@ -527,7 +527,7 @@
             "type": "string"
           },
           "provider": {
-            "description": "google, apple, or the slug of a generic provider",
+            "description": "google, apple, microsoft, github, or the slug of a generic provider",
             "type": "string"
           }
         },
@@ -583,7 +583,7 @@
             "type": "string"
           },
           "client_secret_set": {
-            "description": "a client secret of Google or of a generic provider is stored; it is never returned",
+            "description": "a client secret of Google, Microsoft, GitHub or of a generic provider is stored; it is never returned",
             "type": "boolean"
           },
           "default_roles": {
@@ -620,6 +620,10 @@
             "description": "defined by the configuration file, so it cannot be changed here",
             "type": "boolean"
           },
+          "microsoft_tenant": {
+            "description": "Microsoft only",
+            "type": "string"
+          },
           "notification_url": {
             "description": "read only, Apple only: the address to enter as the server-to-server notification endpoint at Apple; it is built from the public URL of Tugra",
             "type": "string"
@@ -629,7 +633,7 @@
             "type": "boolean"
           },
           "provider": {
-            "description": "google, apple, or the slug of a generic provider",
+            "description": "google, apple, microsoft, github, or the slug of a generic provider",
             "type": "string"
           },
           "redirect_uri": {
@@ -651,6 +655,8 @@
             "enum": [
               "google",
               "apple",
+              "microsoft",
+              "github",
               "oidc"
             ],
             "type": "string"
@@ -713,14 +719,14 @@
             "type": "string"
           },
           "client_id": {
-            "description": "the client id of the application at Google or at a generic provider, or the Services ID of Apple",
+            "description": "the client id of the application at Google, Microsoft (the application id), GitHub or a generic provider, or the Services ID of Apple",
             "maxLength": 255,
             "minLength": 1,
             "pattern": "^[\\x21-\\x7e]{1,255}$",
             "type": "string"
           },
           "client_secret": {
-            "description": "Google and generic providers, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one",
+            "description": "every provider but Apple, write only; left out, the stored secret stays if client_id (and issuer) do, and a change needs a new one",
             "maxLength": 1024,
             "nullable": true,
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
@@ -771,6 +777,13 @@
             "description": "generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way",
             "nullable": true,
             "type": "boolean"
+          },
+          "microsoft_tenant": {
+            "description": "Microsoft only, required for it: the directory that may sign in: common (any directory and personal accounts), organizations (any directory), consumers (personal accounts) or the id of one directory, in lower case. common and organizations need allowed_domains, because the address of a person of another directory is set by the administrator of that directory. An address of a work account counts as verified only if the token has xms_edov (add it as an optional claim of the application)",
+            "maxLength": 64,
+            "nullable": true,
+            "pattern": "^((common|organizations|consumers|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?$",
+            "type": "string"
           },
           "private_key": {
             "description": "Apple only, write only: the .p8 key, a PKCS#8 PEM of an EC P-256 key; left out, the stored key stays if client_id, team_id and key_id do, and a change of one needs a new one. It is checked on save and never returned",

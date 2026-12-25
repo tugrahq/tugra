@@ -1,4 +1,4 @@
-# Sign in with Google, Apple and other OpenID Connect providers
+# Sign in with Google, Apple, Microsoft, GitHub and other OpenID Connect providers
 
 A tenant can let people sign in with their Google or Apple account. Tugra is the OpenID Connect client of Google and of Apple. Your application never talks to them: it sends the browser to Tugra, and it gets a normal authorization code back, as for a password sign-in. This guide says how to set it up, how it behaves, and how to test it before you tell anybody.
 
@@ -12,6 +12,8 @@ The reasons behind the rules are in [decisions.md](decisions.md#sign-in-with-goo
 - [Set it up in Tugra](#set-it-up-in-tugra)
 - [Google Cloud Console](#google-cloud-console)
 - [Apple Developer](#apple-developer)
+- [Microsoft](#microsoft)
+- [GitHub](#github)
 - [Generic OpenID Connect providers](#generic-openid-connect-providers)
 - [Security notes](#security-notes)
 - [Troubleshooting](#troubleshooting)
@@ -306,9 +308,49 @@ You need an [Apple Developer Program](https://developer.apple.com/programs/) mem
 
 Tugra makes the client secret that Apple wants as a short-lived token from the `.p8` key each time it is needed. There is nothing to renew. If you revoke the key at Apple, sign-ins fail until you give Tugra a new key.
 
+## Microsoft
+
+"Sign in with Microsoft" is a fixed provider: its key is `microsoft`, and the hosts are part of the code (`login.microsoftonline.com`). It takes personal Microsoft accounts and work or school accounts (Microsoft Entra ID). Use it instead of a generic provider when you want both kinds, or any directory. For one directory, the generic provider and the [Entra ID guide](guides/entra-id.md) work too.
+
+At [entra.microsoft.com](https://entra.microsoft.com), under **App registrations**, add a registration:
+
+1. **Supported account types:** pick what the `microsoft_tenant` setting below says.
+2. **Redirect URI:** platform **Web**, and the address of the tenant: `https://id.example.com/t/acme/login/social/microsoft/callback`.
+3. **Certificates & secrets:** add a client secret. Copy its **value** once.
+4. **Token configuration:** add the optional claim `xms_edov` to the **ID** token. Without it, no address of a work account counts as verified (see below).
+5. In Tugra: the **Application (client) ID** is the `client_id`, the secret value is the `client_secret`, and `microsoft_tenant` is one of:
+   - `organizations`: work and school accounts of any directory.
+   - `consumers`: personal accounts only.
+   - `common`: both.
+   - the id of one directory (lower case): only that directory.
+
+Rules that differ from Google:
+
+- **An email address of a work account is not proof of ownership.** The administrator of a directory sets the address of its users to anything, also to an address at a domain that the directory does not own. Tugra counts the address as verified only if the token says `email_verified`, or `xms_edov` (the directory proved that it owns the domain), or if the account is a personal one (Microsoft verifies those). Otherwise the address is unverified: an existing user is not linked by it and a new user is not created.
+- **`common` and `organizations` need `allowed_domains`.** A tenant that lets any directory in has to say which domains it trusts. Tugra refuses to save the settings without them. For one directory or `consumers` the list is optional.
+- **The directory is checked in the token.** The issuer of the token is `https://login.microsoftonline.com/<tid>/v2.0` with the `tid` of the token itself, and Tugra checks `tid` against `microsoft_tenant`: `organizations` refuses the personal tenant, `consumers` accepts only it, and a directory id accepts only itself. The keys always come from one fixed address.
+- **The identity is `sub`**, which Microsoft makes per application. Do not reuse one registration for two Tugra installations and expect the identities to match.
+- **Browser only.** The native sign-in takes Google and Apple only.
+
+## GitHub
+
+"Sign in with GitHub" is a fixed provider: its key is `github`, and the hosts are `github.com` and `api.github.com`. GitHub speaks OAuth 2.0, not OpenID Connect: there is no ID token. Tugra uses the authorization code with PKCE, then asks the API for the user (`GET /user`) and the addresses (`GET /user/emails`). The access token is used for these two calls and is not stored.
+
+At [github.com/settings/developers](https://github.com/settings/developers) (or in the settings of an organization) add an **OAuth App**:
+
+1. **Authorization callback URL:** `https://id.example.com/t/acme/login/social/github/callback`. A GitHub OAuth App has one callback URL: use one app for each tenant, or a GitHub App with several.
+2. Generate a **client secret**. Copy it once.
+3. In Tugra: the **Client ID** is the `client_id`, and the secret is the `client_secret`.
+
+Rules:
+
+- **The identity is the numeric user id**, never the login name. A person can rename the account, and the old name can go to somebody else. Tugra keeps the user when the name changes.
+- **Only a verified primary address counts.** Tugra takes the address that GitHub marks `primary` and requires `verified`. If the primary address is not verified, or the token cannot read addresses, or there is no primary address, a person who has no identity here is refused. A person who signed in before keeps signing in by the id.
+- Sign-up, `default_roles`, `allowed_domains`, the second factor and linking work as for Google. `additional_client_ids` is not allowed. The native sign-in takes Google and Apple only.
+
 ## Generic OpenID Connect providers
 
-Besides Google and Apple a tenant can offer up to 10 providers that speak OpenID Connect: Microsoft Entra ID, Okta, Keycloak and others. Each has a **slug** of the administrator's choice, for example `entra`, which takes the place of `google` in the redirect address, in `idp_hint` and in the `idp` claim. Step-by-step guides: [Entra ID](guides/entra-id.md) and [Keycloak](guides/keycloak.md).
+Besides the four fixed providers a tenant can offer up to 10 providers that speak OpenID Connect: Microsoft Entra ID, Okta, Keycloak and others. Each has a **slug** of the administrator's choice, for example `entra`, which takes the place of `google` in the redirect address, in `idp_hint` and in the `idp` claim. Step-by-step guides: [Entra ID](guides/entra-id.md) and [Keycloak](guides/keycloak.md).
 
 You give Tugra the `issuer`, the `client_id` and the `client_secret`. Tugra reads the endpoints from `<issuer>/.well-known/openid-configuration`: the document has to name exactly the issuer that you set. No setting names an endpoint. A tenant administrator cannot make Tugra call a private address: every request goes through the [egress rules](installation.md#outgoing-requests), and the operator can allow more hosts with `TUGRA_OUTBOUND_ALLOWED_HOSTS`. The panel and `POST .../identity-providers/{provider}/test` try the issuer and answer with a class of failure only.
 

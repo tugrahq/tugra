@@ -1,5 +1,6 @@
 // Package idp is the OpenID Connect client of Tugra for the identity providers
-// that people sign in with: Google and Apple. It builds the authorization URL,
+// that people sign in with: Google, Apple and Microsoft, GitHub (OAuth 2.0 only,
+// no ID token) and the generic providers of an administrator. It builds the authorization URL,
 // exchanges the code for an ID token and validates the token. It does not
 // touch the database and does not know tenants: the flow lives in another
 // package and passes in the settings of one tenant.
@@ -39,7 +40,7 @@ var (
 
 // Provider is one identity provider.
 type Provider interface {
-	// Name is "google" or "apple".
+	// Name is "google", "apple", "microsoft" or "github".
 	Name() string
 	// ResponseMode is "query" (the callback is a GET) or "form_post" (a POST).
 	ResponseMode() string
@@ -70,6 +71,9 @@ type AuthParams struct {
 	// Reauth asks the provider to make the person sign in again. Google takes
 	// it as prompt=login. Apple has no such parameter and ignores it.
 	Reauth bool
+	// MicrosoftTenant is the tenant setting of Microsoft: it is in the address
+	// of the authorization endpoint. Other providers ignore it.
+	MicrosoftTenant string
 }
 
 // ClientConfig is what one tenant has configured for a provider, decrypted.
@@ -85,6 +89,9 @@ type ClientConfig struct {
 	// client secret.
 	TeamID, KeyID string
 	PrivateKey    []byte
+	// MicrosoftTenant is common, organizations, consumers or the id of one
+	// directory (Microsoft). The ID token has to come from such a directory.
+	MicrosoftTenant string
 }
 
 // Claims are the claims of a validated ID token that Tugra uses.
@@ -143,13 +150,19 @@ type registry map[string]Provider
 
 func (r registry) Provider(name string) (Provider, bool) { p, ok := r[name]; return p, ok }
 
-// Default returns the registry of Google and Apple with their fixed endpoints.
+// Default returns the registry of Google, Apple, Microsoft and GitHub with their
+// fixed endpoints.
 // client is used for the requests to them, with the limits of this package
 // added (see NewClient); nil means NewClient().
 func Default(client *http.Client, opts ...Option) Registry {
-	g, a := defaultEndpoints()
+	e := defaultEndpoints()
 	return registry{
-		"google": NewGoogle(g, client, opts...),
-		"apple":  NewApple(a, client, opts...),
+		"google":    NewGoogle(e.google, client, opts...),
+		"apple":     NewApple(e.apple, client, opts...),
+		"microsoft": NewMicrosoft(e.microsoft, client, opts...),
+		"github":    NewGitHub(e.github, client, opts...),
 	}
 }
+
+// fixedEndpoints are the endpoints of the four fixed providers.
+type fixedEndpoints struct{ google, apple, microsoft, github Endpoints }

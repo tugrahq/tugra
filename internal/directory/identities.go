@@ -43,10 +43,13 @@ const (
 
 const (
 	maxSubject = 255
-	// providerGoogle and providerApple are the fixed providers. Any other
-	// provider key is the slug of a generic OpenID Connect provider.
-	providerGoogle = "google"
-	providerApple  = "apple"
+	// providerGoogle, providerApple, providerMicrosoft and providerGitHub are the
+	// fixed providers. Any other provider key is the slug of a generic OpenID
+	// Connect provider.
+	providerGoogle    = "google"
+	providerApple     = "apple"
+	providerMicrosoft = "microsoft"
+	providerGitHub    = "github"
 	// ProviderSlugPattern is what the key of a generic provider is made of: 3 to
 	// 32 lower case letters, digits and hyphens, a letter first, no hyphen last.
 	// Two hyphens in a row, and the reserved keys, are refused besides.
@@ -60,7 +63,7 @@ var providerSlug = regexp.MustCompile(ProviderSlugPattern)
 // reservedProviderKeys are the words that no generic provider may be called:
 // the fixed providers, and the path segments and type names that a slug could
 // be taken for.
-var reservedProviderKeys = []string{providerGoogle, providerApple, "oidc", "social", "callback", "test"}
+var reservedProviderKeys = []string{providerGoogle, providerApple, providerMicrosoft, providerGitHub, "oidc", "social", "callback", "test"}
 
 // ReservedProviderKeys returns the words that are not valid as the slug of a
 // generic provider.
@@ -72,7 +75,9 @@ func IsProviderSlug(key string) bool {
 }
 
 // isGeneric says that a provider key is a generic provider's.
-func isGeneric(key string) bool { return key != providerGoogle && key != providerApple }
+func isGeneric(key string) bool {
+	return key != providerGoogle && key != providerApple && key != providerMicrosoft && key != providerGitHub
+}
 
 var (
 	// ErrSocialEmailMissing reports a sign-in whose provider gave no usable address.
@@ -175,7 +180,7 @@ func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c Soc
 type SocialPolicy struct {
 	AllowSignUp bool
 	// LinkByEmail lets a generic provider link a new identity to the existing
-	// user that has the verified address. Google and Apple always do. A user who
+	// user that has the verified address. The fixed providers always do. A user who
 	// holds a permission of Tugra is never linked this way.
 	LinkByEmail bool
 	// DefaultRoles are given to a user that this sign-in creates, in the same
@@ -211,10 +216,10 @@ func ResolveSocialPolicy(ctx context.Context, pool *pgxpool.Pool, tenant string,
 
 func (c SocialClaims) check() error {
 	if isGeneric(c.Provider) && !IsProviderSlug(c.Provider) {
-		return fmt.Errorf("%w: provider is google, apple or the slug of a generic provider", ErrInvalid)
+		return fmt.Errorf("%w: provider is google, apple, microsoft, github or the slug of a generic provider", ErrInvalid)
 	}
 	if isGeneric(c.Provider) != (c.Issuer != "") {
-		return fmt.Errorf("%w: a generic provider has an issuer, google and apple have none", ErrInvalid)
+		return fmt.Errorf("%w: a generic provider has an issuer, the fixed providers have none", ErrInvalid)
 	}
 	if c.Subject == "" || len(c.Subject) > maxSubject || !utf8.ValidString(c.Subject) || strings.ContainsFunc(c.Subject, unicode.IsControl) {
 		return fmt.Errorf("%w: the subject of the provider is 1 to %d bytes without control characters", ErrInvalid, maxSubject)

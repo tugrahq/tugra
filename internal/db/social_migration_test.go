@@ -93,7 +93,7 @@ func TestSocialMigrationConstraints(t *testing.T) {
 		"provider of unknown tenant": "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('nobody', 'google', 'id')",
 		"unknown provider settings":  "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('acme', 'GitHub', 'id')",
 		"reserved slug":              "INSERT INTO identity_providers (tenant_id, provider, client_id, issuer) VALUES ('acme', 'oidc', 'id', 'https://x.example')",
-		"slug without issuer":        "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('acme', 'github', 'id')",
+		"slug without issuer":        "INSERT INTO identity_providers (tenant_id, provider, client_id) VALUES ('acme', 'gitlab', 'id')",
 		"apple without team":         "INSERT INTO identity_providers (tenant_id, provider, client_id, apple_key_id) VALUES ('acme', 'apple', 'id', 'k')",
 		"apple without key id":       "INSERT INTO identity_providers (tenant_id, provider, client_id, apple_team_id) VALUES ('acme', 'apple', 'id', 't')",
 	} {

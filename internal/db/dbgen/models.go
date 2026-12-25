@@ -132,12 +132,13 @@ type IdentityProvider struct {
 	AdditionalClientIds []string
 	DefaultRoles        []string
 	AllowedDomains      []string
-	Type                pgtype.Text
 	Issuer              string
 	Scopes              []string
 	ButtonLabel         string
 	LinkByEmail         bool
 	EmailTrust          string
+	Type                pgtype.Text
+	MicrosoftTenant     string
 }
 
 type LoginRequest struct {

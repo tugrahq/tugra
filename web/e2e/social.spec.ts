@@ -211,7 +211,7 @@ test("the panel lists the linked accounts, unlinks one, and says why the last wa
   await inspect(page, info, "user-linked-accounts");
   await row.getByRole("button", { name: "Unlink" }).click();
   await row.getByRole("button", { name: "Unlink" }).last().click();
-  await expect(region).toContainText("No Google or Apple account is linked");
+  await expect(region).toContainText("No account at a sign-in provider is linked");
   expect((await call(page, "GET", `/tenants/${tenant}/users/${withPassword}/identities`)).items).toEqual([]);
 
   // The person who has only Google: the last way to sign in is not taken away.
