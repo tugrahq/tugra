@@ -13,7 +13,7 @@ not part of the binary and are not listed.
 
 | Package | Version | License |
 | --- | --- | --- |
-| [github.com/beevik/etree](https://github.com/beevik/etree/blob/v1.7.1/LICENSE) | v1.7.1 | BSD-2-Clause |
+| [github.com/beevik/etree](https://github.com/beevik/etree/blob/v1.8.1/LICENSE) | v1.8.1 | BSD-2-Clause |
 | [github.com/beorn7/perks/quantile](https://github.com/beorn7/perks/blob/v1.0.1/LICENSE) | v1.0.1 | MIT |
 | [github.com/bmatcuk/doublestar/v4](https://github.com/bmatcuk/doublestar/blob/v4.10.7/LICENSE) | v4.10.7 | MIT |
 | [github.com/cespare/xxhash/v2](https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt) | v2.3.0 | MIT |
