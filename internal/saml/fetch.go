@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 
 	"github.com/tugrahq/tugra/internal/egress"
 )
@@ -29,11 +30,19 @@ func NewFetcher(policy *egress.Policy, observe func(purpose string, class egress
 // fetched at all. The error is an *egress.Error.
 func (f *Fetcher) CheckURL(raw string) error { return egress.CheckURL(raw, f.opts) }
 
+// addressShape is the shape of an address that Fetch sends a request to: an
+// http or https address with a host and no user name. egress.CheckURL decides
+// which hosts are allowed; this is a second, plain check of the text.
+var addressShape = regexp.MustCompile(`^https?://[^/?#@\s]+([/?#]\S*)?$`)
+
 // Fetch returns the document at raw. The error holds an *egress.Error, which
 // egress.ClassOf reads; it has no status, no body and no address.
 func (f *Fetcher) Fetch(ctx context.Context, raw string) ([]byte, error) {
 	if err := f.CheckURL(raw); err != nil {
 		return nil, err
+	}
+	if !addressShape.MatchString(raw) {
+		return nil, &egress.Error{Class: egress.BlockedScheme}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
