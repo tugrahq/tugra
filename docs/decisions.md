@@ -509,7 +509,7 @@ Time cannot tell the cases apart. A victim who asks for a mail after the attacke
 - The second button, or a user who does not know the password, runs the same clean-up as the social link (`cleanUnverified`: password, sessions, second factors, passkeys, personal access tokens, linked identities, one-time tokens and mails with a link are removed) and verifies the address. The person then sets a password with the password reset.
 - A wrong password verifies nothing and does not use the link up, so a typo costs nothing. Tries are counted per user (`verify_password`, 10 in 15 minutes) so the link cannot be used to guess a password.
 - A user who has no password (an invited user, or one that signs in with a provider) and an address that is already verified: nothing changes.
-- The audit event `user.email_verify` gets `credentials`: `kept` (password shown), `cleared`, or `none` (no password held). Neither the password nor its hash is recorded.
+- The audit event `user.email_verify` gets `account_cleaned` (`true` when the clean-up ran). Neither the password nor its hash is recorded.
 - No migration: the rule needs the user row and the password only.
 
 What this does not cover: a provider account that was **not** verified to its real owner (the provider's own flaw) and an address that changed hands at the provider (a person who later gets the same address at the provider gets a different `sub`, and links by email only if the first account was never linked). The second case is the reason that a known `sub` always wins over the address. It is listed in the risks.
