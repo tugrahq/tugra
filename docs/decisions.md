@@ -487,6 +487,31 @@ The tenant setting `scim_email_verified` (`off` by default) lets an administrato
 - The audit event `user.update` has `email_verified_by_source`, `email_verified_before` and `account_cleaned`.
 - The setting is not retroactive. An address becomes verified at the next write of that user through SCIM, which an identity source does for every user on a full sync. An administrator who does not want the clean-up for an account that is in use verifies its address first with the management API.
 
+#### The email verification link follows the same rule
+
+Who can hold an unverified address **and** a password? Every way that an account comes to exist:
+
+| Path | Password | Unverified address | Who vouches |
+|---|---|---|---|
+| Management API `POST /users` with `password` | yes, from the caller | yes, always | The caller: an administrator, or an application that runs its own sign-up form. Tugra cannot tell the two apart. |
+| Invitation | none until the person accepts; accepting verifies the address | no | The link of the invitation. |
+| SCIM | never (an invited user is made) | only with `scim_email_verified` | The source; clean-up above. |
+| Social, generic providers, LDAP, SAML | none, or removed by the link | verified by the provider, or cleaned | See the rules above. |
+| Declarative configuration / import | none | n/a | Users are not imported with passwords. |
+| Administrator sets a password (`SetPassword`) | yes | unchanged | The administrator. |
+
+Tugra has no self sign-up of its own. The only way to a password on an unverified address is the management API, and an application that offers a sign-up form uses it. So "self sign-up" and "administrator creates a user with a password" look the same to Tugra. In both the verification link is sent to the address, and the person who clicks it is the person who reads that mailbox. That proves the mailbox. It does not prove that the person who set the password is the same person: in the pre-hijack case an attacker typed the victim's address and chose the password.
+
+Time cannot tell the cases apart. A victim who asks for a mail after the attacker created the account looks like an honest sign-up whose mail was requested after the password was set. So the decision is that the **link is not enough to keep a password**; the person must also show the password:
+
+- The page of the link, for an `active` user whose address is not verified and who has a password, asks for the password next to the button, and has a second button for a person who did not choose a password.
+- The right password keeps the account as it is (the password, passkeys, and so on) and verifies the address. The person who signs up and verifies their own address loses nothing. An administrator who made the account gives the password to the user, who uses it here.
+- The second button, or a user who does not know the password, runs the same clean-up as the social link (`cleanUnverified`: password, sessions, second factors, passkeys, personal access tokens, linked identities, one-time tokens and mails with a link are removed) and verifies the address. The person then sets a password with the password reset.
+- A wrong password verifies nothing and does not use the link up, so a typo costs nothing. Tries are counted per user (`verify_password`, 10 in 15 minutes) so the link cannot be used to guess a password.
+- A user who has no password (an invited user, or one that signs in with a provider) and an address that is already verified: nothing changes.
+- The audit event `user.email_verify` gets `credentials`: `kept` (password shown), `cleared`, or `none` (no password held). Neither the password nor its hash is recorded.
+- No migration: the rule needs the user row and the password only.
+
 What this does not cover: a provider account that was **not** verified to its real owner (the provider's own flaw) and an address that changed hands at the provider (a person who later gets the same address at the provider gets a different `sub`, and links by email only if the first account was never linked). The second case is the reason that a known `sub` always wins over the address. It is listed in the risks.
 
 ### Sign-up and the default of `allow_sign_up`
