@@ -107,6 +107,10 @@ spec:
             - name: TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP
               value: "true"
             {{- end }}
+            {{- if .Values.ldapAllowPlain }}
+            - name: TUGRA_LDAP_ALLOW_PLAIN
+              value: "true"
+            {{- end }}
             {{- if .Values.auditRetentionDays }}
             - name: TUGRA_AUDIT_RETENTION_DAYS
               value: {{ .Values.auditRetentionDays | int | quote }}

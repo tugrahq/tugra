@@ -83,6 +83,7 @@ grep -A3 'name: TUGRA_ADMIN_PASSWORD' <<<"$full" | grep -q secretKeyRef || fail 
 grep -q 'value: "10.0.0.0/8,2001:db8::1"' <<<"$full" || fail "the trusted proxies are wrong"
 grep -q 'value: "idp.corp.example,ldap.corp.example:636,10.20.0.0/16"' <<<"$full" || fail "the outbound allowed hosts are wrong"
 ! grep -q 'TUGRA_OUTBOUND' <<<"$(render "${required[@]}")" || fail "an outbound setting is set by default"
+! grep -q 'TUGRA_LDAP_ALLOW_PLAIN' <<<"$(render "${required[@]}")" || fail "plain LDAP is allowed by default"
 grep -q 'value: "365"' <<<"$full" || fail "the retention is wrong"
 grep -A1 'name: TUGRA_PANEL_ENABLED' <<<"$full" | grep -q 'value: "false"' || fail "the panel is not turned off"
 ! grep -q 'TUGRA_PANEL_ENABLED' <<<"$(render "${required[@]}")" || fail "the panel setting is set by default"

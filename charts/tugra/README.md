@@ -41,6 +41,7 @@ The chart version is the Tugra version, and the values follow [semantic versioni
 | `trustedProxies` | `TUGRA_TRUSTED_PROXIES` | List of CIDR ranges or addresses. |
 | `outboundAllowedHosts` | `TUGRA_OUTBOUND_ALLOWED_HOSTS` | List of host names, `host:port`, addresses or CIDR ranges on a private network that Tugra may call. Empty by default. |
 | `outboundAllowLoopbackHttp` | `TUGRA_OUTBOUND_ALLOW_LOOPBACK_HTTP` | `false` by default. Plain `http` to loopback addresses, for tests and local development only. |
+| `ldapAllowPlain` | `TUGRA_LDAP_ALLOW_PLAIN` | `false` by default. LDAP over `ldap://` without StartTLS, for tests and local development only. |
 | `auditRetentionDays` | `TUGRA_AUDIT_RETENTION_DAYS` | 30 to 36500. |
 | `panel.enabled` | `TUGRA_PANEL_ENABLED` | `true` by default. `false` turns the admin panel at `/admin/` off. |
 | `admin.email` or `admin.username`, `admin.existingSecret`, `admin.passwordKey` | `TUGRA_ADMIN_*` | Initial administrator. The password is read from a Secret. |
