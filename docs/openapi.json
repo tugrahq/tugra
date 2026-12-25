@@ -650,6 +650,10 @@
             "description": "SAML only",
             "type": "string"
           },
+          "notification_url": {
+            "description": "read only, Apple only: the address to enter as the server-to-server notification endpoint at Apple; it is built from the public URL of Tugra",
+            "type": "string"
+          },
           "private_key_set": {
             "description": "an Apple private key is stored; it is never returned",
             "type": "boolean"
@@ -1058,6 +1062,76 @@
           "type",
           "system",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "passkeyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_eligible": {
+            "description": "a synced passkey: it can be on more than one device",
+            "type": "boolean"
+          },
+          "backup_state": {
+            "description": "the passkey is backed up now",
+            "type": "boolean"
+          },
+          "clone_warning": {
+            "description": "a sign-in showed a counter that went back: the passkey may have been copied",
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "RFC 3339",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "RFC 3339; absent if it was never used",
+            "type": "string"
+          },
+          "name": {
+            "description": "what the user called the passkey",
+            "type": "string"
+          },
+          "transports": {
+            "description": "how the authenticator says it can be reached, for example internal, usb or hybrid",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "user_verified": {
+            "description": "the authenticator verified the user (PIN or biometrics) when it was made",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_at",
+          "transports",
+          "backup_eligible",
+          "backup_state",
+          "user_verified",
+          "clone_warning"
+        ],
+        "type": "object"
+      },
+      "passkeyList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "the passkeys of the user, oldest first; never the key material",
+            "items": {
+              "$ref": "#/components/schemas/passkeyBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -2011,6 +2085,10 @@
           "name": {
             "type": "string"
           },
+          "passkey_count": {
+            "description": "how many passkeys the user has",
+            "type": "integer"
+          },
           "recovery_codes_left": {
             "description": "how many recovery codes the user has left; 0 for a user without a second factor",
             "type": "integer"
@@ -2041,7 +2119,8 @@
           "state",
           "email_verified",
           "mfa_enabled",
-          "recovery_codes_left"
+          "recovery_codes_left",
+          "passkey_count"
         ],
         "type": "object"
       },
@@ -5511,6 +5590,138 @@
           }
         ],
         "summary": "Delete the recovery codes of a user, who can make new ones with their password and a code; the second factor stays; 404 if the user has none; not for users of the system realm",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/passkeys": {
+      "get": {
+        "operationId": "listPasskeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/passkeyList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the passkeys of a user: name, dates and flags, never key material",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/passkeys/{passkey}": {
+      "delete": {
+        "operationId": "removePasskey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "passkey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove a passkey of a user, for example a lost device. Sessions stay",
         "tags": [
           "Users"
         ],

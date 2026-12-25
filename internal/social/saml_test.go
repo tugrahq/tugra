@@ -562,11 +562,21 @@ func TestSAMLIssuerChanged(t *testing.T) {
 	}
 	b := f.browser()
 	wantTokens(t, f, b.finish(b.respond(i, b.startSAML(), persistent)))
+	// The settings cannot move to another entity while there are identities.
 	moved := samltest.New(t, "https://idp2.example.com/entity")
 	moved.SSOURL = samlSSO
-	f.configureSAML(moved, nil)
+	if err := f.idps.Put(context.Background(), "acme", idpstore.Config{
+		Provider: samlSlug, ClientID: samlSP, Enabled: true, SAML: &idpstore.SAML{MetadataXML: moved.MetadataXML()},
+	}); err == nil {
+		t.Fatal("the entity id changed under the identities")
+	}
+	// A row that has changed behind the store is caught at the sign-in.
+	f.exec(`UPDATE identity_providers SET issuer = 'https://idp2.example.com/entity' WHERE provider = $1`, samlSlug)
 	b = f.browser()
-	wantAppError(t, b.respond(moved, b.startSAML(), persistent), "access_denied")
+	wantAppError(t, b.respond(i, b.startSAML(), func(o *samltest.Options) {
+		persistent(o)
+		o.Issuer = "https://idp2.example.com/entity"
+	}), "access_denied")
 	if got := f.results(); got[len(got)-1] != "saml/issuer_changed" {
 		t.Errorf("metrics %v", got)
 	}
