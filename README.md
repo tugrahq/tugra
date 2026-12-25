@@ -128,6 +128,7 @@ Details are in [docs/scope.md](docs/scope.md).
 - [Architecture](docs/architecture.md)
 - [Sign-in and tokens](docs/tokens.md)
 - [Sign in with Google and Apple](docs/social-login.md)
+- [Passkeys](docs/guides/passkeys.md)
 - [Management API](docs/management-api.md)
 - [Audit events](docs/audit.md)
 - [Declarative configuration](docs/declarative-config.md)

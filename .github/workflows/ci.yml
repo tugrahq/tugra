@@ -188,6 +188,8 @@ jobs:
           ./internal/signin FuzzReadJSON
           ./internal/login FuzzParseID
           ./internal/login FuzzReadForm
+          ./internal/passkey FuzzCleanName
+          ./internal/passkey FuzzParseCreation
           ./internal/page FuzzSameOrigin
           ./internal/page FuzzCSRFValid
           ./internal/directory FuzzLogo

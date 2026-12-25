@@ -87,7 +87,7 @@ export TUGRA_PUBLIC_URL="http://localhost:8080"   # the URL that your users and 
 export TUGRA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ```
 
-Keep `TUGRA_ENCRYPTION_KEY` and back it up: without it the stored secrets cannot be read, and Tugra does not start on a database that holds them. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) says how. `TUGRA_PUBLIC_URL` becomes part of every token issuer, so choose it once. Use `https` outside of a test.
+Keep `TUGRA_ENCRYPTION_KEY` and back it up: without it the stored secrets cannot be read, and Tugra does not start on a database that holds them. [Backup, restore and a lost encryption key](guides/backup-and-restore.md) says how. `TUGRA_PUBLIC_URL` becomes part of every token issuer, and its host is the relying party ID of every passkey, so choose it once: Tugra refuses to start with another host while passkeys exist (see [Passkeys](guides/passkeys.md#the-public-url)). Use `https` outside of a test.
 
 ## 4. Describe tenants and clients
 

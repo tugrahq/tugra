@@ -15,6 +15,9 @@ import {
   markVerified,
   parseMetadata,
   resetMfa,
+  listPasskeys,
+  type Passkey,
+  removePasskey,
   resetRecoveryCodes,
   roleIds,
   saveProfile,
@@ -79,6 +82,7 @@ function Detail(props: { ctx: Context; user: User; reload: () => void }) {
       <StateSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <EmailSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <PasswordSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
+      {ctx.tenant !== "system" && <PasskeysSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />}
       {ctx.tenant !== "system" && <IdentitiesSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />}
       <RolesSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <MfaSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
@@ -316,6 +320,59 @@ function PasswordSection(props: Omit<SectionProps, "user"> & { user: User }) {
   );
 }
 
+/** The passkeys of the user. A user makes them on the account page, so the only change here is to take one away, for example after a lost device. */
+function PasskeysSection(props: Omit<SectionProps, "user"> & { user: User }) {
+  const { ctx, user, editable } = props;
+  const { state, reload } = useLoad(() => listPasskeys(ctx.tenant, user.id), [ctx.tenant, user.id]);
+  const action = useGuarded(props.onLocked);
+  const items = state.kind === "ready" ? state.data : [];
+  return (
+    <Section title="Passkeys" value={state.kind === "ready" && items.length === 0 ? "No passkey." : undefined}>
+      {items.length > 0 && (
+        <ul className="rows" aria-label="Passkeys">
+          {items.map((p) => (
+            <PasskeyRow
+              key={p.id}
+              passkey={p}
+              editable={editable}
+              onRemove={() => action.run(() => removePasskey(ctx.tenant, user.id, p.id)).then((ok) => { if (ok) reload(); return ok; })}
+            />
+          ))}
+        </ul>
+      )}
+      {state.kind === "error" && <Notice kind="error">{state.message}</Notice>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
+}
+
+export function PasskeyRow(props: { passkey: Passkey; editable: boolean; onRemove: () => Promise<boolean> }) {
+  const { passkey: p } = props;
+  return (
+    <li>
+      <div>
+        <div>
+          {p.name}
+          {p.synced && <span className="muted"> · synced</span>}
+          {p.cloneWarning && <span className="muted"> · may have been copied</span>}
+        </div>
+        <div className="muted">
+          Added {formatTime(p.createdAt)} · {p.lastUsedAt === "" ? "never used" : `last used ${formatTime(p.lastUsedAt)}`}
+        </div>
+      </div>
+      {props.editable && (
+        <ConfirmButton
+          label="Remove"
+          question="Remove this passkey? The user can no longer use it. Their sessions stay open until you end them."
+          confirm="Remove"
+          onConfirm={props.onRemove}
+        />
+      )}
+    </li>
+  );
+}
+
+/** The accounts at Google or Apple that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
 /** The accounts at Google, Apple, Microsoft, GitHub or another provider that are linked to the user. A link is made at a sign-in, so the only change here is to take one away. */
 function IdentitiesSection(props: Omit<SectionProps, "user"> & { user: User }) {
   const { ctx, user, editable } = props;

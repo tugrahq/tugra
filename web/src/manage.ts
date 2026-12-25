@@ -22,6 +22,8 @@ export interface User {
   mfaEnabled: boolean;
   /** How many recovery codes are left. Only the count: nobody can read the codes. */
   recoveryCodesLeft: number;
+  /** How many passkeys the user has. Only the count. */
+  passkeyCount: number;
   /** Only when a single user is read. */
   roles: string[];
 }
@@ -97,6 +99,7 @@ export function readUser(o: Raw): User {
     emailVerified: o.email_verified === true,
     mfaEnabled: o.mfa_enabled === true,
     recoveryCodesLeft: typeof o.recovery_codes_left === "number" ? o.recovery_codes_left : 0,
+    passkeyCount: typeof o.passkey_count === "number" ? o.passkey_count : 0,
     roles: strings(o, "roles"),
   };
 }
@@ -432,4 +435,32 @@ export function smtpReason(step: string | undefined): string {
     default:
       return "The test message was not sent. Check the email settings and try again.";
   }
+}
+
+/** A passkey of a user. There is no key material: the server does not send it. */
+export interface Passkey {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string;
+  /** A synced passkey can be on more than one device. */
+  synced: boolean;
+  cloneWarning: boolean;
+}
+
+export async function listPasskeys(tenant: string, id: string): Promise<Passkey[]> {
+  const answer = await send("GET", `${user(tenant, id)}/passkeys`);
+  const items = Array.isArray(answer.items) ? answer.items.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : [];
+  return items.map((o) => ({
+    id: text(o, "id"),
+    name: text(o, "name"),
+    createdAt: text(o, "created_at"),
+    lastUsedAt: text(o, "last_used_at"),
+    synced: o.backup_eligible === true,
+    cloneWarning: o.clone_warning === true,
+  }));
+}
+
+export async function removePasskey(tenant: string, id: string, passkey: string): Promise<void> {
+  await send("DELETE", `${user(tenant, id)}/passkeys/${encodeURIComponent(passkey)}`);
 }

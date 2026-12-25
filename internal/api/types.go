@@ -151,6 +151,22 @@ type identityBody struct {
 	LastSignInAt string `json:"last_sign_in_at" doc:"RFC 3339"`
 }
 
+type passkeyBody struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name" doc:"what the user called the passkey"`
+	CreatedAt      string   `json:"created_at" doc:"RFC 3339"`
+	LastUsedAt     string   `json:"last_used_at,omitempty" doc:"RFC 3339; absent if it was never used"`
+	Transports     []string `json:"transports" doc:"how the authenticator says it can be reached, for example internal, usb or hybrid"`
+	BackupEligible bool     `json:"backup_eligible" doc:"a synced passkey: it can be on more than one device"`
+	BackupState    bool     `json:"backup_state" doc:"the passkey is backed up now"`
+	UserVerified   bool     `json:"user_verified" doc:"the authenticator verified the user (PIN or biometrics) when it was made"`
+	CloneWarning   bool     `json:"clone_warning" doc:"a sign-in showed a counter that went back: the passkey may have been copied"`
+}
+
+type passkeyList struct {
+	Items []passkeyBody `json:"items" doc:"the passkeys of the user, oldest first; never the key material"`
+}
+
 type identityList struct {
 	Items []identityBody `json:"items" doc:"the identities that are linked to the user, oldest first"`
 }
@@ -166,8 +182,10 @@ type userBody struct {
 	EmailVerified bool `json:"email_verified"`
 	MFAEnabled    bool `json:"mfa_enabled" doc:"the user has set up a second factor"`
 	// RecoveryCodesLeft is a count and nothing else: nobody can read the codes.
-	RecoveryCodesLeft int      `json:"recovery_codes_left" doc:"how many recovery codes the user has left; 0 for a user without a second factor"`
-	Roles             []string `json:"roles,omitempty" doc:"only when a single user is read"`
+	RecoveryCodesLeft int `json:"recovery_codes_left" doc:"how many recovery codes the user has left; 0 for a user without a second factor"`
+	// PasskeyCount is a count and nothing else: nobody can read key material.
+	PasskeyCount int      `json:"passkey_count" doc:"how many passkeys the user has"`
+	Roles        []string `json:"roles,omitempty" doc:"only when a single user is read"`
 }
 
 type userList struct {
