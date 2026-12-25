@@ -252,7 +252,7 @@ func printableText(s string) bool {
 // after it is inflated, so that a small request cannot take much memory.
 func inflate(raw []byte, limit int) ([]byte, error) {
 	r := flate.NewReader(bytes.NewReader(raw))
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	out, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil || len(out) > limit {
 		return nil, ErrBadRequest

@@ -215,8 +215,8 @@ func TestStatusResponse(t *testing.T) {
 				Value string `xml:"Value,attr"`
 			} `xml:"StatusCode"`
 		} `xml:"Status"`
-		InResponseTo string `xml:"InResponseTo,attr"`
-		Destination  string `xml:"Destination,attr"`
+		InResponseTo string     `xml:"InResponseTo,attr"`
+		Destination  string     `xml:"Destination,attr"`
 		Assertions   []struct{} `xml:"Assertion"`
 	}
 	if err := xml.Unmarshal(doc, &r); err != nil || r.Status.Code.Value != saml.StatusNoPassive || r.InResponseTo != "_req1" || r.Destination != appAC || len(r.Assertions) != 0 {
@@ -311,11 +311,17 @@ func TestParseSSORequestRefuses(t *testing.T) {
 		"issued in the future": doc(func(s string) string { return strings.Replace(s, stampOf(now), stampOf(now.Add(time.Hour)), 1) }),
 		"issued long ago":      doc(func(s string) string { return strings.Replace(s, stampOf(now), stampOf(now.Add(-time.Hour)), 1) }),
 		"no issuer":            doc(func(s string) string { return strings.Replace(s, `<saml:Issuer>`+app+`</saml:Issuer>`, ``, 1) }),
-		"two issuers":          doc(func(s string) string { return strings.Replace(s, `</saml:Issuer>`, `</saml:Issuer><saml:Issuer>other</saml:Issuer>`, 1) }),
-		"redirect binding":     doc(func(s string) string { return strings.Replace(s, `HTTP-POST`, `HTTP-Redirect`, 1) }),
-		"acs index":            doc(func(s string) string { return strings.Replace(s, `ProtocolBinding`, `AssertionConsumerServiceIndex="1" ProtocolBinding`, 1) }),
-		"bad boolean":          doc(func(s string) string { return strings.Replace(s, `ProtocolBinding`, `ForceAuthn="yes" ProtocolBinding`, 1) }),
-		"wrong root":           redirectOf(t, `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_a" Version="2.0"/>`, ""),
+		"two issuers": doc(func(s string) string {
+			return strings.Replace(s, `</saml:Issuer>`, `</saml:Issuer><saml:Issuer>other</saml:Issuer>`, 1)
+		}),
+		"redirect binding": doc(func(s string) string { return strings.Replace(s, `HTTP-POST`, `HTTP-Redirect`, 1) }),
+		"acs index": doc(func(s string) string {
+			return strings.Replace(s, `ProtocolBinding`, `AssertionConsumerServiceIndex="1" ProtocolBinding`, 1)
+		}),
+		"bad boolean": doc(func(s string) string {
+			return strings.Replace(s, `ProtocolBinding`, `ForceAuthn="yes" ProtocolBinding`, 1)
+		}),
+		"wrong root": redirectOf(t, `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_a" Version="2.0"/>`, ""),
 	}
 	for name, q := range cases {
 		if _, err := saml.ParseSSORequest(q, now, saml.DefaultSkew); !errors.Is(err, saml.ErrBadRequest) {

@@ -75,12 +75,9 @@ func (e *Endpoint) now() time.Time {
 
 // request is what is known of a request that has passed every check on its own.
 type request struct {
-	id, relay string
-	acs       string
-	forceAuthn,
-	passive bool
-	nameIDOK  bool // the format that the request asks for can be given
-	contextOK bool
+	id, relay  string
+	acs        string
+	forceAuthn bool
 }
 
 // SSO serves GET <issuer>/saml/<client>/sso: the single sign-on service. The
@@ -112,7 +109,7 @@ func (e *Endpoint) SSO(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	if !ok {
 		return
 	}
-	in := request{id: req.ID, relay: req.RelayState, acs: acs, forceAuthn: req.ForceAuthn, passive: req.IsPassive}
+	in := request{id: req.ID, relay: req.RelayState, acs: acs, forceAuthn: req.ForceAuthn}
 
 	// Answers that need no sign-in, as a response to the registered address.
 	switch {
