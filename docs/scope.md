@@ -81,5 +81,5 @@ External identity providers, with Google and Apple social login first, are the f
 - Optional Redis, if load testing shows a need
 - Language SDKs
 - Multiple languages
-- OpenID Certification
+- OpenID Certification (prepared in [certification.md](certification.md), not applied for)
 - A hosted service

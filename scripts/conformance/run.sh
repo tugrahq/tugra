@@ -16,7 +16,12 @@ CLIENT_ONE_SECRET=$(openssl rand -hex 32)
 CLIENT_TWO_SECRET=$(openssl rand -hex 32)
 CLIENT_POST_SECRET=$(openssl rand -hex 32)
 SETUP_SECRET=$(openssl rand -hex 32)
+LOGOUT_ONE_SECRET=$(openssl rand -hex 32)
+LOGOUT_TWO_SECRET=$(openssl rand -hex 32)
+BACKCHANNEL_ONE_SECRET=$(openssl rand -hex 32)
+BACKCHANNEL_TWO_SECRET=$(openssl rand -hex 32)
 export TUGRA_ENCRYPTION_KEY CLIENT_ONE_SECRET CLIENT_TWO_SECRET CLIENT_POST_SECRET SETUP_SECRET
+export LOGOUT_ONE_SECRET LOGOUT_TWO_SECRET BACKCHANNEL_ONE_SECRET BACKCHANNEL_TWO_SECRET
 
 compose() { docker compose -f "$here/compose.yaml" "$@"; }
 
@@ -38,4 +43,4 @@ chmod 755 "$CERT_DIR"
 chmod 644 "$CERT_DIR"/tls.*
 
 compose up -d --build --quiet-pull
-python3 "$here/run.py" "$@"
+LOG_DIR=${LOG_DIR:-$PWD/conformance-logs} python3 "$here/run.py" "$@"

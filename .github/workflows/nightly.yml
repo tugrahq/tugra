@@ -42,15 +42,24 @@ jobs:
   # ---- Group: conformance (#222) -------------------------------------------
   conformance:
     # The OpenID Foundation conformance suite against the image, all in local
-    # containers. The run fails when a test is worse than scripts/conformance/
-    # expected.json, and names the test.
+    # containers: Config OP, Basic OP, RP-initiated logout and back-channel
+    # logout. The run fails when a test is worse than scripts/conformance/
+    # expected.json, and names the test. The log package of each plan is kept
+    # (docs/certification.md).
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/conformance/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: conformance-logs
+          path: conformance-logs/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # ---- PgBouncer in transaction mode -----------------------------------------
   pgbouncer:

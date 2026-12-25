@@ -280,14 +280,16 @@ In addition: CodeQL runs on every pull request, on `main` and every week. Fuzz t
 
 ### Conformance results
 
-`scripts/conformance/run.sh` runs the OpenID Foundation conformance suite (release-v5.3.5) against Tugra built from the checkout, every night in CI. Run of 2026-12-21:
+`scripts/conformance/run.sh` runs the OpenID Foundation conformance suite (release-v5.3.5) against Tugra built from the checkout, every night in CI: the plans Config OP, Basic OP, RP-Initiated Logout OP and Back-Channel Logout OP, and it saves the log package of each plan. Run of 2026-12-25:
 
 | Plan | Result |
 |---|---|
 | Config OP | passed |
-| Basic OP, 35 tests | 22 passed, 5 warnings, 4 to review, 4 skipped, none failed |
+| Basic OP, 35 tests | 22 passed, 6 warnings, 4 to review, 3 skipped, none failed |
+| RP-Initiated Logout OP, 11 tests | 3 passed, 8 to review, none failed |
+| Back-Channel Logout OP, 2 tests | passed |
 
-This is not a certification, and nothing was sent to the certification service. What did not pass, all of it listed in `scripts/conformance/expected.json`:
+This is not a certification, and nothing was sent to the certification service. [certification.md](certification.md) says which profiles Tugra can claim, what is open, and the steps of the owner. What did not pass, all of it listed in `scripts/conformance/expected.json`:
 
 | Test | Result | Reason |
 |---|---|---|
@@ -300,8 +302,11 @@ This is not a certification, and nothing was sent to the certification service. 
 | `oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported` | skipped | request objects are refused, which is allowed |
 | `oidcc-prompt-login`, `oidcc-max-age-1` | review | a person looks at the screenshot of the second sign-in page |
 | `oidcc-ensure-registered-redirect-uri`, `oidcc-ensure-request-object-with-redirect-uri` | review | a person looks at the screenshot of the error page |
+| `oidcc-rp-initiated-logout-bad-post-logout-redirect-uri`, `-query-added-to-post-logout-redirect-uri` | review | a person looks at the screenshot of the error page |
+| `oidcc-rp-initiated-logout-no-params`, `-only-state`, `-no-post-logout-redirect-uri` | review | a person looks at the screenshot of the sign-out page |
+| `oidcc-rp-initiated-logout-modified-id-token-hint`, `-bad-id-token-hint`, `-no-id-token-hint` | review | the tests ask for an error page, and Tugra shows its sign-out confirmation page (a hint that is missing or not valid asks the user first): the reviewer may not accept it, see [certification.md](certification.md#what-is-missing) |
 
-The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=consent` to ask for `offline_access`, and repeats the scope in the refresh request. Tugra refused both and now accepts both. `acr_values` and `claims` were refused too, and two tests failed; they are ignored now. `prompt`, `max_age` and single sign-on are covered by the suite; that UserInfo refuses the token of an ended session by `TestUserInfoStopsWhenTheSignInEnds` and `TestTwoReplicas`.
+The first run failed one more test, `oidcc-refresh-token`: it sends `prompt=consent` to ask for `offline_access`, and repeats the scope in the refresh request. Tugra refused both and now accepts both. `acr_values` and `claims` were refused too, and two tests failed; they are ignored now. The first run of the logout plans found that a sign-out with only a `state` (no application) was refused as expired, because the token of the confirmation form was bound to a state that the form did not carry; it is fixed. `prompt`, `max_age` and single sign-on are covered by the suite; that UserInfo refuses the token of an ended session by `TestUserInfoStopsWhenTheSignInEnds` and `TestTwoReplicas`.
 
 ## Sign in with Google and Apple
 

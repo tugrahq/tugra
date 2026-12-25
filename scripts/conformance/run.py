@@ -19,10 +19,16 @@ import urllib.request
 SUITE = "https://127.0.0.1:" + os.environ.get("SUITE_PORT", "18443") + "/"
 # The browser of the suite and the suite itself reach Tugra under this name.
 ISSUER = "https://tugra.test/t/conf"
+# (plan, variant, the ids of the two clients). The plans of docs/certification.md.
+STATIC = {"server_metadata": "discovery", "client_registration": "static_client"}
+LOGOUT = {"client_registration": "static_client", "response_type": "code"}
 PLANS = [
-    ("oidcc-config-certification-test-plan", {}),
-    ("oidcc-basic-certification-test-plan", {"server_metadata": "discovery", "client_registration": "static_client"}),
+    ("oidcc-config-certification-test-plan", {}, ("one", "two")),
+    ("oidcc-basic-certification-test-plan", STATIC, ("one", "two")),
+    ("oidcc-rp-initiated-logout-certification-test-plan", LOGOUT, ("logout-one", "logout-two")),
+    ("oidcc-backchannel-rp-initiated-logout-certification-test-plan", LOGOUT, ("backchannel-one", "backchannel-two")),
 ]
+LOG_DIR = os.environ.get("LOG_DIR", "")  # where the log package of each plan is saved
 TIMEOUT = 180  # seconds for one test
 
 
@@ -73,22 +79,69 @@ def browser(login, password, error_page=False):
     return [{"match": ISSUER + "/authorize*", "tasks": tasks}]
 
 
-def configuration(login, password):
+def logout_browser(login, password, tasks=None):
+    """The sign-in as before, and the pages of the end session endpoint. Where a test
+    asks for a screenshot of a page, the page is the evidence. Tasks with another
+    URL than the current one are skipped, so one list serves every way a test ends."""
+    logout = ISSUER + "/logout*"
+    back = "*/test/*/post_logout_redirect*"
+    signed_out = dict(page("^Signed out$"), optional=True)
+    redirect = {"task": "Back at the application", "optional": True, "match": back, "commands": [["wait", "xpath", "//body", 10]]}
+    return [browser(login, password)[0], {"match": logout, "tasks": tasks or [signed_out, redirect]}]
+
+
+# What the browser does where a test of the logout plans ends in a page of Tugra.
+def page(title, placeholder=True):
+    commands = [["wait", "xpath", "//h1", 10, title, "update-image-placeholder" if placeholder else None]]
+    commands[0] = [part for part in commands[0] if part is not None]
+    return {"task": "Page of the end session endpoint", "match": ISSUER + "/logout*", "commands": commands}
+
+
+def confirm():
+    """Where Tugra asks first (no valid hint): the button is pressed."""
+    task = page("^Sign out$", placeholder=False)
+    task["commands"].append(["click", "xpath", "//button[@type='submit']"])
+    return task
+
+
+LOGOUT_PAGES = {
+    "oidcc-rp-initiated-logout-bad-post-logout-redirect-uri": [page("^Cannot sign out$")],
+    "oidcc-rp-initiated-logout-query-added-to-post-logout-redirect-uri": [page("^Cannot sign out$")],
+    "oidcc-rp-initiated-logout-modified-id-token-hint": [page("^Sign out$")],
+    "oidcc-rp-initiated-logout-bad-id-token-hint": [page("^Sign out$")],
+    "oidcc-rp-initiated-logout-no-id-token-hint": [page("^Sign out$")],
+    "oidcc-rp-initiated-logout-no-params": [confirm(), page("^Signed out$")],
+    "oidcc-rp-initiated-logout-only-state": [confirm(), page("^Signed out$")],
+}
+
+
+def configuration(login, password, clients):
     def client(name, variable):
         return {"client_id": name, "client_secret": os.environ[variable]}
+
+    logout = clients[0].startswith(("logout", "backchannel"))
+    if logout:
+        overrides = {module: {"browser": logout_browser(login, password, tasks)} for module, tasks in LOGOUT_PAGES.items()}
+    else:
+        overrides = {
+            module: {"browser": browser(login, password, error_page=True)}
+            for module in ("oidcc-ensure-registered-redirect-uri", "oidcc-ensure-request-object-with-redirect-uri")
+        }
+    secrets_of = {
+        "one": "CLIENT_ONE_SECRET", "two": "CLIENT_TWO_SECRET",
+        "logout-one": "LOGOUT_ONE_SECRET", "logout-two": "LOGOUT_TWO_SECRET",
+        "backchannel-one": "BACKCHANNEL_ONE_SECRET", "backchannel-two": "BACKCHANNEL_TWO_SECRET",
+    }
 
     return {
         "alias": "tugra",
         "description": "Tugra, local run",
         "server": {"discoveryUrl": ISSUER + "/.well-known/openid-configuration"},
-        "client": client("one", "CLIENT_ONE_SECRET"),
-        "client2": client("two", "CLIENT_TWO_SECRET"),
+        "client": client(clients[0], secrets_of[clients[0]]),
+        "client2": client(clients[1], secrets_of[clients[1]]),
         "client_secret_post": client("post", "CLIENT_POST_SECRET"),
-        "browser": browser(login, password),
-        "override": {
-            module: {"browser": browser(login, password, error_page=True)}
-            for module in ("oidcc-ensure-registered-redirect-uri", "oidcc-ensure-request-object-with-redirect-uri")
-        },
+        "browser": logout_browser(login, password) if logout else browser(login, password),
+        "override": overrides,
     }
 
 
@@ -155,24 +208,38 @@ def check(expected, outcome, found):
     return outcome == expected.get("result") and all(name in expected.get("conditions", []) for name, _ in found)
 
 
+def export_logs(plan_id, name):
+    """Saves the log package of a plan, the zip that the Foundation asks for."""
+    if not LOG_DIR:
+        return
+    os.makedirs(LOG_DIR, exist_ok=True)
+    with urllib.request.urlopen(SUITE + "api/plan/export/" + plan_id, context=CONTEXT, timeout=300) as response:
+        data = response.read()
+    with open(os.path.join(LOG_DIR, name + ".zip"), "wb") as f:
+        f.write(data)
+    print("   log package: %s.zip (%d bytes)" % (name, len(data)), flush=True)
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "expected.json")) as f:
         expected = json.load(f)
     wait_for_suite()
-    config = configuration(*create_user())
+    user = create_user()
     only = set(sys.argv[1:])
     unexpected, total = [], {}
-    for name, variant in PLANS:
+    for name, variant, clients in PLANS:
         params = {"planName": name}
         if variant:
             params["variant"] = json.dumps(variant)
-        plan = api("POST", "api/plan", params, config)
+        plan = api("POST", "api/plan", params, configuration(*user, clients))
         print("== %s (%d tests)" % (name, len(plan["modules"])), flush=True)
+        ran = 0
         for module in plan["modules"]:
             test_name = module["testModule"]
-            if only and test_name not in only:
+            if only and test_name not in only and name not in only:
                 continue
+            ran += 1
             test, status, result = run_test(plan["id"], module)
             total[result] = total.get(result, 0) + 1
             outcome = result if status == "FINISHED" else status + "/" + result
@@ -183,6 +250,8 @@ def main():
                 unexpected.append(test_name)
                 for _, line in found:
                     print("       " + line, flush=True)
+        if ran:
+            export_logs(plan["id"], name)
     print("== " + ", ".join("%s %d" % item for item in sorted(total.items())))
     if unexpected:
         print("Not as expected: " + ", ".join(unexpected))

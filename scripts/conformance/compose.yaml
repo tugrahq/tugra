@@ -24,8 +24,17 @@ services:
       CLIENT_TWO_SECRET: ${CLIENT_TWO_SECRET:?}
       CLIENT_POST_SECRET: ${CLIENT_POST_SECRET:?}
       SETUP_SECRET: ${SETUP_SECRET:?}
+      LOGOUT_ONE_SECRET: ${LOGOUT_ONE_SECRET:?}
+      LOGOUT_TWO_SECRET: ${LOGOUT_TWO_SECRET:?}
+      BACKCHANNEL_ONE_SECRET: ${BACKCHANNEL_ONE_SECRET:?}
+      BACKCHANNEL_TWO_SECRET: ${BACKCHANNEL_TWO_SECRET:?}
+      # Back-channel logout calls the suite, which has a private address here,
+      # on port 8443, and a certificate of this run.
+      TUGRA_OUTBOUND_ALLOWED_HOSTS: localhost.emobix.co.uk:8443
+      SSL_CERT_FILE: /certs/tls.crt
     volumes:
       - ./tugra.yaml:/etc/tugra/tugra.yaml:ro
+      - ${CERT_DIR:?}/tls.crt:/certs/tls.crt:ro
     depends_on:
       postgres: {condition: service_healthy}
 
