@@ -404,6 +404,10 @@ func cleanUnverified(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 	if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenant, UserID: id}); err != nil {
 		return err
 	}
+	// Whoever made the account before its address was verified keeps no passkey.
+	if err := q.DeleteUserPasskeys(ctx, dbgen.DeleteUserPasskeysParams{TenantID: tenant, UserID: id}); err != nil {
+		return err
+	}
 	// Reset, verification and invitation links, and what is left of a sign-in.
 	if err := onetime.Invalidate(ctx, q, tenant, UUIDString(id)); err != nil {
 		return err

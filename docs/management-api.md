@@ -150,6 +150,13 @@ An identity is the account of a person at a provider, linked to a user. It is li
 - `GET /api/v1/tenants/{tenant}/users/{user}/identities` (`tugra:users:read`) answers `{"items": [...]}`, oldest first. An item has `id`, `provider`, `email` (the address that the provider gave at the last sign-in, for information; absent if none), `created_at` and `last_sign_in_at`. The subject of the provider is not shown. `404` for a user that does not exist or is deleted.
 - `DELETE .../users/{user}/identities/{identity}` (`tugra:users:write`) unlinks it and answers `204`. It follows the rule of the other changes of a user: a user who holds a `tugra:` permission that the caller lacks answers `403 escalation`. It answers `409 last_sign_in_method` if it is the last way the user can sign in: no password and no other identity. It does not end sessions: use the [session endpoints](#user-sessions) for that. The audit event is `identity.unlink`, with the provider.
 
+### Passkeys
+
+A user adds a passkey on the account page, never through the API. See [Passkeys](guides/passkeys.md).
+
+- `GET /api/v1/tenants/{tenant}/users/{user}/passkeys` (`tugra:users:read`) answers `{"items": [...]}`, oldest first. An item has `id`, `name`, `created_at`, `last_used_at` (absent if never used), `transports`, `backup_eligible` (a synced passkey), `backup_state`, `user_verified` and `clone_warning`. There is no key material, no credential id and no user handle in any answer. The user list and the user have `passkey_count`.
+- `DELETE .../users/{user}/passkeys/{passkey}` (`tugra:users:write`) removes it and answers `204`, for example after a lost device. It follows the escalation rule of the other changes of a user. Sessions stay. The event is `passkey.remove`, with the user in its details.
+
 ## Settings and the MFA policy
 
 `GET` and `PUT /api/v1/tenants/{tenant}/settings` read and replace the settings of a tenant, and with the tenant `system` those of the system realm. Reading needs `tugra:settings:read`, replacing `tugra:settings:write`. `PUT` replaces the settings, so omitted lifetimes and lists have their defaults, with one exception: `mfa`.

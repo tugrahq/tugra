@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -70,9 +71,11 @@ type fixture struct {
 	factors *totp.Store
 	second  *login.SecondFactor
 	account *login.Account
-	kit     *enrolcodetest.Kit
-	ada     directory.User
-	logs    *syncBuffer
+	// passkeys is the store of the account page.
+	passkeys *passkey.Store
+	kit      *enrolcodetest.Kit
+	ada      directory.User
+	logs     *syncBuffer
 
 	mu        sync.Mutex
 	continued []login.Completed
@@ -121,8 +124,13 @@ func newFixture(t *testing.T) *fixture {
 		Pool: pool, Factors: f.factors, Steps: onetime.New(pool), Enrol: f.kit.Service, SSO: f.sso, Audit: recorder,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("login-csrf"), Logger: logger,
 	})
+	f.passkeys, err = passkey.NewStore(pool, publicURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.account = login.NewAccount(login.AccountOptions{
-		Pool: pool, Factors: f.factors, Authenticator: f.auth, SSO: f.sso, Audit: recorder, ClientIP: resolver, Enrol: f.kit.Service,
+		Passkeys: f.passkeys,
+		Pool:     pool, Factors: f.factors, Authenticator: f.auth, SSO: f.sso, Audit: recorder, ClientIP: resolver, Enrol: f.kit.Service,
 		PublicURL: publicURL, CSRFKeys: box.DeriveAll("account-csrf"), Logger: logger,
 	})
 	pages := login.NewPages(login.Options{

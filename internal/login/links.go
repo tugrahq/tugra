@@ -60,7 +60,7 @@ func label(provider string, offered []Button) string {
 // unlink an account, whatever the session says: a user with a password types
 // it, a user without one needs a sign-in that is recent. It answers and
 // returns false if the proof is missing.
-func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant, action string, s sso.Session, user directory.User, secret string) bool {
+func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant, action, what string, s sso.Session, user directory.User, secret string) bool {
 	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
 	has, err := directory.HasPassword(r.Context(), a.o.Pool, tenant, user.ID)
 	if err != nil {
@@ -72,7 +72,7 @@ func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant,
 	}
 	if s.Age > RecentAuth {
 		a.record(r, tenant, action, audit.Failure, user, "reauth_required")
-		show(http.StatusUnauthorized, "Sign in again to change your linked accounts, then open this page.")
+		show(http.StatusUnauthorized, "Sign in again to change your "+what+", then open this page.")
 		return false
 	}
 	return true
@@ -81,7 +81,7 @@ func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant,
 // link starts the flow that links an account at a provider.
 func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, s sso.Session, user directory.User, provider, secret string) {
 	const action = "identity.link"
-	if !a.reauthenticate(w, r, tenant, action, s, user, secret) {
+	if !a.reauthenticate(w, r, tenant, action, "linked accounts", s, user, secret) {
 		return
 	}
 	var offered []Button
@@ -103,7 +103,7 @@ func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 // unlink removes one linked account, unless it is the last way to sign in.
 func (a *Account) unlink(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, raw, secret string) {
 	const action = "identity.unlink"
-	if !a.reauthenticate(w, r, tenant, action, s, user, secret) {
+	if !a.reauthenticate(w, r, tenant, action, "linked accounts", s, user, secret) {
 		return
 	}
 	var id pgtype.UUID

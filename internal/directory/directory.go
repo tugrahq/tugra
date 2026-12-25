@@ -137,6 +137,9 @@ func changeState(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 		if _, err := q.DeleteTOTPFactor(ctx, dbgen.DeleteTOTPFactorParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err
 		}
+		if err := q.DeleteUserPasskeys(ctx, dbgen.DeleteUserPasskeysParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
 		// A deleted user keeps no link to a person's account at a provider.
 		if err := q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err

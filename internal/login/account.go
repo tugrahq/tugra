@@ -18,6 +18,7 @@ import (
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/page"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -47,6 +48,9 @@ type AccountOptions struct {
 	// Links starts the flow that links an account at a provider. Without it the
 	// page lists the linked accounts and can unlink them, but offers no link.
 	Links IdentityLinks
+	// Passkeys lists, makes and removes the passkeys of the user. Without it the
+	// page has no passkeys.
+	Passkeys *passkey.Store
 	// PublicURL is TUGRA_PUBLIC_URL, where forms must come from.
 	PublicURL string
 	// CSRFKeys sign the tokens of the forms.

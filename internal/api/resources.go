@@ -18,6 +18,7 @@ import (
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/management"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/totp"
 )
 
@@ -88,6 +89,8 @@ func (a *API) routes() []route {
 		{method: "POST", path: user + "/mfa/enrolment-code", permission: usersWrite, tag: "Users", summary: "Issue a one-time code, shown once, that lets a user without a second factor set up the first one while the tenant requires it; it works for 10 minutes; not for users of the system realm", response: enrolmentCodeBody{}, status: created, guarded: true, audit: "user.mfa_enrol_code_issue", handle: issueEnrolmentCode},
 		{method: "GET", path: user + "/identities", permission: usersRead, tag: "Users", summary: "List the identities (accounts at Google or Apple) that are linked to a user", response: identityList{}, status: ok, handle: listIdentities},
 		{method: "DELETE", path: user + "/identities/{identity}", permission: usersWrite, tag: "Users", summary: "Unlink an identity from a user; refused for the last way to sign in (last_sign_in_method). Sessions stay", status: 204, guarded: true, audit: "identity.unlink", handle: unlinkIdentity},
+		{method: "GET", path: user + "/passkeys", permission: usersRead, tag: "Users", summary: "List the passkeys of a user: name, dates and flags, never key material", response: passkeyList{}, status: ok, handle: listPasskeys},
+		{method: "DELETE", path: user + "/passkeys/{passkey}", permission: usersWrite, tag: "Users", summary: "Remove a passkey of a user, for example a lost device. Sessions stay", status: 204, guarded: true, audit: "passkey.remove", handle: removePasskey},
 		{method: "GET", path: sessions, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
@@ -395,11 +398,21 @@ func (c *call) addFactors(users []directory.User, out []userBody) error {
 	}
 	// Only how many codes are left. The codes are not stored, so nobody can read them.
 	left, err := totp.RecoveryCodesLeftOf(c.ctx(), dbgen.New(c.pool), c.tenant, ids)
+	if err != nil {
+		return err
+	}
+	var passkeys map[pgtype.UUID]int
+	if c.passkeys != nil {
+		if passkeys, err = passkey.CountOf(c.ctx(), c.pool, c.tenant, ids); err != nil {
+			return err
+		}
+	}
 	for i, u := range users {
 		out[i].MFAEnabled = enabled[u.ID]
 		out[i].RecoveryCodesLeft = left[u.ID]
+		out[i].PasskeyCount = passkeys[u.ID]
 	}
-	return err
+	return nil
 }
 
 // resetMFA removes the factor of a user who lost the device.

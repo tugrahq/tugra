@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError, queryString } from "./api";
 import {
+  listPasskeys,
+  removePasskey,
   createUser,
   describeAction,
   formatTime,
@@ -38,11 +40,11 @@ test("a query string leaves out what is empty and escapes the rest", () => {
 });
 
 test("a list of users is asked with the search text and the cursor, and read as text", async () => {
-  const f = stub(answer(200, { items: [{ id: "u1", name: "<b>x</b>", state: "active", email_verified: true, mfa_enabled: false, recovery_codes_left: 4, metadata: {} }], next: "n1" }));
+  const f = stub(answer(200, { items: [{ id: "u1", name: "<b>x</b>", state: "active", email_verified: true, mfa_enabled: false, recovery_codes_left: 4, passkey_count: 2, metadata: {} }], next: "n1" }));
   const page = await listUsers("acme corp", "ann", "c1");
   expect(f.mock.calls[0]?.[0]).toBe("/api/v1/tenants/acme%20corp/users?q=ann&after=c1&limit=50");
   expect(page.next).toBe("n1");
-  expect(page.items[0]).toMatchObject({ id: "u1", name: "<b>x</b>", emailVerified: true, mfaEnabled: false, recoveryCodesLeft: 4 });
+  expect(page.items[0]).toMatchObject({ id: "u1", name: "<b>x</b>", emailVerified: true, mfaEnabled: false, recoveryCodesLeft: 4, passkeyCount: 2 });
 });
 
 test("a last page has no cursor", async () => {
@@ -168,4 +170,17 @@ test("an enrolment code is asked for with a post and read from the answer", asyn
   expect(url).toBe("/api/v1/tenants/acme/users/u1/mfa/enrolment-code");
   expect(init.method).toBe("POST");
   await expect(issueEnrolmentCode("acme", "u1")).rejects.toBeInstanceOf(ApiError);
+});
+
+test("the passkeys of a user are read as text and removed by id", async () => {
+  const f = stub(
+    answer(200, { items: [{ id: "p1", name: "<b>Laptop</b>", created_at: "2026-12-24T10:00:00Z", backup_eligible: true, clone_warning: false, credential_id: "secret" }] }),
+    answer(204, null),
+  );
+  const list = await listPasskeys("acme", "u 1");
+  expect(f.mock.calls[0]?.[0]).toBe("/api/v1/tenants/acme/users/u%201/passkeys");
+  expect(list).toEqual([{ id: "p1", name: "<b>Laptop</b>", createdAt: "2026-12-24T10:00:00Z", lastUsedAt: "", synced: true, cloneWarning: false }]);
+  await removePasskey("acme", "u 1", "p/1");
+  expect(f.mock.calls[1]?.[0]).toBe("/api/v1/tenants/acme/users/u%201/passkeys/p%2F1");
+  expect(f.mock.calls[1]?.[1]).toMatchObject({ method: "DELETE" });
 });
