@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -20,7 +22,10 @@ import (
 )
 
 // tokenView is a personal access token on the account page.
-type tokenView struct{ ID, Name, Scopes, Expires, Used string }
+type tokenView struct {
+	ID, Name, Scopes string
+	Expires, Used    i18n.Msg
+}
 
 // tokensView is the part of the account page for personal access tokens. It is
 // shown only if the tenant turned them on.
@@ -59,17 +64,17 @@ func (a *Account) tokens(ctx context.Context, tenant string, user pgtype.UUID, n
 	}
 	t.Choices = append(slices.Clone(directory.TokenScopes), access.Permissions...)
 	for _, p := range list {
-		row := tokenView{ID: p.ID, Name: p.Name, Scopes: strings.Join(p.Scopes, " "), Expires: "never expires", Used: "never used"}
+		row := tokenView{ID: p.ID, Name: p.Name, Scopes: strings.Join(p.Scopes, " "), Expires: i18n.M("tokens.never_expires"), Used: i18n.M("common.never_used")}
 		if !p.ExpiresAt.IsZero() {
-			row.Expires = "expires " + p.ExpiresAt.UTC().Format(time.DateOnly)
+			row.Expires = i18n.M("tokens.expires", "date", p.ExpiresAt.UTC().Format(time.DateOnly))
 			if p.Expired(now) {
-				row.Expires = "expired " + p.ExpiresAt.UTC().Format(time.DateOnly)
+				row.Expires = i18n.M("tokens.expired", "date", p.ExpiresAt.UTC().Format(time.DateOnly))
 			}
 		}
 		if !p.LastUsedAt.IsZero() {
-			row.Used = "last used " + p.LastUsedAt.UTC().Format(time.DateOnly)
+			row.Used = i18n.M("common.last_used", "date", p.LastUsedAt.UTC().Format(time.DateOnly))
 			if p.LastUsedIP.IsValid() {
-				row.Used += " from " + p.LastUsedIP.String()
+				row.Used = i18n.M("tokens.last_used_from", "date", p.LastUsedAt.UTC().Format(time.DateOnly), "address", p.LastUsedIP.String())
 			}
 		}
 		t.List = append(t.List, row)
@@ -79,22 +84,22 @@ func (a *Account) tokens(ctx context.Context, tenant string, user pgtype.UUID, n
 }
 
 // tokenProblem is the text for a token that could not be made, if the cause is the user's.
-func tokenProblem(err error) (status int, problem string, ok bool) {
+func tokenProblem(err error) (status int, problem i18n.Msg, ok bool) {
 	switch {
 	case errors.Is(err, directory.ErrPersonalTokensOff):
-		return http.StatusNotFound, "This site does not offer personal access tokens.", true
+		return http.StatusNotFound, i18n.M("tokens.off"), true
 	case errors.Is(err, directory.ErrTooManyTokens):
-		return http.StatusConflict, "You have the most tokens that are allowed. Revoke one first.", true
+		return http.StatusConflict, i18n.M("tokens.limit"), true
 	case errors.Is(err, directory.ErrInvalid):
-		return http.StatusBadRequest, "The token is not allowed: " + err.Error(), true
+		return http.StatusBadRequest, i18n.M("tokens.not_allowed", "reason", directory.Explanation(err)), true
 	}
-	return 0, "", false
+	return 0, nil, false
 }
 
 // createToken makes a token, after the password of the user.
 func (a *Account) createToken(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, values url.Values) {
 	const action = "pat.create"
-	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
+	show := func(status int, problem i18n.Msg) { a.fail(w, r, status, tenant, s, user, problem) }
 	if !a.verify(w, r, tenant, action, user, values.Get("password"), show) {
 		return
 	}
@@ -102,7 +107,7 @@ func (a *Account) createToken(w http.ResponseWriter, r *http.Request, tenant str
 	if days := strings.TrimSpace(values.Get("token_days")); days != "" {
 		n, err := strconv.Atoi(days)
 		if err != nil {
-			show(http.StatusBadRequest, "The number of days is not a number.")
+			show(http.StatusBadRequest, i18n.M("tokens.days_nan"))
 			return
 		}
 		in.Days = &n
@@ -113,7 +118,7 @@ func (a *Account) createToken(w http.ResponseWriter, r *http.Request, tenant str
 			if errors.As(err, &limited) {
 				w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 				a.record(r, tenant, action, audit.Failure, user, "rate_limited")
-				show(http.StatusTooManyRequests, "Too many tokens were made. Wait a while and try again.")
+				show(http.StatusTooManyRequests, i18n.M("tokens.too_fast"))
 				return
 			}
 			a.serverError(w, "cannot count the personal access tokens", tenant, err)
@@ -137,19 +142,19 @@ func (a *Account) createToken(w http.ResponseWriter, r *http.Request, tenant str
 		Target:  audit.Target{Type: "token", ID: made.ID},
 		Details: map[string]any{"scopes": made.Scopes, "expires": !made.ExpiresAt.IsZero(), "user": user.Subject(), "via": "account"},
 	})
-	a.homeToken(w, r, http.StatusOK, tenant, s, user.ID, "The token is made.", "", text)
+	a.homeToken(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("tokens.made"), nil, text)
 }
 
 // revokeToken revokes one token of the user, after their password.
 func (a *Account) revokeToken(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, id, secret string) {
 	const action = "pat.revoke"
-	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
+	show := func(status int, problem i18n.Msg) { a.fail(w, r, status, tenant, s, user, problem) }
 	if !a.verify(w, r, tenant, action, user, secret, show) {
 		return
 	}
 	switch err := directory.RevokePersonalToken(r.Context(), a.o.Pool, tenant, user.ID, id); {
 	case errors.Is(err, directory.ErrNotFound):
-		show(http.StatusNotFound, "That token cannot be revoked here.")
+		show(http.StatusNotFound, i18n.M("tokens.cannot_revoke"))
 		return
 	case err != nil:
 		a.serverError(w, "cannot revoke a personal access token", tenant, err)
@@ -161,5 +166,5 @@ func (a *Account) revokeToken(w http.ResponseWriter, r *http.Request, tenant str
 		Target:  audit.Target{Type: "token", ID: id},
 		Details: map[string]any{"user": user.Subject(), "self": true, "via": "account"},
 	})
-	a.home(w, r, http.StatusOK, tenant, s, user.ID, "The token is revoked.", "")
+	a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("tokens.revoked"), nil)
 }

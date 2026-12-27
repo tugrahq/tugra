@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -21,10 +23,10 @@ import (
 // the authenticator, and the script of the page sends the answer back in the
 // form. The options are JSON that the server made, with the characters that
 // could end the script escaped.
-var passkeyPage = page.MustParse(`{{define "content"}}<h1>Add a passkey</h1>
-<p>Your browser will ask you to use this device, a phone or a security key. Press the button to start.</p>
-<p class="alert" id="passkey-error" role="alert" hidden>The passkey was not made. Nothing was saved. You can try again, or go back to <a href="account">your account</a>.</p>
-<noscript><p class="alert" role="alert">Making a passkey needs JavaScript. <a href="account">Go back to your account.</a></p></noscript>
+var passkeyPage = page.MustParse(`{{define "content"}}<h1>{{t "passkey.add_title"}}</h1>
+<p>{{t "passkey.browser_ask_make"}}</p>
+<p class="alert" id="passkey-error" role="alert" hidden>{{t "passkey.not_made_retry"}} <a href="account">{{t "account.back"}}</a></p>
+<noscript><p class="alert" role="alert">{{t "passkey.make_needs_js"}} <a href="account">{{t "account.back"}}</a></p></noscript>
 <script type="application/json" id="passkey-options">{{.Options}}</script>
 <form method="post" action="account" id="passkey-form" data-mode="create">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -32,9 +34,9 @@ var passkeyPage = page.MustParse(`{{define "content"}}<h1>Add a passkey</h1>
 <input type="hidden" name="ceremony" value="{{.Ceremony}}">
 <input type="hidden" name="passkey_name" value="{{.Name}}">
 <input type="hidden" name="response" value="">
-<button type="button" id="passkey-go">Make a passkey</button>
+<button type="button" id="passkey-go">{{t "passkey.make"}}</button>
 </form>
-<p class="after"><a href="account">Cancel</a></p>{{end}}`)
+<p class="after"><a href="account">{{t "common.cancel"}}</a></p>{{end}}`)
 
 type passkeyView struct {
 	CSRF, Ceremony, Name string
@@ -89,7 +91,7 @@ func (a *Account) recordPasskey(r *http.Request, tenant, action, outcome string,
 func (a *Account) addPasskey(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, name, secret string) {
 	const action = "passkey.register"
 	if a.o.Passkeys == nil {
-		page.Error(w, http.StatusBadRequest, "Cannot change the account", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("account.cannot_change"), i18n.M("common.form_invalid"))
 		return
 	}
 	if !a.reauthenticate(w, r, tenant, action, "passkeys", s, user, secret) {
@@ -99,16 +101,16 @@ func (a *Account) addPasskey(w http.ResponseWriter, r *http.Request, tenant stri
 	switch {
 	case errors.Is(err, passkey.ErrLimit):
 		a.recordPasskey(r, tenant, action, audit.Failure, user, pgtype.UUID{}, "limit", nil)
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "You have the most passkeys that are allowed. Remove one to add another.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("passkey.limit"))
 		return
 	case errors.Is(err, passkey.ErrNoUser):
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "A passkey cannot be added now.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("passkey.cannot_add"))
 		return
 	case err != nil:
 		a.serverError(w, "cannot start the registration of a passkey", tenant, err)
 		return
 	}
-	passkeyPage.RenderWithPasskeyScript(w, http.StatusOK, "Add a passkey", passkeyView{
+	passkeyPage.RenderWithPasskeyScript(w, http.StatusOK, i18n.M("passkey.add_title"), passkeyView{
 		CSRF: a.csrf.Token(tenant, bondOf(s)), Ceremony: ceremony, Name: name, Options: template.JS(options),
 	})
 }
@@ -117,29 +119,29 @@ func (a *Account) addPasskey(w http.ResponseWriter, r *http.Request, tenant stri
 func (a *Account) finishPasskey(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, ceremony, name, response string) {
 	const action = "passkey.register"
 	if a.o.Passkeys == nil {
-		page.Error(w, http.StatusBadRequest, "Cannot change the account", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("account.cannot_change"), i18n.M("common.form_invalid"))
 		return
 	}
 	got, err := a.o.Passkeys.Finish(r.Context(), tenant, user.ID, ceremony, name, []byte(response))
 	switch {
 	case errors.Is(err, passkey.ErrCeremony):
 		a.recordPasskey(r, tenant, action, audit.Failure, user, pgtype.UUID{}, "invalid_ceremony", nil)
-		a.fail(w, r, http.StatusBadRequest, tenant, s, user, "The passkey was not made. Nothing was saved. Try again.")
+		a.fail(w, r, http.StatusBadRequest, tenant, s, user, i18n.M("passkey.not_made"))
 	case errors.Is(err, passkey.ErrTaken):
 		a.recordPasskey(r, tenant, action, audit.Failure, user, pgtype.UUID{}, "credential_taken", nil)
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "That passkey is registered already.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("passkey.taken"))
 	case errors.Is(err, passkey.ErrLimit):
 		a.recordPasskey(r, tenant, action, audit.Failure, user, pgtype.UUID{}, "limit", nil)
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "You have the most passkeys that are allowed. Remove one to add another.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("passkey.limit"))
 	case errors.Is(err, passkey.ErrNoUser):
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "A passkey cannot be added now.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("passkey.cannot_add"))
 	case err != nil:
 		a.serverError(w, "cannot keep a passkey", tenant, err)
 	default:
 		a.recordPasskey(r, tenant, action, audit.Success, user, got.ID, "", map[string]any{
 			"backup_eligible": got.BackupEligible, "user_verified": got.UserVerified,
 		})
-		a.home(w, r, http.StatusOK, tenant, s, user.ID, "The passkey is added.", "")
+		a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("passkey.added"), nil)
 	}
 }
 
@@ -148,7 +150,7 @@ func (a *Account) finishPasskey(w http.ResponseWriter, r *http.Request, tenant s
 func (a *Account) removePasskey(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, raw, secret string) {
 	const action = "passkey.remove"
 	if a.o.Passkeys == nil {
-		page.Error(w, http.StatusBadRequest, "Cannot change the account", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("account.cannot_change"), i18n.M("common.form_invalid"))
 		return
 	}
 	if !a.reauthenticate(w, r, tenant, action, "passkeys", s, user, secret) {
@@ -156,20 +158,20 @@ func (a *Account) removePasskey(w http.ResponseWriter, r *http.Request, tenant s
 	}
 	var id pgtype.UUID
 	if id.Scan(raw) != nil {
-		a.fail(w, r, http.StatusNotFound, tenant, s, user, "That passkey does not exist.")
+		a.fail(w, r, http.StatusNotFound, tenant, s, user, i18n.M("passkey.missing"))
 		return
 	}
 	switch _, err := a.o.Passkeys.Remove(r.Context(), tenant, user.ID, id); {
 	case errors.Is(err, passkey.ErrNotFound):
-		a.fail(w, r, http.StatusNotFound, tenant, s, user, "That passkey does not exist.")
+		a.fail(w, r, http.StatusNotFound, tenant, s, user, i18n.M("passkey.missing"))
 	case errors.Is(err, directory.ErrLastSignInMethod):
 		a.recordPasskey(r, tenant, action, audit.Failure, user, id, "last_sign_in_method", nil)
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "That is your only way to sign in. Add another one first.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("passkey.only_way"))
 	case err != nil:
 		a.serverError(w, "cannot remove a passkey", tenant, err)
 	default:
 		a.recordPasskey(r, tenant, action, audit.Success, user, id, "", nil)
-		a.home(w, r, http.StatusOK, tenant, s, user.ID, "The passkey is removed.", "")
+		a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("passkey.removed"), nil)
 	}
 }
 

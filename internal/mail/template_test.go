@@ -1,60 +1,74 @@
 package mail
 
 import (
+	"html"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tugrahq/tugra/internal/i18n"
 )
 
 // The five kinds of message of Tugra, with the shape each one has. No template
 // may lose its link, its token, its code or its words.
 func kinds() map[string]Content {
 	token := url.Values{"token": {"tok-123_abc"}}
+	msg := func(key string) i18n.Msg { return i18n.M(key) }
 	return map[string]Content{
-		"invitation":     {Subject: "You are invited", Paragraphs: []string{"Choose a password."}, Action: "Accept invitation", Path: "/auth/t/acme/invite", Query: token, Footnote: "Ignore it."},
-		"password reset": {Subject: "Reset your password", Paragraphs: []string{"A new password."}, Action: "Choose a new password", Path: "/auth/t/acme/reset", Query: token, Footnote: "Not you?"},
-		"verification":   {Subject: "Verify your email address", Paragraphs: []string{"Confirm it."}, Action: "Verify email address", Path: "/auth/t/acme/verify", Query: token, Footnote: "Ignore it."},
-		"enrolment code": {Subject: "Your code", Paragraphs: []string{"Type this code.", "123 456"}, Footnote: "Do not share it."},
-		"notice":         {Subject: "A notice", Paragraphs: []string{"Your password changed.", "When: now."}, Footnote: "No link here."},
+		"invitation":     {Subject: msg("mail.invitation.subject"), Paragraphs: []i18n.Msg{msg("mail.invitation.body")}, Action: msg("mail.invitation.action"), Path: "/auth/t/acme/invite", Query: token, Footnote: msg("mail.ignore_unexpected")},
+		"password reset": {Subject: msg("mail.reset.subject"), Paragraphs: []i18n.Msg{msg("mail.reset.body")}, Action: msg("mail.reset.action"), Path: "/auth/t/acme/reset", Query: token, Footnote: msg("mail.reset.footnote")},
+		"verification":   {Subject: msg("mail.verify.subject"), Paragraphs: []i18n.Msg{msg("mail.verify.body")}, Action: msg("mail.verify.action"), Path: "/auth/t/acme/verify", Query: token, Footnote: msg("mail.ignore_unexpected")},
+		"enrolment code": {Subject: msg("mail.enrol.subject"), Paragraphs: []i18n.Msg{msg("mail.enrol.body"), i18n.M("mail.enrol.code", "code", "123 456")}, Footnote: msg("mail.enrol.warning")},
+		"notice":         {Subject: msg("notice.email_changed.subject"), Paragraphs: []i18n.Msg{msg("notice.email_changed.text"), msg("notice.not_you")}, Footnote: msg("notice.footnote")},
 	}
 }
 
 func TestEveryKindKeepsItsWordsLinkAndToken(t *testing.T) {
 	for name, c := range kinds() {
-		t.Run(name, func(t *testing.T) {
-			m, err := render("Acme", "https://id.example.com", c)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m.Subject != c.Subject || !strings.Contains(m.HTML, "<title>"+c.Subject+"</title>") {
-				t.Error("the subject is lost")
-			}
-			for _, want := range append(append([]string{c.Footnote}, c.Paragraphs...), "Acme") {
-				if !strings.Contains(m.HTML, want) || !strings.Contains(m.Text, want) {
-					t.Errorf("%q is missing from a part", want)
+		for _, locale := range i18n.Supported() {
+			t.Run(name+" "+locale, func(t *testing.T) {
+				m, err := render(locale, "Acme", "https://id.example.com", c)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if c.Path == "" {
-				if strings.Contains(m.HTML, "href") || strings.Contains(m.HTML, "http") || strings.Contains(m.Text, "http") {
-					t.Error("a message without a link has one")
+				text := func(msg i18n.Msg) string { return i18n.Text(locale, msg) }
+				if m.Subject != text(c.Subject) || !strings.Contains(m.HTML, "<title>"+html.EscapeString(text(c.Subject))+"</title>") {
+					t.Error("the subject is lost")
 				}
-				return
-			}
-			link := "https://id.example.com" + c.Path + "?token=tok-123_abc"
-			if !strings.Contains(m.Text, c.Action+":\n"+link+"\n") {
-				t.Errorf("text part: %q", m.Text)
-			}
-			// The button and the visible address both carry the whole link.
-			if !strings.Contains(m.HTML, `href="`+link+`"`) || !strings.Contains(m.HTML, ">"+c.Action+"</a>") || strings.Count(m.HTML, link) != 2 {
-				t.Errorf("html part: %s", m.HTML)
-			}
-		})
+				if !strings.Contains(m.HTML, `<html lang="`+locale+`">`) {
+					t.Error("the language is not named")
+				}
+				words := []string{"Acme", text(c.Footnote)}
+				for _, p := range c.Paragraphs {
+					words = append(words, text(p))
+				}
+				for _, want := range words {
+					if want == "" || !strings.Contains(m.HTML, html.EscapeString(want)) || !strings.Contains(m.Text, want) {
+						t.Errorf("%q is missing from a part", want)
+					}
+				}
+				if c.Path == "" {
+					if strings.Contains(m.HTML, "href") || strings.Contains(m.HTML, "http") || strings.Contains(m.Text, "http") {
+						t.Error("a message without a link has one")
+					}
+					return
+				}
+				link := "https://id.example.com" + c.Path + "?token=tok-123_abc"
+				if !strings.Contains(m.Text, text(c.Action)+":\n"+link+"\n") {
+					t.Errorf("text part: %q", m.Text)
+				}
+				// The button and the visible address both carry the whole link.
+				if !strings.Contains(m.HTML, `href="`+link+`"`) || !strings.Contains(m.HTML, ">"+html.EscapeString(text(c.Action))+"</a>") || strings.Count(m.HTML, link) != 2 {
+					t.Errorf("html part: %s", m.HTML)
+				}
+			})
+		}
 	}
 }
 
 func TestHTMLLayoutIsRobustAndLoadsNothing(t *testing.T) {
-	m, err := render("", "https://id.example.com", kinds()["invitation"])
+	m, err := render("en", "", "https://id.example.com", kinds()["invitation"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +92,7 @@ func TestHTMLLayoutIsRobustAndLoadsNothing(t *testing.T) {
 		}
 	}
 	// A tenant's own title replaces the wordmark, and the HTML escapes it.
-	m, err = render(`<i>Acme</i>`, "https://id.example.com", kinds()["notice"])
+	m, err = render("en", `<i>Acme</i>`, "https://id.example.com", kinds()["notice"])
 	if err != nil {
 		t.Fatal(err)
 	}

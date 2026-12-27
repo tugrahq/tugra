@@ -12,7 +12,9 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/secheaders"
 )
 
@@ -69,7 +71,7 @@ li:last-child{border-bottom:0}
 const wordmark = `{{define "wordmark"}}<div class="wordmark">Tugra</div>{{end}}`
 
 const layout = wordmark + `<!doctype html>
-<html lang="en">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -79,7 +81,7 @@ const layout = wordmark + `<!doctype html>
 </head>
 <body>
 <main>
-{{if or .Name .Logo}}<header class="brand">{{with .Logo}}<img src="{{.}}" alt="{{if not $.Name}}Logo{{end}}">{{end}}{{with .Name}}<p>{{.}}</p>{{end}}</header>
+{{if or .Name .Logo}}<header class="brand">{{with .Logo}}<img src="{{.}}" alt="{{if not $.Name}}{{t "page.logo_alt"}}{{end}}">{{end}}{{with .Name}}<p>{{.}}</p>{{end}}</header>
 {{else}}{{template "wordmark"}}
 {{end}}{{template "content" .Data}}
 </main>{{.Script}}
@@ -97,24 +99,47 @@ var policy = func() string {
 
 // Template is a page whose content the caller writes.
 type Template struct {
-	t *template.Template
+	// t holds the page once per language: the functions t and lang of a
+	// template are those of its language.
+	t map[string]*template.Template
 }
 
 // Parse returns a page. content defines the template "content", which gets the
 // data that is passed to Render. It is parsed as html/template, so values are
-// escaped for the place where they stand.
+// escaped for the place where they stand. The text of a page comes from the
+// catalogs of the package i18n: {{t "common.continue"}}, {{t "account.linked_on" "date" .Linked}} or
+// {{t .Message}} for an i18n.Msg.
 func Parse(content string) (*Template, error) {
-	t, err := template.New("layout").Parse(layout)
-	if err != nil {
-		return nil, err
+	out := &Template{t: map[string]*template.Template{}}
+	for _, locale := range i18n.Supported() {
+		t, err := template.New("layout").Funcs(funcs(locale)).Parse(layout)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := t.Parse(content); err != nil {
+			return nil, err
+		}
+		if t.Lookup("content") == nil {
+			return nil, errors.New("page: the template defines no content")
+		}
+		out.t[locale] = t
 	}
-	if _, err := t.Parse(content); err != nil {
-		return nil, err
+	return out, nil
+}
+
+func funcs(locale string) template.FuncMap {
+	return template.FuncMap{
+		"lang": func() string { return locale },
+		"t": func(message any, args ...any) string {
+			switch m := message.(type) {
+			case string:
+				return i18n.Text(locale, i18n.M(m, args...))
+			case i18n.Msg:
+				return i18n.Text(locale, append(slices.Clip(m), args...))
+			}
+			return ""
+		},
 	}
-	if t.Lookup("content") == nil {
-		return nil, errors.New("page: the template defines no content")
-	}
-	return &Template{t: t}, nil
 }
 
 // MustParse is Parse for templates in the source code.
@@ -139,32 +164,33 @@ type frame struct {
 
 // Render sends the page with the status. The page is rendered before anything
 // is written, so an error in the template never sends half a page.
-func (t *Template) Render(w http.ResponseWriter, status int, title string, data any) {
+func (t *Template) Render(w http.ResponseWriter, status int, title i18n.Msg, data any) {
 	t.render(w, status, title, data, false, false)
 }
 
 // RenderWithImages is Render for a page that shows images that are part of the
 // page itself, as data URIs, such as a QR code.
-func (t *Template) RenderWithImages(w http.ResponseWriter, status int, title string, data any) {
+func (t *Template) RenderWithImages(w http.ResponseWriter, status int, title i18n.Msg, data any) {
 	t.render(w, status, title, data, true, false)
 }
 
 // RenderWithPasskeyScript is Render for a page that makes or uses a passkey.
 // The page has the script of PasskeyScript, and only it may run: the policy
 // names its hash. The browser feature is turned on for this page alone.
-func (t *Template) RenderWithPasskeyScript(w http.ResponseWriter, status int, title string, data any) {
+func (t *Template) RenderWithPasskeyScript(w http.ResponseWriter, status int, title i18n.Msg, data any) {
 	t.render(w, status, title, data, false, true)
 }
 
-func (t *Template) render(w http.ResponseWriter, status int, title string, data any, images, passkeys bool) {
+func (t *Template) render(w http.ResponseWriter, status int, title i18n.Msg, data any, images, passkeys bool) {
 	brand := brandOf(w)
 	logo := logoURL(brand.Logo)
+	locale := localeOf(w, brand)
 	var buf bytes.Buffer
 	var script template.HTML
 	if passkeys {
 		script = passkeyScriptTag
 	}
-	if err := t.t.Execute(&buf, frame{Title: title, Name: brand.Title, Logo: logo, Style: template.CSS(style), Script: script, Data: data}); err != nil {
+	if err := t.t[locale].Execute(&buf, frame{Title: i18n.Text(locale, title), Name: brand.Title, Logo: logo, Style: template.CSS(style), Script: script, Data: data}); err != nil {
 		Headers(w)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -201,14 +227,14 @@ func Headers(w http.ResponseWriter) {
 	h.Set("Pragma", "no-cache")
 }
 
-var errorPage = MustParse(`{{define "content"}}<h1>{{.Title}}</h1>
-<p>{{.Message}}</p>{{end}}`)
+var errorPage = MustParse(`{{define "content"}}<h1>{{t .Title}}</h1>
+<p>{{t .Message}}</p>{{end}}`)
 
 // Error shows a page that says what went wrong. It never redirects, so it is
 // what to show when a URL of the request cannot be trusted. The message must
 // not repeat what the request sent.
-func Error(w http.ResponseWriter, status int, title, message string) {
-	errorPage.Render(w, status, title, struct{ Title, Message string }{title, message})
+func Error(w http.ResponseWriter, status int, title, message i18n.Msg) {
+	errorPage.Render(w, status, title, struct{ Title, Message i18n.Msg }{title, message})
 }
 
 // SameOrigin reports whether a POST request comes from a page of Tugra. Browsers

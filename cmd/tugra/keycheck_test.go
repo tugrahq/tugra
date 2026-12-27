@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -81,7 +83,7 @@ func seedSecrets(t *testing.T) string {
 	queue := mail.NewQueue(mail.QueueOptions{Pool: pool, Store: smtp, Box: box, PublicURL: "http://localhost:8080", Logger: discard})
 	err = queue.Enqueue(ctx, mail.Email{
 		Tenant: "acme", User: user.ID, Kind: "test", TTL: time.Hour,
-		Content: mail.Content{Subject: "Hello", Paragraphs: []string{"Hi"}, Action: "Open", Path: "/hello"},
+		Content: mail.Content{Subject: i18n.M("mail.test.subject"), Paragraphs: []i18n.Msg{i18n.M("mail.test.body")}, Action: i18n.M("mail.reset.action"), Path: "/hello"},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -375,7 +377,7 @@ func TestAnAddressOfTheUserIsNotChangedByTheOverride(t *testing.T) {
 	r := newRig(t)
 	if err := r.queue.Enqueue(ctx, mail.Email{
 		Tenant: "acme", User: r.ada.ID, Kind: "test", TTL: time.Hour, Address: "other@example.net",
-		Content: mail.Content{Subject: "Hello", Paragraphs: []string{"Plain."}},
+		Content: mail.Content{Subject: i18n.M("mail.test.subject"), Paragraphs: []i18n.Msg{i18n.M("mail.test.body")}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -388,14 +390,14 @@ func TestAnAddressOfTheUserIsNotChangedByTheOverride(t *testing.T) {
 		t.Errorf("a message without a path has a link: %v", body)
 	}
 	for _, bad := range []mail.Email{
-		{Tenant: "acme", User: r.ada.ID, Kind: "test", TTL: time.Hour, Address: "a b@example.net", Content: mail.Content{Subject: "Hello"}},
+		{Tenant: "acme", User: r.ada.ID, Kind: "test", TTL: time.Hour, Address: "a b@example.net", Content: mail.Content{Subject: i18n.M("mail.test.subject")}},
 	} {
 		if err := r.queue.Enqueue(ctx, bad); !errors.Is(err, mail.ErrNoRecipient) {
 			t.Errorf("%v", err)
 		}
 	}
 	if err := r.queue.Enqueue(ctx, mail.Email{Tenant: "acme", User: r.ada.ID, Kind: "test", TTL: time.Hour,
-		Content: mail.Content{Subject: "Hello", Path: "/x"}}); err == nil {
+		Content: mail.Content{Subject: i18n.M("mail.test.subject"), Path: "/x"}}); err == nil {
 		t.Error("a link without a label was queued")
 	}
 }

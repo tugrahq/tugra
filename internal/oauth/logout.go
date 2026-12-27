@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -28,8 +30,9 @@ const LogoutPath = "/logout"
 
 const (
 	maxLogoutURI = 2048
-	logoutTitle  = "Cannot sign out"
 )
+
+var logoutTitle = i18n.M("logout.cannot")
 
 // LogoutOptions are what the end session endpoint needs. All of them are
 // required.
@@ -61,20 +64,20 @@ func NewLogoutEndpoint(o LogoutOptions) *LogoutEndpoint {
 }
 
 var (
-	confirmPage = page.MustParse(`{{define "content"}}<h1>Sign out</h1>
-<p>Do you want to sign out? You will be signed out of every application that you opened with this sign-in.</p>
+	confirmPage = page.MustParse(`{{define "content"}}<h1>{{t "account.sign_out"}}</h1>
+<p>{{t "logout.question"}}</p>
 <form method="post" action="logout">
 {{if .Client}}<input type="hidden" name="client_id" value="{{.Client}}">
 {{end}}{{if .Redirect}}<input type="hidden" name="post_logout_redirect_uri" value="{{.Redirect}}">
 {{end}}{{if .State}}<input type="hidden" name="state" value="{{.State}}">
 {{end}}<input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit">Sign out</button>
+<button type="submit">{{t "account.sign_out"}}</button>
 </form>
-{{if .Account}}<p class="after"><a href="account">Manage your account instead</a></p>
+{{if .Account}}<p class="after"><a href="account">{{t "logout.manage"}}</a></p>
 {{end}}{{end}}`)
 
-	signedOutPage = page.MustParse(`{{define "content"}}<h1>Signed out</h1>
-<p>You are signed out. You can close this window.</p>{{end}}`)
+	signedOutPage = page.MustParse(`{{define "content"}}<h1>{{t "logout.done_title"}}</h1>
+<p>{{t "logout.done"}}</p>{{end}}`)
 )
 
 // logoutRequest is what the application sent. Nothing in it is trusted yet.
@@ -86,30 +89,30 @@ type logoutRequest struct {
 // user if they are not usable: repeated, too long or with characters that have
 // no place in them. Parameters that Tugra does not use are ignored, as the
 // specification asks.
-func parseLogout(values url.Values) (logoutRequest, string) {
+func parseLogout(values url.Values) (logoutRequest, i18n.Msg) {
 	var req logoutRequest
 	for _, name := range []string{"id_token_hint", "client_id", "post_logout_redirect_uri", "state"} {
 		if len(values[name]) > 1 {
-			return req, "the parameter " + name + " is repeated"
+			return req, i18n.M("logout.repeated", "name", name)
 		}
 	}
 	req.IDTokenHint = values.Get("id_token_hint")
 	if req.IDTokenHint != "" && !tokenText(req.IDTokenHint, maxIDTokenHint) {
-		return req, "the id_token_hint is not valid"
+		return req, i18n.M("logout.bad_hint")
 	}
 	req.ClientID = values.Get("client_id")
 	if req.ClientID != "" && !plainText(req.ClientID, maxClientID) {
-		return req, "the client_id is not valid"
+		return req, i18n.M("logout.bad_client")
 	}
 	req.RedirectURI = values.Get("post_logout_redirect_uri")
 	if req.RedirectURI != "" && !plainText(req.RedirectURI, maxLogoutURI) {
-		return req, "the post_logout_redirect_uri is not valid"
+		return req, i18n.M("logout.bad_redirect")
 	}
 	req.State = values.Get("state")
 	if req.State != "" && !plainText(req.State, maxState) {
-		return req, "the state is not valid"
+		return req, i18n.M("logout.bad_state")
 	}
-	return req, ""
+	return req, nil
 }
 
 // Serve answers GET and POST requests to the endpoint of tenant, whose issuer is
@@ -131,7 +134,7 @@ func (e *LogoutEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, i
 		return
 	}
 	req, problem := parseLogout(values)
-	if problem != "" {
+	if problem != nil {
 		badLogout(w, problem)
 		return
 	}
@@ -145,7 +148,7 @@ func (e *LogoutEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, i
 		hint = logoutHint{}
 	}
 	if known && req.ClientID != "" && req.ClientID != hint.client.ID {
-		badLogout(w, "the client_id is not the one of the id_token_hint")
+		badLogout(w, i18n.M("logout.client_mismatch"))
 		return
 	}
 	client, redirect, ok := e.application(w, r, tenant, req, hint.client, known)
@@ -180,17 +183,17 @@ func (e *LogoutEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, i
 	if redirect != "" {
 		data.Client, data.Redirect, data.State = client.ID, redirect, req.State
 	}
-	confirmPage.Render(w, http.StatusOK, "Sign out", data)
+	confirmPage.Render(w, http.StatusOK, i18n.M("account.sign_out"), data)
 }
 
 // confirmed handles the form of the confirmation page.
 func (e *LogoutEndpoint) confirmed(w http.ResponseWriter, r *http.Request, tenant string, values url.Values) {
 	if !page.SameOrigin(r, e.o.PublicURL) {
-		page.Error(w, http.StatusForbidden, logoutTitle, "The form did not come from this site. Go back to the application and start again.")
+		page.Error(w, http.StatusForbidden, logoutTitle, i18n.M("common.cross_site"))
 		return
 	}
 	req, problem := parseLogout(values)
-	if problem != "" {
+	if problem != nil {
 		badLogout(w, problem)
 		return
 	}
@@ -200,7 +203,7 @@ func (e *LogoutEndpoint) confirmed(w http.ResponseWriter, r *http.Request, tenan
 		return
 	}
 	if !e.csrf.Valid(tenant, bound(current.ID, req.ClientID, req.RedirectURI, req.State), values.Get("csrf")) {
-		page.Error(w, http.StatusForbidden, logoutTitle, "The form has expired. Go back to the application and start again.")
+		page.Error(w, http.StatusForbidden, logoutTitle, i18n.M("common.form_expired_app"))
 		return
 	}
 	// What the page carried was signed, but the client may have changed since.
@@ -228,7 +231,7 @@ func (e *LogoutEndpoint) application(w http.ResponseWriter, r *http.Request, ten
 		var err error
 		client, err = directory.GetClient(r.Context(), e.o.Pool, tenant, req.ClientID)
 		if errors.Is(err, directory.ErrNotFound) || err == nil && client.Disabled {
-			badLogout(w, "the application is not known here")
+			badLogout(w, i18n.M("logout.unknown_app"))
 			return client, "", false
 		}
 		if err != nil {
@@ -243,7 +246,7 @@ func (e *LogoutEndpoint) application(w http.ResponseWriter, r *http.Request, ten
 	// one, never the string of the request.
 	i := slices.Index(client.PostLogoutRedirectURIs, req.RedirectURI)
 	if i < 0 {
-		badLogout(w, "the post_logout_redirect_uri is not registered for the application")
+		badLogout(w, i18n.M("logout.unregistered"))
 		return client, "", false
 	}
 	return client, client.PostLogoutRedirectURIs[i], true
@@ -399,7 +402,7 @@ func bound(browser pgtype.UUID, client, redirect, state string) string {
 // is signed out. The address was matched against the registered ones.
 func finishLogout(w http.ResponseWriter, r *http.Request, redirect, state string) {
 	if redirect == "" {
-		signedOutPage.Render(w, http.StatusOK, "Signed out", nil)
+		signedOutPage.Render(w, http.StatusOK, i18n.M("logout.done_title"), nil)
 		return
 	}
 	// The location is the registered address, then the state: a value of the
@@ -417,11 +420,11 @@ func finishLogout(w http.ResponseWriter, r *http.Request, redirect, state string
 	w.WriteHeader(redirectStatus(r))
 }
 
-func badLogout(w http.ResponseWriter, problem string) {
-	page.Error(w, http.StatusBadRequest, logoutTitle, "The request is not valid: "+problem+". Go back to the application and start again.")
+func badLogout(w http.ResponseWriter, problem i18n.Msg) {
+	page.Error(w, http.StatusBadRequest, logoutTitle, i18n.M("oauth.request_invalid", "reason", problem))
 }
 
 func (e *LogoutEndpoint) fail(w http.ResponseWriter, message, tenant string, err error) {
 	e.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }

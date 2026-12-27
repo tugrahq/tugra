@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -90,64 +92,65 @@ const (
 	stateMandatory = "mandatory" // a factor that the tenant requires
 )
 
-var accountPage = page.MustParse(`{{define "content"}}<h1>Second factor</h1>
-{{if .Message}}<p role="status" id="status">{{.Message}}</p>
-{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
-{{end}}{{if eq .State "off"}}<p>This site does not offer a second factor.</p>
-{{else if eq .State "mandatory"}}<p>You have a second factor, and this site requires it. An administrator can reset it if you lose it.</p>
-{{else if eq .State "proof"}}<p>This site requires a second factor. To set up the first one, you need a code besides your password.</p>
+var accountPage = page.MustParse(`{{define "content"}}<h1>{{t "mfa.title"}}</h1>
+{{if .Message}}<p role="status" id="status">{{t .Message}}</p>
+{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
+{{end}}{{if eq .State "off"}}<p>{{t "mfa.off"}}</p>
+{{else if eq .State "mandatory"}}<p>{{t "mfa.mandatory"}}</p>
+{{else if eq .State "proof"}}<p>{{t "mfa.proof"}}</p>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="send">
-<p>We can send a code to your email address.</p>
-<button type="submit" class="secondary">Send a code by email</button>
+<p>{{t "mfa.send_intro"}}</p>
+<button type="submit" class="secondary">{{t "mfa.send_button"}}</button>
 </form>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="prove">
-<label for="enrolment-code">Enrolment code</label>
+<label for="enrolment-code">{{t "mfa.enrol_code"}}</label>
 <input id="enrolment-code" name="enrolment_code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 \-]*" required{{if .Error}} aria-describedby="error"{{end}}>
-<button type="submit">Continue</button>
+<button type="submit">{{t "common.continue"}}</button>
 </form>
-<p class="muted">If you cannot get email, ask an administrator for a code.</p>
-{{else if eq .State "none"}}<p>You have no second factor. Type your password to set one up with an authenticator app.</p>
+<p class="muted">{{t "mfa.ask_admin"}}</p>
+{{else if eq .State "none"}}<p>{{t "mfa.none"}}</p>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="setup">
-<label for="password">Password</label>
+<label for="password">{{t "common.password"}}</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Error}} aria-describedby="error"{{end}}>
-<button type="submit">Set up</button>
+<button type="submit">{{t "common.set_up"}}</button>
 </form>
-{{else}}<p>You have a second factor. To remove it, type your password and a code of your authenticator app, or a recovery code.</p>
+{{else}}<p>{{t "mfa.enrolled"}}</p>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="remove">
-<label for="password">Password</label>
+<label for="password">{{t "common.password"}}</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Error}} aria-describedby="error"{{end}}>
-<label for="code">Code</label>
+<label for="code">{{t "common.code"}}</label>
 <input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required>
-<button type="submit">Remove</button>
+<button type="submit">{{t "common.remove"}}</button>
 </form>
-{{end}}{{if or (eq .State "enrolled") (eq .State "mandatory")}}<h2>Recovery codes</h2>
-{{if .Codes}}<p>These are your new recovery codes. Each works once, in place of the code of your app. They are shown only now, so keep them somewhere safe, apart from your password. The old codes no longer work.</p>
+{{end}}{{if or (eq .State "enrolled") (eq .State "mandatory")}}<h2>{{t "codes.title"}}</h2>
+{{if .Codes}}<p>{{t "codes.new"}}</p>
 <ul class="codes">{{range .Codes}}<li>{{.}}</li>
 {{end}}</ul>
-{{else}}{{if .Low}}<p class="alert" role="alert">{{if eq .Left 0}}You have no recovery codes.{{else}}You have only {{.Left}} recovery {{if eq .Left 1}}code{{else}}codes{{end}} left.{{end}} Make new ones now.</p>
-{{else}}<p>You have {{.Left}} recovery codes left. Each works once, in place of the code of your app.</p>
-{{end}}<p>New codes void the ones you have. Type your password and a code of your app, or a recovery code.</p>
+{{else}}{{if .Low}}<p class="alert" role="alert">{{if eq .Left 0}}{{t "codes.none"}}{{else}}{{t "codes.low" "count" .Left}}{{end}} {{t "codes.make_new_now"}}</p>
+{{else}}<p>{{t "codes.left" "count" .Left}}</p>
+{{end}}<p>{{t "codes.void"}}</p>
 <form method="post" action="mfa">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="regenerate">
-<label for="regenerate-password">Password</label>
+<label for="regenerate-password">{{t "common.password"}}</label>
 <input id="regenerate-password" name="password" type="password" autocomplete="current-password" required>
-<label for="regenerate-code">Code</label>
+<label for="regenerate-code">{{t "common.code"}}</label>
 <input id="regenerate-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required>
-<button type="submit">Make new recovery codes</button>
+<button type="submit">{{t "codes.make"}}</button>
 </form>
 {{end}}{{end}}{{end}}`)
 
 type accountView struct {
-	CSRF, State, Message, Error string
+	CSRF, State    string
+	Message, Error i18n.Msg
 	// Left is the number of recovery codes, and Low says that the user should
 	// make new ones. Codes are new ones, shown once.
 	Left  int
@@ -159,7 +162,7 @@ type accountView struct {
 func (a *Account) signedIn(w http.ResponseWriter, r *http.Request, tenant string) (sso.Session, directory.User, bool) {
 	s, err := a.o.SSO.FromRequest(r.Context(), r, tenant)
 	if errors.Is(err, sso.ErrNoSession) {
-		page.Error(w, http.StatusUnauthorized, "Sign in first", "Sign in to an application of this site, then open this page again.")
+		page.Error(w, http.StatusUnauthorized, i18n.M("account.sign_in_first"), i18n.M("account.sign_in_first_detail"))
 		return s, directory.User{}, false
 	}
 	var user directory.User
@@ -210,15 +213,15 @@ func (a *Account) Show(w http.ResponseWriter, r *http.Request, tenant, _ string)
 	if !ok {
 		return
 	}
-	a.view(w, r, http.StatusOK, tenant, s, user.ID, "", "")
+	a.view(w, r, http.StatusOK, tenant, s, user.ID, nil, nil)
 }
 
-func (a *Account) view(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string) {
+func (a *Account) view(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem i18n.Msg) {
 	a.viewCodes(w, r, status, tenant, s, user, message, problem, nil)
 }
 
 // viewCodes is view for a page that also shows new recovery codes, once.
-func (a *Account) viewCodes(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string, codes []string) {
+func (a *Account) viewCodes(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem i18n.Msg, codes []string) {
 	state, err := a.state(r.Context(), tenant, s, user)
 	if err != nil {
 		a.serverError(w, "cannot read the second factor", tenant, err)
@@ -232,14 +235,14 @@ func (a *Account) viewCodes(w http.ResponseWriter, r *http.Request, status int, 
 		}
 		v.Low = v.Left <= totp.RecoveryLow
 	}
-	accountPage.Render(w, status, "Second factor", v)
+	accountPage.Render(w, status, i18n.M("mfa.title"), v)
 }
 
 // Submit serves POST: setting up, confirming and removing a factor. Each needs a
 // password, or the code of the new factor, besides the session.
 func (a *Account) Submit(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	if !page.SameOrigin(r, a.o.PublicURL) {
-		page.Error(w, http.StatusForbidden, "Cannot change the second factor", "The form did not come from this site. Open the page again.")
+		page.Error(w, http.StatusForbidden, i18n.M("mfa.cannot_change"), i18n.M("common.cross_site_page"))
 		return
 	}
 	values, ok := readForm(w, r)
@@ -251,7 +254,7 @@ func (a *Account) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		return
 	}
 	if !a.csrf.Valid(tenant, bondOf(s), values.Get("csrf")) {
-		page.Error(w, http.StatusForbidden, "Cannot change the second factor", "The form has expired. Open the page again.")
+		page.Error(w, http.StatusForbidden, i18n.M("mfa.cannot_change"), i18n.M("common.form_expired_page"))
 		return
 	}
 	state, err := a.state(r.Context(), tenant, s, user.ID)
@@ -273,21 +276,21 @@ func (a *Account) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 	case "regenerate":
 		a.regenerate(w, r, tenant, s, user, state, values.Get("password"), values.Get("code"))
 	default:
-		page.Error(w, http.StatusBadRequest, "Cannot change the second factor", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("mfa.cannot_change"), i18n.M("common.form_invalid"))
 	}
 }
 
 // password checks the password of the user again, whatever the session says. It
 // answers and returns false if it is wrong.
 func (a *Account) password(w http.ResponseWriter, r *http.Request, tenant, action string, s sso.Session, user directory.User, secret string) bool {
-	return a.verify(w, r, tenant, action, user, secret, func(status int, problem string) {
-		a.view(w, r, status, tenant, s, user.ID, "", problem)
+	return a.verify(w, r, tenant, action, user, secret, func(status int, problem i18n.Msg) {
+		a.view(w, r, status, tenant, s, user.ID, nil, problem)
 	})
 }
 
 // verify is password for any page: show answers with the page that has the
 // problem.
-func (a *Account) verify(w http.ResponseWriter, r *http.Request, tenant, action string, user directory.User, secret string, show func(status int, problem string)) bool {
+func (a *Account) verify(w http.ResponseWriter, r *http.Request, tenant, action string, user directory.User, secret string, show func(status int, problem i18n.Msg)) bool {
 	login := user.Email
 	if login == "" {
 		login = user.Username
@@ -306,10 +309,10 @@ func (a *Account) verify(w http.ResponseWriter, r *http.Request, tenant, action 
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, action, audit.Failure, user, "rate_limited")
-		show(http.StatusTooManyRequests, "Too many attempts. Wait a while and try again.")
+		show(http.StatusTooManyRequests, i18n.M("common.throttled"))
 	case err == nil || errors.Is(err, signin.ErrBadCredentials):
 		a.record(r, tenant, action, audit.Failure, user, "invalid_credentials")
-		show(http.StatusUnauthorized, "The password is not right.")
+		show(http.StatusUnauthorized, i18n.M("account.password_wrong"))
 	default:
 		a.serverError(w, "cannot check the password", tenant, err)
 	}
@@ -322,20 +325,20 @@ func (a *Account) setup(w http.ResponseWriter, r *http.Request, tenant string, s
 		return
 	}
 	if state != stateNone {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A second factor cannot be set up now.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.cannot_setup"))
 		return
 	}
 	if !a.password(w, r, tenant, "user.mfa_enroll", s, user, secret) {
 		return
 	}
-	a.showNew(w, r, http.StatusOK, tenant, s, user, "")
+	a.showNew(w, r, http.StatusOK, tenant, s, user, nil)
 }
 
 // showNew makes a new secret and shows it.
-func (a *Account) showNew(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user directory.User, message string) {
+func (a *Account) showNew(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user directory.User, message i18n.Msg) {
 	enrolment, err := a.o.Factors.Enroll(r.Context(), tenant, user.ID, signin.Label(r.Context(), a.o.Pool, tenant), signin.Account(user))
 	if errors.Is(err, totp.ErrEnrolled) || errors.Is(err, totp.ErrNoUser) {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A second factor cannot be set up now.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.cannot_setup"))
 		return
 	}
 	if err != nil {
@@ -351,7 +354,7 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 		return
 	}
 	if state != stateNone {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A second factor cannot be set up now.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.cannot_setup"))
 		return
 	}
 	var limited *ratelimit.LimitedError
@@ -374,18 +377,18 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 		if err != nil {
 			a.o.Logger.Error("cannot make recovery codes", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		}
-		a.viewCodes(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is on.", "", codes)
+		a.viewCodes(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("mfa.on"), nil, codes)
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, "user.mfa_enroll", audit.Failure, user, "rate_limited")
-		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, nil, i18n.M("common.throttled"))
 	case errors.Is(err, totp.ErrInvalidCode), errors.Is(err, totp.ErrNoFactor):
 		if errors.Is(err, totp.ErrInvalidCode) {
 			a.record(r, tenant, "user.mfa_enroll", audit.Failure, user, "invalid_code")
 		}
-		a.showNew(w, r, http.StatusUnauthorized, tenant, s, user, "The code is not right. A new key was made, so scan the new code.")
+		a.showNew(w, r, http.StatusUnauthorized, tenant, s, user, i18n.M("mfa.wrong_new_key"))
 	case errors.Is(err, totp.ErrEnrolled):
-		a.view(w, r, http.StatusOK, tenant, s, user.ID, "", "")
+		a.view(w, r, http.StatusOK, tenant, s, user.ID, nil, nil)
 	default:
 		a.serverError(w, "cannot confirm the second factor", tenant, err)
 	}
@@ -393,7 +396,7 @@ func (a *Account) confirm(w http.ResponseWriter, r *http.Request, tenant string,
 
 func (a *Account) remove(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, secret, code string) {
 	if state != stateEnrolled {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "The second factor cannot be removed.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.cannot_remove"))
 		return
 	}
 	if !a.password(w, r, tenant, "user.mfa_remove", s, user, secret) {
@@ -405,14 +408,14 @@ func (a *Account) remove(w http.ResponseWriter, r *http.Request, tenant string, 
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, "user.mfa_remove", audit.Failure, user, "rate_limited")
-		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, nil, i18n.M("common.throttled"))
 		return
 	case errors.Is(err, totp.ErrInvalidCode):
 		a.record(r, tenant, "user.mfa_remove", audit.Failure, user, "invalid_code")
-		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right.")
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, nil, i18n.M("common.code_wrong"))
 		return
 	case errors.Is(err, totp.ErrNoFactor): // removed meanwhile
-		a.view(w, r, http.StatusOK, tenant, s, user.ID, "", "")
+		a.view(w, r, http.StatusOK, tenant, s, user.ID, nil, nil)
 		return
 	default:
 		a.serverError(w, "cannot check a code", tenant, err)
@@ -423,7 +426,7 @@ func (a *Account) remove(w http.ResponseWriter, r *http.Request, tenant string, 
 		return
 	}
 	a.record(r, tenant, "user.mfa_remove", audit.Success, user, "")
-	a.view(w, r, http.StatusOK, tenant, s, user.ID, "The second factor is removed.", "")
+	a.view(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("mfa.removed"), nil)
 }
 
 // regenerate makes new recovery codes, which void the old ones. It needs the
@@ -431,7 +434,7 @@ func (a *Account) remove(w http.ResponseWriter, r *http.Request, tenant string, 
 func (a *Account) regenerate(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, secret, code string) {
 	const action = "user.mfa_recovery_regenerate"
 	if state != stateEnrolled && state != stateMandatory {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "There are no recovery codes without a second factor.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("codes.no_factor"))
 		return
 	}
 	if !a.password(w, r, tenant, action, s, user, secret) {
@@ -443,14 +446,14 @@ func (a *Account) regenerate(w http.ResponseWriter, r *http.Request, tenant stri
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, action, audit.Failure, user, "rate_limited")
-		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, nil, i18n.M("common.throttled"))
 		return
 	case errors.Is(err, totp.ErrInvalidCode):
 		a.record(r, tenant, action, audit.Failure, user, "invalid_code")
-		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right.")
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, nil, i18n.M("common.code_wrong"))
 		return
 	case errors.Is(err, totp.ErrNoFactor): // removed meanwhile
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "There are no recovery codes without a second factor.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("codes.no_factor"))
 		return
 	default:
 		a.serverError(w, "cannot check a code", tenant, err)
@@ -458,7 +461,7 @@ func (a *Account) regenerate(w http.ResponseWriter, r *http.Request, tenant stri
 	}
 	codes, err := a.o.Factors.NewRecoveryCodes(r.Context(), tenant, user.ID)
 	if errors.Is(err, totp.ErrNoFactor) || errors.Is(err, totp.ErrNoUser) {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "There are no recovery codes without a second factor.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("codes.no_factor"))
 		return
 	}
 	if err != nil {
@@ -466,7 +469,7 @@ func (a *Account) regenerate(w http.ResponseWriter, r *http.Request, tenant stri
 		return
 	}
 	a.record(r, tenant, action, audit.Success, user, "")
-	a.viewCodes(w, r, http.StatusOK, tenant, s, user.ID, "New recovery codes are made.", "", codes)
+	a.viewCodes(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("codes.made"), nil, codes)
 }
 
 func (a *Account) record(r *http.Request, tenant, action, outcome string, user directory.User, reason string) {
@@ -483,19 +486,19 @@ func (a *Account) record(r *http.Request, tenant, action, outcome string, user d
 
 func (a *Account) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	a.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }
 
 // needCode answers a set-up that came without the enrolment code.
 func (a *Account) needCode(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User) {
 	a.record(r, tenant, "user.mfa_enroll", audit.Failure, user, "enrolment_code_required")
-	a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "Type the enrolment code first.")
+	a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, nil, i18n.M("mfa.type_enrol_code"))
 }
 
 // send queues a code for the user.
 func (a *Account) send(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state string) {
 	if state != stateProof {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A code is not needed now.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.code_not_needed"))
 		return
 	}
 	err := mail.ErrNotConfigured
@@ -506,14 +509,14 @@ func (a *Account) send(w http.ResponseWriter, r *http.Request, tenant string, s 
 	switch {
 	case err == nil:
 		a.record(r, tenant, "user.mfa_enrol_code_send", audit.Success, user, "")
-		a.view(w, r, http.StatusOK, tenant, s, user.ID, "A code was sent to your email address. It works for 10 minutes.", "")
+		a.view(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("mfa.code_sent"), nil)
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, user, "rate_limited")
-		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, nil, i18n.M("common.throttled"))
 	case errors.Is(err, mail.ErrNotConfigured), errors.Is(err, mail.ErrNoRecipient):
 		a.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, user, "unavailable")
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A code cannot be sent to your email address. Ask an administrator for a code.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.cannot_send"))
 	default:
 		a.serverError(w, "cannot send an enrolment code", tenant, err)
 	}
@@ -523,11 +526,11 @@ func (a *Account) send(w http.ResponseWriter, r *http.Request, tenant string, s 
 // up the factor.
 func (a *Account) prove(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, state, input string) {
 	if state != stateProof {
-		a.view(w, r, http.StatusConflict, tenant, s, user.ID, "", "A code is not needed now.")
+		a.view(w, r, http.StatusConflict, tenant, s, user.ID, nil, i18n.M("mfa.code_not_needed"))
 		return
 	}
 	if a.o.Enrol == nil {
-		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right, or it has expired. Ask for a new one.")
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, nil, i18n.M("mfa.code_expired"))
 		return
 	}
 	source, err := a.o.Enrol.Prove(r.Context(), tenant, user.ID, input, bondOf(s))
@@ -535,14 +538,14 @@ func (a *Account) prove(w http.ResponseWriter, r *http.Request, tenant string, s
 	switch {
 	case err == nil:
 		a.recordProof(r, tenant, audit.Success, user, source, "")
-		a.view(w, r, http.StatusOK, tenant, s, user.ID, "The code is right. Type your password to set up your authenticator app.", "")
+		a.view(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("mfa.code_right"), nil)
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		a.recordProof(r, tenant, audit.Failure, user, "", "rate_limited")
-		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, "", "Too many attempts. Wait a while and try again.")
+		a.view(w, r, http.StatusTooManyRequests, tenant, s, user.ID, nil, i18n.M("common.throttled"))
 	case errors.Is(err, enrolcode.ErrInvalid):
 		a.recordProof(r, tenant, audit.Failure, user, "", "invalid_code")
-		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, "", "The code is not right, or it has expired. Ask for a new one.")
+		a.view(w, r, http.StatusUnauthorized, tenant, s, user.ID, nil, i18n.M("mfa.code_expired"))
 	default:
 		a.serverError(w, "cannot check an enrolment code", tenant, err)
 	}

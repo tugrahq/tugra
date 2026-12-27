@@ -450,6 +450,7 @@ type Tenant struct {
 	PersonalAccessTokenPasswordChange string
 	SuspiciousSignIn                  string
 	ScimEmailVerified                 string
+	DefaultLocale                     string
 }
 
 type TotpFactor struct {
@@ -474,6 +475,7 @@ type User struct {
 	Metadata      []byte
 	EmailVerified bool
 	ExternalID    pgtype.Text
+	Locale        string
 }
 
 type UserIdentity struct {

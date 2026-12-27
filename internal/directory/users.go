@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -102,7 +104,8 @@ func hashPassword(ctx context.Context, tenantID, secret string) (string, error) 
 		minimum = minAdminPassword
 	}
 	if utf8.RuneCountInString(secret) < minimum || len(secret) > maxPasswordBytes {
-		return "", fmt.Errorf("%w: the password needs at least %d characters and at most %d bytes", ErrInvalid, minimum, maxPasswordBytes)
+		return "", explain(i18n.M("reason.password_length", "min", minimum, "max", maxPasswordBytes),
+			fmt.Errorf("%w: the password needs at least %d characters and at most %d bytes", ErrInvalid, minimum, maxPasswordBytes))
 	}
 	return password.Hash(ctx, secret)
 }

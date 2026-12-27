@@ -381,7 +381,7 @@ The lifetimes of refresh tokens are tenant settings: the idle lifetime (14 days 
 
 The tenant setting `token_metadata_claims` (a list of keys, the same name in the configuration file and the management API) names the metadata keys that go into tokens, see [Access token claims](#access-token-claims). `PUT` on the settings replaces all of them, so a request that leaves it out removes the list.
 
-A caller of the management API that does not send the single sign-on settings gets the defaults. The settings `page_title` and `logo` are described in [Branding](#branding).
+A caller of the management API that does not send the single sign-on settings gets the defaults. The settings `page_title` and `logo` are described in [Branding](#branding). The setting `default_locale` is the [default language](guides/languages.md) of the pages and emails, and a request that leaves it out keeps it.
 
 ### Verifying access tokens
 

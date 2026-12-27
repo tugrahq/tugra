@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -22,24 +24,25 @@ import (
 // passkeyGetPage asks the browser for a passkey. The script of the page runs the
 // ceremony and sends the answer in the form. The options are JSON that the
 // server made, with the characters that could end the script escaped.
-var passkeyGetPage = page.MustParse(`{{define "content"}}<h1>{{.Heading}}</h1>
-<p>Your browser will ask you to use a passkey: this device, a phone or a security key. Press the button to start.</p>
-<p class="alert" id="passkey-error" role="alert" hidden>The passkey did not work. You can try again{{if .Back}}, or <a href="{{.Back}}">go back</a>{{end}}.</p>
-<noscript><p class="alert" role="alert">Using a passkey needs JavaScript.{{if .Back}} <a href="{{.Back}}">Go back.</a>{{end}}</p></noscript>
+var passkeyGetPage = page.MustParse(`{{define "content"}}<h1>{{t .Heading}}</h1>
+<p>{{t "passkey.browser_ask_use"}}</p>
+<p class="alert" id="passkey-error" role="alert" hidden>{{t "passkey.failed_retry"}}{{if .Back}} <a href="{{.Back}}">{{t "common.go_back"}}</a>{{end}}</p>
+<noscript><p class="alert" role="alert">{{t "passkey.needs_js"}}{{if .Back}} <a href="{{.Back}}">{{t "common.go_back"}}</a>{{end}}</p></noscript>
 <script type="application/json" id="passkey-options">{{.Options}}</script>
 <form method="post" action="{{.Action}}" id="passkey-form" data-mode="get">
 {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{end}}<input type="hidden" name="response" value="">
-<button type="button" id="passkey-go">Use a passkey</button>
+<button type="button" id="passkey-go">{{t "passkey.use"}}</button>
 </form>{{end}}`)
 
 type passkeyGetView struct {
-	Heading, Action, Back string
-	Fields                []field
-	Options               template.JS
+	Action, Back string
+	Heading      i18n.Msg
+	Fields       []field
+	Options      template.JS
 }
 
-const passkeyRefused = "The passkey did not work. Try again, or use another way to sign in."
+var passkeyRefused = i18n.M("passkey.refused")
 
 // allow counts a start or an answer of a passkey against the limit of the
 // address. It answers and returns false if the limit is reached.
@@ -54,9 +57,9 @@ func allowPasskey(w http.ResponseWriter, r *http.Request, l *ratelimit.Limiter, 
 		return true
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		page.Error(w, http.StatusTooManyRequests, "Too many attempts", "Wait a while and try again.")
+		page.Error(w, http.StatusTooManyRequests, i18n.M("common.too_many_title"), i18n.M("common.wait"))
 	default:
-		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again later.")
+		page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_later"))
 	}
 	return false
 }
@@ -79,8 +82,8 @@ func (s *SecondFactor) passkeyStart(w http.ResponseWriter, r *http.Request, tena
 		s.serverError(w, "cannot start a passkey assertion", tenant, err)
 		return
 	}
-	passkeyGetPage.RenderWithPasskeyScript(w, http.StatusOK, "Use your passkey", passkeyGetView{
-		Heading: "Use your passkey", Action: "mfa", Back: "mfa?" + url.Values{"step": {step}}.Encode(),
+	passkeyGetPage.RenderWithPasskeyScript(w, http.StatusOK, i18n.M("passkey.use_title"), passkeyGetView{
+		Heading: i18n.M("passkey.use_title"), Action: "mfa", Back: "mfa?" + url.Values{"step": {step}}.Encode(),
 		Fields:  []field{{"step", step}, {"csrf", s.csrf.Token(tenant, bound(step))}, {"action", "passkey"}, {"ceremony", ceremony}},
 		Options: template.JS(options),
 	})
@@ -126,8 +129,8 @@ func (p *Pages) startPasskey(w http.ResponseWriter, r *http.Request, tenant, id 
 		p.serverError(w, "cannot start a passkey sign-in", tenant, err)
 		return
 	}
-	passkeyGetPage.RenderWithPasskeyScript(w, http.StatusOK, "Sign in with a passkey", passkeyGetView{
-		Heading: "Sign in with a passkey", Action: "login", Back: "login?" + url.Values{"request": {id}}.Encode(),
+	passkeyGetPage.RenderWithPasskeyScript(w, http.StatusOK, i18n.M("signin.passkey"), passkeyGetView{
+		Heading: i18n.M("signin.passkey"), Action: "login", Back: "login?" + url.Values{"request": {id}}.Encode(),
 		Fields:  []field{{"request", id}, {"csrf", p.csrf.Token(tenant, id)}, {"passkey_finish", "1"}, {"ceremony", ceremony}},
 		Options: template.JS(options),
 	})

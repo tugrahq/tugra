@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/emailverify"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/invitation"
 	"github.com/tugrahq/tugra/internal/keys"
@@ -68,6 +70,7 @@ type discoveryDocument struct {
 	ResponseTypes         []string `json:"response_types_supported,omitempty"`
 	ResponseModes         []string `json:"response_modes_supported,omitempty"`
 	CodeChallengeMethods  []string `json:"code_challenge_methods_supported,omitempty"`
+	UILocales             []string `json:"ui_locales_supported,omitempty"`
 	PromptValues          []string `json:"prompt_values_supported,omitempty"`
 	ClaimTypes            []string `json:"claim_types_supported,omitempty"`
 	// OpenID Connect Back-Channel Logout 1.0, section 2.1.
@@ -110,6 +113,7 @@ func allowOrigin(w http.ResponseWriter, r *http.Request, o Options, logger *slog
 // the system realm.
 func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	publicURL, publicKeys := o.PublicURL, o.PublicKeys
+	secure := strings.HasPrefix(publicURL, "https://")
 	// tenantOnly serves path below the issuer of every tenant.
 	tenantOnly := func(method, path string, serve IssuerHandler) {
 		mux.HandleFunc(method+" /t/{tenant}"+path, func(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +122,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 				http.NotFound(w, r)
 				return
 			}
+			w, r = page.Localized(w, r, secure)
 			serve(w, r, id, publicURL+"/t/"+id)
 		})
 	}
@@ -141,6 +146,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	handle := func(method, path string, serve IssuerHandler) {
 		tenantOnly(method, path, serve)
 		mux.HandleFunc(method+" /system"+path, func(w http.ResponseWriter, r *http.Request) {
+			w, r = page.Localized(w, r, secure)
 			serve(w, r, directory.SystemTenant, publicURL+"/system")
 		})
 	}
@@ -200,6 +206,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			doc.ResponseTypes = []string{"code"}
 			doc.ResponseModes = []string{"query"}
 			doc.CodeChallengeMethods = []string{"S256"}
+			doc.UILocales = i18n.Supported()
 			doc.PromptValues = []string{"none", "login"}
 			doc.ClaimTypes = []string{"normal"}
 			doc.ScopesSupported = slices.Clone(directory.Scopes)

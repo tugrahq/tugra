@@ -18,6 +18,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/maillink"
@@ -105,11 +106,11 @@ func (s *Service) Send(ctx context.Context, tenant string, user directory.User) 
 	return s.o.Queue.Enqueue(ctx, mail.Email{
 		Tenant: tenant, User: user.ID, Kind: purpose, TTL: TTL,
 		Content: mail.Content{
-			Subject:    "Verify your email address",
-			Paragraphs: []string{"Confirm that this email address is yours. The link works once, for 24 hours."},
-			Action:     "Verify email address",
+			Subject:    i18n.M("mail.verify.subject"),
+			Paragraphs: []i18n.Msg{i18n.M("mail.verify.body")},
+			Action:     i18n.M("mail.verify.action"),
 			Path:       path, Query: query,
-			Footnote: "If you did not expect this message, you can ignore it.",
+			Footnote: i18n.M("mail.ignore_unexpected"),
 		},
 	})
 }
@@ -121,27 +122,27 @@ type pageData struct {
 	// or say that it is not theirs.
 	Password bool
 	// Error is a message for the form.
-	Error string
+	Error i18n.Msg
 }
 
 var (
-	confirmPage = page.MustParse(`{{define "content"}}<h1>Verify your email address</h1>
-<p>Confirm that the email address that got the link is yours.</p>
-{{with .Error}}<p role="alert">{{.}}</p>{{end}}
+	confirmPage = page.MustParse(`{{define "content"}}<h1>{{t "verify.title"}}</h1>
+<p>{{t "verify.intro"}}</p>
+{{with .Error}}<p role="alert">{{t .}}</p>{{end}}
 <form method="post" action="verify-email">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-{{if .Password}}<p>An account with this address already has a password. Enter it to keep it, or say that it is not yours.</p>
-<p><label>Password <input type="password" name="password" autocomplete="current-password"></label></p>
-<button type="submit" name="action" value="keep">Verify email address</button>
-<button type="submit" name="action" value="discard">I did not choose a password</button>
-{{else}}<button type="submit">Verify email address</button>{{end}}
+{{if .Password}}<p>{{t "verify.has_password"}}</p>
+<p><label>{{t "common.password"}} <input type="password" name="password" autocomplete="current-password"></label></p>
+<button type="submit" name="action" value="keep">{{t "verify.button"}}</button>
+<button type="submit" name="action" value="discard">{{t "verify.discard"}}</button>
+{{else}}<button type="submit">{{t "verify.button"}}</button>{{end}}
 </form>{{end}}`)
 
-	donePage = page.MustParse(`{{define "content"}}<h1>Email address verified</h1>
-<p>Thank you. You can close this window.</p>{{end}}`)
+	donePage = page.MustParse(`{{define "content"}}<h1>{{t "verify.done_title"}}</h1>
+<p>{{t "verify.done"}}</p>{{end}}`)
 
-	clearedPage = page.MustParse(`{{define "content"}}<h1>Email address verified</h1>
-<p>The old password and the sign-ins of this account were removed. Use the password reset to choose a new password.</p>{{end}}`)
+	clearedPage = page.MustParse(`{{define "content"}}<h1>{{t "verify.done_title"}}</h1>
+<p>{{t "verify.cleared"}}</p>{{end}}`)
 )
 
 // Show serves GET. A link moves its token out of the address first; the page
@@ -160,7 +161,7 @@ func (s *Service) Show(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		s.serverError(w, tenant, err)
 		return
 	}
-	confirmPage.Render(w, http.StatusOK, "Verify your email address", pageData{CSRF: s.csrf.Token(tenant, token), Password: holdsPassword(user)})
+	confirmPage.Render(w, http.StatusOK, i18n.M("verify.title"), pageData{CSRF: s.csrf.Token(tenant, token), Password: holdsPassword(user)})
 }
 
 // pending returns the user that a token that has not been used is for, or
@@ -201,7 +202,7 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 	token := s.links.Token(r, tenant)
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if !page.SameOrigin(r, s.o.PublicURL) || !s.csrf.Valid(tenant, token, r.PostFormValue("csrf")) {
-		page.Error(w, http.StatusForbidden, "Cannot verify the address", "The form is not valid. Open the link in the email again.")
+		page.Error(w, http.StatusForbidden, i18n.M("verify.refused"), i18n.M("maillink.form_invalid"))
 		return
 	}
 	user, err := s.pending(r.Context(), tenant, token)
@@ -219,14 +220,14 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 		var limited *ratelimit.LimitedError
 		switch {
 		case errors.As(err, &limited):
-			page.Error(w, http.StatusTooManyRequests, "Too many tries", "Try again later.")
+			page.Error(w, http.StatusTooManyRequests, i18n.M("common.too_many_tries"), i18n.M("common.try_later"))
 			return
 		case err != nil:
 			s.serverError(w, tenant, err)
 			return
 		case !ok:
-			confirmPage.Render(w, http.StatusUnprocessableEntity, "Verify your email address", pageData{
-				CSRF: s.csrf.Token(tenant, token), Password: true, Error: "The password is not right.",
+			confirmPage.Render(w, http.StatusUnprocessableEntity, i18n.M("verify.title"), pageData{
+				CSRF: s.csrf.Token(tenant, token), Password: true, Error: i18n.M("account.password_wrong"),
 			})
 			return
 		}
@@ -249,10 +250,10 @@ func (s *Service) Submit(w http.ResponseWriter, r *http.Request, tenant, _ strin
 	})
 	s.links.Forget(w, tenant)
 	if outcome == credentialsCleared {
-		clearedPage.Render(w, http.StatusOK, "Email address verified", nil)
+		clearedPage.Render(w, http.StatusOK, i18n.M("verify.done_title"), nil)
 		return
 	}
-	donePage.Render(w, http.StatusOK, "Email address verified", nil)
+	donePage.Render(w, http.StatusOK, i18n.M("verify.done_title"), nil)
 }
 
 // showsPassword counts the try and checks the password.
@@ -311,10 +312,10 @@ func (s *Service) verify(ctx context.Context, tenant, token, proven string) (sub
 
 func (s *Service) invalid(w http.ResponseWriter, tenant string) {
 	s.links.Forget(w, tenant)
-	page.Error(w, http.StatusBadRequest, "Cannot verify the address", "This link is not valid, has expired or was used. Ask for a new one.")
+	page.Error(w, http.StatusBadRequest, i18n.M("verify.refused"), i18n.M("link.invalid"))
 }
 
 func (s *Service) serverError(w http.ResponseWriter, tenant string, err error) {
 	s.o.Logger.Error("cannot verify an email address", "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }

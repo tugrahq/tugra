@@ -26,6 +26,7 @@ import (
 	"github.com/tugrahq/tugra/internal/enrolcode/enrolcodetest"
 	"github.com/tugrahq/tugra/internal/login"
 	"github.com/tugrahq/tugra/internal/onetime"
+	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
@@ -152,6 +153,10 @@ func newFixture(t *testing.T) *fixture {
 		Ready: pool.Ping, PublicURL: publicURL, LoginPage: pages.Show, LoginSubmit: pages.Submit,
 		LoginMFAPage: f.second.Show, LoginMFASubmit: f.second.Submit, AccountMFAPage: f.account.Show, AccountMFASubmit: f.account.Submit,
 		AccountPage: f.account.ShowHome, AccountSubmit: f.account.SubmitHome,
+		Branding: func(ctx context.Context, tenant string) (page.Brand, error) {
+			b, err := directory.GetBranding(ctx, pool, tenant)
+			return page.Brand{Title: b.PageTitle, Logo: b.Logo, DefaultLocale: b.DefaultLocale}, err
+		},
 	}, logger))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/idp"
@@ -47,7 +49,7 @@ var (
 func (e *Endpoint) Metadata(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	name := r.PathValue("provider")
 	if !idpstore.Slug(name) {
-		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("common.no_page"))
 		return
 	}
 	if !e.allow(w, r, tenant, ratelimit.SocialCallback) {
@@ -55,7 +57,7 @@ func (e *Endpoint) Metadata(w http.ResponseWriter, r *http.Request, tenant, issu
 	}
 	stored, err := e.o.Store.Get(r.Context(), tenant, name)
 	if errors.Is(err, directory.ErrNotFound) || (err == nil && stored.SAML == nil) {
-		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("common.no_page"))
 		return
 	}
 	if err != nil {
@@ -141,7 +143,7 @@ func metadataClass(err error) string {
 func (e *Endpoint) ACS(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	name := r.PathValue("provider")
 	if !idpstore.Slug(name) {
-		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("common.no_page"))
 		return
 	}
 	if !e.allow(w, r, tenant, ratelimit.SocialCallback) {

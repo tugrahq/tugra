@@ -29,6 +29,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/sms"
 )
@@ -240,10 +241,14 @@ func (s *Service) Send(ctx context.Context, tenant string, user pgtype.UUID, sou
 	if err != nil {
 		return err
 	}
-	return s.o.Queue.Enqueue(ctx, sms.Text{Tenant: tenant, User: user, Text: message(s.brand(ctx, tenant), code), TTL: TTL})
+	locale, err := dbgen.New(s.o.Pool).MessageLocale(ctx, dbgen.MessageLocaleParams{TenantID: tenant, ID: user})
+	if err != nil {
+		return err
+	}
+	return s.o.Queue.Enqueue(ctx, sms.Text{Tenant: tenant, User: user, Text: message(locale, s.brand(ctx, tenant), code), TTL: TTL})
 }
 
-func message(name, code string) string {
+func message(locale, name, code string) string {
 	var b strings.Builder
 	if name = strings.TrimSpace(name); name != "" {
 		b.WriteString(strings.Map(func(r rune) rune {
@@ -254,7 +259,7 @@ func message(name, code string) string {
 		}, name))
 		b.WriteString(": ")
 	}
-	b.WriteString("your code is " + code + ". It works for 10 minutes. If you did not ask for it, ignore this message.")
+	b.WriteString(i18n.Text(locale, i18n.M("sms.code", "code", code)))
 	return b.String()
 }
 

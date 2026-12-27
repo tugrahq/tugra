@@ -1029,3 +1029,33 @@ func TestNulBytesAndControlCharactersAreRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestTheDefaultLanguageOfATenant(t *testing.T) {
+	f := newFixture(t)
+	get := func() any {
+		t.Helper()
+		return f.expect(t, 200, f.root, "GET", "/tenants/acme/settings", nil).body["default_locale"]
+	}
+	lifetimes := func(locale ...string) map[string]any {
+		body := map[string]any{"refresh_idle_seconds": 3600, "refresh_max_seconds": 86400}
+		if len(locale) > 0 {
+			body["default_locale"] = locale[0]
+		}
+		return body
+	}
+	if got := get(); got != "en" {
+		t.Errorf("default %v", got)
+	}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", lifetimes("tr"))
+	// A request that leaves it out keeps it.
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/settings", lifetimes())
+	if got := get(); got != "tr" {
+		t.Errorf("kept %v", got)
+	}
+	for _, bad := range []string{"xx", "tr-TR", "TR", "en\" onload=\"x"} {
+		f.expectError(t, 400, "invalid_request", f.root, "PUT", "/tenants/acme/settings", lifetimes(bad))
+	}
+	if got := get(); got != "tr" {
+		t.Errorf("after refusals %v", got)
+	}
+}

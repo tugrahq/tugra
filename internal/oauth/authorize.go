@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -86,9 +88,12 @@ func NewAuthorizeEndpoint(o AuthorizeOptions) *AuthorizeEndpoint {
 // every error is a page and nothing is redirected. After that, errors go back
 // to the application.
 func (e *AuthorizeEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
-	values, ok := requestValues(w, r, "Cannot sign in")
+	values, ok := requestValues(w, r, i18n.M("common.cannot_sign_in"))
 	if !ok {
 		return
+	}
+	if r.Method == http.MethodPost {
+		w, r = page.SetUILocales(w, r, values.Get(i18n.ParamName), strings.HasPrefix(issuerURL, "https://"))
 	}
 	client, ok := e.client(w, r, tenant, values)
 	if !ok {
@@ -222,7 +227,7 @@ func (e *AuthorizeEndpoint) resume(w http.ResponseWriter, r *http.Request, tenan
 	values, err := url.ParseQuery(string(data))
 	if err != nil {
 		e.o.Logger.Error("a stored sign-in request cannot be read", "tenant", logsafe.Clean(tenant))
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("saml.bad_request"))
 		return authRequest{}, false
 	}
 	client, err := directory.GetClient(r.Context(), e.o.Pool, tenant, clientID)
@@ -233,7 +238,7 @@ func (e *AuthorizeEndpoint) resume(w http.ResponseWriter, r *http.Request, tenan
 	values.Set("client_id", client.ID)
 	req, perr := parseAuthorize(values, client)
 	if err != nil || client.ID != clientID || (perr != nil && perr.Page) {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The application cannot sign users in any more. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("signin.app_disabled"))
 		return authRequest{}, false
 	}
 	if perr != nil {
@@ -342,12 +347,12 @@ func (e *AuthorizeEndpoint) store(w http.ResponseWriter, r *http.Request, tenant
 func (e *AuthorizeEndpoint) client(w http.ResponseWriter, r *http.Request, tenant string, values url.Values) (directory.Client, bool) {
 	id, ok := single(values, "client_id")
 	if !ok || id == "" || !plainText(id, maxClientID) {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The request does not name the application. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("oauth.no_app"))
 		return directory.Client{}, false
 	}
 	client, err := directory.GetClient(r.Context(), e.o.Pool, tenant, id)
 	if errors.Is(err, directory.ErrNotFound) {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The application is not known here. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("oauth.unknown_app"))
 		return directory.Client{}, false
 	}
 	if err != nil {
@@ -361,7 +366,7 @@ func (e *AuthorizeEndpoint) client(w http.ResponseWriter, r *http.Request, tenan
 // as long as the redirect URI is not trusted, and with a redirect after.
 func (e *AuthorizeEndpoint) refuse(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, err *authError) {
 	if err.Page {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The request is not valid: "+err.Description+". Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("oauth.request_invalid", "reason", err.Reason))
 		return
 	}
 	e.auditFailure(r, tenant, req.ClientID, err.Code)
@@ -373,7 +378,7 @@ func (e *AuthorizeEndpoint) refuse(w http.ResponseWriter, r *http.Request, tenan
 func (e *AuthorizeEndpoint) fail(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, message string, err error) {
 	e.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
 	if req.RedirectURI == "" {
-		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 		return
 	}
 	e.refuse(w, r, tenant, req, &authError{Code: "server_error", Description: "the server could not answer the request"})
@@ -456,8 +461,8 @@ func redirectStatus(r *http.Request) int {
 // requestValues returns the parameters of the request: the query of a GET, and
 // the body of a POST, which is a small URL-encoded form (OpenID Connect Core,
 // section 3.1.2.1). It answers with a page and returns false for anything else.
-func requestValues(w http.ResponseWriter, r *http.Request, title string) (url.Values, bool) {
-	bad := func(status int, message string) (url.Values, bool) {
+func requestValues(w http.ResponseWriter, r *http.Request, title i18n.Msg) (url.Values, bool) {
+	bad := func(status int, message i18n.Msg) (url.Values, bool) {
 		page.Error(w, status, title, message)
 		return nil, false
 	}
@@ -465,19 +470,19 @@ func requestValues(w http.ResponseWriter, r *http.Request, title string) (url.Va
 		return r.URL.Query(), true
 	}
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/x-www-form-urlencoded" {
-		return bad(http.StatusBadRequest, "The request is not valid.")
+		return bad(http.StatusBadRequest, i18n.M("common.request_invalid"))
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAuthorizeForm))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return bad(http.StatusRequestEntityTooLarge, "The request is too large.")
+			return bad(http.StatusRequestEntityTooLarge, i18n.M("common.request_large"))
 		}
-		return bad(http.StatusBadRequest, "The request is not valid.")
+		return bad(http.StatusBadRequest, i18n.M("common.request_invalid"))
 	}
 	values, err := url.ParseQuery(string(body))
 	if err != nil {
-		return bad(http.StatusBadRequest, "The request is not valid.")
+		return bad(http.StatusBadRequest, i18n.M("common.request_invalid"))
 	}
 	return values, true
 }

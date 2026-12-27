@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/netip"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
@@ -113,8 +115,12 @@ func testSMS(c *call) (any, error) {
 	if _, err := c.mail.Limiter.Allow(c.ctx(), ratelimit.SMSTest, c.tenant, caller); err != nil {
 		return nil, err
 	}
+	locale, err := c.defaultLocale()
+	if err != nil {
+		return nil, err
+	}
 	return nil, c.smsSender.Send(c.ctx(), cfg, sms.Message{
-		To: to, Text: "This is a test message from Tugra. The SMS webhook works.", Tenant: c.tenant, RequestID: "test",
+		To: to, Text: i18n.Text(locale, i18n.M("sms.test")), Tenant: c.tenant, RequestID: "test",
 	})
 }
 

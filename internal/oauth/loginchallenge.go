@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -434,7 +436,7 @@ func freshEnough(p pendingLogin, issued, authTime time.Time) bool {
 func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	ctx := r.Context()
 	expired := func() {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid or has expired. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("signin.expired"))
 	}
 	serverError := func(message string, err error) {
 		e.fail(w, r, tenant, authRequest{}, message, err)
@@ -457,7 +459,7 @@ func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request
 	// can finish it, and no other browser can spoil it.
 	cookie, err := r.Cookie(e.o.SSO.Cookies().BindingName(p.CookieID))
 	if err != nil || subtle.ConstantTimeCompare(hashOf(cookie.Value), p.Binding) != 1 {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in was started in another browser. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("login.other_browser"))
 		return
 	}
 	if _, err := e.o.Challenges.Consume(ctx, tenant, verifierPurpose, verifier); errors.Is(err, onetime.ErrInvalid) {

@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -112,30 +114,31 @@ func NewPages(o Options) *Pages {
 	return p
 }
 
-var signInPage = page.MustParse(`{{define "content"}}<h1>Sign in</h1>
-{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+var signInPage = page.MustParse(`{{define "content"}}<h1>{{t "signin.title"}}</h1>
+{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
 {{end}}<form method="post" action="login">
 <input type="hidden" name="request" value="{{.Request}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="login">Email or username</label>
+<label for="login">{{t "signin.login_label"}}</label>
 <input id="login" name="login" type="text" value="{{.Login}}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required{{if not .Login}} autofocus{{end}}>
-<label for="password">Password</label>
+<label for="password">{{t "common.password"}}</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required{{if .Login}} autofocus{{end}}{{if .Error}} aria-describedby="error"{{end}}>
-<button type="submit">Sign in</button>
+<button type="submit">{{t "signin.title"}}</button>
 </form>{{if .Passkey}}
 <form method="post" action="login" class="after-form">
 <input type="hidden" name="request" value="{{.Request}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="passkey_start" value="1">
-<button type="submit" class="secondary">Sign in with a passkey</button>
+<button type="submit" class="secondary">{{t "signin.passkey"}}</button>
 </form>{{end}}{{if .Social}}
-<p class="muted after-form">Or</p>
-<nav aria-label="Other ways to sign in">{{range .Social}}<a class="social" href="{{.Href}}">Continue with {{.Name}}</a>
+<p class="muted after-form">{{t "signin.or"}}</p>
+<nav aria-label="{{t "signin.other_ways"}}">{{range .Social}}<a class="social" href="{{.Href}}">{{t "signin.continue_with" "provider" .Name}}</a>
 {{end}}</nav>{{end}}{{if .Reset}}
-<p class="after"><a href="forgot-password">Forgot your password?</a></p>{{end}}{{end}}`)
+<p class="after"><a href="forgot-password">{{t "signin.forgot"}}</a></p>{{end}}{{end}}`)
 
 type form struct {
-	Request, CSRF, Login, Error string
+	Request, CSRF, Login string
+	Error                i18n.Msg
 	// Reset links to the page that sends a reset link.
 	Reset bool
 	// Passkey shows the button of the sign-in with a passkey.
@@ -170,17 +173,17 @@ func (b Button) Text() string {
 // socialError is the alert of a sign-in with a provider that did not work. It
 // names the provider and nothing else, and only one that the tenant offers: the
 // query is not trusted.
-func (p *Pages) socialError(r *http.Request, tenant string) string {
+func (p *Pages) socialError(r *http.Request, tenant string) i18n.Msg {
 	provider := r.URL.Query().Get("social_error")
 	if provider == "" || p.o.Providers == nil {
-		return ""
+		return nil
 	}
 	for _, b := range p.o.Providers(r.Context(), tenant) {
 		if b.Key == provider {
-			return "Sign-in with " + b.Text() + " did not work. Try again or use another way."
+			return i18n.M("signin.social_failed", "provider", b.Text())
 		}
 	}
-	return ""
+	return nil
 }
 
 // Show serves GET: the form of a request that waits for a sign-in.
@@ -206,7 +209,7 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		return
 	}
 	if !page.SameOrigin(r, p.o.PublicURL) {
-		page.Error(w, http.StatusForbidden, "Cannot sign in", "The form did not come from this site. Go back to the application and start again.")
+		page.Error(w, http.StatusForbidden, i18n.M("common.cannot_sign_in"), i18n.M("common.cross_site"))
 		return
 	}
 	values, ok := readForm(w, r)
@@ -215,7 +218,7 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	}
 	id := values.Get("request")
 	if !p.csrf.Valid(tenant, id, values.Get("csrf")) {
-		page.Error(w, http.StatusForbidden, "Cannot sign in", "The form has expired. Go back to the application and start again.")
+		page.Error(w, http.StatusForbidden, i18n.M("common.cannot_sign_in"), i18n.M("common.form_expired_app"))
 		return
 	}
 	req, err := p.o.Store.Get(r.Context(), tenant, id)
@@ -249,7 +252,7 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		if limited.Started {
 			p.failed(r, tenant, req, "rate_limited")
 		}
-		p.render(w, r, http.StatusTooManyRequests, tenant, id, user, "Too many attempts. Wait a while and try again.")
+		p.render(w, r, http.StatusTooManyRequests, tenant, id, user, i18n.M("common.throttled"))
 		return
 	case errors.Is(err, signin.ErrBadCredentials):
 		p.failed(r, tenant, req, "invalid_credentials")
@@ -296,7 +299,7 @@ func (p *Pages) passed(w http.ResponseWriter, r *http.Request, pass Passed) {
 	p.complete(w, r, pass.Tenant, pass.IssuerURL, pass.Payload, req, account, pass.AMR(session.PasswordAndTOTP), expired)
 }
 
-const wrongMessage = "The email address, username or password is not right."
+var wrongMessage = i18n.M("signin.wrong")
 
 // finish signs the user in and goes on with the request.
 func (p *Pages) finish(w http.ResponseWriter, r *http.Request, tenant, issuerURL, id string, req Request, typed string, account directory.User) {
@@ -361,7 +364,7 @@ func (p *Pages) failed(r *http.Request, tenant string, req Request, reason strin
 	})
 }
 
-func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenant, id, login, message string) {
+func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenant, id, login string, message i18n.Msg) {
 	reset := p.o.ResetAvailable != nil && p.o.ResetAvailable(r.Context(), tenant)
 	var social []socialLink
 	if p.o.Providers != nil {
@@ -369,14 +372,14 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, tenan
 			social = append(social, socialLink{Name: b.Text(), Href: "login/social/" + b.Key + "?" + url.Values{"request": {id}, "origin": {"page"}}.Encode()})
 		}
 	}
-	signInPage.Render(w, status, "Sign in", form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset, Social: social, Passkey: p.o.Passkeys != nil})
+	signInPage.Render(w, status, i18n.M("signin.title"), form{Request: id, CSRF: p.csrf.Token(tenant, id), Login: login, Error: message, Reset: reset, Social: social, Passkey: p.o.Passkeys != nil})
 }
 
 // available answers and returns false if the pages cannot finish a sign-in, so
 // that nobody types a password into a page that goes nowhere.
 func (p *Pages) available(w http.ResponseWriter) bool {
 	if p.o.Continue == nil {
-		page.Error(w, http.StatusNotFound, "Not available", "Sign-in with this page is not available.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_available"), i18n.M("signin.page_unavailable"))
 		return false
 	}
 	return true
@@ -384,33 +387,33 @@ func (p *Pages) available(w http.ResponseWriter) bool {
 
 func (p *Pages) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	p.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }
 
 func expired(w http.ResponseWriter) {
-	page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in request is not valid or has expired. Go back to the application and start again.")
+	page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("signin.expired"))
 }
 
 // readForm answers and returns false unless the body is a small URL-encoded
 // form. Only the body is read: the query string of a POST is not a form field.
 func readForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/x-www-form-urlencoded" {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("common.form_invalid"))
 		return nil, false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxForm))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			page.Error(w, http.StatusRequestEntityTooLarge, "Cannot sign in", "The form is too large.")
+			page.Error(w, http.StatusRequestEntityTooLarge, i18n.M("common.cannot_sign_in"), i18n.M("common.form_large"))
 		} else {
-			page.Error(w, http.StatusBadRequest, "Cannot sign in", "The form is not valid.")
+			page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("common.form_invalid"))
 		}
 		return nil, false
 	}
 	values, err := url.ParseQuery(string(body))
 	if err != nil {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("common.form_invalid"))
 		return nil, false
 	}
 	return values, true

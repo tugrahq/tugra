@@ -15,7 +15,7 @@ const acceptInvitation = `-- name: AcceptInvitation :one
 UPDATE users SET password_hash = $1, state = 'active', email_verified = true, updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND state = 'invited'
   AND sha256(convert_to(email, 'UTF8')) = $4::bytea
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type AcceptInvitationParams struct {
@@ -49,6 +49,7 @@ func (q *Queries) AcceptInvitation(ctx context.Context, arg AcceptInvitationPara
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -159,7 +160,7 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) erro
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (tenant_id, email, username, password_hash, name, metadata, state)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type CreateUserParams struct {
@@ -196,6 +197,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -272,7 +274,7 @@ func (q *Queries) GetTenant(ctx context.Context, id string) (GetTenantRow, error
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id FROM users WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users WHERE tenant_id = $1 AND id = $2
 `
 
 type GetUserParams struct {
@@ -296,12 +298,13 @@ func (q *Queries) GetUser(ctx context.Context, arg GetUserParams) (User, error) 
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
 
 const getUserForUpdate = `-- name: GetUserForUpdate :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetUserForUpdateParams struct {
@@ -325,6 +328,7 @@ func (q *Queries) GetUserForUpdate(ctx context.Context, arg GetUserForUpdatePara
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -555,7 +559,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Lis
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id FROM users
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users
 WHERE tenant_id = $1 AND id > $2 AND state <> 'deleted'
 ORDER BY id LIMIT $3::int
 `
@@ -588,6 +592,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 			&i.Metadata,
 			&i.EmailVerified,
 			&i.ExternalID,
+			&i.Locale,
 		); err != nil {
 			return nil, err
 		}
@@ -679,6 +684,25 @@ func (q *Queries) MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedPa
 	return result.RowsAffected(), nil
 }
 
+const messageLocale = `-- name: MessageLocale :one
+SELECT COALESCE(NULLIF(u.locale, ''), t.default_locale)::text AS locale
+FROM users u JOIN tenants t ON t.id = u.tenant_id
+WHERE u.tenant_id = $1 AND u.id = $2
+`
+
+type MessageLocaleParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// The language of a message to a user: their own, else the default of the tenant.
+func (q *Queries) MessageLocale(ctx context.Context, arg MessageLocaleParams) (string, error) {
+	row := q.db.QueryRow(ctx, messageLocale, arg.TenantID, arg.ID)
+	var locale string
+	err := row.Scan(&locale)
+	return locale, err
+}
+
 const removeAllRoles = `-- name: RemoveAllRoles :exec
 DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2
 `
@@ -715,7 +739,7 @@ const resetUserPassword = `-- name: ResetUserPassword :one
 UPDATE users SET password_hash = $1, email_verified = true, updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND state = 'active'
   AND sha256(convert_to(email, 'UTF8')) = $4::bytea
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type ResetUserPasswordParams struct {
@@ -749,6 +773,7 @@ func (q *Queries) ResetUserPassword(ctx context.Context, arg ResetUserPasswordPa
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -783,7 +808,7 @@ func (q *Queries) RolePermissions(ctx context.Context, arg RolePermissionsParams
 }
 
 const searchUsers = `-- name: SearchUsers :many
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id FROM users
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users
 WHERE tenant_id = $1 AND id > $2 AND state <> 'deleted'
   AND (strpos(lower(COALESCE(email, '')), lower($3::text)) > 0
     OR strpos(lower(COALESCE(username, '')), lower($3::text)) > 0
@@ -829,6 +854,7 @@ func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]Use
 			&i.Metadata,
 			&i.EmailVerified,
 			&i.ExternalID,
+			&i.Locale,
 		); err != nil {
 			return nil, err
 		}
@@ -838,6 +864,23 @@ func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]Use
 		return nil, err
 	}
 	return items, nil
+}
+
+const setUserLocale = `-- name: SetUserLocale :exec
+UPDATE users SET locale = $1 WHERE tenant_id = $2 AND id = $3 AND locale <> $1
+`
+
+type SetUserLocaleParams struct {
+	Locale   string
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// The language of the last sign-in in a browser. It is not a change of the user
+// that others see, so updated_at stays.
+func (q *Queries) SetUserLocale(ctx context.Context, arg SetUserLocaleParams) error {
+	_, err := q.db.Exec(ctx, setUserLocale, arg.Locale, arg.TenantID, arg.ID)
+	return err
 }
 
 const setUserState = `-- name: SetUserState :exec
@@ -877,7 +920,7 @@ func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) (int64, 
 const updateUser = `-- name: UpdateUser :one
 UPDATE users SET email = $3, username = $4, name = $5, metadata = $6, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted'
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type UpdateUserParams struct {
@@ -912,6 +955,7 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }

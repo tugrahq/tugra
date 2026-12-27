@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -61,7 +63,7 @@ func label(provider string, offered []Button) string {
 // it, a user without one needs a sign-in that is recent. It answers and
 // returns false if the proof is missing.
 func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant, action, what string, s sso.Session, user directory.User, secret string) bool {
-	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
+	show := func(status int, problem i18n.Msg) { a.fail(w, r, status, tenant, s, user, problem) }
 	has, err := directory.HasPassword(r.Context(), a.o.Pool, tenant, user.ID)
 	if err != nil {
 		a.serverError(w, "cannot read the account", tenant, err)
@@ -72,7 +74,7 @@ func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant,
 	}
 	if s.Age > RecentAuth {
 		a.record(r, tenant, action, audit.Failure, user, "reauth_required")
-		show(http.StatusUnauthorized, "Sign in again to change your "+what+", then open this page.")
+		show(http.StatusUnauthorized, i18n.M("account.reauth_"+what))
 		return false
 	}
 	return true
@@ -81,7 +83,7 @@ func (a *Account) reauthenticate(w http.ResponseWriter, r *http.Request, tenant,
 // link starts the flow that links an account at a provider.
 func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, s sso.Session, user directory.User, provider, secret string) {
 	const action = "identity.link"
-	if !a.reauthenticate(w, r, tenant, action, "linked accounts", s, user, secret) {
+	if !a.reauthenticate(w, r, tenant, action, "links", s, user, secret) {
 		return
 	}
 	var offered []Button
@@ -94,7 +96,7 @@ func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		return
 	}
 	if !slices.ContainsFunc(offered, func(b Button) bool { return b.Key == provider }) {
-		a.fail(w, r, http.StatusNotFound, tenant, s, user, "This site does not offer that provider.")
+		a.fail(w, r, http.StatusNotFound, tenant, s, user, i18n.M("links.not_offered"))
 		return
 	}
 	a.o.Links.StartLink(w, r, tenant, issuerURL, provider, user, s.ID)
@@ -103,7 +105,7 @@ func (a *Account) link(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 // unlink removes one linked account, unless it is the last way to sign in.
 func (a *Account) unlink(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, raw, secret string) {
 	const action = "identity.unlink"
-	if !a.reauthenticate(w, r, tenant, action, "linked accounts", s, user, secret) {
+	if !a.reauthenticate(w, r, tenant, action, "links", s, user, secret) {
 		return
 	}
 	var id pgtype.UUID
@@ -117,17 +119,17 @@ func (a *Account) unlink(w http.ResponseWriter, r *http.Request, tenant string, 
 		at = slices.IndexFunc(identities, func(i directory.Identity) bool { return i.ID == id })
 	}
 	if at < 0 {
-		a.fail(w, r, http.StatusNotFound, tenant, s, user, "That account is not linked.")
+		a.fail(w, r, http.StatusNotFound, tenant, s, user, i18n.M("links.not_linked"))
 		return
 	}
 	err = directory.UnlinkIdentity(r.Context(), a.o.Pool, tenant, user.ID, id)
 	switch {
 	case errors.Is(err, directory.ErrLastSignInMethod):
 		a.record(r, tenant, action, audit.Failure, user, "last_sign_in_method")
-		a.fail(w, r, http.StatusConflict, tenant, s, user, "That is the last way you can sign in. Link another account first.")
+		a.fail(w, r, http.StatusConflict, tenant, s, user, i18n.M("links.last_way"))
 		return
 	case errors.Is(err, directory.ErrNotFound): // unlinked meanwhile
-		a.fail(w, r, http.StatusNotFound, tenant, s, user, "That account is not linked.")
+		a.fail(w, r, http.StatusNotFound, tenant, s, user, i18n.M("links.not_linked"))
 		return
 	case err != nil:
 		a.serverError(w, "cannot unlink an account", tenant, err)
@@ -139,5 +141,5 @@ func (a *Account) unlink(w http.ResponseWriter, r *http.Request, tenant string, 
 		Target:  audit.Target{Type: "identity", ID: directory.UUIDString(id)},
 		Details: map[string]any{"idp": identities[at].Provider, "user": user.Subject(), "self": true, "via": "account"},
 	})
-	a.home(w, r, http.StatusOK, tenant, s, user.ID, "The account is unlinked.", "")
+	a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("links.unlinked"), nil)
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -81,9 +82,9 @@ func New(o Options) (*Service, error) {
 		Links: links, Tokens: s.tokens, Purpose: directory.PurposePasswordReset, CSRF: page.NewCSRF(o.CSRFKeys...),
 		PublicURL: o.PublicURL, Set: s.reset, Logger: o.Logger,
 		Texts: maillink.PasswordTexts{
-			Title: "Choose a new password", Note: "You are signed out everywhere when the password changes.", Button: "Change password",
-			DoneTitle: "Password changed", Done: "Go back to the application and sign in with your new password.",
-			Refused: "Cannot reset the password", Invalid: "This link is not valid, has expired or was used. Ask for a new one.",
+			Title: i18n.M("reset.title"), Note: i18n.M("reset.note"), Button: i18n.M("account.change_password"),
+			DoneTitle: i18n.M("reset.done_title"), Done: i18n.M("reset.done"),
+			Refused: i18n.M("reset.refused"), Invalid: i18n.M("link.invalid"),
 		},
 	}
 	return s, nil
@@ -192,11 +193,11 @@ func (s *Service) enqueue(ctx context.Context, tenant string, user directory.Use
 	return s.o.Queue.Enqueue(ctx, mail.Email{
 		Tenant: tenant, User: user.ID, Kind: directory.PurposePasswordReset, TTL: TTL,
 		Content: mail.Content{
-			Subject:    "Reset your password",
-			Paragraphs: []string{"Somebody asked for a new password for this email address. The link works once, for one hour."},
-			Action:     "Choose a new password",
+			Subject:    i18n.M("mail.reset.subject"),
+			Paragraphs: []i18n.Msg{i18n.M("mail.reset.body")},
+			Action:     i18n.M("mail.reset.action"),
 			Path:       path, Query: query,
-			Footnote: "If you did not ask for this, you can ignore this message. Your password has not changed.",
+			Footnote: i18n.M("mail.reset.footnote"),
 		},
 	})
 }
@@ -218,16 +219,16 @@ func (s *Service) requested(ctx context.Context, tenant, user, reason string) {
 }
 
 var (
-	requestPage = page.MustParse(`{{define "content"}}<h1>Reset your password</h1>
-{{if .}}<p class="alert" id="error" role="alert">{{.}}</p>
+	requestPage = page.MustParse(`{{define "content"}}<h1>{{t "reset.request_title"}}</h1>
+{{if .}}<p class="alert" id="error" role="alert">{{t .}}</p>
 {{end}}<form method="post" action="forgot-password">
-<label for="email">Email address</label>
+<label for="email">{{t "reset.email_label"}}</label>
 <input id="email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required autofocus{{if .}} aria-describedby="error"{{end}}>
-<button type="submit">Send link</button>
+<button type="submit">{{t "reset.send"}}</button>
 </form>{{end}}`)
 
-	sentPage = page.MustParse(`{{define "content"}}<h1>Check your email</h1>
-<p>If an account has this email address, a link to choose a new password is on its way. It works for one hour.</p>{{end}}`)
+	sentPage = page.MustParse(`{{define "content"}}<h1>{{t "reset.check_title"}}</h1>
+<p>{{t "reset.check"}}</p>{{end}}`)
 )
 
 // ShowRequest serves GET of the page that asks for a link.
@@ -236,14 +237,14 @@ func (s *Service) ShowRequest(w http.ResponseWriter, r *http.Request, tenant, _ 
 		unavailable(w)
 		return
 	}
-	requestPage.Render(w, http.StatusOK, "Reset your password", "")
+	requestPage.Render(w, http.StatusOK, i18n.M("reset.request_title"), i18n.Msg(nil))
 }
 
 // SubmitRequest serves POST of that page. The form belongs to no pending request
 // that a CSRF token could be bound to, so the check of its origin protects it.
 func (s *Service) SubmitRequest(w http.ResponseWriter, r *http.Request, tenant, _ string) {
 	if !page.SameOrigin(r, s.o.PublicURL) {
-		page.Error(w, http.StatusForbidden, "Cannot reset the password", "The form did not come from this site.")
+		page.Error(w, http.StatusForbidden, i18n.M("reset.refused"), i18n.M("reset.cross_site"))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
@@ -252,15 +253,15 @@ func (s *Service) SubmitRequest(w http.ResponseWriter, r *http.Request, tenant, 
 	switch {
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		requestPage.Render(w, http.StatusTooManyRequests, "Reset your password", "Too many attempts. Wait a while and try again.")
+		requestPage.Render(w, http.StatusTooManyRequests, i18n.M("reset.request_title"), i18n.M("common.throttled"))
 	case errors.Is(err, directory.ErrInvalid):
-		requestPage.Render(w, http.StatusBadRequest, "Reset your password", "Enter a valid email address.")
+		requestPage.Render(w, http.StatusBadRequest, i18n.M("reset.request_title"), i18n.M("reset.invalid_email"))
 	case errors.Is(err, mail.ErrNotConfigured):
 		unavailable(w)
 	case err != nil:
 		s.serverError(w, tenant, err)
 	default:
-		sentPage.Render(w, http.StatusOK, "Check your email", nil)
+		sentPage.Render(w, http.StatusOK, i18n.M("reset.check_title"), nil)
 	}
 }
 
@@ -294,9 +295,9 @@ func (s *Service) reset(ctx context.Context, tenant, token, password string) err
 
 func (s *Service) serverError(w http.ResponseWriter, tenant string, err error) {
 	s.o.Logger.Error("cannot reset a password", "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }
 
 func unavailable(w http.ResponseWriter) {
-	page.Error(w, http.StatusNotFound, "Not available", "Resetting a password by email is not available. Ask an administrator.")
+	page.Error(w, http.StatusNotFound, i18n.M("common.not_available"), i18n.M("reset.unavailable"))
 }
