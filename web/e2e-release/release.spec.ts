@@ -90,7 +90,7 @@ test("a plain OpenID Connect client signs a user in with the authorization code 
   await page.goto(`${discovery.authorization_endpoint}?${params}`);
   await page.getByLabel(/email or username/i).fill(need("TUGRA_VERIFY_USER"));
   await page.getByLabel(/password/i).fill(need("TUGRA_VERIFY_USER_PASSWORD"));
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL(/\/cb\?/);
   const back = new URL(page.url());
   expect(back.searchParams.get("state")).toBe(state);
