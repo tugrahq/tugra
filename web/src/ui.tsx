@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Icon } from "./icons";
 import { describeAction, isLocked, type Page } from "./manage";
+import { t } from "./i18n";
 
 /** A message that says what happened. An error is announced at once, a result politely. */
 export function Notice(props: { kind: "error" | "ok"; children: ReactNode }) {
@@ -57,7 +58,7 @@ export function Chip(props: { children: ReactNode }) {
 
 export function Breadcrumb(props: { trail: { label: string; href?: string }[] }) {
   return (
-    <nav aria-label="Breadcrumb" className="crumbs">
+    <nav aria-label={t("common.breadcrumb")} className="crumbs">
       <ol>
         {props.trail.map((item, i) => (
           <li key={i} aria-current={item.href === undefined ? "page" : undefined}>
@@ -220,7 +221,7 @@ export function ConfirmButton(props: { label: string; question: ReactNode; confi
         {props.confirm}
       </button>
       <button type="button" ref={cancel} disabled={working} onClick={close}>
-        Cancel
+        {t("common.cancel")}
       </button>
     </span>
   );
@@ -335,19 +336,19 @@ export function ListFooter(props: { paged: Paged<unknown>; empty: ReactNode }) {
         <p className="error" role="alert">
           {paged.error}{" "}
           <button type="button" className="link" onClick={paged.items.length === 0 ? paged.reload : paged.loadMore}>
-            Try again
+            {t("common.try_again")}
           </button>
         </p>
       )}
       {paged.loading && (
         <p className="muted" role="status">
-          Loading…
+          {t("common.loading")}
         </p>
       )}
       {!paged.loading && paged.error === "" && paged.items.length === 0 && props.empty !== "" && <p className="muted">{props.empty}</p>}
       {!paged.loading && paged.more && (
         <button type="button" onClick={paged.loadMore}>
-          Load more
+          {t("common.load_more")}
         </button>
       )}
     </div>
@@ -360,7 +361,7 @@ export function Gate<T>(props: { state: Loaded<T>; reload: () => void; children:
   if (state.kind === "loading") {
     return (
       <p className="muted" role="status">
-        Loading…
+        {t("common.loading")}
       </p>
     );
   }
@@ -369,7 +370,7 @@ export function Gate<T>(props: { state: Loaded<T>; reload: () => void; children:
       <p className="error" role="alert">
         {state.message}{" "}
         <button type="button" className="link" onClick={props.reload}>
-          Try again
+          {t("common.try_again")}
         </button>
       </p>
     );

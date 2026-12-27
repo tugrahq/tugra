@@ -371,6 +371,10 @@ button.link:hover:not(:disabled) {
   border-top: 1px solid var(--color-hairline);
 }
 
+.side .who > .select {
+  flex: 1 0 100%;
+}
+
 .side .who > button {
   flex: 1 0 100%;
   justify-content: flex-start;

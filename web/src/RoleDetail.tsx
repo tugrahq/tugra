@@ -5,13 +5,14 @@ import { holds } from "./manage";
 import { RoleEditForm } from "./RoleForm";
 import { rolesPath } from "./route";
 import { Breadcrumb, ConfirmButton, Gate, Header, Notice, Section, useAction, useLoad } from "./ui";
+import { t } from "./i18n";
 
 export function RoleDetail(props: { ctx: Context; id: string }) {
   const { ctx, id } = props;
   const { state, reload } = useLoad(() => getRole(ctx.tenant, id), [ctx.tenant, id]);
   return (
     <>
-      <Breadcrumb trail={[{ label: "Roles", href: rolesPath(ctx.tenantParam) }, { label: state.kind === "ready" ? state.data.name || state.data.id : "Role" }]} />
+      <Breadcrumb trail={[{ label: t("common.roles"), href: rolesPath(ctx.tenantParam) }, { label: state.kind === "ready" ? state.data.name || state.data.id : t("common.role") }]} />
       <Gate state={state} reload={reload}>
         {(role) => <Detail ctx={ctx} role={role} reload={reload} />}
       </Gate>
@@ -32,9 +33,9 @@ function Detail(props: { ctx: Context; role: Role; reload: () => void }) {
   if (gone) {
     return (
       <>
-        <Header title="Role deleted" />
+        <Header title={t("common.role_deleted")} />
         <p>
-          The role is removed from its users and clients. <a href={rolesPath(ctx.tenantParam)}>Back to roles</a>
+          {t("roledetail.the_role_is_removed_from")}{" "}<a href={rolesPath(ctx.tenantParam)}>{t("roledetail.back_to_roles")}</a>
         </p>
       </>
     );
@@ -42,32 +43,32 @@ function Detail(props: { ctx: Context; role: Role; reload: () => void }) {
   return (
     <>
       <Header title={role.name !== "" ? role.name : role.id} />
-      {!canWrite && <p className="muted">You can read this role but not change it.</p>}
-      {canWrite && locked && <Notice kind="error">{lockedReason("role")}</Notice>}
+      {!canWrite && <p className="muted">{t("roledetail.you_can_read_this_role")}</p>}
+      {canWrite && locked && <Notice kind="error">{lockedReason(t("access.what_role"))}</Notice>}
       {canWrite && !locked && block !== "" && <Notice kind="error">{block}</Notice>}
       <Section
-        title="Role"
+        title={t("common.role")}
         value={
           <>
             <div>
-              Id <span className="mono">{role.id}</span>
+              {t("common.id")}{" "}<span className="mono">{role.id}</span>
             </div>
-            {role.name !== "" && <div>Name {role.name}</div>}
+            {role.name !== "" && <div>{t("common.name")}{" "}{role.name}</div>}
           </>
         }
         actions={
           editable && !editing ? (
             <button type="button" onClick={() => setEditing(true)}>
-              Edit
+              {t("common.edit")}
             </button>
           ) : undefined
         }
       >
         {editing && <RoleEditForm ctx={ctx} role={role} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} onLocked={() => setLockedNow(true)} />}
       </Section>
-      <Section title="Permissions" value={role.permissions.length === 0 ? "No permissions." : undefined}>
+      <Section title={t("common.permissions")} value={role.permissions.length === 0 ? t("common.no_permissions") : undefined}>
         {role.permissions.length > 0 && (
-          <ul className="rows" aria-label="Permissions">
+          <ul className="rows" aria-label={t("common.permissions")}>
             {role.permissions.map((p) => (
               <li key={p}>
                 <span className="mono">{p}</span>
@@ -78,13 +79,13 @@ function Detail(props: { ctx: Context; role: Role; reload: () => void }) {
       </Section>
       {editable && (
         <Section
-          title="Delete role"
-          value="Takes the role away from every user and client that holds it. This cannot be undone."
+          title={t("common.delete_role")}
+          value={t("roledetail.takes_the_role_away_from")}
           actions={
             <ConfirmButton
-              label="Delete role"
-              question="Delete this role? Its users and clients lose the permissions that only this role gave them."
-              confirm="Delete"
+              label={t("common.delete_role")}
+              question={t("roledetail.delete_this_role_its_users")}
+              confirm={t("common.delete")}
               onConfirm={() => remove.run(() => deleteRole(ctx.tenant, role.id)).then((ok) => { if (ok) setGone(true); return ok; })}
             />
           }

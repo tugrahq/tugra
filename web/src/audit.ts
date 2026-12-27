@@ -5,6 +5,7 @@
 import { send } from "./api";
 import { pageOf, type Page, type Raw } from "./manage";
 import { clientPath, rolePath, screenPath, userPath } from "./route";
+import { formats, t } from "./i18n";
 
 const enc = encodeURIComponent;
 
@@ -142,7 +143,7 @@ const zone = { year: "numeric", month: "short", day: "numeric", hour: "2-digit",
 /** A time with its time zone, in the zone of the browser. The text as it came if it is not a time. */
 export function formatEventTime(value: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(undefined, zone);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(formats, zone);
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -163,12 +164,12 @@ export function fromLocalInput(value: string): string {
 /** Why a set of filters cannot be sent, or an empty string. */
 export function filterProblem(f: Filters, typedFrom: string, typedTo: string): string {
   if ((typedFrom !== "" && f.from === "") || (typedTo !== "" && f.to === "")) {
-    return "A time is not valid. Enter a date and a time from 1970 on.";
+    return t("audit.a_time_is_not_valid");
   }
-  if (f.from !== "" && !validTime(f.from)) return "The start time is not valid. Enter a date and a time from 1970 on.";
-  if (f.to !== "" && !validTime(f.to)) return "The end time is not valid. Enter a date and a time from 1970 on.";
+  if (f.from !== "" && !validTime(f.from)) return t("audit.the_start_time_is_not");
+  if (f.to !== "" && !validTime(f.to)) return t("audit.the_end_time_is_not");
   if (f.from !== "" && f.to !== "" && new Date(f.from).getTime() >= new Date(f.to).getTime()) {
-    return "The start time must be before the end time. Change one of them.";
+    return t("audit.the_start_time_must_be");
   }
   return "";
 }

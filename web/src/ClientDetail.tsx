@@ -24,6 +24,7 @@ import type { Context } from "./context";
 import { holds } from "./manage";
 import { clientsPath } from "./route";
 import { Breadcrumb, ConfirmButton, Gate, Header, Notice, Section, Select, Status, useAction, useLoad } from "./ui";
+import { t, tx } from "./i18n";
 
 interface Loaded {
   client: Client;
@@ -43,7 +44,7 @@ export function ClientDetail(props: { ctx: Context; id: string }) {
   const { state, reload } = useLoad(() => load(ctx.tenant, id), [ctx.tenant, id]);
   return (
     <>
-      <Breadcrumb trail={[{ label: "Clients", href: clientsPath(ctx.tenantParam) }, { label: state.kind === "ready" ? state.data.client.name || state.data.client.id : "Client" }]} />
+      <Breadcrumb trail={[{ label: t("common.clients"), href: clientsPath(ctx.tenantParam) }, { label: state.kind === "ready" ? state.data.client.name || state.data.client.id : t("common.client") }]} />
       <Gate state={state} reload={reload}>
         {(data) => <Detail ctx={ctx} data={data} reload={reload} />}
       </Gate>
@@ -64,9 +65,9 @@ function Detail(props: { ctx: Context; data: Loaded; reload: () => void }) {
   if (gone) {
     return (
       <>
-        <Header title="Client deleted" />
+        <Header title={t("common.client_deleted")} />
         <p>
-          The client, its secrets and its roles are removed. <a href={clientsPath(ctx.tenantParam)}>Back to clients</a>
+          {t("clientdetail.the_client_its_secrets_and")}{" "}<a href={clientsPath(ctx.tenantParam)}>{t("clientdetail.back_to_clients")}</a>
         </p>
       </>
     );
@@ -74,12 +75,12 @@ function Detail(props: { ctx: Context; data: Loaded; reload: () => void }) {
   return (
     <>
       <Header title={client.name !== "" ? client.name : client.id} />
-      {!canWrite && <p className="muted">You can read this client but not change it.</p>}
-      {canWrite && locked && <Notice kind="error">{lockedReason("client")}</Notice>}
+      {!canWrite && <p className="muted">{t("clientdetail.you_can_read_this_client")}</p>}
+      {canWrite && locked && <Notice kind="error">{lockedReason(t("access.what_client"))}</Notice>}
       {canWrite && !locked && block !== "" && <Notice kind="error">{block}</Notice>}
       {loginFor.length > 0 && (
         <p className="muted">
-          This client completes the sign-in of {loginFor.length === 1 ? "another client" : "other clients"}: <span className="mono">{loginFor.join(", ")}</span>. It cannot be deleted or made public while they name it.
+          {tx("clientdetail.completes_sign_in", { count: loginFor.length }, { clients: <span key="clients" className="mono">{loginFor.join(", ")}</span> })}
         </p>
       )}
       <SettingsSection ctx={ctx} client={client} editable={editable} onChanged={reload} onLocked={onLocked} />
@@ -122,36 +123,36 @@ function SettingsSection(props: SectionProps & { onChanged: () => void }) {
   const summary = (
     <>
       <div>
-        Id <span className="mono">{c.id}</span>
-        {c.name !== "" && <> · {c.name}</>} · {c.public ? "Public client, PKCE required" : "Confidential client"}
+        {t("common.id")}{" "}<span className="mono">{c.id}</span>
+        {c.name !== "" && <> · {c.name}</>} · {c.public ? t("clientdetail.public_client_pkce_required") : t("common.confidential_client")}
       </div>
-      <Values label="Grants:" values={c.grants} empty="none." />
-      <Values label="Scopes:" values={c.scopes} empty="none, so the client can request no scope." />
-      <Values label="Redirect URIs:" values={c.redirectUris} empty="none." />
-      <Values label="Post-logout redirect URIs:" values={c.postLogoutRedirectUris} empty="none." />
+      <Values label={t("common.grants")} values={c.grants} empty={t("common.none")} />
+      <Values label={t("common.scopes")} values={c.scopes} empty={t("clientdetail.none_so_the_client_can")} />
+      <Values label={t("common.redirect_uris")} values={c.redirectUris} empty={t("common.none")} />
+      <Values label={t("clientdetail.post_logout_redirect_uris")} values={c.postLogoutRedirectUris} empty={t("common.none")} />
       {c.backchannelLogoutUri !== "" && (
         <div>
-          Back-channel logout URI <span className="mono">{c.backchannelLogoutUri}</span>
-          {c.backchannelLogoutSessionRequired && <>, session id required</>}
+          {t("clientdetail.back_channel_logout_uri")}{" "}<span className="mono">{c.backchannelLogoutUri}</span>
+          {c.backchannelLogoutSessionRequired && <>{t("clientdetail.session_id_required")}</>}
         </div>
       )}
-      <div>Audience {c.audience !== "" ? <span className="mono">{c.audience}</span> : "is the client id"}</div>
+      <div>{t("common.audience")}{" "}{c.audience !== "" ? <span className="mono">{c.audience}</span> : t("clientdetail.is_the_client_id")}</div>
       {c.loginUrl !== "" && (
         <div>
-          Login URL <span className="mono">{c.loginUrl}</span>, login client <span className="mono">{c.loginClient}</span>
+          {t("common.login_url")}{" "}<span className="mono">{c.loginUrl}</span>, {t("clientdetail.login_client")}{" "}<span className="mono">{c.loginClient}</span>
         </div>
       )}
-      <div>{c.managementApi ? "May request tokens for the management API." : "No access to the management API."}</div>
+      <div>{c.managementApi ? t("clientdetail.may_request_tokens_for_the") : t("clientdetail.no_access_to_the_management")}</div>
     </>
   );
   return (
     <Section
-      title="Settings"
+      title={t("common.settings")}
       value={summary}
       actions={
         editable && !editing ? (
           <button type="button" onClick={() => setEditing(true)}>
-            Edit
+            {t("common.edit")}
           </button>
         ) : undefined
       }
@@ -161,7 +162,7 @@ function SettingsSection(props: SectionProps & { onChanged: () => void }) {
           ctx={ctx}
           mode="edit"
           initial={formOf(c)}
-          submit="Save"
+          submit={t("common.save")}
           busy={action.busy}
           error={action.error}
           onCancel={() => setEditing(false)}
@@ -185,16 +186,16 @@ function StatusSection(props: SectionProps & { onChanged: () => void }) {
   const flip = (disabled: boolean) => action.run(async () => void (await saveClient(ctx.tenant, c.id, { ...formOf(c), disabled }))).then((ok) => { if (ok) props.onChanged(); return ok; });
   return (
     <Section
-      title="Status"
-      value={<Status tone={c.disabled ? "off" : "ok"}>{c.disabled ? "Disabled" : "Enabled"}</Status>}
+      title={t("common.status")}
+      value={<Status tone={c.disabled ? "off" : "ok"}>{c.disabled ? t("common.disabled") : t("common.enabled")}</Status>}
       actions={
         editable ? (
           c.disabled ? (
             <button type="button" disabled={action.busy} onClick={() => void flip(false)}>
-              Enable
+              {t("common.enable")}
             </button>
           ) : (
-            <ConfirmButton label="Disable" question="Disable this client? It can no longer sign anyone in or get tokens." confirm="Disable" onConfirm={() => flip(true)} />
+            <ConfirmButton label={t("common.disable")} question={t("clientdetail.disable_this_client_it_can")} confirm={t("common.disable")} onConfirm={() => flip(true)} />
           )
         ) : undefined
       }
@@ -224,24 +225,24 @@ export function SecretOnce(props: { secret: NewSecret; onDone: () => void }) {
     );
   };
   return (
-    <div className="once" role="group" aria-label={`New secret for slot ${props.secret.slot}`}>
+    <div className="once" role="group" aria-label={t("clientdetail.new_secret_for_slot", { slot: props.secret.slot })}>
       <p>
-        <strong>New secret, slot {props.secret.slot}.</strong> You will not see this again. Copy it now and keep it safe. Tugra stores only a hash of it.
+        <strong>{t("clientdetail.new_secret_slot", { slot: props.secret.slot })}</strong>{" "}{t("clientdetail.you_will_not_see_this")}
       </p>
       <div className="inline-form">
         <label htmlFor="new-secret" className="visually-hidden">
-          New client secret
+          {t("clientdetail.new_client_secret")}
         </label>
         <input id="new-secret" ref={input} className="mono" readOnly autoComplete="off" spellCheck={false} value={props.secret.secret} onFocus={(e) => e.currentTarget.select()} />
         <button type="button" onClick={copy}>
-          Copy
+          {t("common.copy")}
         </button>
         <button type="button" onClick={props.onDone}>
-          I have copied it
+          {t("clientdetail.i_have_copied_it")}
         </button>
       </div>
-      {copied === "yes" && <Notice kind="ok">Copied.</Notice>}
-      {copied === "no" && <Notice kind="error">The browser did not copy it. Select the text and copy it yourself.</Notice>}
+      {copied === "yes" && <Notice kind="ok">{t("common.copied")}</Notice>}
+      {copied === "no" && <Notice kind="error">{t("clientdetail.the_browser_did_not_copy")}</Notice>}
     </div>
   );
 }
@@ -260,8 +261,8 @@ function SecretsSection(props: SectionProps) {
   }, []);
   return (
     <Section
-      title="Secrets"
-      value="A client has at most two secrets, so one can replace the other without a stop. Tugra does not list them and cannot show one again."
+      title={t("common.secrets")}
+      value={t("clientdetail.a_client_has_at_most")}
       actions={
         editable ? (
           <button
@@ -272,7 +273,7 @@ function SecretsSection(props: SectionProps) {
               void action.run(async () => setShown(await addSecret(ctx.tenant, c.id)));
             }}
           >
-            Add secret
+            {t("common.add_secret")}
           </button>
         ) : undefined
       }
@@ -281,18 +282,18 @@ function SecretsSection(props: SectionProps) {
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       {removed !== "" && <Notice kind="ok">{removed}</Notice>}
       {editable && (
-        <ul className="rows" aria-label="Remove a secret">
+        <ul className="rows" aria-label={t("clientdetail.remove_a_secret")}>
           {([1, 2] as const).map((slot) => (
             <li key={slot}>
-              <span>Slot {slot}</span>
+              <span>{t("common.slot")}{" "}{slot}</span>
               <ConfirmButton
-                label={`Remove slot ${slot}`}
-                question={`Remove the secret in slot ${slot}? Applications that use it can no longer sign in as this client.`}
-                confirm="Remove"
+                label={t("clientdetail.remove_slot", { slot })}
+                question={t("clientdetail.remove_secret_question", { slot })}
+                confirm={t("common.remove")}
                 onConfirm={() => {
                   setRemoved("");
                   return action.run(() => removeSecret(ctx.tenant, c.id, slot)).then((ok) => {
-                    if (ok) setRemoved(`The secret in slot ${slot} is removed.`);
+                    if (ok) setRemoved(t("clientdetail.secret_removed", { slot }));
                     return ok;
                   });
                 }}
@@ -314,15 +315,15 @@ function RolesSection(props: SectionProps & { roles: Role[] | null; onChanged: (
   const role = options !== null ? pick : typed.trim();
   const blocked = (id: string) => !ctx.caller.system && (roles?.find((r) => r.id === id)?.permissions.some(isManagement) ?? false);
   return (
-    <Section title="Roles" value={c.roles.length === 0 ? "No roles." : undefined}>
+    <Section title={t("common.roles")} value={c.roles.length === 0 ? t("common.no_roles") : undefined}>
       {c.roles.length > 0 && (
-        <ul className="rows" aria-label="Roles">
+        <ul className="rows" aria-label={t("common.roles")}>
           {c.roles.map((r) => (
             <li key={r}>
               <span className="mono">{r}</span>
               {editable && !blocked(r) && (
-                <button type="button" disabled={action.busy} aria-label={`Remove role ${r}`} onClick={() => void action.run(() => takeClientRole(ctx.tenant, c.id, r)).then((ok) => ok && props.onChanged())}>
-                  Remove
+                <button type="button" disabled={action.busy} aria-label={t("common.remove_role", { role: r })} onClick={() => void action.run(() => takeClientRole(ctx.tenant, c.id, r)).then((ok) => ok && props.onChanged())}>
+                  {t("common.remove")}
                 </button>
               )}
             </li>
@@ -347,10 +348,10 @@ function RolesSection(props: SectionProps & { roles: Role[] | null; onChanged: (
           {options !== null ? (
             <>
               <label htmlFor="add-client-role" className="visually-hidden">
-                Role to add
+                {t("clientdetail.role_to_add")}
               </label>
               <Select id="add-client-role" value={pick} onChange={(e) => setPick(e.target.value)}>
-                <option value="">Choose a role</option>
+                <option value="">{t("clientdetail.choose_a_role")}</option>
                 {options.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name !== "" ? `${r.name} (${r.id})` : r.id}
@@ -361,17 +362,17 @@ function RolesSection(props: SectionProps & { roles: Role[] | null; onChanged: (
           ) : (
             <>
               <label htmlFor="add-client-role" className="visually-hidden">
-                Role id to add
+                {t("clientdetail.role_id_to_add")}
               </label>
-              <input id="add-client-role" placeholder="Role id" value={typed} onChange={(e) => setTyped(e.target.value)} />
+              <input id="add-client-role" placeholder={t("common.role_id")} value={typed} onChange={(e) => setTyped(e.target.value)} />
             </>
           )}
           <button type="submit" disabled={action.busy || role === ""}>
-            Add role
+            {t("common.add_role")}
           </button>
         </form>
       )}
-      {editable && !ctx.caller.system && <p className="muted">A role with a management permission can only be given to a client by a system administrator.</p>}
+      {editable && !ctx.caller.system && <p className="muted">{t("clientdetail.a_role_with_a_management")}</p>}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
     </Section>
   );
@@ -382,20 +383,20 @@ function DeleteSection(props: { ctx: Context; client: Client; blocked: boolean; 
   const action = useAction(props.onLocked);
   return (
     <Section
-      title="Delete client"
-      value="Removes the client, its secrets and its roles. Applications that use it stop working. This cannot be undone."
+      title={t("common.delete_client")}
+      value={t("clientdetail.removes_the_client_its_secrets")}
       actions={
         props.blocked ? undefined : (
           <ConfirmButton
-            label="Delete client"
-            question="Delete this client for good? Its secrets stop working at once."
-            confirm="Delete"
+            label={t("common.delete_client")}
+            question={t("clientdetail.delete_this_client_for_good")}
+            confirm={t("common.delete")}
             onConfirm={() => action.run(() => deleteClient(ctx.tenant, c.id)).then((ok) => { if (ok) props.onDeleted(); return ok; })}
           />
         )
       }
     >
-      {props.blocked && <p className="muted">Another client names this one as its login client. Remove that setting first.</p>}
+      {props.blocked && <p className="muted">{t("clientdetail.another_client_names_this_one_text")}</p>}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
     </Section>
   );

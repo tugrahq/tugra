@@ -3,6 +3,7 @@ import { currentSession, whenSignedOut, type Session } from "./api";
 import { rememberRealm, rememberedRealm, parse, signInPath } from "./route";
 import { Shell } from "./Shell";
 import { SignIn } from "./SignIn";
+import { t } from "./i18n";
 
 type State = { kind: "loading" } | { kind: "out" } | { kind: "in"; session: Session };
 
@@ -20,7 +21,7 @@ export function App() {
   }, []);
 
   if (state.kind === "loading") {
-    return <p className="muted" role="status">Loading…</p>;
+    return <p className="muted" role="status">{t("common.loading")}</p>;
   }
   if (state.kind === "in") {
     const active = route.kind === "screen" ? route.path : "";

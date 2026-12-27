@@ -86,6 +86,7 @@ test("a change puts the settings as they are under it, so no other field changes
     personal_access_token_password_change: "revoke",
     suspicious_sign_in: "off",
     scim_email_verified: "off",
+    default_locale: "en",
     token_metadata_claims: ["plan", "team"],
     page_title: "New",
     logo: stored.logo,

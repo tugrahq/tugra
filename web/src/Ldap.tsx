@@ -13,6 +13,7 @@ import {
   type LdapForm,
 } from "./ldap";
 import { ConfirmButton, Check, Field, Gate, Notice, Section, Status, useAction, useLoad } from "./ui";
+import { t } from "./i18n";
 
 export function LdapView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
@@ -27,20 +28,20 @@ export function LdapSections(props: { ctx: Context; ldap: Ldap | null; canWrite:
   return (
     <>
       <Section
-        title="LDAP or Active Directory"
+        title={t("ldap.ldap_or_active_directory")}
         value={ldap === null ? <NoServer /> : <ServerValue ldap={ldap} />}
         actions={
           <>
             {canWrite && !editing && (
-              <button type="button" aria-label={ldap === null ? "Set up LDAP" : "Edit LDAP"} onClick={() => setEditing(true)}>
-                {ldap === null ? "Set up" : "Edit"}
+              <button type="button" aria-label={ldap === null ? t("ldap.set_up_ldap") : t("common.edit_ldap")} onClick={() => setEditing(true)}>
+                {ldap === null ? t("common.set_up") : t("common.edit")}
               </button>
             )}
             {canWrite && ldap !== null && !editing && (
               <ConfirmButton
-                label="Remove"
-                question="Remove the LDAP settings of this tenant? People who sign in only through the directory can then not sign in."
-                confirm="Remove"
+                label={t("common.remove")}
+                question={t("ldap.remove_the_ldap_settings_of")}
+                confirm={t("common.remove")}
                 onConfirm={() => remove.run(() => removeLdap(ctx.tenant)).then((ok) => { if (ok) props.reload(); return ok; })}
               />
             )}
@@ -68,9 +69,9 @@ export function LdapSections(props: { ctx: Context; ldap: Ldap | null; canWrite:
 function NoServer() {
   return (
     <>
-      No directory is set up. People sign in with a local password or another provider.{" "}
+      {t("ldap.no_directory_is_set_up")}{" "}
       <a href={ldapGuideUrl} target="_blank" rel="noreferrer">
-        Read the guide
+        {t("ldap.read_the_guide")}
       </a>
       .
     </>
@@ -82,14 +83,14 @@ function ServerValue(props: { ldap: Ldap }) {
   return (
     <>
       <div>
-        <span className="mono">{ldap.url}</span> <Status tone={ldap.enabled ? "ok" : "off"}>{ldap.enabled ? "On" : "Off"}</Status>
+        <span className="mono">{ldap.url}</span> <Status tone={ldap.enabled ? "ok" : "off"}>{ldap.enabled ? t("common.on") : t("common.off")}</Status>
       </div>
       <div>
-        Bind account: <span className="mono">{ldap.bindDn}</span>
+        {t("common.bind_account")}{" "}<span className="mono">{ldap.bindDn}</span>
       </div>
-      <Status tone={ldap.bindPasswordSet ? "ok" : "warn"}>{ldap.bindPasswordSet ? "Password stored" : "No password stored"}</Status>
+      <Status tone={ldap.bindPasswordSet ? "ok" : "warn"}>{ldap.bindPasswordSet ? t("common.password_stored") : t("ldap.no_password_stored")}</Status>
       <div>
-        Search: <span className="mono">{ldap.userBase}</span> with <span className="mono">{ldap.userFilter}</span>
+        {t("common.search")}{" "}<span className="mono">{ldap.userBase}</span>{" "}{t("common.with")}{" "}<span className="mono">{ldap.userFilter}</span>
       </div>
     </>
   );
@@ -109,64 +110,64 @@ export function LdapFormView(props: { ctx: Context; stored: Ldap | null; onCance
         void action.run(async () => void (await saveLdap(ctx.tenant, f))).then((ok) => ok && props.onSaved());
       }}
     >
-      <Check id="ldap-enabled" label="Sign people in with this directory" checked={f.enabled} onChange={(on) => set({ enabled: on })} />
-      <Field label="Server address" id="ldap-url" help="ldaps://host:636, or ldap://host:389, which is upgraded with StartTLS before anything is sent. A server in a private network needs an entry by the operator of Tugra.">
+      <Check id="ldap-enabled" label={t("ldap.sign_people_in_with_this")} checked={f.enabled} onChange={(on) => set({ enabled: on })} />
+      <Field label={t("common.server_address")} id="ldap-url" help={t("ldap.ldaps_host_636_or_ldap")}>
         <input id="ldap-url" required autoComplete="off" value={f.url} onChange={(e) => set({ url: e.target.value })} />
       </Field>
-      <Field label="Authority certificate (optional)" id="ldap-ca" help="PEM of the authority of your company, if the server certificate is not signed by a public one. TLS is always verified.">
+      <Field label={t("ldap.authority_certificate_optional")} id="ldap-ca" help={t("ldap.pem_of_the_authority_of")}>
         <textarea id="ldap-ca" rows={4} spellCheck={false} value={f.caCert} onChange={(e) => set({ caCert: e.target.value })} />
       </Field>
-      <Field label="Bind account (DN)" id="ldap-bind-dn" help="The account that searches for people. It needs read access and no more.">
+      <Field label={t("ldap.bind_account_dn")} id="ldap-bind-dn" help={t("ldap.the_account_that_searches_for")}>
         <input id="ldap-bind-dn" required autoComplete="off" value={f.bindDn} onChange={(e) => set({ bindDn: e.target.value })} />
       </Field>
       <Field
-        label="Bind password"
+        label={t("common.bind_password")}
         id="ldap-bind-password"
-        help={stored !== null && stored.bindPasswordSet ? "A password is stored and is never shown. Leave this empty to keep it. It is kept only if the address and the bind account stay as they are." : "No password is stored. It is never shown after you save it."}
+        help={stored !== null && stored.bindPasswordSet ? t("ldap.a_password_is_stored_and") : t("ldap.no_password_is_stored_it")}
       >
         <input id="ldap-bind-password" type="password" autoComplete="new-password" value={f.bindPassword} onChange={(e) => set({ bindPassword: e.target.value })} />
       </Field>
-      {needed && <p className="error" role="alert">Enter the password again. The stored password is not sent to a changed address or bind account.</p>}
-      <Field label="User base" id="ldap-base" help="Where the search starts, such as ou=people,dc=example,dc=com. The whole subtree is searched.">
+      {needed && <p className="error" role="alert">{t("ldap.enter_the_password_again_the")}</p>}
+      <Field label={t("common.user_base")} id="ldap-base" help={t("ldap.where_the_search_starts_such")}>
         <input id="ldap-base" required autoComplete="off" value={f.userBase} onChange={(e) => set({ userBase: e.target.value })} />
       </Field>
-      <Field label="User filter" id="ldap-filter" help="{login} is where the login that the person types goes, escaped. For Active Directory: (&(objectClass=user)(sAMAccountName={login})). The search has to find exactly one entry.">
+      <Field label={t("common.user_filter")} id="ldap-filter" help={t("ldap.login_is_where_the_login")}>
         <input id="ldap-filter" required autoComplete="off" spellCheck={false} value={f.userFilter} onChange={(e) => set({ userFilter: e.target.value })} />
       </Field>
-      <Field label="Group filter (optional)" id="ldap-group" help="A second filter that the entry has to match too, such as (memberOf=cn=tugra,ou=groups,dc=example,dc=com).">
+      <Field label={t("ldap.group_filter_optional")} id="ldap-group" help={t("ldap.a_second_filter_that_the")}>
         <input id="ldap-group" autoComplete="off" spellCheck={false} value={f.groupFilter} onChange={(e) => set({ groupFilter: e.target.value })} />
       </Field>
-      <Field label="Address attribute" id="ldap-mail">
+      <Field label={t("common.address_attribute")} id="ldap-mail">
         <input id="ldap-mail" autoComplete="off" value={f.mailAttribute} onChange={(e) => set({ mailAttribute: e.target.value })} />
       </Field>
-      <Field label="Name attribute" id="ldap-name">
+      <Field label={t("common.name_attribute")} id="ldap-name">
         <input id="ldap-name" autoComplete="off" value={f.nameAttribute} onChange={(e) => set({ nameAttribute: e.target.value })} />
       </Field>
-      <Field label="Subject attribute" id="ldap-subject" help="A stable identifier that never changes: entryUUID for OpenLDAP, objectGUID for Active Directory. Never the login or the DN.">
+      <Field label={t("common.subject_attribute")} id="ldap-subject" help={t("ldap.a_stable_identifier_that_never")}>
         <input id="ldap-subject" autoComplete="off" value={f.subjectAttribute} onChange={(e) => set({ subjectAttribute: e.target.value })} />
       </Field>
-      <Field label="Time for one sign-in (seconds)" id="ldap-timeout" help="1 to 30.">
+      <Field label={t("ldap.time_for_one_sign_in")} id="ldap-timeout" help={t("ldap.1_to_30")}>
         <input id="ldap-timeout" inputMode="numeric" autoComplete="off" value={f.timeoutSeconds} onChange={(e) => set({ timeoutSeconds: e.target.value })} />
       </Field>
-      <Field label="Sign-ins at once (per instance)" id="ldap-conns" help="1 to 20.">
+      <Field label={t("ldap.sign_ins_at_once_per")} id="ldap-conns" help={t("ldap.1_to_20")}>
         <input id="ldap-conns" inputMode="numeric" autoComplete="off" value={f.maxConnections} onChange={(e) => set({ maxConnections: e.target.value })} />
       </Field>
-      <Check id="ldap-first" label="Check the directory first, also for people with a local password" checked={f.ldapFirst} onChange={(on) => set({ ldapFirst: on })} />
-      <Check id="ldap-signup" label="Create an account at the first sign-in of a person of the directory" checked={f.allowSignUp} onChange={(on) => set({ allowSignUp: on })} />
-      <Check id="ldap-link" label="Link to the existing user with the same address (needs allowed domains)" checked={f.linkByEmail} onChange={(on) => set({ linkByEmail: on })} />
-      <Field label="Roles of new users (optional)" id="ldap-roles" help="One role id per line.">
+      <Check id="ldap-first" label={t("ldap.check_the_directory_first_also")} checked={f.ldapFirst} onChange={(on) => set({ ldapFirst: on })} />
+      <Check id="ldap-signup" label={t("ldap.create_an_account_at_the")} checked={f.allowSignUp} onChange={(on) => set({ allowSignUp: on })} />
+      <Check id="ldap-link" label={t("ldap.link_to_the_existing_user")} checked={f.linkByEmail} onChange={(on) => set({ linkByEmail: on })} />
+      <Field label={t("ldap.roles_of_new_users_optional")} id="ldap-roles" help={t("ldap.one_role_id_per_line")}>
         <textarea id="ldap-roles" rows={2} spellCheck={false} value={f.defaultRoles} onChange={(e) => set({ defaultRoles: e.target.value })} />
       </Field>
-      <Field label="Allowed domains (optional)" id="ldap-domains" help="One domain per line. Only addresses of these domains may sign in. Empty allows any.">
+      <Field label={t("ldap.allowed_domains_optional")} id="ldap-domains" help={t("ldap.one_domain_per_line_only")}>
         <textarea id="ldap-domains" rows={2} spellCheck={false} value={f.allowedDomains} onChange={(e) => set({ allowedDomains: e.target.value })} />
       </Field>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Save
+          {t("common.save")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>
@@ -178,7 +179,7 @@ function TestSection(props: { ctx: Context }) {
   const [result, setResult] = useState<{ ok: boolean; error: string } | null>(null);
   const action = useAction();
   return (
-    <Section title="Test the connection" value="Connects with the saved settings and binds as the bind account. With a login it also searches for it. Nobody is signed in and no password of a person is tried. Save changes first.">
+    <Section title={t("ldap.test_the_connection")} value={t("ldap.connects_with_the_saved_settings")}>
       <form
         className="inline-form"
         onSubmit={(e) => {
@@ -188,16 +189,16 @@ function TestSection(props: { ctx: Context }) {
         }}
       >
         <label className="visually-hidden" htmlFor="ldap-test-login">
-          Login to search for (optional)
+          {t("ldap.login_to_search_for_optional")}
         </label>
-        <input id="ldap-test-login" autoComplete="off" placeholder="login to search for (optional)" value={login} onChange={(e) => setLogin(e.target.value)} />
+        <input id="ldap-test-login" autoComplete="off" placeholder={t("ldap.login_to_search_for_optional2")} value={login} onChange={(e) => setLogin(e.target.value)} />
         <button type="submit" disabled={action.busy}>
-          Test
+          {t("common.test")}
         </button>
       </form>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
-      {result !== null && result.ok && <Notice kind="ok">The directory answered as it should.</Notice>}
-      {result !== null && !result.ok && <Notice kind="error">{ldapTestFailures[result.error] ?? "The test failed."}</Notice>}
+      {result !== null && result.ok && <Notice kind="ok">{t("ldap.the_directory_answered_as_it")}</Notice>}
+      {result !== null && !result.ok && <Notice kind="error">{ldapTestFailures[result.error] ?? t("ldap.the_test_failed")}</Notice>}
     </Section>
   );
 }

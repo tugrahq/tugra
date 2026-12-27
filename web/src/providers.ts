@@ -5,6 +5,7 @@
 // as text only.
 
 import { ApiError, send } from "./api";
+import { t } from "./i18n";
 
 const enc = encodeURIComponent;
 
@@ -69,12 +70,12 @@ export function providerLabel(value: string): string {
 
 /** What the person is told when the test of a generic provider fails. The server sends a class only. */
 export const testFailures: Record<string, string> = {
-  blocked_address: "Tugra may not call that address. The operator of Tugra can allow it.",
-  blocked_scheme: "Tugra may not call that address: it has to be https on port 443. The operator of Tugra can allow others.",
-  too_large: "The answer of the server is too large.",
-  timeout: "The server did not answer in time.",
-  unreachable: "The server cannot be reached.",
-  bad_response: "The answer is not a valid discovery document or valid metadata, or it names another issuer, or its keys are not usable.",
+  blocked_address: t("providers.tugra_may_not_call_that"),
+  blocked_scheme: t("providers.tugra_may_not_call_that2"),
+  too_large: t("ldap.the_answer_of_the_server"),
+  timeout: t("ldap.the_server_did_not_answer"),
+  unreachable: t("ldap.the_server_cannot_be_reached"),
+  bad_response: t("providers.the_answer_is_not_a"),
 };
 
 // ---- Provider settings ------------------------------------------------------

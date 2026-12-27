@@ -4,6 +4,7 @@
 
 import { tenantIds, tenantOf, type Caller } from "./manage";
 import { Select, useLoad } from "./ui";
+import { t } from "./i18n";
 
 export interface Context {
   caller: Caller;
@@ -27,11 +28,11 @@ export function TenantPicker(props: { ctx: Context; pathFor: (tenant: string) =>
   const options = state.kind === "ready" ? ["system", ...state.data] : [props.ctx.tenant];
   return (
     <div className="tenant">
-      <label htmlFor="tenant">Tenant</label>
+      <label htmlFor="tenant">{t("common.tenant")}</label>
       <Select id="tenant" value={props.ctx.tenant} onChange={(e) => window.location.assign(props.pathFor(e.target.value))}>
-          {options.map((t) => (
-            <option key={t} value={t}>
-              {t === "system" ? "System realm" : t}
+          {options.map((name) => (
+            <option key={name} value={name}>
+              {name === "system" ? t("common.system_realm") : name}
             </option>
           ))}
       </Select>

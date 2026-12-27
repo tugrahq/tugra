@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { allPermissions, createRole, grantable, isManagement, saveRole, type Role } from "./access";
 import type { Context } from "./context";
 import { Field, Notice, useAction, useLoad } from "./ui";
+import { t } from "./i18n";
 
 /** The permissions to choose from: the `tugra:` ones the caller holds, and the application permissions of the tenant. */
 export function PermissionPicker(props: { ctx: Context; selected: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
@@ -26,13 +27,13 @@ export function PermissionPicker(props: { ctx: Context; selected: string[]; onCh
       {loaded.state.kind === "error" && <Notice kind="error">{loaded.state.message}</Notice>}
       {management.length > 0 && (
         <fieldset>
-          <legend>Management permissions</legend>
+          <legend>{t("common.management_permissions")}</legend>
           {management.map(box)}
         </fieldset>
       )}
       <fieldset>
-        <legend>Application permissions</legend>
-        {rest.length === 0 && loaded.state.kind === "ready" && <span className="muted">There are no application permissions yet. Create them under Roles, Permissions.</span>}
+        <legend>{t("common.application_permissions")}</legend>
+        {rest.length === 0 && loaded.state.kind === "ready" && <span className="muted">{t("roleform.there_are_no_application_permissions")}</span>}
         {rest.map(box)}
       </fieldset>
     </>
@@ -56,20 +57,20 @@ export function RoleCreateForm(props: { ctx: Context; onCancel: () => void; onCr
   };
   return (
     <form className="panel" onSubmit={submit}>
-      <Field label="Id" id="role-id" help="Lower case letters, digits and _ . - , up to 64 characters. It cannot be changed later.">
+      <Field label={t("common.id")} id="role-id" help={t("roleform.lower_case_letters_digits_and")}>
         <input id="role-id" required autoComplete="off" value={id} onChange={(e) => setId(e.target.value)} />
       </Field>
-      <Field label="Name (optional)" id="role-name">
+      <Field label={t("common.name_optional")} id="role-name">
         <input id="role-name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <PermissionPicker ctx={ctx} selected={selected} onChange={setSelected} />
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Create role
+          {t("common.create_role")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>
@@ -90,17 +91,17 @@ export function RoleEditForm(props: { ctx: Context; role: Role; onCancel: () => 
         void action.run(async () => void (await saveRole(ctx.tenant, role.id, { name, permissions: selected }))).then((ok) => ok && props.onSaved());
       }}
     >
-      <Field label="Name" id="edit-role-name">
+      <Field label={t("common.name")} id="edit-role-name">
         <input id="edit-role-name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <PermissionPicker ctx={ctx} selected={selected} onChange={setSelected} />
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Save
+          {t("common.save")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Context } from "./context";
 import { getSms, removeSms, saveSms, sendTestText, type Sms } from "./settings";
 import { ConfirmButton, Field, Gate, Notice, Section, Status, useAction, useLoad } from "./ui";
+import { t } from "./i18n";
 
 /** The webhook that sends the text messages of phone verification. It belongs to the installation. */
 export function SmsView(props: { ctx: Context; canWrite: boolean }) {
@@ -16,31 +17,31 @@ function SmsSections(props: { sms: Sms | null; canWrite: boolean; reload: () => 
   return (
     <>
       <Section
-        title="Webhook"
+        title={t("common.webhook")}
         value={
           sms === null ? (
-            "No webhook is set up, so Tugra sends no text message and users cannot verify a phone number."
+            t("sms.no_webhook_is_set_up")
           ) : (
             <>
               <div>
                 <span className="mono">{sms.webhookUrl}</span>
               </div>
-              <Status tone={sms.secretSet ? "ok" : "warn"}>{sms.secretSet ? "Secret stored" : "No secret stored"}</Status>
+              <Status tone={sms.secretSet ? "ok" : "warn"}>{sms.secretSet ? t("common.secret_stored") : t("sms.no_secret_stored")}</Status>
             </>
           )
         }
         actions={
           <>
             {canWrite && !editing && (
-              <button type="button" aria-label={sms === null ? "Set up the webhook" : "Edit the webhook"} onClick={() => setEditing(true)}>
-                {sms === null ? "Set up" : "Edit"}
+              <button type="button" aria-label={sms === null ? t("sms.set_up_the_webhook") : t("sms.edit_the_webhook")} onClick={() => setEditing(true)}>
+                {sms === null ? t("common.set_up") : t("common.edit")}
               </button>
             )}
             {canWrite && sms !== null && !editing && (
               <ConfirmButton
-                label="Remove"
-                question="Remove the webhook? Phone verification is then off for every tenant, and waiting messages are not sent."
-                confirm="Remove"
+                label={t("common.remove")}
+                question={t("sms.remove_the_webhook_phone_verification")}
+                confirm={t("common.remove")}
                 onConfirm={() => remove.run(() => removeSms()).then((ok) => { if (ok) props.reload(); return ok; })}
               />
             )}
@@ -77,23 +78,23 @@ function SmsForm(props: { stored: Sms | null; onCancel: () => void; onSaved: () 
         void action.run(async () => void (await saveSms(url, secret))).then((ok) => ok && props.onSaved());
       }}
     >
-      <Field label="Webhook address" id="sms-url" help="An https address. A receiver in a private network needs a setting of the installation: see the guide.">
+      <Field label={t("common.webhook_address")} id="sms-url" help={t("sms.an_https_address_a_receiver")}>
         <input id="sms-url" type="url" required autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
       </Field>
       <Field
-        label="Secret"
+        label={t("common.secret")}
         id="sms-secret"
-        help={kept ? "A secret is stored and is never shown. Leave this empty to keep it." : "16 to 256 characters. The receiver uses it to check the signature. It is never shown after you save it."}
+        help={kept ? t("sms.a_secret_is_stored_and") : t("sms.16_to_256_characters_the")}
       >
         <input id="sms-secret" type="password" autoComplete="new-password" required={!kept} minLength={16} maxLength={256} value={secret} onChange={(e) => setSecret(e.target.value)} />
       </Field>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Save
+          {t("common.save")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>
@@ -105,7 +106,7 @@ function TestText() {
   const [sent, setSent] = useState(false);
   const action = useAction();
   return (
-    <Section title="Send a test message" value="Sends one text message through the saved webhook. Save changes first.">
+    <Section title={t("sms.send_a_test_message")} value={t("sms.sends_one_text_message_through")}>
       <form
         className="inline-form"
         onSubmit={(e) => {
@@ -115,15 +116,15 @@ function TestText() {
         }}
       >
         <label className="visually-hidden" htmlFor="sms-test-to">
-          Send the test message to
+          {t("sms.send_the_test_message_to")}
         </label>
         <input id="sms-test-to" type="tel" required autoComplete="off" placeholder="+90 555 123 45 67" value={to} onChange={(e) => setTo(e.target.value)} />
         <button type="submit" disabled={action.busy}>
-          Send test message
+          {t("sms.send_test_message")}
         </button>
       </form>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
-      {sent && <Notice kind="ok">The webhook accepted the test message. Check that it arrives.</Notice>}
+      {sent && <Notice kind="ok">{t("sms.the_webhook_accepted_the_test")}</Notice>}
     </Section>
   );
 }

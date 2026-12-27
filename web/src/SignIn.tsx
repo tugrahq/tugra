@@ -11,6 +11,7 @@ import {
   type Step,
 } from "./api";
 import { Wordmark } from "./Wordmark";
+import { t } from "./i18n";
 
 /** What the form shows now. */
 export type View =
@@ -83,48 +84,48 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
       <div className="signin-card">
         <Wordmark />
         <form onSubmit={submit} aria-labelledby="signin-title">
-          <h1 id="signin-title">{realm === "system" ? "Sign in" : `Sign in to ${realm}`}</h1>
+          <h1 id="signin-title">{realm === "system" ? t("common.sign_in") : t("signin.sign_in_to", { realm })}</h1>
           {view.kind === "password" && (
             <>
-              <Field id="login" label="Email or username" autoComplete="username" autoFocus />
-              <Field id="password" label="Password" type="password" autoComplete="current-password" />
+              <Field id="login" label={t("signin.email_or_username")} autoComplete="username" autoFocus />
+              <Field id="password" label={t("common.password")} type="password" autoComplete="current-password" />
             </>
           )}
           {view.kind === "code" && (
             <>
-              <p className="muted">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
-              <Field id="code" label="Code or recovery code" autoComplete="one-time-code" className="code" autoFocus />
+              <p className="muted">{t("signin.enter_the_6_digit_code")}</p>
+              <Field id="code" label={t("signin.code_or_recovery_code")} autoComplete="one-time-code" className="code" autoFocus />
             </>
           )}
           {view.kind === "proof" && (
             <>
-              <p className="muted">This site requires a second step. To set up the first one, you need a code besides your password.</p>
-              <Field id="enrolment-code" label="Enrolment code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
-              <p className="muted">If you cannot get email, ask an administrator for a code.</p>
+              <p className="muted">{t("signin.this_site_requires_a_second")}</p>
+              <Field id="enrolment-code" label={t("common.enrolment_code")} autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+              <p className="muted">{t("signin.if_you_cannot_get_email")}</p>
             </>
           )}
           {view.kind === "enrol" && (
             <>
-              <p className="muted">Your account needs a second step. Scan this code with an authenticator app, then enter the 6-digit code it shows.</p>
+              <p className="muted">{t("signin.your_account_needs_a_second")}</p>
               {view.enrolment === null ? (
-                <p className="muted">Preparing the code…</p>
+                <p className="muted">{t("signin.preparing_the_code")}</p>
               ) : (
                 <>
-                  <svg className="qr" role="img" aria-label="QR image for your authenticator app" viewBox={`-2 -2 ${view.enrolment.qr.size + 4} ${view.enrolment.qr.size + 4}`} shapeRendering="crispEdges">
+                  <svg className="qr" role="img" aria-label={t("signin.qr_image_for_your_authenticator")} viewBox={`-2 -2 ${view.enrolment.qr.size + 4} ${view.enrolment.qr.size + 4}`} shapeRendering="crispEdges">
                     <path d={view.enrolment.qr.path} />
                   </svg>
                   <p className="muted">
-                    Or type this key: <span className="secret">{groups(view.enrolment.secret)}</span>
+                    {t("signin.or_type_this_key")}{" "}<span className="secret">{groups(view.enrolment.secret)}</span>
                   </p>
                 </>
               )}
-              <Field id="code" label="Code" autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
+              <Field id="code" label={t("common.code")} autoComplete="one-time-code" inputMode="numeric" className="code" autoFocus />
             </>
           )}
           {view.kind === "codes" && (
             <>
-              <p className="muted">If you lose your authenticator app, each of these recovery codes lets you sign in once. They are shown only now. Keep them somewhere safe, apart from your password.</p>
-              <ul className="codes" aria-label="Recovery codes">
+              <p className="muted">{t("signin.if_you_lose_your_authenticator")}</p>
+              <ul className="codes" aria-label={t("common.recovery_codes")}>
                 {view.codes.map((c) => (
                   <li key={c}>{c}</li>
                 ))}
@@ -142,16 +143,16 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
             </p>
           )}
           <button type="submit" className="primary" disabled={busy || (view.kind === "enrol" && view.enrolment === null)}>
-            {view.kind === "password" ? "Sign in" : view.kind === "code" ? "Verify" : view.kind === "proof" ? "Continue" : view.kind === "codes" ? "I saved them" : "Turn on and sign in"}
+            {view.kind === "password" ? t("common.sign_in") : view.kind === "code" ? t("common.verify") : view.kind === "proof" ? t("common.continue") : view.kind === "codes" ? t("signin.i_saved_them") : t("signin.turn_on_and_sign_in")}
           </button>
           {view.kind === "proof" && onSend !== undefined && (
             <button type="button" className="link" disabled={busy} onClick={onSend}>
-              Send me a code by email
+              {t("signin.send_me_a_code_by")}
             </button>
           )}
           {view.kind !== "password" && view.kind !== "codes" && (
             <button type="button" className="link" onClick={onBack}>
-              Start again
+              {t("common.start_again")}
             </button>
           )}
         </form>
@@ -223,7 +224,7 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
             setError("");
             try {
               await sendEnrolmentCode(realm, view.challenge);
-              setNotice("A code was sent to your email address. It works for 10 minutes.");
+              setNotice(t("signin.a_code_was_sent_to"));
             } catch (e) {
               setNotice("");
               setError(describe(e));

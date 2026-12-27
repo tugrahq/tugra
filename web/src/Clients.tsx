@@ -5,6 +5,7 @@ import type { Context } from "./context";
 import { holds } from "./manage";
 import { clientPath } from "./route";
 import { Header, ListFooter, Status, useAction, usePaged } from "./ui";
+import { t } from "./i18n";
 
 export function ClientsScreen(props: { ctx: Context }) {
   const { ctx } = props;
@@ -13,18 +14,18 @@ export function ClientsScreen(props: { ctx: Context }) {
   const [creating, setCreating] = useState(false);
   return (
     <>
-      <Header title="Clients">
+      <Header title={t("common.clients")}>
         {canRead && canWrite && (
           <button type="button" className="primary" aria-expanded={creating} onClick={() => setCreating(!creating)}>
-            Create client
+            {t("common.create_client")}
           </button>
         )}
       </Header>
       {!canRead ? (
-        <p className="muted">You do not have the right to read clients. Ask an administrator for it.</p>
+        <p className="muted">{t("clients.you_do_not_have_the")}</p>
       ) : (
         <>
-          {!canWrite && <p className="muted">You can read clients but not change them.</p>}
+          {!canWrite && <p className="muted">{t("clients.you_can_read_clients_but")}</p>}
           {creating && <CreateClient ctx={ctx} onCancel={() => setCreating(false)} />}
           <ClientList ctx={ctx} />
         </>
@@ -41,7 +42,7 @@ function CreateClient(props: { ctx: Context; onCancel: () => void }) {
       ctx={ctx}
       mode="create"
       initial={emptyClientForm()}
-      submit="Create client"
+      submit={t("common.create_client")}
       busy={action.busy}
       error={action.error}
       onCancel={props.onCancel}
@@ -57,7 +58,7 @@ function CreateClient(props: { ctx: Context; onCancel: () => void }) {
 
 /** What the row says about how the client signs in. */
 export function clientKind(c: Pick<Client, "public">): string {
-  return c.public ? "Public" : "Confidential";
+  return c.public ? t("common.public") : t("common.confidential");
 }
 
 function ClientList(props: { ctx: Context }) {
@@ -65,18 +66,18 @@ function ClientList(props: { ctx: Context }) {
   const paged = usePaged((after) => listClients(ctx.tenant, after), [ctx.tenant]);
   return (
     <>
-      <ul className="rows" aria-label="Clients">
+      <ul className="rows" aria-label={t("common.clients")}>
         {paged.items.map((c) => (
           <li key={c.id}>
             <div>
               <a href={clientPath(c.id, ctx.tenantParam)}>{c.name !== "" ? c.name : c.id}</a>
-              <div className="muted">{[c.name !== "" ? c.id : "", clientKind(c), c.locked ? "Managed by configuration" : ""].filter((x) => x !== "").join(" · ")}</div>
+              <div className="muted">{[c.name !== "" ? c.id : "", clientKind(c), c.locked ? t("clients.managed_by_configuration") : ""].filter((x) => x !== "").join(" · ")}</div>
             </div>
-            <Status tone={c.disabled ? "off" : "ok"}>{c.disabled ? "Disabled" : "Enabled"}</Status>
+            <Status tone={c.disabled ? "off" : "ok"}>{c.disabled ? t("common.disabled") : t("common.enabled")}</Status>
           </li>
         ))}
       </ul>
-      <ListFooter paged={paged} empty="There are no clients yet." />
+      <ListFooter paged={paged} empty={t("clients.there_are_no_clients_yet")} />
     </>
   );
 }

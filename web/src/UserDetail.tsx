@@ -35,6 +35,7 @@ import { usersPath } from "./route";
 import type { Context } from "./context";
 import { stateTone, stateWord } from "./Users";
 import { Breadcrumb, Chip, ConfirmButton, Field, Gate, Header, ListFooter, Notice, Section, Select, Status, useAction, useLoad, usePaged } from "./ui";
+import { t } from "./i18n";
 
 export function UserDetail(props: { ctx: Context; id: string }) {
   const { ctx, id } = props;
@@ -43,8 +44,8 @@ export function UserDetail(props: { ctx: Context; id: string }) {
     <>
       <Breadcrumb
         trail={[
-          { label: "Users", href: usersPath(ctx.tenantParam) },
-          { label: state.kind === "ready" ? titleOf(state.data) : "User" },
+          { label: t("common.users"), href: usersPath(ctx.tenantParam) },
+          { label: state.kind === "ready" ? titleOf(state.data) : t("common.user") },
         ]}
       />
       <Gate state={state} reload={reload}>
@@ -55,7 +56,7 @@ export function UserDetail(props: { ctx: Context; id: string }) {
 }
 
 /** A locked section shows why it is read-only, in one short line. */
-const lockedReason = "The configuration file manages this user. Change it there.";
+const lockedReason = t("userdetail.the_configuration_file_manages_this");
 
 function Detail(props: { ctx: Context; user: User; reload: () => void }) {
   const { ctx, user, reload } = props;
@@ -66,9 +67,9 @@ function Detail(props: { ctx: Context; user: User; reload: () => void }) {
   if (gone) {
     return (
       <>
-        <Header title="User deleted" />
+        <Header title={t("common.user_deleted")} />
         <p>
-          The user and their personal data are removed. <a href={usersPath(ctx.tenantParam)}>Back to users</a>
+          {t("userdetail.the_user_and_their_personal")}{" "}<a href={usersPath(ctx.tenantParam)}>{t("userdetail.back_to_users")}</a>
         </p>
       </>
     );
@@ -76,7 +77,7 @@ function Detail(props: { ctx: Context; user: User; reload: () => void }) {
   return (
     <>
       <Header title={titleOf(user)} />
-      {!canWrite && <p className="muted">You can read this user but not change them.</p>}
+      {!canWrite && <p className="muted">{t("userdetail.you_can_read_this_user")}</p>}
       {locked && <Notice kind="error">{lockedReason}</Notice>}
       <ProfileSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <StateSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
@@ -114,7 +115,7 @@ function ProfileSection(props: SectionProps & { onChanged: () => void }) {
   const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value });
   const summary = (
     <>
-      <div>{[user.name, user.email, user.username].filter((x) => x !== "").join(" · ") || "No name, email or username."}</div>
+      <div>{[user.name, user.email, user.username].filter((x) => x !== "").join(" · ") || t("userdetail.no_name_email_or_username")}</div>
       {Object.keys(user.metadata).length > 0 && (
         <pre className="metadata">
           {JSON.stringify(user.metadata, null, 2)}
@@ -124,12 +125,12 @@ function ProfileSection(props: SectionProps & { onChanged: () => void }) {
   );
   return (
     <Section
-      title="Profile"
+      title={t("common.profile")}
       value={summary}
       actions={
         editable && !editing ? (
           <button type="button" onClick={() => setEditing(true)}>
-            Edit
+            {t("common.edit")}
           </button>
         ) : undefined
       }
@@ -153,26 +154,26 @@ function ProfileSection(props: SectionProps & { onChanged: () => void }) {
             });
           }}
         >
-          <Field label="Name" id="p-name">
+          <Field label={t("common.name")} id="p-name">
             <input id="p-name" value={f.name} onChange={set("name")} />
           </Field>
-          <Field label="Email" id="p-email" help="Changing the email address marks it as not verified.">
+          <Field label={t("common.email")} id="p-email" help={t("userdetail.changing_the_email_address_marks")}>
             <input id="p-email" type="email" value={f.email} onChange={set("email")} />
           </Field>
-          <Field label="Username" id="p-username">
+          <Field label={t("common.username2")} id="p-username">
             <input id="p-username" value={f.username} onChange={set("username")} />
           </Field>
-          <Field label="Metadata" id="p-metadata" help="A JSON object for the fields of your applications, up to 16 KiB. Only administrators can write it.">
+          <Field label={t("common.metadata")} id="p-metadata" help={t("userdetail.a_json_object_for_the")}>
             <textarea id="p-metadata" rows={6} spellCheck={false} value={f.metadata} onChange={set("metadata")} />
           </Field>
           {problem !== "" && <Notice kind="error">{problem}</Notice>}
           {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
           <div className="form-actions">
             <button type="submit" disabled={action.busy}>
-              Save
+              {t("common.save")}
             </button>
             <button type="button" onClick={() => setEditing(false)}>
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         </form>
@@ -187,24 +188,24 @@ function StateSection(props: SectionProps & { onChanged: () => void }) {
   const toggle = user.state === "active" ? "suspended" : user.state === "suspended" ? "active" : null;
   return (
     <Section
-      title="Status"
+      title={t("common.status")}
       value={<Status tone={stateTone(user.state)}>{stateWord(user.state)}</Status>}
       actions={
         editable && toggle === "suspended" ? (
           <ConfirmButton
-            label="Suspend"
-            question="Suspend this user? They cannot sign in, and their sessions end."
-            confirm="Suspend"
+            label={t("common.suspend")}
+            question={t("userdetail.suspend_this_user_they_cannot")}
+            confirm={t("common.suspend")}
             onConfirm={() => action.run(() => setState(ctx.tenant, user.id, "suspended")).then((ok) => { if (ok) props.onChanged(); return ok; })}
           />
         ) : editable && toggle === "active" ? (
           <button type="button" disabled={action.busy} onClick={() => void action.run(() => setState(ctx.tenant, user.id, "active")).then((ok) => ok && props.onChanged())}>
-            Activate
+            {t("common.activate")}
           </button>
         ) : undefined
       }
     >
-      {user.state === "invited" && <p className="muted">This user has not accepted the invitation yet. Manage it under Invitations.</p>}
+      {user.state === "invited" && <p className="muted">{t("userdetail.this_user_has_not_accepted")}</p>}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
     </Section>
   );
@@ -217,13 +218,13 @@ function EmailSection(props: SectionProps & { onChanged: () => void }) {
   const verifiedAlready = user.emailVerified;
   return (
     <Section
-      title="Email"
+      title={t("common.email")}
       value={
         user.email === "" ? (
-          "No email address."
+          t("userdetail.no_email_address")
         ) : (
           <>
-            {user.email} <Status tone={verifiedAlready ? "ok" : "warn"}>{verifiedAlready ? "Verified" : "Not verified"}</Status>
+            {user.email} <Status tone={verifiedAlready ? "ok" : "warn"}>{verifiedAlready ? t("common.verified") : t("common.not_verified")}</Status>
           </>
         )
       }
@@ -236,10 +237,10 @@ function EmailSection(props: SectionProps & { onChanged: () => void }) {
                 disabled={action.busy}
                 onClick={() => {
                   setDone("");
-                  void action.run(() => sendVerification(ctx.tenant, user.id)).then((ok) => ok && setDone("A verification link is on its way."));
+                  void action.run(() => sendVerification(ctx.tenant, user.id)).then((ok) => ok && setDone(t("userdetail.a_verification_link_is_on")));
                 }}
               >
-                Send verification link
+                {t("userdetail.send_verification_link")}
               </button>
             )}
             <button
@@ -250,7 +251,7 @@ function EmailSection(props: SectionProps & { onChanged: () => void }) {
                 void action.run(() => markVerified(ctx.tenant, user.id)).then((ok) => ok && props.onChanged());
               }}
             >
-              Mark as verified
+              {t("userdetail.mark_as_verified")}
             </button>
           </>
         ) : undefined
@@ -273,12 +274,12 @@ function PasswordSection(props: Omit<SectionProps, "user"> & { user: User }) {
   }
   return (
     <Section
-      title="Password"
-      value="Setting a password ends all sessions of the user."
+      title={t("common.password")}
+      value={t("userdetail.setting_a_password_ends_all")}
       actions={
         editable && !open ? (
           <button type="button" onClick={() => { setOpen(true); setDone(false); }}>
-            Set password
+            {t("common.set_password")}
           </button>
         ) : undefined
       }
@@ -301,21 +302,21 @@ function PasswordSection(props: Omit<SectionProps, "user"> & { user: User }) {
         >
           {/* Lets a password manager tell which account the new password is for. */}
           <input type="text" className="visually-hidden" tabIndex={-1} aria-hidden="true" autoComplete="username" readOnly value={user.email || user.username || user.id} />
-          <Field label="New password" id="new-password">
+          <Field label={t("common.new_password")} id="new-password">
             <input id="new-password" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPasswordText(e.target.value)} />
           </Field>
           {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
           <div className="form-actions">
             <button type="submit" disabled={action.busy}>
-              Set password
+              {t("common.set_password")}
             </button>
             <button type="button" onClick={() => { setOpen(false); setPasswordText(""); }}>
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         </form>
       )}
-      {done && <Notice kind="ok">The password is set. The sessions of the user ended.</Notice>}
+      {done && <Notice kind="ok">{t("userdetail.the_password_is_set_the")}</Notice>}
     </Section>
   );
 }
@@ -327,9 +328,9 @@ function PasskeysSection(props: Omit<SectionProps, "user"> & { user: User }) {
   const action = useGuarded(props.onLocked);
   const items = state.kind === "ready" ? state.data : [];
   return (
-    <Section title="Passkeys" value={state.kind === "ready" && items.length === 0 ? "No passkey." : undefined}>
+    <Section title={t("common.passkeys")} value={state.kind === "ready" && items.length === 0 ? t("common.no_passkey") : undefined}>
       {items.length > 0 && (
-        <ul className="rows" aria-label="Passkeys">
+        <ul className="rows" aria-label={t("common.passkeys")}>
           {items.map((p) => (
             <PasskeyRow
               key={p.id}
@@ -353,18 +354,18 @@ export function PasskeyRow(props: { passkey: Passkey; editable: boolean; onRemov
       <div>
         <div>
           {p.name}
-          {p.synced && <span className="muted"> · synced</span>}
-          {p.cloneWarning && <span className="muted"> · may have been copied</span>}
+          {p.synced && <span className="muted">{" "}{t("common.synced")}</span>}
+          {p.cloneWarning && <span className="muted">{" "}{t("userdetail.may_have_been_copied")}</span>}
         </div>
         <div className="muted">
-          Added {formatTime(p.createdAt)} · {p.lastUsedAt === "" ? "never used" : `last used ${formatTime(p.lastUsedAt)}`}
+          {t("common.added")}{" "}{formatTime(p.createdAt)} · {p.lastUsedAt === "" ? t("common.never_used") : t("common.last_used_at", { time: formatTime(p.lastUsedAt) })}
         </div>
       </div>
       {props.editable && (
         <ConfirmButton
-          label="Remove"
-          question="Remove this passkey? The user can no longer use it. Their sessions stay open until you end them."
-          confirm="Remove"
+          label={t("common.remove")}
+          question={t("userdetail.remove_this_passkey_the_user")}
+          confirm={t("common.remove")}
           onConfirm={props.onRemove}
         />
       )}
@@ -380,11 +381,11 @@ function IdentitiesSection(props: Omit<SectionProps, "user"> & { user: User }) {
   const items = state.kind === "ready" ? state.data : [];
   return (
     <Section
-      title="Linked accounts"
-      value={state.kind === "ready" && items.length === 0 ? "No account at a sign-in provider is linked. A person who signs in with one, with this verified email address, is linked at that sign-in." : undefined}
+      title={t("common.linked_accounts")}
+      value={state.kind === "ready" && items.length === 0 ? t("userdetail.no_account_at_a_sign") : undefined}
     >
       {items.length > 0 && (
-        <ul className="rows" aria-label="Linked accounts">
+        <ul className="rows" aria-label={t("common.linked_accounts")}>
           {items.map((i) => (
             <IdentityRow
               key={i.id}
@@ -412,14 +413,14 @@ export function IdentityRow(props: { identity: Identity; editable: boolean; onUn
           {i.email !== "" && <span className="mono"> {i.email}</span>}
         </div>
         <div className="muted">
-          Linked {formatTime(i.createdAt)} · last sign-in {formatTime(i.lastSignInAt)}
+          {t("userdetail.linked_at", { linked: formatTime(i.createdAt), used: formatTime(i.lastSignInAt) })}
         </div>
       </div>
       {props.editable && (
         <ConfirmButton
-          label="Unlink"
-          question={`Unlink this ${name} account? The user can no longer sign in with it. Their sessions stay open until you end them.`}
-          confirm="Unlink"
+          label={t("common.unlink")}
+          question={t("userdetail.unlink_question", { name })}
+          confirm={t("common.unlink")}
           onConfirm={props.onUnlink}
         />
       )}
@@ -438,15 +439,15 @@ function RolesSection(props: SectionProps & { onChanged: () => void }) {
   const canList = roles.state.kind === "ready" && roles.state.data !== null;
   const role = canList ? pick : typed.trim();
   return (
-    <Section title="Roles" value={user.roles.length === 0 ? "No roles." : undefined}>
+    <Section title={t("common.roles")} value={user.roles.length === 0 ? t("common.no_roles") : undefined}>
       {user.roles.length > 0 && (
-        <ul className="rows" aria-label="Roles">
+        <ul className="rows" aria-label={t("common.roles")}>
           {user.roles.map((r) => (
             <li key={r}>
               <Chip>{r}</Chip>
               {editable && (
-                <button type="button" disabled={action.busy} aria-label={`Remove role ${r}`} onClick={() => void action.run(() => takeRole(ctx.tenant, user.id, r)).then((ok) => ok && props.onChanged())}>
-                  Remove
+                <button type="button" disabled={action.busy} aria-label={t("common.remove_role", { role: r })} onClick={() => void action.run(() => takeRole(ctx.tenant, user.id, r)).then((ok) => ok && props.onChanged())}>
+                  {t("common.remove")}
                 </button>
               )}
             </li>
@@ -471,10 +472,10 @@ function RolesSection(props: SectionProps & { onChanged: () => void }) {
           {options !== null ? (
             <>
               <label htmlFor="add-role" className="visually-hidden">
-                Role to add
+                {t("clientdetail.role_to_add")}
               </label>
               <Select id="add-role" value={pick} onChange={(e) => setPick(e.target.value)}>
-                <option value="">Choose a role</option>
+                <option value="">{t("clientdetail.choose_a_role")}</option>
                 {options.map((r) => (
                   <option key={r} value={r}>
                     {r}
@@ -485,13 +486,13 @@ function RolesSection(props: SectionProps & { onChanged: () => void }) {
           ) : (
             <>
               <label htmlFor="add-role" className="visually-hidden">
-                Role id to add
+                {t("clientdetail.role_id_to_add")}
               </label>
-              <input id="add-role" placeholder="Role id" value={typed} onChange={(e) => setTyped(e.target.value)} />
+              <input id="add-role" placeholder={t("common.role_id")} value={typed} onChange={(e) => setTyped(e.target.value)} />
             </>
           )}
           <button type="submit" disabled={action.busy || role === ""}>
-            Add role
+            {t("common.add_role")}
           </button>
         </form>
       )}
@@ -526,24 +527,24 @@ function CodeOnce(props: { issued: EnrolmentCode; onDone: () => void }) {
     );
   };
   return (
-    <div className="once" role="group" aria-label="Enrolment code">
+    <div className="once" role="group" aria-label={t("common.enrolment_code")}>
       <p>
-        <strong>Enrolment code.</strong> You will not see this again. Give it to the user now: it works once, for {Math.round(props.issued.expiresIn / 60)} minutes. Tugra stores only a hash of it.
+        <strong>{t("userdetail.enrolment_code_title")}</strong>{" "}{t("userdetail.enrolment_code_once", { count: Math.round(props.issued.expiresIn / 60) })}
       </p>
       <div className="inline-form">
         <label htmlFor="enrolment-code" className="visually-hidden">
-          Enrolment code
+          {t("common.enrolment_code")}
         </label>
         <input id="enrolment-code" ref={input} className="mono" readOnly autoComplete="off" spellCheck={false} value={groupCode(props.issued.code)} onFocus={(e) => e.currentTarget.select()} />
         <button type="button" onClick={copy}>
-          Copy
+          {t("common.copy")}
         </button>
         <button type="button" onClick={props.onDone}>
-          I have given it
+          {t("userdetail.i_have_given_it")}
         </button>
       </div>
-      {copied === "yes" && <Notice kind="ok">Copied.</Notice>}
-      {copied === "no" && <Notice kind="error">The browser did not copy it. Select the text and copy it yourself.</Notice>}
+      {copied === "yes" && <Notice kind="ok">{t("common.copied")}</Notice>}
+      {copied === "no" && <Notice kind="error">{t("clientdetail.the_browser_did_not_copy")}</Notice>}
     </div>
   );
 }
@@ -566,41 +567,41 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
   if (editable && user.mfaEnabled && !system) {
     actions = (
       <ConfirmButton
-        label="Reset second factor"
-        question="Reset the second factor? The sessions of the user end, and they set up a new one at the next sign-in."
-        confirm="Reset"
+        label={t("userdetail.reset_second_factor")}
+        question={t("userdetail.reset_the_second_factor_the")}
+        confirm={t("common.reset")}
         onConfirm={() => action.run(() => resetMfa(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
       />
     );
     codesAction = user.recoveryCodesLeft > 0 && (
       <ConfirmButton
-        label="Reset recovery codes"
-        question="Delete the recovery codes of the user? The second factor stays. The user makes new codes on their account page."
-        confirm="Reset codes"
+        label={t("userdetail.reset_recovery_codes")}
+        question={t("userdetail.delete_the_recovery_codes_of")}
+        confirm={t("common.reset_codes")}
         onConfirm={() => action.run(() => resetRecoveryCodes(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
       />
     );
   } else if (editable && !user.mfaEnabled && !system) {
     actions = (
       <ConfirmButton
-        label="Enrolment code"
-        question="Issue a code? The user types it, besides the password, to set up the first second factor. It works once, for 10 minutes, and replaces an earlier one."
-        confirm="Issue code"
+        label={t("common.enrolment_code")}
+        question={t("userdetail.issue_a_code_the_user")}
+        confirm={t("common.issue_code")}
         disabled={issued !== null}
         onConfirm={() => action.run(async () => setIssued(await issueEnrolmentCode(ctx.tenant, user.id)))}
       />
     );
   }
   return (
-    <Section title="Second factor" value={<Status tone={user.mfaEnabled ? "ok" : "off"}>{user.mfaEnabled ? "Set up" : "Not set up"}</Status>} actions={actions}>
+    <Section title={t("common.second_factor")} value={<Status tone={user.mfaEnabled ? "ok" : "off"}>{user.mfaEnabled ? t("common.set_up") : t("userdetail.not_set_up")}</Status>} actions={actions}>
       {user.mfaEnabled && (
         <p className="muted">
-          {user.recoveryCodesLeft === 0 ? "No recovery codes." : `${user.recoveryCodesLeft} recovery ${user.recoveryCodesLeft === 1 ? "code" : "codes"} left.`}
+          {user.recoveryCodesLeft === 0 ? t("userdetail.no_recovery_codes") : t("userdetail.recovery_codes_left", { count: user.recoveryCodesLeft })}
         </p>
       )}
       {codesAction}
-      {system && user.mfaEnabled && <p className="muted">A system administrator is reset from the command line. See the installation guide.</p>}
-      {system && !user.mfaEnabled && <p className="muted">A system administrator gets an enrolment code from the command line: tugra mfa enrol-code. See the installation guide.</p>}
+      {system && user.mfaEnabled && <p className="muted">{t("userdetail.a_system_administrator_is_reset")}</p>}
+      {system && !user.mfaEnabled && <p className="muted">{t("userdetail.a_system_administrator_gets_an")}</p>}
       {issued !== null && <CodeOnce issued={issued} onDone={() => setIssued(null)} />}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
     </Section>
@@ -613,21 +614,21 @@ function SessionsSection(props: Omit<SectionProps, "user"> & { user: User }) {
   const action = useGuarded(props.onLocked);
   return (
     <Section
-      title="Sessions"
-      value={!paged.loading && paged.items.length === 0 && paged.error === "" ? "No open session." : undefined}
+      title={t("common.sessions")}
+      value={!paged.loading && paged.items.length === 0 && paged.error === "" ? t("userdetail.no_open_session") : undefined}
       actions={
         editable && paged.items.length > 0 ? (
           <ConfirmButton
-            label="End all sessions"
-            question="End every session of this user?"
-            confirm="End all"
+            label={t("userdetail.end_all_sessions")}
+            question={t("userdetail.end_every_session_of_this")}
+            confirm={t("common.end_all")}
             onConfirm={() => action.run(() => endAllSessions(ctx.tenant, user.id)).then((ok) => { if (ok) paged.reload(); return ok; })}
           />
         ) : undefined
       }
     >
       {paged.items.length > 0 && (
-        <ul className="rows" aria-label="Sessions">
+        <ul className="rows" aria-label={t("common.sessions")}>
           {paged.items.map((s) => (
             <SessionRow key={s.id} session={s} editable={editable} busy={action.busy} onEnd={() => action.run(() => endSession(ctx.tenant, user.id, s.id)).then((ok) => ok && paged.reload())} />
           ))}
@@ -641,28 +642,28 @@ function SessionsSection(props: Omit<SectionProps, "user"> & { user: User }) {
 
 function SessionRow(props: { session: UserSession; editable: boolean; busy: boolean; onEnd: () => void }) {
   const { session: s } = props;
-  const what = s.type === "sso" ? "Browser sign-in" : `Client ${s.clientId}`;
+  const what = s.type === "sso" ? t("userdetail.browser_sign_in") : t("userdetail.client_named", { client: s.clientId });
   return (
     <li>
       <div>
         <div>{what}</div>
         <div className="muted">
-          Signed in {formatTime(s.authTime)} · last used {formatTime(s.lastUsedAt)} · ends {formatTime(s.expiresAt)}
+          {t("common.signed_in")}{" "}{formatTime(s.authTime)}{" "}{t("common.last_used")}{" "}{formatTime(s.lastUsedAt)}{" "}{t("common.ends")}{" "}{formatTime(s.expiresAt)}
         </div>
       </div>
       {props.editable && (
-        <button type="button" disabled={props.busy} aria-label={`End session: ${what}`} onClick={props.onEnd}>
-          End
+        <button type="button" disabled={props.busy} aria-label={t("userdetail.end_session", { what })} onClick={props.onEnd}>
+          {t("common.end")}
         </button>
       )}
     </li>
   );
 }
 
-export function tokenLine(t: PersonalToken): string {
-  const expiry = t.expiresAt === "" ? "never expires" : t.expired ? `expired ${formatTime(t.expiresAt)}` : `expires ${formatTime(t.expiresAt)}`;
-  const used = t.lastUsedAt === "" ? "never used" : `last used ${formatTime(t.lastUsedAt)}${t.lastUsedIp === "" ? "" : ` from ${t.lastUsedIp}`}`;
-  return `${t.scopes.join(" ")} · ${expiry} · ${used}`;
+export function tokenLine(token: PersonalToken): string {
+  const expiry = token.expiresAt === "" ? t("common.never_expires") : token.expired ? t("userdetail.expired_at", { time: formatTime(token.expiresAt) }) : t("common.expires_at", { time: formatTime(token.expiresAt) });
+  const used = token.lastUsedAt === "" ? t("common.never_used") : token.lastUsedIp === "" ? t("common.last_used_at", { time: formatTime(token.lastUsedAt) }) : t("userdetail.last_used_from", { time: formatTime(token.lastUsedAt), ip: token.lastUsedIp });
+  return `${token.scopes.join(" ")} · ${expiry} · ${used}`;
 }
 
 function TokensSection(props: SectionProps) {
@@ -672,23 +673,23 @@ function TokensSection(props: SectionProps) {
   const tokens = state.kind === "ready" ? state.data : [];
   return (
     <Section
-      title="Personal access tokens"
-      value={state.kind === "ready" && tokens.length === 0 ? "No personal access token." : undefined}
+      title={t("tenantsettings.personal_access_tokens")}
+      value={state.kind === "ready" && tokens.length === 0 ? t("userdetail.no_personal_access_token") : undefined}
     >
       {tokens.length > 0 && (
-        <ul className="rows" aria-label="Personal access tokens">
-          {tokens.map((t) => (
-            <li key={t.id}>
+        <ul className="rows" aria-label={t("tenantsettings.personal_access_tokens")}>
+          {tokens.map((token) => (
+            <li key={token.id}>
               <div>
-                <div>{t.name}</div>
-                <div className="muted">{tokenLine(t)}</div>
+                <div>{token.name}</div>
+                <div className="muted">{tokenLine(token)}</div>
               </div>
               {editable && (
                 <ConfirmButton
-                  label="Revoke"
-                  question={`Revoke the token ${t.name}? Anything that uses it stops working at once.`}
-                  confirm="Revoke"
-                  onConfirm={() => action.run(() => revokeToken(ctx.tenant, user.id, t.id)).then((ok) => { if (ok) reload(); return ok; })}
+                  label={t("common.revoke")}
+                  question={t("userdetail.revoke_token_question", { name: token.name })}
+                  confirm={t("common.revoke")}
+                  onConfirm={() => action.run(() => revokeToken(ctx.tenant, user.id, token.id)).then((ok) => { if (ok) reload(); return ok; })}
                 />
               )}
             </li>
@@ -709,14 +710,14 @@ function DeleteSection(props: Omit<SectionProps, "user"> & { user: User; onDelet
   }
   return (
     <Section
-      title="Delete user"
-      value="Removes the user and their personal data. This cannot be undone."
+      title={t("common.delete_user")}
+      value={t("userdetail.removes_the_user_and_their")}
       actions={
         editable ? (
           <ConfirmButton
-            label="Delete user"
-            question="Delete this user for good?"
-            confirm="Delete"
+            label={t("common.delete_user")}
+            question={t("userdetail.delete_this_user_for_good")}
+            confirm={t("common.delete")}
             onConfirm={() => action.run(() => deleteUser(ctx.tenant, user.id)).then((ok) => { if (ok) props.onDeleted(); return ok; })}
           />
         ) : undefined

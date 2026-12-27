@@ -14,6 +14,8 @@ import { UserDetail } from "./UserDetail";
 import { UsersScreen } from "./Users";
 import { Avatar, Gate, useLoad } from "./ui";
 import { Wordmark } from "./Wordmark";
+import { t } from "./i18n";
+import { LanguagePicker } from "./LanguagePicker";
 
 const icons: Record<string, IconName> = { users: "users", roles: "shield", clients: "app", "audit-log": "log", settings: "settings" };
 
@@ -65,7 +67,7 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
     <div className="shell">
       <div className="topbar">
         <Wordmark />
-        <button type="button" className="ghost icon-button" aria-expanded={open} aria-controls="side" aria-label="Menu" onClick={() => setOpen(!open)}>
+        <button type="button" className="ghost icon-button" aria-expanded={open} aria-controls="side" aria-label={t("common.menu")} onClick={() => setOpen(!open)}>
           <Icon name={open ? "close" : "menu"} />
         </button>
       </div>
@@ -73,7 +75,7 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
         <div className="side-inner">
           <Wordmark />
           {ctx !== null && ctx.caller.system && <TenantPicker ctx={ctx} pathFor={(t) => tenantSwitchPath(active, rest, t, window.location.pathname, window.location.search)} />}
-          <nav className="menu" aria-label="Main">
+          <nav className="menu" aria-label={t("common.main")}>
             {screens.filter(shown).map((s) => (
               <a key={s.path} href={menuPath(s.path, kept)} aria-current={s.path === current.path ? "page" : undefined}>
                 <Icon name={icons[s.path] ?? "settings"} />
@@ -87,14 +89,15 @@ export function Shell(props: { session: Session; active: string; rest?: string[]
               <span className="who-name" title={name}>
                 {name}
               </span>
-              <span className="muted">{session.realm === "system" ? "System" : session.realm}</span>
+              <span className="muted">{session.realm === "system" ? t("common.system") : session.realm}</span>
             </div>
             <button type="button" className="ghost" onClick={() => void leave()}>
-              Sign out
+              {t("common.sign_out")}
             </button>
+            <LanguagePicker />
             {failed && (
               <span className="error" role="alert">
-                Could not sign out. Check your connection and try again.
+                {t("shell.could_not_sign_out_check")}
               </span>
             )}
           </div>
