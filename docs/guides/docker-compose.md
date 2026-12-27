@@ -18,7 +18,7 @@ One host is one point of failure. For several replicas use the [Helm chart](../i
 <!-- x-release-please-start-version -->
 <!-- runnable: compose -->
 ```bash
-git clone --depth 1 --branch v1.1.0 https://github.com/tugrahq/tugra.git
+git clone --depth 1 --branch v1.2.0 https://github.com/tugrahq/tugra.git
 cp -r tugra/examples/compose tugra-compose
 cd tugra-compose
 ```
