@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0](https://github.com/tugrahq/tugra/compare/v1.2.0...v1.3.0) (2026-12-27)
+
+
+### Features
+
+* built-in pages and emails in English and Turkish ([#402](https://github.com/tugrahq/tugra/issues/402)) ([8661742](https://github.com/tugrahq/tugra/commit/866174250ab73f9339494d41b11ed3f72c50f22f))
+* show the admin panel in the language of the user ([#403](https://github.com/tugrahq/tugra/issues/403)) ([3e01860](https://github.com/tugrahq/tugra/commit/3e0186056b360e1da6dbf16f21817517084616c3))
+* show the built-in pages and emails in the language of the user ([8661742](https://github.com/tugrahq/tugra/commit/866174250ab73f9339494d41b11ed3f72c50f22f)), refs [#336](https://github.com/tugrahq/tugra/issues/336)
+
+
+### Bug Fixes
+
+* count only failures at the token endpoint ([#400](https://github.com/tugrahq/tugra/issues/400)) ([8f9d08d](https://github.com/tugrahq/tugra/commit/8f9d08d9350801a91a19a5bcaec0e8c2e42bc90f))
+
 ## [1.2.0](https://github.com/tugrahq/tugra/compare/v1.1.0...v1.2.0) (2026-12-27)
 
 
