@@ -32,6 +32,20 @@ DELETE FROM rate_limits WHERE tenant_id = $1 AND key = $2;
 UPDATE rate_limits SET attempts = attempts - 1
 WHERE tenant_id = $1 AND key = $2 AND attempts > 0 AND locked_until IS NULL;
 
+-- name: ReadCounters :many
+-- The live state of counters, without a lock on the rows. A window or a lock
+-- that has ended has no attempts.
+SELECT key,
+    GREATEST(COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0), 0)::int AS retry_seconds,
+    (CASE WHEN locked_until <= now() OR window_start <= now() - make_interval(secs => window_seconds) THEN 0 ELSE attempts END)::int AS attempts
+FROM rate_limits
+WHERE tenant_id = @tenant_id AND key = ANY(@keys::bytea[]);
+
+-- name: ClearUnlocked :exec
+-- Forgets the failures of a counter, but never lifts a lock that is running.
+DELETE FROM rate_limits
+WHERE tenant_id = $1 AND key = $2 AND (locked_until IS NULL OR locked_until <= now());
+
 -- name: PurgeRateLimits :execrows
 -- Runs over all tenants.
 DELETE FROM rate_limits

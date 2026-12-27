@@ -237,7 +237,7 @@ Each of these was decided in writing, with the reason. None is hidden.
 
 **What it would cost.** A second required service to install, secure, back up, upgrade and monitor, in the chart, Compose and the docs, and a client library. New failure modes: with Redis down, sign-in either stops (limits fail closed) or loses its protection against guessing (fail open); a failover or a restart without persistence forgets lockouts; the counters and the audit log would no longer agree.
 
-**What PostgreSQL alone carries** (one Tugra and one PostgreSQL of 2 cores each, one client, one address):
+**What PostgreSQL alone carries** (one Tugra and one PostgreSQL of 2 cores each, one client, one address, measured before the change of #398; [sizing.md](sizing.md#throughput-and-latency) has the current numbers):
 
 | Call | Per second |
 |---|---:|
@@ -249,9 +249,21 @@ Each of these was decided in writing, with the reason. None is hidden.
 
 A user refreshes at most every few minutes: 10,000 signed-in users who refresh every 10 minutes are 17 refreshes a second, a fortieth of the measured number.
 
-**What did show up** is that the counters of one client serialize its token requests (about 700 to 800 a second, whatever the number of replicas or cores) and refuse a client with more than 30 requests running at once. That is how the counters are written, not where they are kept: a right secret needs no write at all. [#398](https://github.com/tugrahq/tugra/issues/398) has the design, without a new dependency.
+**What did show up** is that the counters of one client serialize its token requests (about 700 to 800 a second, whatever the number of replicas or cores) and refused a client with more than 30 requests running at once. That was how the counters were written, not where they are kept: a right secret needs no write at all, and since [#398](https://github.com/tugrahq/tugra/issues/398) it makes none (see [Counting only failures](#counting-only-failures-at-the-token-endpoint)).
 
-**When the decision changes.** Measure again, and reconsider, when all of this holds: #398 is done, a real installation needs more than about 500 writes a second on the same rate limit rows or PostgreSQL's CPU is mostly the counters at more than about 2 cores, and a larger PostgreSQL does not solve it. A wish for a cache of reads is not enough: UserInfo and the public keys are far from a limit.
+**When the decision changes.** Measure again, and reconsider, when all of this holds: a real installation needs more than about 500 writes a second on the same rate limit rows or PostgreSQL's CPU is mostly the counters at more than about 2 cores, and a larger PostgreSQL does not solve it. A wish for a cache of reads is not enough: UserInfo and the public keys are far from a limit.
+
+## Counting only failures at the token endpoint
+
+Decided 2026-12-27 ([#398](https://github.com/tugrahq/tugra/issues/398)). It covers the authentication of confidential clients (token and revocation endpoints, login challenges, direct API) and the code exchange. Passwords, TOTP, emailed and texted codes and every other limit still count before the check, as before.
+
+**Problem.** The counters counted every attempt before the check and gave a right one back afterwards. Requests that were still running used up the limit, so more than 30 at once from one address locked a client with the right secret out for 5 minutes, and two writes to the same two rows serialized the token endpoint.
+
+**Decision.** Before the check, the two counters are read without a lock on the rows: a locked one is `429`. A right secret or code writes nothing (it deletes the count of the client if there is one, never a running lock). A wrong one is counted, and the failure that reaches the limit locks. Server errors are not counted.
+
+**The limit under concurrency.** Reading first and counting later would let every request in flight be checked. So one process runs at most as many checks of a counter as it has failures left, and the others wait. None is refused for running at the same time. In one process exactly 30 wrong secrets from one address are checked in a window; with N replicas at most N times 30, and the answers stay at 30, because a failure that finds the lock is answered `429`. A right value that was checked on another replica while the lock started is still accepted. This matters little: client secrets are at least 32 characters and codes are random, single use and short lived, so these limits bound load. For passwords and short codes the same trade is not made.
+
+**Not chosen.** `synchronous_commit = off` for the counters: faster, but the false `429` stays, and a crash forgets counts. Counting in memory: replicas would not share the lock. A count of running requests in the database: two writes for each request again.
 
 ## OpenID Connect library
 

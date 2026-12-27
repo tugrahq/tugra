@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -240,15 +241,15 @@ var (
 	// endpoint, per client and per IP address. A client allows many attempts,
 	// because it is used by many users and a lockout stops all of them, and a
 	// short lockout. The secret is long and random, so guessing it is no
-	// realistic danger, and the limit mainly bounds the load.
+	// realistic danger, and the limit mainly bounds the load. Only wrong secrets
+	// count (see Check).
 	TokenClient = Purpose{
 		Name:   "token_client",
 		User:   Rule{Max: 100, Window: 5 * time.Minute, Lockout: time.Minute},
 		Source: Rule{Max: 30, Window: 5 * time.Minute, Lockout: 5 * time.Minute},
 	}
 	// TokenCode limits the exchange of authorization codes, per client and per IP
-	// address. Right and wrong requests count, and a right one gives its attempt
-	// back to the address.
+	// address. Only codes that do not work count (see Check).
 	TokenCode = Purpose{
 		Name:   "token_code",
 		User:   Rule{Max: 300, Window: 5 * time.Minute, Lockout: time.Minute},
@@ -374,13 +375,18 @@ func (e *LimitedError) Seconds() int {
 type Limiter struct {
 	pool   *pgxpool.Pool
 	secret []byte
+
+	// gates holds the checks of this process that are running, by the key of
+	// their counter (see Check).
+	mu    sync.Mutex
+	gates map[string]*gate
 }
 
 // New returns a Limiter that keeps its counters in pool. The keys of the
 // counters are HMACs under secret, so the table cannot be reversed to logins or
 // addresses without it.
 func New(pool *pgxpool.Pool, secret []byte) *Limiter {
-	return &Limiter{pool: pool, secret: secret}
+	return &Limiter{pool: pool, secret: secret, gates: map[string]*gate{}}
 }
 
 // Subjects say what an attempt is about. A counter is used only if its rule is
@@ -444,36 +450,14 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 			return nil, err
 		}
 	}
-	// The IP address first, so that a caller over its limit reaches no other
-	// counter. One order everywhere, so that concurrent attempts cannot
-	// deadlock.
-	for _, c := range []struct {
-		kind, value string
-		rule        Rule
-		known       bool
-		clear       bool
-	}{
-		{"ip", prefix(subjects.Source), purpose.Source, subjects.Source.IsValid(), false},
-		{"ip48", prefix48(subjects.Source), aggregate(purpose.Source), is6(subjects.Source), false},
-		{"pair", pairValue(subjects.User, via), purpose.User, pair && subjects.User != "", true},
-		{"account", identity.Normalize(subjects.User), accountRule, subjects.User != "" && !knownSource(known, l.key(purpose.Name, "known", pairValue(subjects.User, via))), true},
-		{"pairid", pairValue(subjects.ID, via), purpose.User, pair && subjects.ID != "", true},
-		{"id", subjects.ID, accountRule, subjects.ID != "" && !knownSource(known, l.key(purpose.Name, "known", pairValue(subjects.ID, via))), true},
-		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
-		{"tenant", "", purpose.Tenant, true, false},
-	} {
-		if c.rule.Max <= 0 || !c.known {
-			continue
-		}
-		if c.rule.Window <= 0 || c.rule.Window > maxWindow || c.rule.Lockout <= 0 {
-			return nil, fmt.Errorf("ratelimit: the %s rule of %q is not valid", c.kind, purpose.Name)
-		}
-		a.counters = append(a.counters, counter{kind: c.kind, key: l.key(purpose.Name, c.kind, c.value), rule: c.rule, clear: c.clear})
+	var err error
+	if a.counters, err = l.counters(purpose, subjects, via, pair, accountRule, known); err != nil {
+		return nil, err
 	}
 	var retry int32
 	var started bool
 	var refusedBy string
-	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		for i, c := range a.counters {
 			row, err := q.RegisterAttempt(ctx, dbgen.RegisterAttemptParams{
@@ -506,6 +490,38 @@ func (l *Limiter) Allow(ctx context.Context, purpose Purpose, tenant string, sub
 		return nil, &LimitedError{RetryAfter: time.Duration(retry) * time.Second, Started: started, Counter: refusedBy}
 	}
 	return a, nil
+}
+
+// counters lists the counters of an attempt that are used.
+func (l *Limiter) counters(purpose Purpose, subjects Subjects, via netip.Addr, pair bool, accountRule Rule, known map[string]bool) ([]counter, error) {
+	var counters []counter
+	// The IP address first, so that a caller over its limit reaches no other
+	// counter. One order everywhere, so that concurrent attempts cannot
+	// deadlock.
+	for _, c := range []struct {
+		kind, value string
+		rule        Rule
+		known       bool
+		clear       bool
+	}{
+		{"ip", prefix(subjects.Source), purpose.Source, subjects.Source.IsValid(), false},
+		{"ip48", prefix48(subjects.Source), aggregate(purpose.Source), is6(subjects.Source), false},
+		{"pair", pairValue(subjects.User, via), purpose.User, pair && subjects.User != "", true},
+		{"account", identity.Normalize(subjects.User), accountRule, subjects.User != "" && !knownSource(known, l.key(purpose.Name, "known", pairValue(subjects.User, via))), true},
+		{"pairid", pairValue(subjects.ID, via), purpose.User, pair && subjects.ID != "", true},
+		{"id", subjects.ID, accountRule, subjects.ID != "" && !knownSource(known, l.key(purpose.Name, "known", pairValue(subjects.ID, via))), true},
+		{"address", identity.Normalize(subjects.Address), purpose.Address, subjects.Address != "", true},
+		{"tenant", "", purpose.Tenant, true, false},
+	} {
+		if c.rule.Max <= 0 || !c.known {
+			continue
+		}
+		if c.rule.Window <= 0 || c.rule.Window > maxWindow || c.rule.Lockout <= 0 {
+			return nil, fmt.Errorf("ratelimit: the %s rule of %q is not valid", c.kind, purpose.Name)
+		}
+		counters = append(counters, counter{kind: c.kind, key: l.key(purpose.Name, c.kind, c.value), rule: c.rule, clear: c.clear})
+	}
+	return counters, nil
 }
 
 // Cancel gives every counter its attempt back, for an attempt that was not

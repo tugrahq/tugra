@@ -242,22 +242,24 @@ func (s *tokenServer) VerifyClient(ctx context.Context, r *op.Request[op.ClientC
 	if secret == "" {
 		return s.publicClient(ctx, rl, st, id, r.Header.Get("Authorization") != "")
 	}
-	attempt, err := s.limiter.Allow(ctx, ratelimit.TokenClient, rl.tenant, ratelimit.Subjects{User: id, Source: st.source})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: there is no such tenant
-		return nil, op.NewStatusError(oidc.ErrInvalidClient(), http.StatusUnauthorized)
-	}
+	check, err := s.limiter.Check(ctx, ratelimit.TokenClient, rl.tenant, ratelimit.Subjects{User: id, Source: st.source})
 	if err != nil {
 		return nil, s.refuse(st, rl.tenant, "cannot count the client authentication", err)
 	}
+	defer check.Done()
 	found, err := directory.AuthenticateClient(ctx, s.pool, rl.tenant, id, secret)
 	if errors.Is(err, directory.ErrBadCredentials) {
-		return nil, op.NewStatusError(oidc.ErrInvalidClient(), http.StatusUnauthorized)
+		err = check.Failed(ctx)
+		var pgErr *pgconn.PgError
+		if err == nil || (errors.As(err, &pgErr) && pgErr.Code == "23503") { // foreign_key_violation: there is no such tenant
+			return nil, op.NewStatusError(oidc.ErrInvalidClient(), http.StatusUnauthorized)
+		}
+		return nil, s.refuse(st, rl.tenant, "cannot count the client authentication", err)
 	}
 	if err != nil {
 		return nil, s.fail("cannot authenticate the client", rl.tenant, err)
 	}
-	if err := attempt.Succeeded(ctx); err != nil {
+	if err := check.Succeeded(ctx); err != nil {
 		return nil, s.fail("cannot count the client authentication", rl.tenant, err)
 	}
 	st.client = &found
@@ -303,27 +305,35 @@ func (s *tokenServer) refuse(st *requestState, tenant, message string, err error
 func (s *tokenServer) CodeExchange(ctx context.Context, r *op.ClientRequest[oidc.AccessTokenRequest]) (*op.Response, error) {
 	rl, st := ctx.Value(realmKey{}).(realm), stateOf(ctx)
 	client := r.Client.(*tokenClient).info
-	attempt, err := s.limiter.Allow(ctx, ratelimit.TokenCode, rl.tenant, ratelimit.Subjects{User: client.ID, Source: st.source})
+	check, err := s.limiter.Check(ctx, ratelimit.TokenCode, rl.tenant, ratelimit.Subjects{User: client.ID, Source: st.source})
 	if err != nil {
 		return nil, s.refuse(st, rl.tenant, "cannot count the code exchange", err)
+	}
+	defer check.Done()
+	// refused counts a code that does not work, and gives the answer to it.
+	refused := func() error {
+		if err := check.Failed(ctx); err != nil {
+			return s.refuse(st, rl.tenant, "cannot count the code exchange", err)
+		}
+		return oidc.ErrInvalidGrant()
 	}
 	code, err := s.codes.Redeem(ctx, rl.tenant, r.Data.Code)
 	var reuse *ReuseError
 	switch {
 	case errors.As(err, &reuse):
 		s.reused(ctx, rl.tenant, client, reuse.Code)
-		return nil, oidc.ErrInvalidGrant()
+		return nil, refused()
 	case errors.Is(err, ErrInvalidCode):
-		return nil, oidc.ErrInvalidGrant()
+		return nil, refused()
 	case err != nil:
 		return nil, s.fail("cannot use the authorization code", rl.tenant, err)
 	}
 	if code.ClientID != client.ID || code.RedirectURI != r.Data.RedirectURI || !pkceOK(code.CodeChallenge, r.Data.CodeVerifier, client.RequiresPKCE()) {
-		return nil, oidc.ErrInvalidGrant()
+		return nil, refused()
 	}
 	tokens, sid, err := s.sessions.StartInSSO(ctx, rl.tenant, rl.url, directory.User{ID: code.UserID}, client, client.TokenAudience(), code.SSOSessionID, code.Scopes, session.Login{Nonce: code.Nonce, AuthTime: code.AuthTime})
 	if errors.Is(err, directory.ErrNotFound) { // the user or the sign-in session is gone
-		return nil, oidc.ErrInvalidGrant()
+		return nil, refused()
 	}
 	if err != nil {
 		return nil, s.fail("cannot start the session", rl.tenant, err)
@@ -336,11 +346,11 @@ func (s *tokenServer) CodeExchange(ctx context.Context, r *op.ClientRequest[oidc
 			s.logger.Error("cannot end the session", "tenant", logsafe.Clean(rl.tenant), "error", rerr.Error())
 		}
 		if errors.Is(err, ErrCodeReused) {
-			return nil, oidc.ErrInvalidGrant()
+			return nil, refused()
 		}
 		return nil, s.fail("cannot link the code to its session", rl.tenant, err)
 	}
-	if err := attempt.Succeeded(ctx); err != nil {
+	if err := check.Succeeded(ctx); err != nil {
 		s.logger.Error("cannot count the code exchange", "tenant", logsafe.Clean(rl.tenant), "error", err.Error())
 	}
 	return op.NewResponse(&oidc.AccessTokenResponse{

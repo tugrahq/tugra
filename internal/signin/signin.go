@@ -371,37 +371,47 @@ func (e *Endpoint) authenticateClient(w http.ResponseWriter, r *http.Request, te
 		// Credentials are form-encoded in the header, as at the token endpoint.
 		id, secret = unescape(id), unescape(secret)
 	}
-	// Like the token endpoint: attempts are counted per client and per address
-	// before the secret is checked, and a right secret gives them back, so that
-	// only wrong secrets use up the limit.
-	var attempt *ratelimit.Attempt
+	// Like the token endpoint: only wrong secrets count against the client and
+	// its address.
+	var check *ratelimit.Check
+	var limited *ratelimit.LimitedError
+	tooMany := func() (directory.Client, bool) {
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
+		return directory.Client{}, false
+	}
 	if ok && e.limiter != nil {
 		var source netip.Addr
 		if e.ClientIP != nil {
 			source = e.ClientIP.Addr(r)
 		}
 		var err error
-		attempt, err = e.limiter.Allow(r.Context(), ratelimit.TokenClient, tenant, ratelimit.Subjects{User: id, Source: source})
-		var limited *ratelimit.LimitedError
-		var pgErr *pgconn.PgError
+		check, err = e.limiter.Check(r.Context(), ratelimit.TokenClient, tenant, ratelimit.Subjects{User: id, Source: source})
 		switch {
 		case errors.As(err, &limited):
-			w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-			fail(w, http.StatusTooManyRequests, "too_many_attempts", "")
-			return directory.Client{}, false
-		case errors.As(err, &pgErr) && pgErr.Code == "23503": // there is no such tenant
-			w.Header().Set("WWW-Authenticate", `Basic realm="tugra"`)
-			fail(w, http.StatusUnauthorized, "invalid_client", "")
-			return directory.Client{}, false
+			return tooMany()
 		case err != nil:
 			e.serverError(w, "cannot count the client authentication", tenant, err)
 			return directory.Client{}, false
 		}
+		defer check.Done()
 	}
 	client, err := directory.AuthenticateClient(r.Context(), e.pool, tenant, id, secret)
-	if err == nil && attempt != nil {
+	if check != nil && errors.Is(err, directory.ErrBadCredentials) {
+		cerr := check.Failed(r.Context())
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(cerr, &limited):
+			return tooMany()
+		case errors.As(cerr, &pgErr) && pgErr.Code == "23503": // there is no such tenant
+		case cerr != nil:
+			e.serverError(w, "cannot count the client authentication", tenant, cerr)
+			return directory.Client{}, false
+		}
+	}
+	if err == nil && check != nil {
 		// The client is right: counters that cannot be cleared do not undo that.
-		if cerr := attempt.Succeeded(r.Context()); cerr != nil {
+		if cerr := check.Succeeded(r.Context()); cerr != nil {
 			e.logger.Error("cannot reset the client attempts", "tenant", logsafe.Clean(tenant), "error", cerr.Error())
 		}
 	}

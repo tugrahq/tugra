@@ -305,8 +305,10 @@ A missing `code` or `redirect_uri` is `invalid_request`, a client that fails to 
 
 | | Counted | Per client | Per IP address |
 |---|---|---|---|
-| Client authentication (confidential clients, every grant) | every attempt; a right secret clears the client and gives the attempt back to the address | 100 in 5 minutes, lockout 1 minute | 30 in 5 minutes, lockout 5 minutes |
-| Code exchange | every attempt; a success gives the attempt back to the address | 300 in 5 minutes, lockout 1 minute | 30 in 5 minutes, lockout 5 minutes |
+| Client authentication (confidential clients, every grant) | wrong secrets; a right secret clears the count of the client | 100 in 5 minutes, lockout 1 minute | 30 in 5 minutes, lockout 5 minutes |
+| Code exchange | codes that do not work (`invalid_grant`); a success clears the count of the client | 300 in 5 minutes, lockout 1 minute | 30 in 5 minutes, lockout 5 minutes |
+
+Right requests are not counted and write no counter, so a busy application is never refused for the requests it has running ([decisions](decisions.md#counting-only-failures-at-the-token-endpoint)). One process checks at most as many secrets or codes at a time as there are failures left (30 from one address); further requests wait for a moment. The failure that reaches a limit starts the lockout.
 
 The limit per client is high on purpose: every user of the application shares it, so a low one would let anybody lock them all out. Secrets and codes are long and random, so the limits bound the load, they are not what protects them. The IP address is the one of the request, see [Client IP address](installation.md#client-ip-address).
 

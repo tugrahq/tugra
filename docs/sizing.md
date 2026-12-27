@@ -37,24 +37,24 @@ The peak is now about 60 MiB plus 40 MiB per hash slot, at most about 220 MiB, s
 
 ## Throughput and latency
 
-One Tugra process on 2 cores, PostgreSQL 18 on 2 other cores, 256 users, a load generator on the remaining cores, 10 seconds per run after a 2 second warm-up. The first row of each pair is one worker that sends the next request when the last one is answered (the latency of an idle server). The second has 16 workers (the server at its limit). Median of three runs, commit `7c1e3eb`. The range between runs is in the last column.
+One Tugra process on 2 cores, PostgreSQL 18 on 2 other cores, 256 users, a load generator on the remaining cores, 10 seconds per run after a 2 second warm-up. The first row of each pair is one worker that sends the next request when the last one is answered (the latency of an idle server). The second has 16 workers (the server at its limit). Median of three runs, 2026-12-27, with [counting only failures](decisions.md#counting-only-failures-at-the-token-endpoint) at the token endpoint. The range between runs is in the last column.
 
 | Endpoint | Workers | Requests/s | p50 ms | p95 ms | p99 ms | Range of requests/s |
 |---|---:|---:|---:|---:|---:|---|
-| Password sign-in (direct API) | 1 | 45 | 22 | 24 | 27 | 45 |
-| | 16 | 63 | 249 | 307 | 329 | 62 to 63 |
-| Token endpoint, client credentials | 1 | 464 | 2.0 | 2.7 | 3.2 | 464 to 465 |
-| | 16 | 761 | 21 | 26 | 29 | 726 to 764 |
-| Authorize with a session cookie, then code exchange | 1 | 150 | 6.5 | 7.9 | 9.7 | 44 to 150 |
-| | 16 | 290 | 45 | 170 | 184 | 167 to 351 |
-| Refresh token (rotates the token) | 1 | 358 | 2.7 | 3.5 | 4.3 | 137 to 364 |
-| | 16 | 671 | 23 | 29 | 34 | 397 to 674 |
-| UserInfo | 1 | 1902 | 0.5 | 0.8 | 1.1 | 1631 to 1931 |
-| | 16 | 4266 | 3.5 | 5.1 | 6.4 | 3808 to 4287 |
-| Management API: a page of 50 users, then one user | 1 | 665 | 1.3 | 2.3 | 2.9 | 555 to 678 |
-| | 16 | 1276 | 12 | 15 | 18 | 1167 to 1289 |
-| Public keys (JWKS) | 1 | 8922 | 0.1 | 0.2 | 0.3 | 7069 to 9081 |
-| | 16 | 27375 | 0.5 | 1.2 | 1.7 | 27342 to 27431 |
+| Password sign-in (direct API) | 1 | 50 | 20 | 22 | 24 | 50 |
+| | 16 | 66 | 243 | 291 | 312 | 65 to 67 |
+| Token endpoint, client credentials | 1 | 774 | 1.3 | 1.5 | 2.1 | 768 to 792 |
+| | 16 | 1085 | 15 | 17 | 18 | 1080 to 1102 |
+| Authorize with a session cookie, then code exchange | 1 | 214 | 4.5 | 5.3 | 6.1 | 214 to 216 |
+| | 16 | 451 | 35 | 41 | 44 | 450 to 456 |
+| Refresh token (rotates the token) | 1 | 549 | 1.8 | 2.1 | 2.6 | 542 to 550 |
+| | 16 | 934 | 17 | 20 | 22 | 928 to 938 |
+| UserInfo | 1 | 2106 | 0.5 | 0.6 | 1.0 | 2105 to 2111 |
+| | 16 | 4507 | 3.3 | 4.8 | 5.6 | 4449 to 4516 |
+| Management API: a page of 50 users, then one user | 1 | 733 | 1.3 | 2.1 | 2.4 | 724 to 742 |
+| | 16 | 1338 | 12 | 14 | 17 | 1332 to 1352 |
+| Public keys (JWKS) | 1 | 10587 | 0.1 | 0.1 | 0.2 | 10490 to 10769 |
+| | 16 | 28361 | 0.5 | 1.2 | 1.6 | 28306 to 28621 |
 
 The code row and the management row count a pair of requests, and the latency is that of the pair. No request failed in any run.
 
@@ -62,7 +62,7 @@ How to read it:
 
 - **Sign-in is the expensive call**, because it hashes the password with argon2id (one hash takes 15 to 16 ms of a core). With 2 cores, about 60 sign-ins a second is the limit. Everything else is much cheaper.
 - **Verifying an access token costs Tugra nothing.** An application checks the signature with the public keys of the tenant (see [Verifying access tokens](tokens.md#verifying-access-tokens)). There is no introspection endpoint. In the benchmark, checking an RS256 token (signature, issuer and expiry) took 38 to 39 µs on one core, about 25,000 tokens a second per core, in Go with `go-jose`. The application fetches the keys now and then, 27,000 times a second at most from one Tugra on 2 cores.
-- **The token endpoint has a limit that more replicas do not move: about 700 to 800 requests a second for one client from one IP address**, on this machine. Every such request writes the same rate limit rows and waits for the disk. See [What limits the token endpoint](#what-limits-the-token-endpoint).
+- **A token request with a right secret writes no rate limit counter**, so requests of one client no longer wait for each other on the database. See [What limits the token endpoint](#what-limits-the-token-endpoint).
 - A database on other hardware changes these numbers. Here it ran on the same host, so a network round trip is not in them, and a slower disk makes every commit slower.
 
 ## CPU and database use
@@ -71,30 +71,34 @@ The same runs with 16 workers (median of three). The statements and their time a
 
 | Endpoint | CPU ms per request, Tugra | CPU ms per request, PostgreSQL | SQL statements per request | Rate limit counters, share of the SQL time |
 |---|---:|---:|---:|---:|
-| Password sign-in | 31 | 4.5 | 50 | 74% |
-| Client credentials | 1.7 | 1.0 | 17 | 96% |
-| Authorize and code exchange (pair) | 3.5 | 2.8 | 40 | 68% |
-| Refresh token | 1.8 | 1.4 | 24 | 87% |
-| UserInfo | 0.31 | 0.36 | 10 | 0% |
-| Management reads (pair) | 1.2 | 1.0 | 29 | 0% |
+| Password sign-in | 30 | 3.9 | 44 | 55% |
+| Client credentials | 1.7 | 0.46 | 10 | 14% |
+| Authorize and code exchange (pair) | 3.3 | 2.0 | 26 | 5% |
+| Refresh token | 1.8 | 0.93 | 17 | 5% |
+| UserInfo | 0.29 | 0.35 | 10 | 0% |
+| Management reads (pair) | 1.1 | 1.0 | 29 | 0% |
 | Public keys (JWKS) | 0.06 | 0.04 | 1 | 0% |
 
-- The statements that take the time are the writes of `rate_limits`. After them: with one worker, the rows of sessions and refresh tokens (16 to 33% of the time of sign-in, code exchange, refresh and UserInfo), authorization codes (16% of the code exchange) and `audit_events` (about 10%). For the management reads, the queries of `users` and `clients`.
-- PostgreSQL's CPU is not the limit on 2 cores in these runs: it used at most 1.5 cores (UserInfo). From the CPU time per request, 2 cores of PostgreSQL would carry about 400 sign-ins, 700 code exchanges or 1,400 refreshes a second if nothing else held them back. These three are computed, not measured.
+- The rate limit counters take the most time in a password sign-in, which counts before it checks. A right token request only reads them. Its time goes to the rows of sessions and refresh tokens (36 to 51% for code exchange and refresh), authorization codes (about 20% of the code exchange) and `audit_events`. For the management reads it is the queries of `users` and `clients`.
+- PostgreSQL's CPU is not the limit on 2 cores in these runs: it used at most 1.6 cores (UserInfo). From the CPU time per request, 2 cores of PostgreSQL would carry about 500 sign-ins, 1,000 code exchanges or 2,100 refreshes a second if nothing else held them back. These three are computed, not measured.
 - One Tugra used 5 or 6 connections.
 
 ## What limits the token endpoint
 
-A confidential client is counted before its secret is checked, and a right secret gives the attempt back (see [rate limiting](tokens.md#rate-limiting)). So a successful request writes the row of its client and the row of its IP address in two transactions, and requests of the same client from the same address wait for each other until the commit is on the disk. With a larger Tugra the numbers stay where they are:
+The CPU, of Tugra first. A right secret or code only reads the rate limit counters; only wrong ones are written (see [rate limiting](tokens.md#rate-limiting)). One client from one address, one run each, before and after this change:
 
-| Tugra | PostgreSQL | Pool | Workers | Client credentials/s | Code exchanges/s | Refreshes/s |
-|---|---|---:|---:|---:|---:|---:|
-| 2 cores | 2 cores | 4 | 16 | 761 | 290 | 671 |
-| 8 cores | 2 cores | 16 | 24 | 797 | 464 | 677 |
+| Tugra | PostgreSQL | Pool | Workers | Counting | Client credentials/s | Code exchanges/s | Refreshes/s |
+|---|---|---:|---:|---|---:|---:|---:|
+| 2 cores | 2 cores | 4 | 16 | every attempt | 805 | 372 | 716 |
+| 2 cores | 2 cores | 4 | 16 | failures | 1109 | 458 | 946 |
+| 8 cores | 2 cores | 16 | 24 | every attempt | 895 | 536 | 770 |
+| 8 cores | 2 cores | 16 | 24 | failures | 3514 | 1037 | 2141 |
+| 2 cores | 2 cores | 48 | 64 | every attempt | `429` | `429` | not reached |
+| 2 cores | 2 cores | 48 | 64 | failures | 1082 | 524 | 1020 |
 
-On 8 cores the counters were 96 to 99% of the time in PostgreSQL, and the busy backends mostly waited for the row lock (`Lock:transactionid`).
+Before, a successful request wrote the row of its client and of its IP address in two transactions, so more cores gave little (on 8 cores the counters were 99% of the time in PostgreSQL, waiting for the row lock), and more than 30 requests running at once from one address were refused with `429` although the secret was right (11,156 refusals in 8 seconds with 64 workers).
 
-**Keep fewer than 30 token requests of one client running at once from one address.** The limit of an address is 30 and requests that are still running count, so more than that is refused with `429` for 5 minutes although the secret is right (seen with 64 workers and `pool_max_conns=48`; not with the default pool of 4). Both points are tracked in [#398](https://github.com/tugrahq/tugra/issues/398).
+One process still checks at most 30 secrets of one address at the same moment, the others wait for a moment and are not refused.
 
 ## Cost of the password hash
 
@@ -142,9 +146,9 @@ The table counts replicas with 2 CPUs and 256 MiB (Tugra) and plans for 70% of t
 | 250 password sign-ins | 6 |
 | 500 password sign-ins | 12 |
 | 100 refreshes | 2 (1 would carry it) |
-| 500 refreshes | 2 (see the limit of one client) |
+| 500 refreshes | 2 (1 would carry it) |
 | 100 code exchanges (with their authorizations) | 2 (1 would carry it) |
-| 500 code exchanges | 3 (see the limit of one client) |
+| 500 code exchanges | 2 |
 | 2000 UserInfo calls | 2 (1 would carry it) |
 | 5000 UserInfo calls | 2 |
 
@@ -174,7 +178,7 @@ scripts/bench/run.sh
 
 It builds the image of the checkout (or measures `TUGRA_IMAGE`), starts PostgreSQL and Tugra in containers with fixed CPU and memory limits, creates 256 users, runs every scenario at 1 and 16 workers, measures memory from `/proc`, the CPU time of both containers and the statements (`pg_stat_statements`) and waits of PostgreSQL for each run, and prints a Markdown report, about 7 minutes in all. With 8 or more cores, Tugra and PostgreSQL are pinned to two cores each, so that Go sees 2 CPUs as on a 2 vCPU machine, and the load runs on the others. With fewer cores, they get a limit of 2 CPUs and share the machine with the load generator, which makes the numbers lower and less steady. Every secret is made for the run, and everything the script started is removed at the end. The settings (cores, memory, duration, concurrency) are listed at the top of the script.
 
-`DURATION=5s SKIP_COST=1 scripts/bench/run.sh` is a quick run. The larger Tugra of [What limits the token endpoint](#what-limits-the-token-endpoint) is `TUGRA_CPUS=2-9 PG_CPUS=10,11 LOAD_CPUS=12-19 POOL=16 CONCURRENCY=16,24` on a machine with 20 cores. The program in `scripts/bench` is also useful alone: `bench hash` times the hash costs without Tugra, and `bench verify` times the checking of a token.
+`DURATION=5s SKIP_COST=1 scripts/bench/run.sh` is a quick run. The larger Tugra of [What limits the token endpoint](#what-limits-the-token-endpoint) is `TUGRA_CPUS=6-13 PG_CPUS=4,5 LOAD_CPUS=14-19 POOL=16 CONCURRENCY=24` on a machine with 20 cores. The program in `scripts/bench` is also useful alone: `bench hash` times the hash costs without Tugra, and `bench verify` times the checking of a token.
 
 `MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_CPUS=2-17 PG_CPUS=0,1 LOAD_CPUS=18,19 scripts/bench/run.sh` is the check of the memory limit alone: a burst of sign-ins against Tugra with the limit of the chart on 16 CPUs (the cpuset here is for a machine with 20 cores; `TUGRA_DOCKER_ARGS="-e GOMAXPROCS=16"` makes Go see 16 CPUs on a smaller machine). It prints the peak and fails when a request fails or the container is killed. Without the limits of this page it fails: the image of before the change is killed at 16 CPUs.
 
@@ -182,9 +186,9 @@ The CI job `bench` runs it every week and by hand (`gh workflow run ci.yml`) and
 
 ## What was measured, and what was not
 
-- **Machine of the numbers above:** 20 cores (13th Gen Intel Core i7-13700H), 62 GiB memory, Linux 7.0, local NVMe disk. The throughput and database numbers are from 2026-12-27; a few idle containers of other projects ran on the machine, and one run of three was slower for code exchange and refresh (the low end of the range). The memory limit and the flood numbers are older (commit `1deed0a`, a busy machine).
+- **Machine of the numbers above:** 20 cores (13th Gen Intel Core i7-13700H), 62 GiB memory, Linux 7.0, local NVMe disk. The throughput and database numbers are from 2026-12-27; a few idle containers and some other work ran on the machine. The memory limit and the flood numbers are older (commit `1deed0a`, a busy machine).
 - Tugra ran with a 512 MiB limit, PostgreSQL with 1 GiB and its default settings (including `fsync`), on the local disk of the host (its type was not checked).
 - The load generator ran on the same host, over the loopback interface. A real network adds its round trip to each latency and may limit throughput.
 - One tenant, 256 users, one set of clients. The tables of Tugra were small. Behavior with millions of users, a large audit log or many tenants is not measured. Each request that needs a user is by id or by email, which are indexed, so a large table should change latency by little, but this is not checked.
-- Several replicas, several clients and several IP addresses at once were not measured. The counter rows are per client and per address, so different clients at different addresses should not wait for each other.
+- Several replicas, several clients and several IP addresses at once were not measured. Right token requests write no counter, so they should not wait for each other.
 - No second factor, no email, no browser rendering. Pages (sign-in page, account page) were used once per user to open the session, and are not measured.

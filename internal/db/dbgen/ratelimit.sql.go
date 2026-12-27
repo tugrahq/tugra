@@ -23,6 +23,22 @@ func (q *Queries) ClearAttempts(ctx context.Context, arg ClearAttemptsParams) er
 	return err
 }
 
+const clearUnlocked = `-- name: ClearUnlocked :exec
+DELETE FROM rate_limits
+WHERE tenant_id = $1 AND key = $2 AND (locked_until IS NULL OR locked_until <= now())
+`
+
+type ClearUnlockedParams struct {
+	TenantID string
+	Key      []byte
+}
+
+// Forgets the failures of a counter, but never lifts a lock that is running.
+func (q *Queries) ClearUnlocked(ctx context.Context, arg ClearUnlockedParams) error {
+	_, err := q.db.Exec(ctx, clearUnlocked, arg.TenantID, arg.Key)
+	return err
+}
+
 const knownSources = `-- name: KnownSources :many
 SELECT key FROM rate_limits
 WHERE tenant_id = $1 AND key = ANY($2::bytea[]) AND attempts = 0
@@ -86,6 +102,47 @@ func (q *Queries) PurgeRateLimits(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const readCounters = `-- name: ReadCounters :many
+SELECT key,
+    GREATEST(COALESCE(CEIL(EXTRACT(EPOCH FROM (locked_until - now()))), 0), 0)::int AS retry_seconds,
+    (CASE WHEN locked_until <= now() OR window_start <= now() - make_interval(secs => window_seconds) THEN 0 ELSE attempts END)::int AS attempts
+FROM rate_limits
+WHERE tenant_id = $1 AND key = ANY($2::bytea[])
+`
+
+type ReadCountersParams struct {
+	TenantID string
+	Keys     [][]byte
+}
+
+type ReadCountersRow struct {
+	Key          []byte
+	RetrySeconds int32
+	Attempts     int32
+}
+
+// The live state of counters, without a lock on the rows. A window or a lock
+// that has ended has no attempts.
+func (q *Queries) ReadCounters(ctx context.Context, arg ReadCountersParams) ([]ReadCountersRow, error) {
+	rows, err := q.db.Query(ctx, readCounters, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadCountersRow
+	for rows.Next() {
+		var i ReadCountersRow
+		if err := rows.Scan(&i.Key, &i.RetrySeconds, &i.Attempts); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const refundAttempt = `-- name: RefundAttempt :exec
