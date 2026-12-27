@@ -15,6 +15,7 @@ import {
   type SamlKey,
 } from "./samlapps";
 import { ConfirmButton, Field, Gate, Notice, Section, Status, useAction, useLoad } from "./ui";
+import { t } from "./i18n";
 
 export function SamlAppsView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
@@ -38,13 +39,13 @@ export function SamlAppSections(props: { ctx: Context; apps: SamlApp[]; canWrite
   const remove = useAction();
   return (
     <Section
-      title="Applications that sign in with SAML"
+      title={t("samlapps.applications_that_sign_in_with")}
       value={
         apps.length === 0 ? (
           <>
-            No application is registered. Tugra is the identity provider of applications that speak only SAML 2.0.{" "}
+            {t("samlapps.no_application_is_registered_tugra")}{" "}
             <a href={samlAppGuideUrl} target="_blank" rel="noreferrer">
-              Read the guide
+              {t("ldap.read_the_guide")}
             </a>
             .
           </>
@@ -52,18 +53,18 @@ export function SamlAppSections(props: { ctx: Context; apps: SamlApp[]; canWrite
           <ul className="plain">
             {apps.map((a) => (
               <li key={a.id}>
-                <strong>{a.name !== "" ? a.name : a.id}</strong> <Status tone={a.disabled ? "off" : "ok"}>{a.disabled ? "Off" : "On"}</Status>
+                <strong>{a.name !== "" ? a.name : a.id}</strong> <Status tone={a.disabled ? "off" : "ok"}>{a.disabled ? t("common.off") : t("common.on")}</Status>
                 <div>
-                  Sign-in address <span className="mono">{a.idpSsoUrl}</span>
+                  {t("providers.sign_in_address")}{" "}<span className="mono">{a.idpSsoUrl}</span>
                 </div>
                 <div>
-                  Metadata <span className="mono">{a.idpMetadataUrl}</span>
+                  {t("common.metadata")}{" "}<span className="mono">{a.idpMetadataUrl}</span>
                 </div>
                 {canWrite && !a.locked && (
                   <ConfirmButton
-                    label={`Remove ${a.id}`}
-                    question="Remove this application? People can then not sign in to it with Tugra."
-                    confirm="Remove"
+                    label={t("samlapps.remove_named", { name: a.id })}
+                    question={t("samlapps.remove_this_application_people_can")}
+                    confirm={t("common.remove")}
                     onConfirm={() => remove.run(() => removeSamlApp(ctx.tenant, a.id)).then((ok) => { if (ok) props.reload(); return ok; })}
                   />
                 )}
@@ -74,8 +75,8 @@ export function SamlAppSections(props: { ctx: Context; apps: SamlApp[]; canWrite
       }
       actions={
         canWrite && !adding ? (
-          <button type="button" aria-label="Register an application" onClick={() => setAdding(true)}>
-            Register
+          <button type="button" aria-label={t("samlapps.register_an_application")} onClick={() => setAdding(true)}>
+            {t("common.register")}
           </button>
         ) : undefined
       }
@@ -107,37 +108,38 @@ export function SamlAppFormView(props: { ctx: Context; onCancel: () => void; onS
         void action.run(async () => void (await createSamlApp(props.ctx.tenant, f))).then((ok) => ok && props.onSaved());
       }}
     >
-      <Field label="Id" id="saml-app-id" help="Lower case letters, digits and - or _. It is part of the sign-in address.">
+      <Field label={t("common.id")} id="saml-app-id" help={t("samlapps.lower_case_letters_digits_and")}>
         <input id="saml-app-id" required autoComplete="off" value={f.id} onChange={(e) => set({ id: e.target.value })} />
       </Field>
-      <Field label="Name (optional)" id="saml-app-name">
+      <Field label={t("common.name_optional")} id="saml-app-name">
         <input id="saml-app-name" autoComplete="off" value={f.name} onChange={(e) => set({ name: e.target.value })} />
       </Field>
-      <Field label="Metadata address of the application" id="saml-app-metadata" help="https address. It is read once, now, and never again by itself. It gives the entity id, the addresses for the answer and the certificates.">
+      <Field label={t("samlapps.metadata_address_of_the_application")} id="saml-app-metadata" help={t("samlapps.https_address_it_is_read")}>
         <input id="saml-app-metadata" required autoComplete="off" value={f.metadataUrl} onChange={(e) => set({ metadataUrl: e.target.value })} />
       </Field>
-      <Field label="Name identifier" id="saml-app-nameid" help="Persistent is the id of the user and is the same for every application. Email address needs a verified address.">
+      <Field label={t("common.name_identifier")} id="saml-app-nameid" help={t("samlapps.persistent_is_the_id_of")}>
         <select id="saml-app-nameid" value={f.nameIdFormat} onChange={(e) => set({ nameIdFormat: e.target.value })}>
-          <option value="persistent">Persistent</option>
-          <option value="emailAddress">Email address</option>
+          <option value="persistent">{t("common.persistent")}</option>
+          <option value="emailAddress">{t("common.email_address")}</option>
         </select>
       </Field>
-      <Field label="Roles that may use it (optional)" id="saml-app-roles" help="One role id per line. A person needs at least one of them. Empty allows everyone who can sign in.">
+      <Field label={t("samlapps.roles_that_may_use_it")} id="saml-app-roles" help={t("samlapps.one_role_id_per_line")}>
         <textarea id="saml-app-roles" rows={2} spellCheck={false} value={f.requiredRoles} onChange={(e) => set({ requiredRoles: e.target.value })} />
       </Field>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Register
+          {t("common.register")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>
   );
 }
 
+const keyState = (state: string): string => t(`samlapps.key_${state}`) || state;
 const keyTone = (k: SamlKey): "ok" | "warn" | "off" => (k.warning !== "" ? "warn" : k.state === "active" ? "ok" : "off");
 
 export function SamlKeySections(props: { ctx: Context; keys: SamlKey[]; canWrite: boolean; reload: () => void }) {
@@ -147,16 +149,16 @@ export function SamlKeySections(props: { ctx: Context; keys: SamlKey[]; canWrite
   const run = (call: () => Promise<void>) => action.run(call).then((ok) => { if (ok) props.reload(); return ok; });
   return (
     <Section
-      title="SAML signing certificates"
+      title={t("samlapps.saml_signing_certificates")}
       value={
         keys.length === 0 ? (
-          "No certificate yet. The first application that is registered makes one."
+          t("samlapps.no_certificate_yet_the_first")
         ) : (
           <ul className="plain">
             {keys.map((k) => (
               <li key={k.id}>
-                <Status tone={keyTone(k)}>{k.state}</Status> ends {k.notAfter}
-                {k.warning !== "" && <> ({k.warning.replace("_", " ")})</>}
+                <Status tone={keyTone(k)}>{keyState(k.state)}</Status>{" "}{t("samlapps.ends", { date: k.notAfter })}
+                {k.warning !== "" && <> ({t(`samlapps.warning_${k.warning}`) || k.warning})</>}
               </li>
             ))}
           </ul>
@@ -167,15 +169,15 @@ export function SamlKeySections(props: { ctx: Context; keys: SamlKey[]; canWrite
           <>
             {!prepared && (
               <button type="button" disabled={action.busy} onClick={() => void run(() => prepareSamlKey(ctx.tenant, 14))}>
-                Prepare the next certificate
+                {t("samlapps.prepare_the_next_certificate")}
               </button>
             )}
             {prepared && (
               <>
                 <button type="button" disabled={action.busy} onClick={() => void run(() => activateSamlKey(ctx.tenant))}>
-                  Start signing with the prepared certificate
+                  {t("samlapps.start_signing_with_the_prepared")}
                 </button>
-                <ConfirmButton label="Drop the prepared certificate" question="Drop the prepared certificate?" confirm="Drop" onConfirm={() => run(() => dropSamlKey(ctx.tenant)).then(() => true)} />
+                <ConfirmButton label={t("samlapps.drop_the_prepared_certificate")} question={t("samlapps.drop_the_prepared_certificate2")} confirm={t("common.drop")} onConfirm={() => run(() => dropSamlKey(ctx.tenant)).then(() => true)} />
               </>
             )}
           </>
@@ -183,7 +185,7 @@ export function SamlKeySections(props: { ctx: Context; keys: SamlKey[]; canWrite
       }
     >
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
-      <p className="muted">A prepared certificate is published in the metadata at once and may sign only after 14 days, so that applications that pinned the certificate can take the new one.</p>
+      <p className="muted">{t("samlapps.a_prepared_certificate_is_published")}</p>
     </Section>
   );
 }

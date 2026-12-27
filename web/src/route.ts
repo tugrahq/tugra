@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 // The routes of the panel. The server answers every path below /admin/ that is
 // not a file with the start page, so the paths are the app's own.
 
@@ -5,11 +6,11 @@ export const base = "/admin";
 
 /** The screens of the left menu. They are built by later issues. */
 export const screens = [
-  { path: "users", title: "Users" },
-  { path: "roles", title: "Roles" },
-  { path: "clients", title: "Clients" },
-  { path: "audit-log", title: "Audit log" },
-  { path: "settings", title: "Settings" },
+  { path: "users", title: t("common.users") },
+  { path: "roles", title: t("common.roles") },
+  { path: "clients", title: t("common.clients") },
+  { path: "audit-log", title: t("common.audit_log") },
+  { path: "settings", title: t("common.settings") },
 ] as const;
 
 export type Route =

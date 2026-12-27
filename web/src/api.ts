@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 // The calls of the panel to Tugra. The panel holds no token: the session is an
 // HttpOnly cookie that scripts cannot read, and the only secret the page holds
 // is the CSRF token, in memory, which every request that changes something sends
@@ -200,40 +201,40 @@ export async function signOut(): Promise<void> {
 /** What the person is told, in sentence case, saying what happened and what to do. */
 export function describe(error: unknown): string {
   if (!(error instanceof ApiError)) {
-    return "Something went wrong. Reload the page and try again.";
+    return t("api.something_went_wrong_reload_the");
   }
   switch (error.code) {
     case "invalid_credentials":
-      return "The email or username, or the password, is not right, or the account has no access to the panel. Check them and try again.";
+      return t("api.the_email_or_username_or");
     case "too_many_attempts":
       return error.retryAfter === undefined
-        ? "Too many attempts. Wait a while and try again."
-        : `Too many attempts. Try again in ${wait(error.retryAfter)}.`;
+        ? t("api.too_many_attempts_wait_a")
+        : t("api.too_many_attempts_in", { wait: wait(error.retryAfter) });
     case "invalid_code":
-      return "The code is not right. Check the code in your app and try again.";
+      return t("api.the_code_is_not_right");
     case "invalid_enrolment_code":
-      return "The enrolment code is not right, or it has expired. Check it, or ask for a new one.";
+      return t("api.the_enrolment_code_is_not");
     case "enrolment_code_required":
-      return "Enter the enrolment code first.";
+      return t("api.enter_the_enrolment_code_first");
     case "enrolment_code_unavailable":
-      return "A code cannot be sent to your email address. Ask an administrator for an enrolment code.";
+      return t("api.a_code_cannot_be_sent");
     case "invalid_challenge":
-      return "This sign-in has expired. Enter your email or username and password again.";
+      return t("api.this_sign_in_has_expired");
     case "mfa_already_enrolled":
     case "mfa_not_enrolled":
-      return "The second factor changed during sign-in. Enter your email or username and password again.";
+      return t("api.the_second_factor_changed_during");
     case "csrf_failed":
-      return "The request was refused. Reload the page and try again.";
+      return t("api.the_request_was_refused_reload");
     case "network":
-      return "Cannot reach Tugra. Check your connection and try again.";
+      return t("api.cannot_reach_tugra_check_your");
     default:
-      return "Something went wrong on the server. Try again in a moment.";
+      return t("api.something_went_wrong_on_the");
   }
 }
 
 export function wait(seconds: number): string {
   if (seconds < 90) {
-    return `${Math.max(1, Math.round(seconds))} seconds`;
+    return t("common.seconds", { count: Math.max(1, Math.round(seconds)) });
   }
-  return `${Math.ceil(seconds / 60)} minutes`;
+  return t("common.minutes", { count: Math.ceil(seconds / 60) });
 }

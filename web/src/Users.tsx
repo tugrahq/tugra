@@ -4,25 +4,26 @@ import { createUser, holds, invite, listInvitations, listUsers, resendInvitation
 import { userPath, usersPath } from "./route";
 import { Icon } from "./icons";
 import { Avatar, ConfirmButton, Field, Header, ListFooter, Notice, Status, useAction, useLoad, usePaged } from "./ui";
+import { t } from "./i18n";
 
 export function stateTone(state: User["state"]): "ok" | "warn" | "off" {
   return state === "active" ? "ok" : state === "invited" ? "warn" : "off";
 }
 
 export function stateWord(state: User["state"]): string {
-  return state === "active" ? "Active" : state === "invited" ? "Invited" : state === "suspended" ? "Suspended" : "Deleted";
+  return state === "active" ? t("common.active") : state === "invited" ? t("common.invited") : state === "suspended" ? t("common.suspended") : t("common.deleted");
 }
 
 /** The two lists below the title: users and invitations. */
 function Tabs(props: { ctx: Context; current: "users" | "invitations" }) {
   const { ctx, current } = props;
   return (
-    <nav aria-label="Users views" className="tabs">
+    <nav aria-label={t("common.users_views")} className="tabs">
       <a href={usersPath(ctx.tenantParam)} aria-current={current === "users" ? "page" : undefined}>
-        Users
+        {t("common.users")}
       </a>
       <a href={usersPath(ctx.tenantParam, "invitations")} aria-current={current === "invitations" ? "page" : undefined}>
-        Invitations
+        {t("common.invitations")}
       </a>
     </nav>
   );
@@ -36,20 +37,20 @@ export function UsersScreen(props: { ctx: Context; view: "users" | "invitations"
   const [version, setVersion] = useState(0);
   return (
     <>
-      <Header title="Users">
+      <Header title={t("common.users")}>
         {canWrite && ctx.tenant !== "system" && (
           <button type="button" className="primary" aria-expanded={panel === "invite"} onClick={() => setPanel(panel === "invite" ? "none" : "invite")}>
-            Invite user
+            {t("common.invite_user")}
           </button>
         )}
         {canWrite && ctx.tenant === "system" && (
           <button type="button" className="primary" aria-expanded={panel === "create"} onClick={() => setPanel(panel === "create" ? "none" : "create")}>
-            Create user
+            {t("common.create_user")}
           </button>
         )}
       </Header>
       {sent !== "" && <Notice kind="ok">{sent}</Notice>}
-      {!canWrite && <p className="muted">You can read users but not change them.</p>}
+      {!canWrite && <p className="muted">{t("users.you_can_read_users_but")}</p>}
       {panel === "invite" && (
         <InviteForm
           ctx={ctx}
@@ -67,7 +68,7 @@ export function UsersScreen(props: { ctx: Context; view: "users" | "invitations"
           <Tabs ctx={ctx} current={view} />
           {canWrite && panel !== "create" && (
             <button type="button" onClick={() => setPanel("create")}>
-              Create user
+              {t("common.create_user")}
             </button>
           )}
         </div>
@@ -90,15 +91,15 @@ function UserList(props: { ctx: Context; version: number }) {
     <>
       <form className="search" role="search" onSubmit={submit}>
         <label htmlFor="q" className="visually-hidden">
-          Search users
+          {t("common.search_users")}
         </label>
         <div className="search-box">
           <Icon name="search" />
-          <input id="q" type="search" value={typed} placeholder="Search by name, email or username" maxLength={100} onChange={(e) => setTyped(e.target.value)} />
+          <input id="q" type="search" value={typed} placeholder={t("users.search_by_name_email_or")} maxLength={100} onChange={(e) => setTyped(e.target.value)} />
         </div>
-        <button type="submit">Search</button>
+        <button type="submit">{t("common.search2")}</button>
       </form>
-      <ul className="rows" aria-label="Users">
+      <ul className="rows" aria-label={t("common.users")}>
         {paged.items.map((u) => (
           <li key={u.id}>
             <div className="who">
@@ -112,7 +113,7 @@ function UserList(props: { ctx: Context; version: number }) {
           </li>
         ))}
       </ul>
-      <ListFooter paged={paged} empty={query === "" ? "There are no users yet." : "No user matches this search."} />
+      <ListFooter paged={paged} empty={query === "" ? t("users.there_are_no_users_yet") : t("users.no_user_matches_this_search")} />
     </>
   );
 }
@@ -122,12 +123,12 @@ function InvitationList(props: { ctx: Context; canWrite: boolean; version: numbe
   const paged = usePaged((after) => listInvitations(ctx.tenant, after), [ctx.tenant, props.version]);
   return (
     <>
-      <ul className="rows" aria-label="Invitations">
+      <ul className="rows" aria-label={t("common.invitations")}>
         {paged.items.map((i) => (
           <InvitationRow key={i.userId} ctx={ctx} invitation={i} canWrite={props.canWrite} onChanged={paged.reload} />
         ))}
       </ul>
-      <ListFooter paged={paged} empty="No invitation is open. An invitation ends when its link expires." />
+      <ListFooter paged={paged} empty={t("users.no_invitation_is_open_an")} />
     </>
   );
 }
@@ -142,7 +143,7 @@ function InvitationRow(props: { ctx: Context; invitation: Invitation; canWrite: 
       <div>
         <a href={userPath(i.userId, ctx.tenantParam)}>{i.email}</a>
         <div className="muted">
-          {[i.name, i.roles.length > 0 ? `Roles: ${i.roles.join(", ")}` : "", `Sent ${formatTime(i.createdAt)}`, `expires ${formatTime(i.expiresAt)}`].filter((x) => x !== "").join(" · ")}
+          {[i.name, i.roles.length > 0 ? t("users.roles_list", { roles: i.roles.join(", ") }) : "", t("users.sent_at", { time: formatTime(i.createdAt) }), t("common.expires_at", { time: formatTime(i.expiresAt) })].filter((x) => x !== "").join(" · ")}
         </div>
         {resend.error !== "" && <Notice kind="error">{resend.error}</Notice>}
         {revoke.error !== "" && <Notice kind="error">{revoke.error}</Notice>}
@@ -157,18 +158,18 @@ function InvitationRow(props: { ctx: Context; invitation: Invitation; canWrite: 
               setDone("");
               void resend.run(() => resendInvitation(ctx.tenant, i.userId)).then((ok) => {
                 if (ok) {
-                  setDone("A new link was sent. The older links no longer work.");
+                  setDone(t("users.a_new_link_was_sent"));
                   props.onChanged();
                 }
               });
             }}
           >
-            Resend
+            {t("common.resend")}
           </button>
           <ConfirmButton
-            label="Revoke"
-            question="Revoke this invitation?"
-            confirm="Revoke"
+            label={t("common.revoke")}
+            question={t("users.revoke_this_invitation")}
+            confirm={t("common.revoke")}
             onConfirm={() => revoke.run(() => revokeInvitation(ctx.tenant, i.userId)).then((ok) => { if (ok) props.onChanged(); return ok; })}
           />
         </div>
@@ -194,20 +195,20 @@ function InviteForm(props: { ctx: Context; onDone: (message: string) => void; on
         e.preventDefault();
         void action.run(() => invite(ctx.tenant, { email, name, roles: chosen })).then((ok) => {
           if (ok) {
-            props.onDone(`Invitation accepted for ${email.trim()}. A link is sent unless the address already belongs to a user.`);
+            props.onDone(t("users.invitation_accepted", { email: email.trim() }));
           }
         });
       }}
     >
-      <Field label="Email" id="invite-email">
+      <Field label={t("common.email")} id="invite-email">
         <input id="invite-email" type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
       </Field>
-      <Field label="Name (optional)" id="invite-name">
+      <Field label={t("common.name_optional")} id="invite-name">
         <input id="invite-name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       {list !== null && list.length > 0 && (
         <fieldset>
-          <legend>Roles</legend>
+          <legend>{t("common.roles")}</legend>
           {list.map((r) => (
             <label key={r} className="check">
               <input type="checkbox" checked={roles.includes(r)} onChange={(e) => setRoles(e.target.checked ? [...roles, r] : roles.filter((x) => x !== r))} />
@@ -217,7 +218,7 @@ function InviteForm(props: { ctx: Context; onDone: (message: string) => void; on
         </fieldset>
       )}
       {available.state.kind === "ready" && list === null && (
-        <Field label="Roles (optional)" id="invite-roles" help="You may not list roles. Type role ids separated by commas.">
+        <Field label={t("common.roles_optional")} id="invite-roles" help={t("users.you_may_not_list_roles")}>
           <input id="invite-roles" autoComplete="off" value={typedRoles} onChange={(e) => setTypedRoles(e.target.value)} />
         </Field>
       )}
@@ -225,10 +226,10 @@ function InviteForm(props: { ctx: Context; onDone: (message: string) => void; on
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Send invitation
+          {t("common.send_invitation")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>
@@ -255,25 +256,25 @@ function CreateForm(props: { ctx: Context; onCancel: () => void }) {
           .then(() => setFields((f) => ({ ...f, password: "" })));
       }}
     >
-      <Field label="Email" id="create-email" help="An email address or a username is needed.">
+      <Field label={t("common.email")} id="create-email" help={t("users.an_email_address_or_a")}>
         <input id="create-email" type="email" autoComplete="off" value={fields.email} onChange={set("email")} />
       </Field>
-      <Field label="Username (optional)" id="create-username">
+      <Field label={t("common.username_optional")} id="create-username">
         <input id="create-username" autoComplete="off" value={fields.username} onChange={set("username")} />
       </Field>
-      <Field label="Name (optional)" id="create-name">
+      <Field label={t("common.name_optional")} id="create-name">
         <input id="create-name" autoComplete="off" value={fields.name} onChange={set("name")} />
       </Field>
-      <Field label="Password" id="create-password" help="The user can sign in with it at once. To let the person choose, use Invite user.">
+      <Field label={t("common.password")} id="create-password" help={t("users.the_user_can_sign_in")}>
         <input id="create-password" type="password" autoComplete="new-password" required value={fields.password} onChange={set("password")} />
       </Field>
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
       <div className="form-actions">
         <button type="submit" disabled={action.busy}>
-          Create user
+          {t("common.create_user")}
         </button>
         <button type="button" onClick={props.onCancel}>
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </form>

@@ -5,6 +5,7 @@
 
 import { ApiError, send } from "./api";
 import type { Page } from "./manage";
+import { t } from "./i18n";
 
 const enc = encodeURIComponent;
 
@@ -82,6 +83,8 @@ export interface TenantSettings {
   /** An email address that SCIM provisions counts as verified. Off by default, and has no effect for the system realm. */
   scimEmailVerified: Switch;
   claims: string[];
+  /** The language of pages and mail for someone whose browser asks for none that there is. */
+  defaultLocale: string;
   pageTitle: string;
   /** As the server sent it. It is shown only after `safeLogo` has accepted it. */
   logo: string;
@@ -109,6 +112,7 @@ export function readSettings(o: Raw): TenantSettings {
     suspiciousSignIn: suspiciousOf(text(o, "suspicious_sign_in")),
     scimEmailVerified: text(o, "scim_email_verified") === "on" ? "on" : "off",
     claims: strings(o, "token_metadata_claims"),
+    defaultLocale: text(o, "default_locale") || "en",
     pageTitle: text(o, "page_title"),
     logo: text(o, "logo"),
     locked: o.locked === true,
@@ -143,6 +147,7 @@ export function settingsBody(current: TenantSettings, patch: Partial<TenantSetti
   body.personal_access_token_password_change = s.personalTokenPasswordChange;
   body.suspicious_sign_in = s.suspiciousSignIn;
   body.scim_email_verified = s.scimEmailVerified;
+  body.default_locale = s.defaultLocale;
   if (s.pageTitle !== "") {
     body.page_title = s.pageTitle;
   }
@@ -190,10 +195,10 @@ export function toSeconds(amount: string, unit: Unit): number | null {
 
 export function formatDuration(seconds: number): string {
   if (seconds <= 0) {
-    return "not set";
+    return t("common.not_set");
   }
   const { amount, unit } = splitDuration(seconds);
-  return `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`;
+  return t(`common.${unit}`, { count: amount });
 }
 
 /** The lines of a text area as a list: trimmed, the empty ones dropped, each once. */
@@ -240,11 +245,11 @@ export function imageType(bytes: Uint8Array): "png" | "jpeg" | null {
 /** The data URL of an image file, or the reason that the file cannot be a logo. */
 export function logoFromBytes(bytes: Uint8Array): { ok: true; logo: string } | { ok: false; message: string } {
   if (bytes.length > maxLogoBytes) {
-    return { ok: false, message: "The image is larger than 32 KiB. Choose a smaller PNG or JPEG." };
+    return { ok: false, message: t("settings.the_image_is_larger_than") };
   }
   const type = imageType(bytes);
   if (type === null) {
-    return { ok: false, message: "The file is not a PNG or JPEG image. SVG and other formats are not accepted." };
+    return { ok: false, message: t("settings.the_file_is_not_a") };
   }
   let binary = "";
   for (let i = 0; i < bytes.length; i += 8192) {

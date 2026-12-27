@@ -21,7 +21,7 @@ Status: the decisions below are in force. Last updated 2026-12-23.
 | Declarative config | ownership and lock, never delete | protects data created at runtime |
 | SDKs | HTTP API first | works from every language |
 | HTTP and data access | standard `net/http`, `pgx` with `sqlc`, `goose` migrations, no ORM | few dependencies, explicit SQL |
-| UI and docs language | Docs in English; the pages and emails also in other languages, English first and the fallback | global project; own message catalogs, plural rules of `golang.org/x/text`, no i18n library ([languages](guides/languages.md)) |
+| UI and docs language | Docs in English; the pages, emails and panel also in other languages, English first and the fallback | global project; own message catalogs, plural rules of `golang.org/x/text`, no i18n library (the panel has its own catalog files and a small helper with `Intl`) ([languages](guides/languages.md)) |
 | Repository | single repository, Helm chart published as OCI | UI and API change together |
 | CI | GitHub Actions, SonarCloud | public contributions, no private infrastructure |
 | License | Apache-2.0 for the whole repository | no doubt about what a user may do, and no company policy that bans the license |

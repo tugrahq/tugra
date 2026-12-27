@@ -3,6 +3,7 @@
 // is allowed, and a hidden or disabled button is only for comfort.
 
 import { ApiError, describe, send, wait } from "./api";
+import { formats, t } from "./i18n";
 
 const enc = encodeURIComponent;
 
@@ -331,16 +332,16 @@ export function parseMetadata(input: string): { ok: true; value: Record<string, 
     return { ok: true, value: {} };
   }
   if (new TextEncoder().encode(trimmed).length > 16 * 1024) {
-    return { ok: false, message: "The metadata is longer than 16 KiB. Remove some of it." };
+    return { ok: false, message: t("manage.the_metadata_is_longer_than") };
   }
   let value: unknown;
   try {
     value = JSON.parse(trimmed);
   } catch {
-    return { ok: false, message: "The metadata is not valid JSON. Check the commas and quotes." };
+    return { ok: false, message: t("manage.the_metadata_is_not_valid") };
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return { ok: false, message: "The metadata must be a JSON object, like {\"key\": \"value\"}." };
+    return { ok: false, message: t("manage.the_metadata_must_be_a") };
   }
   return { ok: true, value: value as Record<string, unknown> };
 }
@@ -355,44 +356,44 @@ export function describeAction(error: unknown): string {
   if (!(error instanceof ApiError)) {
     return describe(error);
   }
-  const later = error.retryAfter === undefined ? "a little later" : `in ${wait(error.retryAfter)}`;
+  const later = error.retryAfter === undefined ? t("manage.a_little_later") : t("manage.in_wait", { wait: wait(error.retryAfter) });
   switch (error.code) {
     case "escalation":
-      return "You cannot make this change, because it involves access that you do not hold. Ask an administrator who holds it.";
+      return t("manage.you_cannot_make_this_change");
     case "system_only":
-      return "Only a system administrator can make this change.";
+      return t("manage.only_a_system_administrator_can");
     case "insufficient_permission":
-      return "You do not have the right to do this. Ask an administrator for it.";
+      return t("manage.you_do_not_have_the");
     case "managed_by_configuration":
-      return "The configuration file manages this, so it cannot be changed here. Change it in the file.";
+      return t("manage.the_configuration_file_manages_this");
     case "smtp_not_configured":
-      return "No email server is set up, so no message can be sent. Set up SMTP first, then try again.";
+      return t("manage.no_email_server_is_set");
     case "sms_not_configured":
-      return "No text message webhook is set up, so no message can be sent. Set it up under Settings, Text messages.";
+      return t("manage.no_text_message_webhook_is");
     case "sms_failed":
-      return "The webhook did not accept the test message. Check the address, the secret and the receiver, then try again.";
+      return t("manage.the_webhook_did_not_accept");
     case "smtp_failed":
       return smtpReason(error.description);
     case "last_sign_in_method":
-      return "This is the only way this user can sign in. Set a password for them first, then unlink this account.";
+      return t("manage.this_is_the_only_way");
     case "rate_limited":
-      return `Too many requests. Try again ${later}.`;
+      return t("manage.too_many_requests", { later });
     case "busy":
-      return `Tugra is busy with other changes for this tenant. Nothing was changed. Try again ${later}.`;
+      return t("manage.busy", { later });
     case "not_found":
-      return "This no longer exists. Reload the page.";
+      return t("manage.this_no_longer_exists_reload");
     case "last_administrator":
-      return "This is the last active system administrator. Add another one first.";
+      return t("manage.this_is_the_last_active");
     case "conflict":
       return error.description !== undefined && error.description !== ""
-        ? `Not possible now: ${error.description}.`
-        : "This is not possible in the current state, for example the user or the email address already exists. Reload the page and check.";
+        ? t("manage.not_possible_now", { description: error.description })
+        : t("manage.this_is_not_possible_in");
     case "invalid_request":
       return error.description !== undefined && error.description !== ""
-        ? `The values were not accepted: ${error.description}. Correct them and try again.`
-        : "The values were not accepted. Check them and try again.";
+        ? t("manage.values_not_accepted", { description: error.description })
+        : t("manage.the_values_were_not_accepted");
     case "invalid_token":
-      return "Your session has ended. Sign in again.";
+      return t("manage.your_session_has_ended_sign");
     default:
       return describe(error);
   }
@@ -402,9 +403,9 @@ export function describeAction(error: unknown): string {
 export function formatTime(value: string): string {
   const date = new Date(value);
   if (value === "" || Number.isNaN(date.getTime())) {
-    return value === "" ? "never" : value;
+    return value === "" ? t("common.never") : value;
   }
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return date.toLocaleString(formats, { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** The line that names a user in a list: the name, else the email, else the username. */
@@ -425,19 +426,19 @@ export function tenantOf(caller: Caller, search: string): string {
 export function smtpReason(step: string | undefined): string {
   switch (step) {
     case "address_not_allowed":
-      return "The server address is not allowed: it is not a public address. Only a system administrator can use a server in a private network.";
+      return t("manage.the_server_address_is_not");
     case "sender_not_allowed":
-      return "The sender address is not allowed. Use an address of a domain that the system administrator permits.";
+      return t("manage.the_sender_address_is_not");
     case "connection_failed":
-      return "Tugra could not connect to the email server. Check the host and the port, and that the server can be reached.";
+      return t("manage.tugra_could_not_connect_to");
     case "tls_failed":
-      return "The secure connection to the email server failed. Check the security setting and the port.";
+      return t("manage.the_secure_connection_to_the");
     case "authentication_failed":
-      return "The email server did not accept the username or password. Enter the password again.";
+      return t("manage.the_email_server_did_not");
     case "message_rejected":
-      return "The email server connected but did not accept the message. Check the sender and the recipient address.";
+      return t("manage.the_email_server_connected_but");
     default:
-      return "The test message was not sent. Check the email settings and try again.";
+      return t("manage.the_test_message_was_not");
   }
 }
 

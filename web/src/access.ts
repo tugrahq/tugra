@@ -5,6 +5,7 @@
 
 import { ApiError, send } from "./api";
 import { type Caller, type Page } from "./manage";
+import { t } from "./i18n";
 
 const enc = encodeURIComponent;
 
@@ -306,7 +307,7 @@ export async function removeSecret(tenant: string, id: string, slot: 1 | 2): Pro
     await send("DELETE", `${client(tenant, id)}/secrets/${slot}`);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404 && e.code === "not_found") {
-      throw new ApiError(409, "conflict", undefined, `slot ${slot} holds no secret`);
+      throw new ApiError(409, "conflict", undefined, t("access.slot_holds_no_secret", { slot }));
     }
     throw e;
   }
@@ -338,7 +339,7 @@ export function roleBlock(caller: Caller, permissions: string[]): string {
     return "";
   }
   return permissions.some((p) => isManagement(p) && !caller.permissions.includes(p))
-    ? "This role holds management permissions that you do not hold, so you cannot change it."
+    ? t("access.this_role_holds_management_permissions")
     : "";
 }
 
@@ -364,15 +365,15 @@ export function clientBlock(caller: Caller, c: Client, loginFor: string[], held:
   }
   let reason = "";
   if (c.managementApi) {
-    reason = "has access to the management API";
+    reason = t("access.has_access_to_the_management");
   } else if (c.loginUrl !== "") {
-    reason = "has a login URL";
+    reason = t("access.has_a_login_url");
   } else if (loginFor.length > 0) {
-    reason = "completes the sign-in of another client";
+    reason = t("access.completes_the_sign_in_of");
   } else if (held !== null && held.some((r) => c.roles.includes(r.id) && r.permissions.some(isManagement))) {
-    reason = "holds a management permission through a role";
+    reason = t("access.holds_a_management_permission_through");
   }
-  return reason === "" ? "" : `Only a system administrator can change this client, because it ${reason}.`;
+  return reason === "" ? "" : t("access.only_system_administrator_client", { reason });
 }
 
 /** The roles a caller may give a client: a role with a management permission is for system administrators only. */
@@ -380,4 +381,4 @@ export function clientRoleOptions(caller: Caller, all: Role[], held: string[]): 
   return all.filter((r) => !held.includes(r.id) && (caller.system || !r.permissions.some(isManagement)));
 }
 
-export const lockedReason = (what: string): string => `The configuration file manages this ${what}. Change it there.`;
+export const lockedReason = (what: string): string => t("access.locked", { what });

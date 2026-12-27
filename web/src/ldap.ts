@@ -3,6 +3,7 @@
 // fact that one is stored. Values are read as text only.
 
 import { ApiError, send } from "./api";
+import { t } from "./i18n";
 
 const enc = encodeURIComponent;
 
@@ -167,19 +168,19 @@ export async function removeLdap(tenant: string): Promise<void> {
 
 /** What the person is told when the test fails. The server sends a class only. */
 export const ldapTestFailures: Record<string, string> = {
-  blocked_address: "Tugra may not connect to that host or port. The operator of Tugra can allow it.",
-  blocked_scheme: "Tugra may not connect to that address.",
-  too_large: "The answer of the server is too large.",
-  timeout: "The server did not answer in time.",
-  unreachable: "The server cannot be reached.",
-  bad_response: "The server answered in a way that Tugra does not understand.",
-  tls_failed: "The secure connection failed. Check the certificate, the authority and that the server offers TLS.",
-  service_bind_failed: "The server refused the bind account. Check the bind DN and its password.",
-  search_failed: "The search failed. Check the user base and the filter.",
-  busy: "Too many sign-ins are running at the server. Try again.",
-  not_found: "The search found no entry for that login.",
-  ambiguous: "The search found more than one entry for that login. Make the filter narrower.",
-  no_subject: "The entry has no value in the subject attribute.",
+  blocked_address: t("ldap.tugra_may_not_connect_to"),
+  blocked_scheme: t("ldap.tugra_may_not_connect_to2"),
+  too_large: t("ldap.the_answer_of_the_server"),
+  timeout: t("ldap.the_server_did_not_answer"),
+  unreachable: t("ldap.the_server_cannot_be_reached"),
+  bad_response: t("ldap.the_server_answered_in_a"),
+  tls_failed: t("ldap.the_secure_connection_failed_check"),
+  service_bind_failed: t("ldap.the_server_refused_the_bind"),
+  search_failed: t("ldap.the_search_failed_check_the"),
+  busy: t("ldap.too_many_sign_ins_are"),
+  not_found: t("ldap.the_search_found_no_entry"),
+  ambiguous: t("ldap.the_search_found_more_than"),
+  no_subject: t("ldap.the_entry_has_no_value"),
 };
 
 export interface LdapTest {
