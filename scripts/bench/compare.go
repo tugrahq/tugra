@@ -16,6 +16,7 @@ type measurement struct {
 	Failed    int     `json:"failed"`
 	PerSecond float64 `json:"requests_per_second"`
 	P50       float64 `json:"p50_ms"`
+	P95       float64 `json:"p95_ms"`
 	P99       float64 `json:"p99_ms"`
 }
 

@@ -7,7 +7,7 @@ Status: the decisions below are in force. Last updated 2026-12-23.
 | Language | Go backend, TypeScript web, one binary | low footprint, simple deployment |
 | Admin panel | React single-page app in TypeScript, built with Vite, embedded in the binary, with a server-side session | see [Admin panel](#admin-panel) |
 | Database | external PostgreSQL only | one dependency to operate |
-| Redis | deferred | tokens are verified without Tugra; add it only if load tests show a need |
+| Redis | no | the load tests showed no need, see [Redis](#redis) |
 | Tenancy | one user belongs to one tenant | clear isolation, simple model |
 | Authorization | tenant-level RBAC, permissions optional on roles | matches how applications are built |
 | Predefined roles and templates | none | they differ per project and domain |
@@ -228,6 +228,30 @@ Each of these was decided in writing, with the reason. None is hidden.
 - An outside reviewer or firm did not look at Tugra. The owner may arrange one, and the reports are welcome: see [SECURITY.md](../SECURITY.md).
 - Releases 0.13.1, 0.13.2 and 0.14.0 came after round two: the repairs of the nightly run, the migration lock behind PgBouncer in transaction mode (the table `goose_lock`) and the redesign of the panel and the built-in pages. No separate reviewer looked at them. CI (tests with a real PostgreSQL, CodeQL, fuzzing, the nightly scans and the browser tests) covers them like any change.
 - A review is a point in time. A change after it is covered by the checks of CI and by the next review, and the condition for the next major version is a new one.
+
+## Redis
+
+**Decision: no Redis** (2026-12-27, [#338](https://github.com/tugrahq/tugra/issues/338)). PostgreSQL stays the only thing to operate. The numbers are in [sizing.md](sizing.md#throughput-and-latency), measured with `scripts/bench`.
+
+**Where Redis would help.** Three kinds of rows are short-lived and written often: the rate limit counters, sessions with their refresh tokens, and one-time tokens with authorization codes and sign-in requests. Only the counters matter: 68 to 96% of the time in PostgreSQL on the token endpoint and sign-in under load. Sessions are 3 to 33% and codes at most 16%, and both must survive a restart, so Redis would not be a safe home for them without persistence and the same disk writes.
+
+**What it would cost.** A second required service to install, secure, back up, upgrade and monitor, in the chart, Compose and the docs, and a client library. New failure modes: with Redis down, sign-in either stops (limits fail closed) or loses its protection against guessing (fail open); a failover or a restart without persistence forgets lockouts; the counters and the audit log would no longer agree.
+
+**What PostgreSQL alone carries** (one Tugra and one PostgreSQL of 2 cores each, one client, one address):
+
+| Call | Per second |
+|---|---:|
+| Password sign-in | 63 (argon2id in Tugra is the limit) |
+| Client credentials | 761 |
+| Code exchange with authorization | 290 |
+| Refresh | 671 |
+| UserInfo | 4266 |
+
+A user refreshes at most every few minutes: 10,000 signed-in users who refresh every 10 minutes are 17 refreshes a second, a fortieth of the measured number.
+
+**What did show up** is that the counters of one client serialize its token requests (about 700 to 800 a second, whatever the number of replicas or cores) and refuse a client with more than 30 requests running at once. That is how the counters are written, not where they are kept: a right secret needs no write at all. [#398](https://github.com/tugrahq/tugra/issues/398) has the design, without a new dependency.
+
+**When the decision changes.** Measure again, and reconsider, when all of this holds: #398 is done, a real installation needs more than about 500 writes a second on the same rate limit rows or PostgreSQL's CPU is mostly the counters at more than about 2 cores, and a larger PostgreSQL does not solve it. A wish for a cache of reads is not enough: UserInfo and the public keys are far from a limit.
 
 ## OpenID Connect library
 

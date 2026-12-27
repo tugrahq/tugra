@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -212,6 +213,47 @@ func (e env) openSession(ctx context.Context, login string) (*http.Client, token
 	}
 	t, err := e.exchange(ctx, c, code)
 	return c, t, err
+}
+
+// managementReads gives the op of one worker of the management API: a page of
+// the users of the tenant, then one of them. The token is made once, it lives
+// longer than a run.
+func (e env) managementReads(ctx context.Context, c *http.Client) (op, error) {
+	st, body, err := postForm(ctx, c, e.base+"/system/oauth/token", "provisioner", e.provisioner,
+		url.Values{"grant_type": {"client_credentials"}, "audience": {"tugra"}})
+	t, err := parseTokens(st, body, err)
+	if err != nil {
+		return nil, fmt.Errorf("management token: %w", err)
+	}
+	get := func(ctx context.Context, path string) ([]byte, error) {
+		req, err := newGet(ctx, e.base+"/api/v1/tenants/"+tenant+path)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+t.Access)
+		status, body, err := do(c, req)
+		return body, expect(status, body, err)
+	}
+	first, err := get(ctx, "/users?limit=50")
+	if err != nil {
+		return nil, err
+	}
+	var page struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(first, &page); err != nil || len(page.Items) == 0 {
+		return nil, fmt.Errorf("no users in %.200s", first)
+	}
+	var n atomic.Uint64
+	return func(ctx context.Context) error {
+		if _, err := get(ctx, "/users?limit=50"); err != nil {
+			return err
+		}
+		_, err := get(ctx, "/users/"+page.Items[int(n.Add(1))%len(page.Items)].ID)
+		return err
+	}, nil
 }
 
 func jsonBytes(v any) (io.Reader, error) {

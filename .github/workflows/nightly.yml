@@ -182,7 +182,8 @@ jobs:
       - run: scripts/resilience/run.sh
 
   load-trend:
-    # Sign-in, token, code exchange, refresh and UserInfo at a small fixed load
+    # Sign-in, token, code exchange, refresh, UserInfo and management API reads
+    # at a small fixed load
     # (scripts/bench, the benchmark of docs/sizing.md). It fails when a request
     # fails or a scenario is more than 3 times slower than in the last green run,
     # whose numbers are the artifact `load-trend`. A run that fails does not

@@ -5,7 +5,7 @@
 # memory idle and under load, requests per second and latency per endpoint,
 # database connections, and the effect of the password hash cost.
 #
-#   scripts/bench/run.sh                  # about 6 minutes
+#   scripts/bench/run.sh                  # about 7 minutes
 #   DURATION=5s SKIP_COST=1 scripts/bench/run.sh   # a quick run
 #
 # Needs Docker, Go (the version of go.mod), openssl, curl and python3. Every
@@ -23,13 +23,17 @@
 #   DURATION      measured time of each run (default 10s)
 #   SCENARIOS     comma-separated names to run, e.g. signin,userinfo (default: all)
 #   SKIP_COST=1   skip the runs with other hash costs
+#   PG_ARGS       more settings of PostgreSQL, e.g. "-c synchronous_commit=off"
+#   POOL          pool_max_conns of Tugra (default: the default of the driver)
+#   PG_STATS=0    do not report the CPU time, the statements and the waits of
+#                 each run (stats.sh; needs cgroup v2)
 #   MEMCHECK=1    only the check of the memory limit: a burst of sign-ins (WORKERS,
 #                 default 32) against Tugra with TUGRA_MEMORY, which fails when a
 #                 request fails or the container is killed (OOM). Prints the peak.
 #                 Example: the 16 CPUs of a big node and the chart's 256 MiB limit:
 #                 MEMCHECK=1 TUGRA_MEMORY=256m TUGRA_CPUS=2-17 PG_CPUS=0,1 LOAD_CPUS=18,19 scripts/bench/run.sh
 #   TREND=1       only the trend of the nightly run (docs/resilience.md): sign-in, token,
-#                 code exchange, refresh and UserInfo with TREND_WORKERS workers (default
+#                 code exchange, refresh, UserInfo and management reads with TREND_WORKERS workers (default
 #                 4), DURATION each (default 15s). Writes the numbers to $OUT_JSON, and when
 #                 $PREVIOUS names the file of an earlier run, fails if a scenario failed or
 #                 got much slower (bench compare, MAX_SLOWER, default 3 times).
@@ -105,7 +109,7 @@ bench() { "${pin[@]}" "$work/bench" "$@"; }
 docker network create "$network" >/dev/null
 docker run -d --name "$pg" --network "$network" "${pg_cpu[@]}" --memory 1g \
   -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" -e POSTGRES_DB=tugra \
-  mirror.gcr.io/library/postgres:18-alpine >/dev/null
+  mirror.gcr.io/library/postgres:18-alpine -c shared_preload_libraries=pg_stat_statements ${PG_ARGS:-} >/dev/null
 for _ in $(seq 60); do
   docker exec "$pg" pg_isready -U postgres -d tugra >/dev/null 2>&1 && break
   sleep 1
@@ -113,6 +117,7 @@ done
 sleep 2 # the entrypoint restarts the server once after its setup
 
 psql() { docker exec -i "$pg" psql -U postgres -d tugra -q -At "$@"; }
+psql -c "create extension if not exists pg_stat_statements" >/dev/null
 
 # start_tugra runs the container and prints the seconds until /readyz answers.
 start_tugra() {
@@ -121,7 +126,7 @@ start_tugra() {
   t0=$(date +%s.%N)
   docker run -d --name "$app" --network "$network" "${tugra_cpu[@]}" --memory "$TUGRA_MEMORY" \
     -p "127.0.0.1:$PORT:8080" ${TUGRA_DOCKER_ARGS:-} \
-    -e TUGRA_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$pg:5432/tugra?sslmode=disable" \
+    -e TUGRA_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$pg:5432/tugra?sslmode=disable${POOL:+&pool_max_conns=$POOL}" \
     -e TUGRA_PUBLIC_URL="$BENCH_URL" -e TUGRA_ENCRYPTION_KEY -e PROVISIONER_SECRET -e BACKEND_SECRET -e WEB_SECRET \
     -e TUGRA_CONFIG=/tugra.yaml -v "$root/scripts/bench/tugra.yaml:/tugra.yaml:ro" \
     "$TUGRA_IMAGE" >/dev/null
@@ -155,7 +160,7 @@ if [[ -n "${TREND:-}" ]]; then
   echo "== trend run" >&2
   json=${OUT_JSON:-$work/load.json}
   bench run -users "$users" -c "${TREND_WORKERS:-4}" -duration "${DURATION:-15s}" \
-    -only "${SCENARIOS:-signin,client_credentials,code,refresh,userinfo}" -json "$json" >"$work/trend.md"
+    -only "${SCENARIOS:-signin,client_credentials,code,refresh,userinfo,management}" -json "$json" >"$work/trend.md"
   previous=()
   [[ -z "${PREVIOUS:-}" || ! -f "${PREVIOUS:-}" ]] || previous=(-previous "$PREVIOUS")
   if bench compare "${previous[@]}" -current "$json" -max-slower "${MAX_SLOWER:-3}" >"$work/compare.md"; then ok=0; else ok=$?; fi
@@ -192,11 +197,17 @@ image_mb=$(docker image inspect -f '{{.Size}}' "$TUGRA_IMAGE" | awk '{ printf "%
 
 # Connections of PostgreSQL, sampled while the load runs.
 conns=$work/conns
-( while true; do psql -c "select count(*) from pg_stat_activity where datname = 'tugra' and pid <> pg_backend_pid()" >>"$conns" 2>/dev/null || true; sleep 0.5; done ) &
+( while true; do psql -c "select count(*) from pg_stat_activity where datname = 'tugra' and application_name not in ('psql', 'bench-waits')" >>"$conns" 2>/dev/null || true; sleep 0.5; done ) &
 sampler=$!
 
+hook=()
+if [[ "${PG_STATS:-1}" == 1 && -f /sys/fs/cgroup/cgroup.controllers ]]; then
+  export BENCH_WORK=$work BENCH_PG=$pg BENCH_APP=$app
+  hook=(-hook "$root/scripts/bench/stats.sh")
+fi
+
 echo "== running the scenarios" >&2
-bench run -users "$users" -c "$CONCURRENCY" -duration "$DURATION" -only "${SCENARIOS:-}" >"$work/table.md"
+bench run -users "$users" -c "$CONCURRENCY" -duration "$DURATION" -only "${SCENARIOS:-}" "${hook[@]}" >"$work/table.md"
 kill "$sampler" 2>/dev/null || true
 read -r load_rss peak_rss < <(mem)
 max_conns=$(sort -n "$conns" | tail -1)
@@ -219,7 +230,7 @@ if [[ -z "${SKIP_COST:-}" ]]; then
     read -r _ peak <<<"$(mem)"
     p50=$(awk -F'|' '{ gsub(/ /, "", $5); print $5 }' <<<"$one")
     rps=$(awk -F'|' '{ gsub(/ /, "", $4); print $4 }' <<<"$many")
-    p99=$(awk -F'|' '{ gsub(/ /, "", $6); print $6 }' <<<"$many")
+    p99=$(awk -F'|' '{ gsub(/ /, "", $7); print $7 }' <<<"$many")
     echo "| $((m / 1024)) MiB | $t | $p50 | $rps | $p99 | $peak |" >>"$cost_table"
   done
 fi
@@ -248,6 +259,11 @@ fi
   echo
   cat "$work/table.md"
   echo
+  if [[ -f "$work/stats.md" ]]; then
+    echo "### CPU and database use of each run"
+    echo
+    cat "$work/stats.md"
+  fi
   echo "Application side verification: $(cat "$work/verify.txt")"
   echo
   echo "### Hash cost, without Tugra"

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,6 +84,9 @@ var scenarios = []scenario{
 			return expect(do(c, req))
 		}, nil
 	}},
+	{"management", "management API reads: a page of users, then one user", func(ctx context.Context, e env, _, _ int) (op, error) {
+		return e.managementReads(ctx, newHTTP(1, false))
+	}},
 	{"jwks", "public keys of the tenant (what a verifying application fetches)", func(_ context.Context, e env, _, _ int) (op, error) {
 		c := newHTTP(1, false)
 		return func(ctx context.Context) error {
@@ -122,7 +126,8 @@ func (r result) quantile(q float64) time.Duration {
 }
 
 // load runs the scenario with c workers: a warm-up, then the measured time.
-func load(ctx context.Context, e env, s scenario, c, users int, warmup, d time.Duration) (result, error) {
+// hook is called at the start and at the end of the measured time.
+func load(ctx context.Context, e env, s scenario, c, users int, warmup, d time.Duration, hook func(event string, requests int)) (result, error) {
 	ops := make([]op, c)
 	var wg sync.WaitGroup
 	var setupErr error
@@ -152,6 +157,12 @@ func load(ctx context.Context, e env, s scenario, c, users int, warmup, d time.D
 	measureFrom := start.Add(warmup)
 	end := measureFrom.Add(d)
 	res := make([]result, c)
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		time.Sleep(time.Until(measureFrom))
+		hook("start", 0)
+	}()
 	for i := range c {
 		wg.Add(1)
 		go func() {
@@ -180,6 +191,7 @@ func load(ctx context.Context, e env, s scenario, c, users int, warmup, d time.D
 		}()
 	}
 	wg.Wait()
+	<-started
 	out := result{name: s.name, concurrency: c, elapsed: d}
 	for _, r := range res {
 		out.ok += r.ok
@@ -190,6 +202,7 @@ func load(ctx context.Context, e env, s scenario, c, users int, warmup, d time.D
 		}
 	}
 	slices.Sort(out.lat)
+	hook("end", out.ok)
 	return out, nil
 }
 
@@ -202,6 +215,7 @@ func run(args []string) error {
 	conc := fs.String("c", "1,32", "numbers of concurrent workers, one run each")
 	users := fs.Int("users", 256, "users made by setup")
 	only := fs.String("only", "", "comma-separated scenarios; all if empty")
+	hookCmd := fs.String("hook", "", "program run with `start|end scenario workers requests` around the measured time of each run")
 	jsonOut := fs.String("json", "", "also write the numbers to this file, for `bench compare`")
 	_ = fs.Parse(args)
 	e, err := loadEnv()
@@ -216,8 +230,8 @@ func run(args []string) error {
 		}
 		levels = append(levels, n)
 	}
-	fmt.Println("| Scenario | Workers | Requests/s | p50 ms | p99 ms | Failed |")
-	fmt.Println("|---|---:|---:|---:|---:|---:|")
+	fmt.Println("| Scenario | Workers | Requests/s | p50 ms | p95 ms | p99 ms | Failed |")
+	fmt.Println("|---|---:|---:|---:|---:|---:|---:|")
 	ctx := context.Background()
 	failed := false
 	var saved []measurement
@@ -226,14 +240,14 @@ func run(args []string) error {
 			continue
 		}
 		for _, c := range levels {
-			r, err := load(ctx, e, s, c, *users, *warm, *dur)
+			r, err := load(ctx, e, s, c, *users, *warm, *dur, runHook(ctx, *hookCmd, s.name, c))
 			if err != nil {
 				return fmt.Errorf("%s: %w", s.name, err)
 			}
-			fmt.Printf("| %s | %d | %.0f | %s | %s | %d |\n", s.name, c, r.rps(), ms(r.quantile(0.5)), ms(r.quantile(0.99)), r.failed)
+			fmt.Printf("| %s | %d | %.0f | %s | %s | %s | %d |\n", s.name, c, r.rps(), ms(r.quantile(0.5)), ms(r.quantile(0.95)), ms(r.quantile(0.99)), r.failed)
 			saved = append(saved, measurement{
 				Scenario: s.name, Workers: c, Requests: r.ok, Failed: r.failed, PerSecond: r.rps(),
-				P50: float64(r.quantile(0.5)) / float64(time.Millisecond), P99: float64(r.quantile(0.99)) / float64(time.Millisecond),
+				P50: float64(r.quantile(0.5)) / float64(time.Millisecond), P95: float64(r.quantile(0.95)) / float64(time.Millisecond), P99: float64(r.quantile(0.99)) / float64(time.Millisecond),
 			})
 			if r.failed > 0 {
 				failed = true
@@ -250,6 +264,21 @@ func run(args []string) error {
 		return fmt.Errorf("some requests failed, the numbers above are not valid")
 	}
 	return nil
+}
+
+// runHook runs the program of -hook. Its output goes to stderr, so that the
+// table on stdout stays clean. A failure is reported and does not stop the run.
+func runHook(ctx context.Context, program, scenario string, workers int) func(string, int) {
+	return func(event string, requests int) {
+		if program == "" {
+			return
+		}
+		cmd := exec.CommandContext(ctx, program, event, scenario, strconv.Itoa(workers), strconv.Itoa(requests))
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "hook %s %s: %v\n", event, scenario, err)
+		}
+	}
 }
 
 // setup creates the users and checks that the clients work.
