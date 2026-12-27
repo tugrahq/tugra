@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/page"
 )
 
@@ -18,14 +20,14 @@ func render(brand *page.Brand) *httptest.ResponseRecorder {
 	if brand != nil {
 		w = page.Branded(rec, func() page.Brand { return *brand })
 	}
-	page.Error(w, http.StatusOK, "A title", "A message.")
+	page.Error(w, http.StatusOK, i18n.M("common.cannot_sign_in"), i18n.M("common.try_moment"))
 	return rec
 }
 
 func TestPagesShowTheBranding(t *testing.T) {
 	rec := render(&page.Brand{Title: "Acme Inc", Logo: logoURI})
 	body := rec.Body.String()
-	for _, want := range []string{"<title>A title - Acme Inc</title>", `<img src="data:image/png;base64,`, `alt=""`, "<p>Acme Inc</p>"} {
+	for _, want := range []string{"<title>Cannot sign in - Acme Inc</title>", `<img src="data:image/png;base64,`, `alt=""`, "<p>Acme Inc</p>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q:\n%s", want, body)
 		}
@@ -36,7 +38,7 @@ func TestPagesShowTheBranding(t *testing.T) {
 	}
 
 	body = render(&page.Brand{Logo: logoURI}).Body.String()
-	if !strings.Contains(body, `alt="Logo"`) || !strings.Contains(body, "<title>A title</title>") {
+	if !strings.Contains(body, `alt="Logo"`) || !strings.Contains(body, "<title>Cannot sign in</title>") {
 		t.Errorf("a logo without a title:\n%s", body)
 	}
 }
@@ -45,7 +47,7 @@ func TestPagesWithoutBranding(t *testing.T) {
 	for name, brand := range map[string]*page.Brand{"no brander": nil, "nothing set": {}} {
 		rec := render(brand)
 		body := rec.Body.String()
-		if !strings.Contains(body, "<title>A title</title>") || strings.Contains(body, "<header") || strings.Contains(body, "<img") {
+		if !strings.Contains(body, "<title>Cannot sign in</title>") || strings.Contains(body, "<header") || strings.Contains(body, "<img") {
 			t.Errorf("%s:\n%s", name, body)
 		}
 		if csp := rec.Header().Get("Content-Security-Policy"); strings.Contains(csp, "img-src") {

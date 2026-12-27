@@ -20,6 +20,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -282,6 +283,7 @@ type rawSettings struct {
 	PersonalAccessTokens              *string `yaml:"personal_access_tokens"`
 	PersonalAccessTokenMaxDays        *int    `yaml:"personal_access_token_max_days"`
 	PersonalAccessTokenPasswordChange *string `yaml:"personal_access_token_password_change"`
+	DefaultLocale                     *string `yaml:"default_locale"`
 	SCIMEmailVerified                 *string `yaml:"scim_email_verified"`
 
 	SuspiciousSignIn *string `yaml:"suspicious_sign_in"`
@@ -743,7 +745,7 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	v.unsupported(path, "password_min_length", s.PasswordMinLength)
 	v.unsupported(path, "access_token_ttl", s.AccessTokenTTL)
 	out := directory.DefaultSettings
-	out.Branding = directory.Branding{PageTitle: s.PageTitle, Logo: s.Logo}
+	out.Branding = directory.Branding{PageTitle: s.PageTitle, Logo: s.Logo, DefaultLocale: i18n.Default}
 	if len(s.TokenMetadataClaims) > 0 {
 		out.TokenMetadataClaims = slices.Clone(s.TokenMetadataClaims)
 	}
@@ -777,6 +779,13 @@ func (v *validator) settings(path string, s rawSettings) directory.Settings {
 	if s.SuspiciousSignIn != nil {
 		v.check(path+".suspicious_sign_in", directory.ValidSuspiciousSignInPolicy(directory.SuspiciousSignInPolicy(*s.SuspiciousSignIn)))
 		out.SuspiciousSignIn = directory.SuspiciousSignInPolicy(*s.SuspiciousSignIn)
+	}
+	if s.DefaultLocale != nil {
+		if !i18n.Valid(*s.DefaultLocale) {
+			v.check(path+".default_locale", fmt.Errorf("default_locale is one of %s", strings.Join(i18n.Supported(), ", ")))
+		} else {
+			out.DefaultLocale = *s.DefaultLocale
+		}
 	}
 	if s.SCIMEmailVerified != nil {
 		v.check(path+".scim_email_verified", directory.ValidSCIMEmailVerifiedPolicy(directory.SCIMEmailVerifiedPolicy(*s.SCIMEmailVerified)))

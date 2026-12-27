@@ -1,6 +1,10 @@
 package api
 
 import (
+	"errors"
+
+	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
@@ -59,8 +63,21 @@ func testSMTP(c *call) (any, error) {
 	if _, err := c.mail.Limiter.Allow(c.ctx(), ratelimit.SMTPTest, c.tenant, caller); err != nil {
 		return nil, err
 	}
+	locale, err := c.defaultLocale()
+	if err != nil {
+		return nil, err
+	}
 	return nil, c.mail.Sender.Send(c.ctx(), cfg, mail.Message{
-		To: in.To, Subject: "Tugra test message",
-		Text: "This is a test message from Tugra. The SMTP settings work.\n",
+		To: in.To, Subject: i18n.Text(locale, i18n.M("mail.test.subject")),
+		Text: i18n.Text(locale, i18n.M("mail.test.body")) + "\n",
 	})
+}
+
+// defaultLocale is the language of a test message: that of the tenant.
+func (c *call) defaultLocale() (string, error) {
+	b, err := directory.GetBranding(c.ctx(), c.pool, c.tenant)
+	if err != nil && !errors.Is(err, directory.ErrNotFound) {
+		return "", err
+	}
+	return b.DefaultLocale, nil
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/secheaders"
 )
@@ -19,7 +21,7 @@ func TestRenderSendsTheSecurityHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	tmpl.Render(w, http.StatusTeapot, "A title", "<script>alert(1)</script>")
+	tmpl.Render(w, http.StatusTeapot, i18n.M("common.continue"), "<script>alert(1)</script>")
 	res := w.Result()
 	if res.StatusCode != http.StatusTeapot {
 		t.Errorf("status %d", res.StatusCode)
@@ -45,7 +47,7 @@ func TestRenderSendsTheSecurityHeaders(t *testing.T) {
 	if strings.Contains(body, "<script>") || !strings.Contains(body, "&lt;script&gt;") {
 		t.Errorf("the content is not escaped: %s", body)
 	}
-	if !strings.Contains(body, "<title>A title</title>") || !strings.Contains(body, `lang="en"`) {
+	if !strings.Contains(body, "<title>Continue</title>") || !strings.Contains(body, `lang="en"`) {
 		t.Errorf("title or language missing: %s", body)
 	}
 }
@@ -56,7 +58,7 @@ func TestContentSecurityPolicyAllowsOnlyItsOwnStyle(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	tmpl.Render(w, http.StatusOK, "t", nil)
+	tmpl.Render(w, http.StatusOK, nil, nil)
 	csp := w.Header().Get("Content-Security-Policy")
 	for _, want := range []string{"default-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"} {
 		if !strings.Contains(csp, want) {
@@ -87,12 +89,12 @@ func TestContentSecurityPolicyAllowsOnlyItsOwnStyle(t *testing.T) {
 
 func TestErrorPageSaysWhatWentWrongAndNeverRedirects(t *testing.T) {
 	w := httptest.NewRecorder()
-	page.Error(w, http.StatusBadRequest, "Cannot continue", "The request <b>expired</b>.")
+	page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("oauth.request_invalid", "reason", "The request <b>expired</b>"))
 	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 		t.Fatalf("status %d, location %q", w.Code, w.Header().Get("Location"))
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, "<h1>Cannot continue</h1>") || !strings.Contains(body, "&lt;b&gt;expired&lt;/b&gt;") {
+	if !strings.Contains(body, "<h1>Cannot sign in</h1>") || !strings.Contains(body, "&lt;b&gt;expired&lt;/b&gt;") {
 		t.Errorf("body %s", body)
 	}
 	if w.Header().Get("X-Frame-Options") != "DENY" {
@@ -204,7 +206,7 @@ func TestCSRFAcceptsEveryKey(t *testing.T) {
 func TestPasskeyPageRunsOnlyItsOwnScript(t *testing.T) {
 	tmpl := page.MustParse(`{{define "content"}}<p>{{.}}</p>{{end}}`)
 	plain := httptest.NewRecorder()
-	tmpl.Render(plain, http.StatusOK, "t", "x")
+	tmpl.Render(plain, http.StatusOK, nil, "x")
 	if strings.Contains(plain.Body.String(), "<script") || strings.Contains(plain.Header().Get("Content-Security-Policy"), "script-src") {
 		t.Error("a page without passkeys has a script")
 	}
@@ -213,7 +215,7 @@ func TestPasskeyPageRunsOnlyItsOwnScript(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	tmpl.RenderWithPasskeyScript(w, http.StatusOK, "t", "x")
+	tmpl.RenderWithPasskeyScript(w, http.StatusOK, nil, "x")
 	body := w.Body.String()
 	csp := w.Header().Get("Content-Security-Policy")
 	m := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(body)
@@ -239,7 +241,7 @@ func TestPasskeyPageRunsOnlyItsOwnScript(t *testing.T) {
 func TestRenderAutoPostLimitsTheFormAndTheScript(t *testing.T) {
 	tmpl := page.MustParse(`{{define "content"}}<form id="post-form" method="post" action="{{.}}"></form>{{end}}`)
 	w := httptest.NewRecorder()
-	if !tmpl.RenderAutoPost(w, http.StatusOK, "Signing in", "https://app.example.com/acs", "https://app.example.com/acs") {
+	if !tmpl.RenderAutoPost(w, http.StatusOK, i18n.M("saml.signing_in"), "https://app.example.com/acs", "https://app.example.com/acs") {
 		t.Fatal("not rendered")
 	}
 	csp := w.Header().Get("Content-Security-Policy")
@@ -250,13 +252,13 @@ func TestRenderAutoPostLimitsTheFormAndTheScript(t *testing.T) {
 	}
 	for _, bad := range []string{"", "/acs", "javascript:alert(1)", "ftp://a.example.com/x", "https://", "%zz"} {
 		w := httptest.NewRecorder()
-		if tmpl.RenderAutoPost(w, http.StatusOK, "x", "", bad) || w.Body.Len() != 0 {
+		if tmpl.RenderAutoPost(w, http.StatusOK, nil, "", bad) || w.Body.Len() != 0 {
 			t.Errorf("rendered for %q", bad)
 		}
 	}
 	failing := page.MustParse(`{{define "content"}}{{.Missing.Field}}{{end}}`)
 	w = httptest.NewRecorder()
-	if !failing.RenderAutoPost(w, http.StatusOK, "x", struct{ Missing *struct{ Field string } }{}, "https://a.example.com/") || w.Code != http.StatusInternalServerError {
+	if !failing.RenderAutoPost(w, http.StatusOK, nil, struct{ Missing *struct{ Field string } }{}, "https://a.example.com/") || w.Code != http.StatusInternalServerError {
 		t.Errorf("a template that fails: %d", w.Code)
 	}
 }

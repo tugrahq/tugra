@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -40,28 +42,29 @@ func IsRequest(data []byte) bool {
 
 // The reasons of a failed single sign-on, as the audit event names them.
 const (
-	reasonUnknownSP    = "unknown_sp"
-	reasonBadRequest   = "bad_request"
-	reasonACSMismatch  = "acs_mismatch"
-	reasonNotAllowed   = "not_allowed"
-	reasonEmail        = "email_not_verified"
-	reasonCertificate  = "certificate_expired"
-	reasonSignature    = "signature_invalid"
-	reasonNameIDTaken  = "name_id_conflict"
-	reasonBadValue     = "bad_value"
-	reasonStatus       = "refused"
-	reasonServerError  = "server_error"
-	maxRequestSkew     = 5 * time.Minute
-	unspecifiedNameID  = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified"
-	genericDeniedTitle = "Cannot sign in"
+	reasonUnknownSP   = "unknown_sp"
+	reasonBadRequest  = "bad_request"
+	reasonACSMismatch = "acs_mismatch"
+	reasonNotAllowed  = "not_allowed"
+	reasonEmail       = "email_not_verified"
+	reasonCertificate = "certificate_expired"
+	reasonSignature   = "signature_invalid"
+	reasonNameIDTaken = "name_id_conflict"
+	reasonBadValue    = "bad_value"
+	reasonStatus      = "refused"
+	reasonServerError = "server_error"
+	maxRequestSkew    = 5 * time.Minute
+	unspecifiedNameID = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified"
 )
 
-var postPage = page.MustParse(`{{define "content"}}<h1>Signing you in</h1>
-<p>You are being sent back to the application. If nothing happens, press the button.</p>
+var genericDeniedTitle = i18n.M("common.cannot_sign_in")
+
+var postPage = page.MustParse(`{{define "content"}}<h1>{{t "saml.signing_in"}}</h1>
+<p>{{t "saml.sent_back"}}</p>
 <form id="post-form" method="post" action="{{.Action}}">
 <input type="hidden" name="SAMLResponse" value="{{.Response}}">{{if .RelayState}}
 <input type="hidden" name="RelayState" value="{{.RelayState}}">{{end}}
-<button type="submit">Continue</button>
+<button type="submit">{{t "common.continue"}}</button>
 </form>{{end}}`)
 
 type postData struct{ Action, Response, RelayState string }
@@ -92,12 +95,12 @@ func (e *Endpoint) SSO(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	}
 	req, err := saml.ParseSSORequest(r.URL.RawQuery, e.now(), maxRequestSkew)
 	if err != nil {
-		e.failure(w, r, tenant, id, reasonBadRequest, http.StatusBadRequest, "The request is not valid. Go back to the application and start again.")
+		e.failure(w, r, tenant, id, reasonBadRequest, http.StatusBadRequest, i18n.M("saml.invalid"))
 		return
 	}
 	c, err := directory.GetSAMLClient(r.Context(), e.Service.Pool, tenant, id)
 	if errors.Is(err, directory.ErrNotFound) || (err == nil && c.Disabled) {
-		e.failure(w, r, tenant, "", reasonUnknownSP, http.StatusNotFound, "The application is not known here.")
+		e.failure(w, r, tenant, "", reasonUnknownSP, http.StatusNotFound, i18n.M("saml.unknown_app"))
 		return
 	}
 	if err != nil {
@@ -163,24 +166,24 @@ func (e *Endpoint) SSO(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 // one fails. It returns the address that the response goes to.
 func (e *Endpoint) check(w http.ResponseWriter, r *http.Request, tenant string, c directory.SAMLClient, req saml.SSORequest, ssoURL string) (string, bool) {
 	if req.Issuer != c.EntityID {
-		e.failure(w, r, tenant, c.ID, reasonBadRequest, http.StatusBadRequest, "The request comes from another application than the one that this address is for.")
+		e.failure(w, r, tenant, c.ID, reasonBadRequest, http.StatusBadRequest, i18n.M("saml.wrong_app"))
 		return "", false
 	}
 	if req.Destination != "" && req.Destination != ssoURL || (req.Destination == "" && c.RequireSignedRequests) {
-		e.failure(w, r, tenant, c.ID, reasonBadRequest, http.StatusBadRequest, "The request is for another address.")
+		e.failure(w, r, tenant, c.ID, reasonBadRequest, http.StatusBadRequest, i18n.M("saml.wrong_address"))
 		return "", false
 	}
 	if c.RequireSignedRequests {
 		certs, err := parseCertificates(c.Certificates)
 		if err != nil || !req.Signed || saml.VerifyRedirectSignature(r.URL.RawQuery, certs) != nil {
-			e.failure(w, r, tenant, c.ID, reasonSignature, http.StatusBadRequest, "The request is not signed as this application requires.")
+			e.failure(w, r, tenant, c.ID, reasonSignature, http.StatusBadRequest, i18n.M("saml.unsigned"))
 			return "", false
 		}
 	}
 	acs := c.DefaultACS
 	if req.ACSURL != "" {
 		if !slices.Contains(c.ACSURLs, req.ACSURL) {
-			e.failure(w, r, tenant, c.ID, reasonACSMismatch, http.StatusBadRequest, "The request names an address for the answer that is not registered for this application.")
+			e.failure(w, r, tenant, c.ID, reasonACSMismatch, http.StatusBadRequest, i18n.M("saml.wrong_acs"))
 			return "", false
 		}
 		acs = req.ACSURL
@@ -226,7 +229,7 @@ func (e *Endpoint) signIn(w http.ResponseWriter, r *http.Request, tenant, issuer
 		var limited *ratelimit.LimitedError
 		if errors.As(err, &limited) {
 			w.Header().Set("Retry-After", fmt.Sprint(limited.Seconds()))
-			page.Error(w, http.StatusTooManyRequests, genericDeniedTitle, "Too many sign-in requests. Wait a while and try again.")
+			page.Error(w, http.StatusTooManyRequests, genericDeniedTitle, i18n.M("saml.throttled"))
 			return
 		}
 		e.serverError(w, r, tenant, c.ID, "cannot count the sign-in request", err)
@@ -275,12 +278,12 @@ func (e *Endpoint) Deny(w http.ResponseWriter, r *http.Request, tenant string, s
 func (e *Endpoint) resume(w http.ResponseWriter, r *http.Request, tenant string, stored login.Request) (request, directory.SAMLClient, bool) {
 	v, err := url.ParseQuery(string(stored.Data))
 	if err != nil {
-		page.Error(w, http.StatusBadRequest, genericDeniedTitle, "This sign-in request is not valid. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, genericDeniedTitle, i18n.M("saml.bad_request"))
 		return request{}, directory.SAMLClient{}, false
 	}
 	sp, err := directory.GetSAMLClient(r.Context(), e.Service.Pool, tenant, stored.ClientID)
 	if err != nil || sp.Disabled || !slices.Contains(sp.ACSURLs, v.Get("acs")) {
-		e.failure(w, r, tenant, "", reasonUnknownSP, http.StatusBadRequest, "The application cannot sign users in any more. Go back to the application and start again.")
+		e.failure(w, r, tenant, "", reasonUnknownSP, http.StatusBadRequest, i18n.M("signin.app_disabled"))
 		return request{}, directory.SAMLClient{}, false
 	}
 	return request{id: v.Get("id"), relay: v.Get("relay"), acs: v.Get("acs"), forceAuthn: v.Get(login.ReauthParam) == "1"}, sp, true
@@ -302,7 +305,7 @@ func (e *Endpoint) issue(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	// Checked at every request, not only at registration: an account that is
 	// suspended, or that lost the role, gets no assertion from now on.
 	if user.State != "active" || (len(c.RequiredRoles) > 0 && !slices.ContainsFunc(c.RequiredRoles, func(r string) bool { return slices.Contains(access.Roles, r) })) {
-		e.userFailure(w, r, tenant, c.ID, session.UserID, reasonNotAllowed, "Your account may not use this application.")
+		e.userFailure(w, r, tenant, c.ID, session.UserID, reasonNotAllowed, i18n.M("saml.not_allowed"))
 		return
 	}
 	nameID, status, reason, msg := e.nameID(ctx, tenant, c, user)
@@ -314,7 +317,7 @@ func (e *Endpoint) issue(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	signer, cert, err := e.Service.Keys.Signer(ctx, tenant)
 	if errors.Is(err, ErrCertExpired) {
 		e.Logger.Error("the SAML signing certificate has ended; applications of the tenant cannot sign in", "tenant", logsafe.Clean(tenant))
-		e.failure(w, r, tenant, c.ID, reasonCertificate, http.StatusServiceUnavailable, "This application cannot be signed in to right now. Ask an administrator.")
+		e.failure(w, r, tenant, c.ID, reasonCertificate, http.StatusServiceUnavailable, i18n.M("saml.unavailable"))
 		return
 	}
 	if err != nil {
@@ -331,7 +334,7 @@ func (e *Endpoint) issue(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	})
 	switch {
 	case errors.Is(err, saml.ErrBadValue):
-		e.userFailure(w, r, tenant, c.ID, session.UserID, reasonBadValue, "Your account has a value that cannot be sent to this application. Ask an administrator.")
+		e.userFailure(w, r, tenant, c.ID, session.UserID, reasonBadValue, i18n.M("saml.bad_value"))
 		return
 	case err != nil:
 		e.serverError(w, r, tenant, c.ID, "cannot build the response", err)
@@ -348,7 +351,7 @@ func (e *Endpoint) issue(w http.ResponseWriter, r *http.Request, tenant, issuerU
 
 // post sends the browser to the application with the response.
 func (e *Endpoint) post(w http.ResponseWriter, r *http.Request, tenant, client string, in request, response string) {
-	if !postPage.RenderAutoPost(w, http.StatusOK, "Signing you in", postData{Action: in.acs, Response: response, RelayState: in.relay}, in.acs) {
+	if !postPage.RenderAutoPost(w, http.StatusOK, i18n.M("saml.signing_in"), postData{Action: in.acs, Response: response, RelayState: in.relay}, in.acs) {
 		e.serverError(w, r, tenant, client, "the address of the response is not usable", errors.New("no host"))
 	}
 }
@@ -375,22 +378,22 @@ func statusClass(s string) string { return s[strings.LastIndex(s, ":")+1:] }
 // nameID returns the subject of the assertion. A non-zero status means that the
 // user cannot get one, with the reason for the audit event and the text for the
 // page.
-func (e *Endpoint) nameID(ctx context.Context, tenant string, c directory.SAMLClient, user directory.User) (id string, status int, reason, msg string) {
+func (e *Endpoint) nameID(ctx context.Context, tenant string, c directory.SAMLClient, user directory.User) (id string, status int, reason string, msg i18n.Msg) {
 	if c.NameIDFormat != directory.NameIDEmail {
-		return directory.UUIDString(user.ID), 0, "", ""
+		return directory.UUIDString(user.ID), 0, "", nil
 	}
 	if !user.EmailVerified || user.Email == "" {
-		return "", http.StatusForbidden, reasonEmail, "Your email address is not verified, which this application needs. Verify it and try again."
+		return "", http.StatusForbidden, reasonEmail, i18n.M("saml.unverified_email")
 	}
 	got, err := directory.SAMLNameID(ctx, e.Service.Pool, tenant, c.ID, user.ID, user.Email)
 	switch {
 	case errors.Is(err, directory.ErrNameIDTaken):
-		return "", http.StatusForbidden, reasonNameIDTaken, "Your email address was used by another account at this application. Ask an administrator."
+		return "", http.StatusForbidden, reasonNameIDTaken, i18n.M("saml.name_taken")
 	case err != nil:
 		e.Logger.Error("cannot record the name identifier", "tenant", logsafe.Clean(tenant), "error", err.Error())
-		return "", http.StatusInternalServerError, reasonServerError, "Something went wrong. Try again in a moment."
+		return "", http.StatusInternalServerError, reasonServerError, i18n.M("saml.wrong")
 	}
-	return got, 0, "", ""
+	return got, 0, "", nil
 }
 
 // attributes returns what the mapping of the application releases. A source
@@ -458,7 +461,7 @@ func sessionIndex(s sso.Session, client string) string {
 
 // failure shows a page and records the failure. client is the application, if
 // it is known.
-func (e *Endpoint) failure(w http.ResponseWriter, r *http.Request, tenant, client, reason string, status int, msg string) {
+func (e *Endpoint) failure(w http.ResponseWriter, r *http.Request, tenant, client, reason string, status int, msg i18n.Msg) {
 	details := map[string]any{"reason": reason}
 	target := audit.Target{}
 	if client != "" {
@@ -473,7 +476,7 @@ func (e *Endpoint) failure(w http.ResponseWriter, r *http.Request, tenant, clien
 }
 
 // userFailure is failure for a user who is signed in.
-func (e *Endpoint) userFailure(w http.ResponseWriter, r *http.Request, tenant, client string, user pgtype.UUID, reason, msg string) {
+func (e *Endpoint) userFailure(w http.ResponseWriter, r *http.Request, tenant, client string, user pgtype.UUID, reason string, msg i18n.Msg) {
 	status := http.StatusForbidden
 	if reason == reasonServerError {
 		status = http.StatusInternalServerError
@@ -489,5 +492,5 @@ func (e *Endpoint) userFailure(w http.ResponseWriter, r *http.Request, tenant, c
 
 func (e *Endpoint) serverError(w http.ResponseWriter, r *http.Request, tenant, client, what string, err error) {
 	e.Logger.Error("SAML single sign-on: "+what, "tenant", logsafe.Clean(tenant), "client", logsafe.Clean(client), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }

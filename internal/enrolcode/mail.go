@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/mail"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 )
@@ -48,12 +49,12 @@ func (s *Service) Send(ctx context.Context, tenant string, user directory.User) 
 	err = s.Queue.Enqueue(ctx, mail.Email{
 		Tenant: tenant, User: user.ID, Kind: Kind, TTL: TTL,
 		Content: mail.Content{
-			Subject: "Your code to set up a second factor",
-			Paragraphs: []string{
-				"Type this code where you are setting up your second factor. It works once, for 10 minutes.",
-				Format(code),
+			Subject: i18n.M("mail.enrol.subject"),
+			Paragraphs: []i18n.Msg{
+				i18n.M("mail.enrol.body"),
+				i18n.M("mail.enrol.code", "code", Format(code)),
 			},
-			Footnote: "If you did not ask for this code, do not share it. Someone may know your password, so change it.",
+			Footnote: i18n.M("mail.enrol.warning"),
 		},
 	})
 	if err != nil {

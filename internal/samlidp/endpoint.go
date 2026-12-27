@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/clientip"
 	"github.com/tugrahq/tugra/internal/directory"
@@ -46,7 +48,7 @@ type Endpoint struct {
 // does not exist and one that is turned off answer alike.
 func (e *Endpoint) Metadata(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	id := r.PathValue("client")
-	notFound := func() { page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.") }
+	notFound := func() { page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("common.no_page")) }
 	if !e.allow(w, r, tenant) {
 		return
 	}
@@ -61,7 +63,7 @@ func (e *Endpoint) Metadata(w http.ResponseWriter, r *http.Request, tenant, issu
 	}
 	if err != nil {
 		e.Logger.Error("cannot make the metadata of the SAML identity provider", "tenant", logsafe.Clean(tenant), "error", err.Error())
-		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 		return
 	}
 	w.Header().Set("Content-Type", "application/samlmetadata+xml; charset=utf-8")
@@ -78,10 +80,10 @@ func (e *Endpoint) allow(w http.ResponseWriter, r *http.Request, tenant string) 
 		return true
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		page.Error(w, http.StatusTooManyRequests, "Too many requests", "Wait a while and try again.")
+		page.Error(w, http.StatusTooManyRequests, i18n.M("common.too_many_requests"), i18n.M("common.wait"))
 	default:
 		e.Logger.Error("cannot count a SAML request", "tenant", logsafe.Clean(tenant), "error", err.Error())
-		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 	}
 	return false
 }

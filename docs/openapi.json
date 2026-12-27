@@ -2282,6 +2282,11 @@
             "nullable": true,
             "type": "string"
           },
+          "default_locale": {
+            "description": "language of the built-in pages, emails and text messages for someone whose browser asks for no language that there is: en or tr; en for a new tenant, and a request that leaves it out keeps the current value",
+            "nullable": true,
+            "type": "string"
+          },
           "invitation_ttl_seconds": {
             "description": "how long the link of an invitation works; 5 minutes to 30 days; 7 days if left out",
             "maximum": 2592000,

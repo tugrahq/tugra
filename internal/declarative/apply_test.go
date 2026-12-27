@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -677,7 +679,7 @@ func TestApplyBranding(t *testing.T) {
 	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") {
 		t.Errorf("%+v", r)
 	}
-	if b, err := directory.GetBranding(ctx, pool, "acme"); err != nil || b != (directory.Branding{}) {
+	if b, err := directory.GetBranding(ctx, pool, "acme"); err != nil || b != (directory.Branding{DefaultLocale: i18n.Default}) {
 		t.Errorf("%+v %v", b, err)
 	}
 }
@@ -1028,5 +1030,20 @@ func TestSCIMEmailVerifiedSettingIsAppliedAndLocked(t *testing.T) {
 	// Leaving it out is off.
 	if r := mustApply(t, pool, base); !has(r, "updated tenant acme") || read() != directory.SCIMEmailVerifiedOff {
 		t.Errorf("%v %q", actions(r), read())
+	}
+}
+
+func TestApplyTheDefaultLanguage(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	file := func(settings string) string {
+		return "version: 1\ntenants:\n  - id: acme\n    settings:\n      " + settings + "\n"
+	}
+	if _, err := declarative.Parse([]byte(file("default_locale: xx")), applyEnv); err == nil || !strings.Contains(err.Error(), "default_locale is one of en, tr") {
+		t.Fatalf("a language without a catalog: %v", err)
+	}
+	mustApply(t, pool, file("default_locale: tr"))
+	if b, err := directory.GetBranding(ctx, pool, "acme"); err != nil || b.DefaultLocale != "tr" {
+		t.Errorf("%+v %v", b, err)
 	}
 }

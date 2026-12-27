@@ -16,6 +16,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/identity"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
@@ -71,10 +72,10 @@ func New(o Options) (*Service, error) {
 		Links: links, Tokens: s.tokens, Purpose: directory.PurposeInvitation, CSRF: page.NewCSRF(o.CSRFKeys...),
 		PublicURL: o.PublicURL, SetUser: s.accept, Then: o.Then, Logger: o.Logger,
 		Texts: maillink.PasswordTexts{
-			Title: "Accept your invitation", Note: "Choose a password for your account.", Button: "Create account",
-			DoneTitle: "Invitation accepted", Done: "Go to the application and sign in with your email address and password.",
-			Refused: "Cannot accept the invitation",
-			Invalid: "This invitation is not valid, has expired or was used. Ask an administrator for a new one.",
+			Title: i18n.M("invite.title"), Note: i18n.M("invite.note"), Button: i18n.M("invite.button"),
+			DoneTitle: i18n.M("invite.done_title"), Done: i18n.M("invite.done"),
+			Refused: i18n.M("invite.refused"),
+			Invalid: i18n.M("invite.invalid"),
 		},
 	}
 	return s, nil
@@ -186,15 +187,15 @@ func (s *Service) send(ctx context.Context, tenant string, user directory.User, 
 		return err
 	}
 	path, query := s.links.Target(tenant, token)
-	until := time.Now().Add(ttl).UTC().Format("2 January 2006 at 15:04 UTC")
+	until := time.Now().Add(ttl)
 	return s.o.Queue.Enqueue(ctx, mail.Email{
 		Tenant: tenant, User: user.ID, Kind: directory.PurposeInvitation, TTL: ttl,
 		Content: mail.Content{
-			Subject:    "You are invited",
-			Paragraphs: []string{"An account was made for this email address. Choose a password to use it. The link works once, until " + until + "."},
-			Action:     "Accept invitation",
+			Subject:    i18n.M("mail.invitation.subject"),
+			Paragraphs: []i18n.Msg{i18n.M("mail.invitation.body", "until", until)},
+			Action:     i18n.M("mail.invitation.action"),
 			Path:       path, Query: query,
-			Footnote: "If you did not expect this message, you can ignore it.",
+			Footnote: i18n.M("mail.ignore_unexpected"),
 		},
 	})
 }

@@ -168,3 +168,14 @@ JOIN one_time_tokens t ON t.tenant_id = u.tenant_id AND t.subject = u.id::text A
 WHERE u.tenant_id = @tenant_id AND u.id > @after AND u.state = 'invited'
   AND t.consumed_at IS NULL AND t.expires_at > now()
 ORDER BY u.id LIMIT @max_rows::int;
+
+-- name: SetUserLocale :exec
+-- The language of the last sign-in in a browser. It is not a change of the user
+-- that others see, so updated_at stays.
+UPDATE users SET locale = @locale WHERE tenant_id = @tenant_id AND id = @id AND locale <> @locale;
+
+-- name: MessageLocale :one
+-- The language of a message to a user: their own, else the default of the tenant.
+SELECT COALESCE(NULLIF(u.locale, ''), t.default_locale)::text AS locale
+FROM users u JOIN tenants t ON t.id = u.tenant_id
+WHERE u.tenant_id = @tenant_id AND u.id = @id;

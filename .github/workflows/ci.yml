@@ -197,6 +197,8 @@ jobs:
           ./internal/passkey FuzzCleanName
           ./internal/passkey FuzzParseCreation
           ./internal/page FuzzSameOrigin
+          ./internal/i18n FuzzMatchAcceptLanguage
+          ./internal/i18n FuzzMatchUILocales
           ./internal/page FuzzCSRFValid
           ./internal/directory FuzzLogo
           ./internal/onetime FuzzParse

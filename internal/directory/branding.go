@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/i18n"
 )
 
 // Limits of the branding. The database checks the lengths too.
@@ -34,12 +35,19 @@ type Branding struct {
 	// Logo is a data URI of a PNG or JPEG image, so the pages load nothing from
 	// other hosts. SVG is not accepted, as it can carry scripts.
 	Logo string
+	// DefaultLocale is the language of the pages and emails for someone who
+	// asks for no language that there is. It is en for a new tenant. Empty is
+	// only valid when settings are replaced: the current value then stays.
+	DefaultLocale string
 }
 
 func validateBranding(b Branding) error {
 	t := b.PageTitle
 	if !utf8.ValidString(t) || utf8.RuneCountInString(t) > maxPageTitle || strings.ContainsFunc(t, unicode.IsControl) || strings.TrimSpace(t) != t {
 		return fmt.Errorf("%w: page_title is at most %d characters without control characters and without spaces around it", ErrInvalid, maxPageTitle)
+	}
+	if b.DefaultLocale != "" && !i18n.Valid(b.DefaultLocale) {
+		return fmt.Errorf("%w: default_locale is one of %s", ErrInvalid, strings.Join(i18n.Supported(), ", "))
 	}
 	return validateLogo(b.Logo)
 }
@@ -96,5 +104,5 @@ func GetBranding(ctx context.Context, pool *pgxpool.Pool, tenantID string) (Bran
 	if err != nil {
 		return Branding{}, translate(err)
 	}
-	return Branding{PageTitle: row.PageTitle, Logo: row.Logo}, nil
+	return Branding{PageTitle: row.PageTitle, Logo: row.Logo, DefaultLocale: row.DefaultLocale}, nil
 }

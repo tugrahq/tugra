@@ -16,6 +16,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 )
 
 func FuzzParseAuthorize(f *testing.F) {
@@ -108,7 +109,7 @@ func FuzzRequestValues(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		r.Header.Set("Content-Type", contentType)
 		w := httptest.NewRecorder()
-		values, ok := requestValues(w, r, "Cannot sign in")
+		values, ok := requestValues(w, r, i18n.M("common.cannot_sign_in"))
 		switch {
 		case ok && values == nil:
 			t.Fatal("no values for an accepted form")
@@ -235,7 +236,7 @@ func FuzzParseLogout(f *testing.F) {
 			return
 		}
 		req, problem := parseLogout(values)
-		if problem != "" {
+		if problem != nil {
 			return
 		}
 		// What is accepted is short, printable and used once.

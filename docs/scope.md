@@ -80,6 +80,5 @@ External identity providers, with Google and Apple social login first, are the f
 - Suspicious sign-in detection
 - Optional Redis: decided no after load tests, see [decisions](decisions.md#redis)
 - Language SDKs
-- Multiple languages
 - OpenID Certification (prepared in [certification.md](certification.md), not applied for)
 - A hosted service

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/logsafe"
 	"github.com/tugrahq/tugra/internal/mail"
 )
@@ -110,28 +112,56 @@ const timeout = 10 * time.Second
 
 // what a notice says, by the audit action it follows.
 type what struct {
-	kind, subject, text string
+	kind          string
+	subject, text i18n.Msg
+}
+
+// notice is the notice of a kind, whose texts are notice.<name>.subject and
+// notice.<name>.text in the catalogs.
+func notice(name string) what {
+	return what{"notice_" + name, i18n.M("notice." + name + ".subject"), i18n.M("notice." + name + ".text")}
+}
+
+// genericBrowsers are the words of suspicious.Browser that are not names.
+var genericBrowsers = map[string]string{
+	"an unknown browser": "browser.unknown_browser", "an unknown system": "browser.unknown_system",
+	"a Python script": "browser.python", "a Go program": "browser.go",
+}
+
+// describe puts a browser such as "Firefox on Linux" into the language of the
+// message.
+func describe(browser string) i18n.Msg {
+	word := func(w string) any {
+		if key, ok := genericBrowsers[w]; ok {
+			return i18n.M(key)
+		}
+		return w
+	}
+	if family, system, ok := strings.Cut(browser, " on "); ok {
+		return i18n.M("browser.on", "browser", word(family), "system", word(system))
+	}
+	return i18n.M("browser.name", "browser", word(browser))
 }
 
 var byAction = map[string]what{
-	"user.password_change":         {"notice_password_changed", "Your password was changed", "Your password was changed."},
-	"user.password_reset":          {"notice_password_reset", "Your password was reset", "Your password was reset with the link that was sent to this address."},
-	"user.password_set":            {"notice_password_set", "A new password was set for your account", "An administrator set a new password for your account."},
-	"user.mfa_enroll":              {"notice_mfa_added", "A second factor was added to your account", "A second factor was added to your account."},
-	"user.mfa_remove":              {"notice_mfa_removed", "A second factor was removed from your account", "A second factor was removed from your account."},
-	"user.mfa_reset":               {"notice_mfa_reset", "Your second factor was reset", "Your second factor was reset by an administrator. You can set up a new one when you sign in."},
-	"user.mfa_recovery_use":        {"notice_mfa_recovery_used", "A recovery code of your account was used", "A recovery code was used as the second factor of your account. It cannot be used again."},
-	"user.mfa_recovery_regenerate": {"notice_mfa_recovery_regenerated", "New recovery codes were made for your account", "New recovery codes were made for your account. The old ones no longer work."},
-	"user.mfa_recovery_reset":      {"notice_mfa_recovery_reset", "Your recovery codes were reset", "An administrator reset your recovery codes. They no longer work, and you can make new ones on your account page."},
-	"identity.link":                {"notice_identity_linked", "An account was linked to your account", "An account at an identity provider (Google or Apple) was linked to your account. It can be used to sign in."},
-	"identity.unlink":              {"notice_identity_unlinked", "An account was unlinked from your account", "An account at an identity provider (Google or Apple) was unlinked from your account. It can no longer be used to sign in."},
-	"identity.revoke":              {"notice_identity_revoked", "An account was unlinked from your account", "Apple told us that you stopped using Apple ID with this site or deleted your Apple account. The Apple account was unlinked from your account here and can no longer be used to sign in, and the sessions that it signed in were ended."},
-	"passkey.register":             {"notice_passkey_added", "A passkey was added to your account", "A passkey was added to your account."},
-	"passkey.remove":               {"notice_passkey_removed", "A passkey was removed from your account", "A passkey was removed from your account."},
-	"session.end":                  {"notice_sessions_ended", "Your sessions were ended", "All your sessions were ended by someone else. You have to sign in again everywhere."},
+	"user.password_change":         notice("password_changed"),
+	"user.password_reset":          notice("password_reset"),
+	"user.password_set":            notice("password_set"),
+	"user.mfa_enroll":              notice("mfa_added"),
+	"user.mfa_remove":              notice("mfa_removed"),
+	"user.mfa_reset":               notice("mfa_reset"),
+	"user.mfa_recovery_use":        notice("mfa_recovery_used"),
+	"user.mfa_recovery_regenerate": notice("mfa_recovery_regenerated"),
+	"user.mfa_recovery_reset":      notice("mfa_recovery_reset"),
+	"identity.link":                notice("identity_linked"),
+	"identity.unlink":              notice("identity_unlinked"),
+	"identity.revoke":              notice("identity_revoked"),
+	"passkey.register":             notice("passkey_added"),
+	"passkey.remove":               notice("passkey_removed"),
+	"session.end":                  notice("sessions_ended"),
 }
 
-var emailChanged = what{"notice_email_changed", "The email address of your account was changed", "The email address of your account was changed. This message goes to the old address."}
+var emailChanged = notice("email_changed")
 
 // Observe is the Notify of the audit recorder. It queues a notice for an event
 // that changed an account, and ignores every other event.
@@ -178,14 +208,16 @@ func (n *Notifier) EmailChanged(ctx context.Context, tenant string, user pgtype.
 // unusualSignIn is the notice of a sign-in from a context that the user has not
 // used before. It names the browser family and the network, never the address.
 func unusualSignIn(network, browser string) what {
-	text := "Your account was used to sign in from a network or browser that it has not been used from before."
+	var browserPart, networkPart i18n.Msg
 	if browser != "" {
-		text += " Browser: " + browser + "."
+		browserPart = i18n.M("notice.unusual_sign_in.browser", "browser", describe(browser))
 	}
 	if network != "" {
-		text += " Network: " + network + " (approximate)."
+		networkPart = i18n.M("notice.unusual_sign_in.network", "network", network)
 	}
-	return what{"notice_unusual_sign_in", "New sign-in to your account", text + " You can see and end your sessions on your account page."}
+	w := notice("unusual_sign_in")
+	w.text = append(w.text, "browser", browserPart, "network", networkPart)
+	return w
 }
 
 // UnusualSignIn queues the notice of an unusual sign-in. network is the range
@@ -225,12 +257,12 @@ func (n *Notifier) send(ctx context.Context, tenant string, user pgtype.UUID, w 
 		Tenant: tenant, User: user, Kind: w.kind, TTL: mail.MaxTTL, Address: address,
 		Content: mail.Content{
 			Subject: w.subject,
-			Paragraphs: []string{
+			Paragraphs: []i18n.Msg{
 				w.text,
-				"When: " + n.o.Now().UTC().Format("2006-01-02 15:04") + " UTC.",
-				"If this was not you, change your password if you can still sign in, and contact an administrator.",
+				i18n.M("notice.when", "time", n.o.Now().UTC().Format("2006-01-02 15:04")),
+				i18n.M("notice.not_you"),
 			},
-			Footnote: "This message is a notice. It has no link, and you do not need to answer it.",
+			Footnote: i18n.M("notice.footnote"),
 		},
 	})
 	// Without SMTP settings, or for a user who cannot get email, there is

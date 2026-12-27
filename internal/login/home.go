@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -24,85 +26,85 @@ const HomePath = "/account"
 // maxListed is how many sessions the page shows.
 const maxListed = 100
 
-var homePage = page.MustParse(`{{define "content"}}<h1>Your account</h1>
-{{if .Message}}<p role="status" id="status">{{.Message}}</p>
-{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
-{{end}}<h2>Password</h2>
+var homePage = page.MustParse(`{{define "content"}}<h1>{{t "account.title"}}</h1>
+{{if .Message}}<p role="status" id="status">{{t .Message}}</p>
+{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
+{{end}}<h2>{{t "common.password"}}</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="password">
-<label for="password">Current password</label>
+<label for="password">{{t "account.current_password"}}</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
-<label for="new_password">New password</label>
+<label for="new_password">{{t "account.new_password"}}</label>
 <input id="new_password" name="new_password" type="password" autocomplete="new-password" required>
-{{if .Factor}}<label for="code">Code of your authenticator app, or a recovery code</label>
+{{if .Factor}}<label for="code">{{t "account.code_or_recovery"}}</label>
 <input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required>
-{{end}}<button type="submit">Change password</button>
+{{end}}<button type="submit">{{t "account.change_password"}}</button>
 </form>
-<p>Changing it signs you out on every other device.</p>
-<h2>Two-factor sign-in</h2>
-<p>{{if .Factor}}You have a second factor.{{else}}You have no second factor.{{end}} <a href="account/mfa">Manage it</a>.</p>
-{{if .Phone}}<h2>Phone number</h2>
-<p>Add a phone number and verify it with a code. <a href="account/phone">Manage it</a>.</p>
-{{end}}{{if .ShowLinks}}<h2>Linked accounts</h2>
+<p>{{t "account.change_signs_out"}}</p>
+<h2>{{t "account.two_factor"}}</h2>
+<p>{{if .Factor}}{{t "account.have_factor"}}{{else}}{{t "account.no_factor"}}{{end}} <a href="account/mfa">{{t "account.manage"}}</a>.</p>
+{{if .Phone}}<h2>{{t "phone.title"}}</h2>
+<p>{{t "account.phone_intro"}} <a href="account/phone">{{t "account.manage"}}</a>.</p>
+{{end}}{{if .ShowLinks}}<h2>{{t "account.linked_accounts"}}</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Identities}}<ul>
-{{range .Identities}}<li>{{.Label}}{{if .Email}}, {{.Email}}{{end}}, linked {{.Linked}}{{if $.CanChange}} <button type="submit" class="secondary" name="unlink" value="{{.ID}}">Unlink</button>{{end}}</li>
+{{range .Identities}}<li>{{.Label}}{{if .Email}}, {{.Email}}{{end}}, {{t "account.linked_on" "date" .Linked}}{{if $.CanChange}} <button type="submit" class="secondary" name="unlink" value="{{.ID}}">{{t "account.unlink"}}</button>{{end}}</li>
 {{end}}</ul>
-{{else}}<p>No account at another provider is linked. You can sign in with one after you link it.</p>
-{{end}}{{if .CanChange}}{{if .HasPassword}}<label for="link_password">Current password</label>
+{{else}}<p>{{t "account.no_links"}}</p>
+{{end}}{{if .CanChange}}{{if .HasPassword}}<label for="link_password">{{t "account.current_password"}}</label>
 <input id="link_password" name="password" type="password" autocomplete="current-password" required>
-{{end}}{{range .Offer}}<button type="submit" class="secondary" name="link" value="{{.Name}}" formnovalidate>Link {{.Label}}</button>
-{{end}}{{else}}<p>To link or unlink an account, sign in again, then open this page.</p>
+{{end}}{{range .Offer}}<button type="submit" class="secondary" name="link" value="{{.Name}}" formnovalidate>{{t "account.link" "provider" .Label}}</button>
+{{end}}{{else}}<p>{{t "account.sign_in_to_link"}}</p>
 {{end}}</form>
-{{end}}{{if .Tokens.Show}}<h2>Personal access tokens</h2>
-{{if .Tokens.New}}<p>This is your new token. It is shown only now, so copy it and keep it somewhere safe. Anyone who has it can act as you, within its scopes.</p>
+{{end}}{{if .Tokens.Show}}<h2>{{t "tokens.title"}}</h2>
+{{if .Tokens.New}}<p>{{t "tokens.new"}}</p>
 <p><code id="new-token">{{.Tokens.New}}</code></p>
-{{end}}<p>A token lets a script or a tool call the API as you, with at most what you may do now. It is not a password: it cannot sign in.</p>
+{{end}}<p>{{t "tokens.intro"}}</p>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="token_password">Current password</label>
+<label for="token_password">{{t "account.current_password"}}</label>
 <input id="token_password" name="password" type="password" autocomplete="current-password" required>
 {{if .Tokens.List}}<ul>
-{{range .Tokens.List}}<li>{{.Name}} ({{.ID}}), {{.Scopes}}, {{.Expires}}, {{.Used}} <button type="submit" class="secondary" name="revoke_token" value="{{.ID}}">Revoke</button></li>
+{{range .Tokens.List}}<li>{{.Name}} ({{.ID}}), {{.Scopes}}, {{t .Expires}}, {{t .Used}} <button type="submit" class="secondary" name="revoke_token" value="{{.ID}}">{{t "tokens.revoke"}}</button></li>
 {{end}}</ul>
-{{else}}<p>You have no personal access tokens.</p>
-{{end}}<h3>Make a token</h3>
-<label for="token_name">Name</label>
+{{else}}<p>{{t "tokens.none"}}</p>
+{{end}}<h3>{{t "tokens.make_title"}}</h3>
+<label for="token_name">{{t "tokens.name"}}</label>
 <input id="token_name" name="token_name" type="text" maxlength="100" autocomplete="off">
-<label for="token_days">Valid for (days, at most {{.Tokens.MaxDays}}; {{.Tokens.DefaultDays}} if empty)</label>
+<label for="token_days">{{t "tokens.valid_days" "max" .Tokens.MaxDays "default" .Tokens.DefaultDays}}</label>
 <input id="token_days" name="token_days" type="number" min="1" max="{{.Tokens.MaxDays}}" inputmode="numeric">
-{{if .Tokens.CanNever}}<label><input type="checkbox" name="token_never" value="1"> Never expires</label>
-{{end}}<fieldset><legend>Scopes</legend>
+{{if .Tokens.CanNever}}<label><input type="checkbox" name="token_never" value="1"> {{t "tokens.never"}}</label>
+{{end}}<fieldset><legend>{{t "tokens.scopes"}}</legend>
 {{range .Tokens.Choices}}<label><input type="checkbox" name="token_scope" value="{{.}}"> {{.}}</label>
 {{end}}</fieldset>
-<button type="submit" name="action" value="token_create">Make token</button>
+<button type="submit" name="action" value="token_create">{{t "tokens.make"}}</button>
 </form>
-{{end}}{{if .ShowPasskeys}}<h2>Passkeys</h2>
+{{end}}{{if .ShowPasskeys}}<h2>{{t "passkey.list_title"}}</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Passkeys}}<ul>
-{{range .Passkeys}}<li>{{.Name}}, added {{.Added}}{{if .Used}}, last used {{.Used}}{{else}}, never used{{end}}{{if .Synced}}, synced{{end}}{{if .Cloned}}. It may have been copied.{{end}}{{if $.CanChange}} <button type="submit" class="secondary" name="remove_passkey" value="{{.ID}}">Remove</button>{{end}}</li>
+{{range .Passkeys}}<li>{{.Name}}, {{t "passkey.added_on" "date" .Added}}{{if .Used}}, {{t "common.last_used" "date" .Used}}{{else}}, {{t "common.never_used"}}{{end}}{{if .Synced}}, {{t "passkey.synced"}}{{end}}{{if .Cloned}}. {{t "passkey.cloned"}}{{end}}{{if $.CanChange}} <button type="submit" class="secondary" name="remove_passkey" value="{{.ID}}">{{t "common.remove"}}</button>{{end}}</li>
 {{end}}</ul>
-{{else}}<p>You have no passkey.</p>
-{{end}}{{if not .CanChange}}<p>To add or remove a passkey, sign in again, then open this page.</p>
-{{else if .PasskeyRoom}}{{if .HasPassword}}<label for="passkey_password">Current password</label>
+{{else}}<p>{{t "passkey.none"}}</p>
+{{end}}{{if not .CanChange}}<p>{{t "passkey.sign_in_to_change"}}</p>
+{{else if .PasskeyRoom}}{{if .HasPassword}}<label for="passkey_password">{{t "account.current_password"}}</label>
 <input id="passkey_password" name="password" type="password" autocomplete="current-password" required>
-{{end}}<label for="passkey_name">Name of the new passkey</label>
-<input id="passkey_name" name="passkey_name" type="text" maxlength="60" autocomplete="off" placeholder="Laptop">
-<button type="submit" class="secondary" name="add_passkey" value="1">Add a passkey</button>
-{{else}}<p>You have the most passkeys that are allowed. Remove one to add another.</p>
+{{end}}<label for="passkey_name">{{t "passkey.new_name"}}</label>
+<input id="passkey_name" name="passkey_name" type="text" maxlength="60" autocomplete="off" placeholder="{{t "passkey.name_example"}}">
+<button type="submit" class="secondary" name="add_passkey" value="1">{{t "passkey.add_title"}}</button>
+{{else}}<p>{{t "passkey.limit"}}</p>
 {{end}}</form>
-{{end}}<h2>Sessions</h2>
+{{end}}<h2>{{t "account.sessions"}}</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="session_password">Current password</label>
+<label for="session_password">{{t "account.current_password"}}</label>
 <input id="session_password" name="password" type="password" autocomplete="current-password" required>
 <ul>
-{{range .Sessions}}<li>{{.Name}}, last used {{.Used}}{{if .Current}}. This browser.{{else}} <button type="submit" class="secondary" name="end" value="{{.ID}}">Sign out</button>{{end}}</li>
+{{range .Sessions}}<li>{{t .Name}}, {{t "common.last_used" "date" .Used}}{{if .Current}}. {{t "account.this_browser"}}.{{else}} <button type="submit" class="secondary" name="end" value="{{.ID}}">{{t "account.sign_out"}}</button>{{end}}</li>
 {{end}}</ul>
-{{if .Others}}<button type="submit" class="secondary" name="action" value="others">Sign out everywhere else</button>
+{{if .Others}}<button type="submit" class="secondary" name="action" value="others">{{t "account.sign_out_others"}}</button>
 {{end}}</form>{{end}}`)
 
 type homePasskey struct {
@@ -115,13 +117,16 @@ type homeIdentity struct{ ID, Label, Email, Linked string }
 type homeProvider struct{ Name, Label string }
 
 type homeSession struct {
-	ID, Name, Used string
-	Current        bool
+	ID      string
+	Name    i18n.Msg
+	Used    string
+	Current bool
 }
 
 type homeView struct {
-	CSRF, Message, Error string
-	Factor, Others       bool
+	CSRF           string
+	Message, Error i18n.Msg
+	Factor, Others bool
 	// Phone says that the page links to the page of the phone number.
 	Phone    bool
 	Sessions []homeSession
@@ -145,12 +150,12 @@ const RecentAuth = 10 * time.Minute
 
 // linkResults are the fixed texts for the result of a link, which the flow of
 // the provider reports in the query of the page. Nothing of the query is shown.
-var linkResults = map[string]struct{ message, problem string }{
-	"linked":  {message: "The account is linked. You can sign in with it now."},
-	"already": {problem: "That account is linked already."},
-	"taken":   {problem: "That account at the provider is linked to another user here."},
-	"session": {problem: "Your session changed while you were at the provider. Try again."},
-	"failed":  {problem: "The account could not be linked. Try again."},
+var linkResults = map[string]struct{ message, problem i18n.Msg }{
+	"linked":  {message: i18n.M("links.linked")},
+	"already": {problem: i18n.M("links.already")},
+	"taken":   {problem: i18n.M("links.taken")},
+	"session": {problem: i18n.M("links.session")},
+	"failed":  {problem: i18n.M("links.failed")},
 }
 
 // enabled answers with a not-found page if the tenant switched the page off.
@@ -161,7 +166,7 @@ func (a *Account) enabled(w http.ResponseWriter, r *http.Request, tenant string)
 		return false
 	}
 	if !on {
-		page.Error(w, http.StatusNotFound, "Not found", "This site has no account page.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("account.no_page"))
 	}
 	return on
 }
@@ -179,13 +184,13 @@ func (a *Account) ShowHome(w http.ResponseWriter, r *http.Request, tenant, _ str
 	a.home(w, r, http.StatusOK, tenant, s, user.ID, message, problem)
 }
 
-func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem string) {
+func (a *Account) home(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem i18n.Msg) {
 	a.homeToken(w, r, status, tenant, s, user, message, problem, "")
 }
 
 // homeToken is home for a page that also shows a new personal access token,
 // once.
-func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem, newToken string) {
+func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user pgtype.UUID, message, problem i18n.Msg, newToken string) {
 	factor, err := a.o.Factors.Confirmed(r.Context(), tenant, user)
 	var list []directory.UserSession
 	if err == nil {
@@ -212,17 +217,17 @@ func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, 
 	for _, u := range list {
 		row := homeSession{ID: directory.UUIDString(u.ID), Used: u.LastUsedAt.UTC().Format(time.DateTime) + " UTC"}
 		if u.Kind == directory.SessionSSO {
-			row.Name, row.Current = "Browser", u.ID == s.ID
+			row.Name, row.Current = i18n.M("account.browser"), u.ID == s.ID
 			if row.Current {
-				row.Name = "This browser"
+				row.Name = i18n.M("account.this_browser")
 			}
 		} else {
-			row.Name = "Application " + u.ClientID
+			row.Name = i18n.M("account.application", "client", u.ClientID)
 		}
 		v.Others = v.Others || !row.Current
 		v.Sessions = append(v.Sessions, row)
 	}
-	homePage.Render(w, status, "Your account", v)
+	homePage.Render(w, status, i18n.M("account.title"), v)
 }
 
 // SubmitHome serves POST of the account page: a new password, ending one
@@ -233,7 +238,7 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, iss
 		return
 	}
 	if !page.SameOrigin(r, a.o.PublicURL) {
-		page.Error(w, http.StatusForbidden, "Cannot change the account", "The form did not come from this site. Open the page again.")
+		page.Error(w, http.StatusForbidden, i18n.M("account.cannot_change"), i18n.M("common.cross_site_page"))
 		return
 	}
 	values, ok := readForm(w, r)
@@ -245,7 +250,7 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, iss
 		return
 	}
 	if !a.csrf.Valid(tenant, bondOf(s), values.Get("csrf")) {
-		page.Error(w, http.StatusForbidden, "Cannot change the account", "The form has expired. Open the page again.")
+		page.Error(w, http.StatusForbidden, i18n.M("account.cannot_change"), i18n.M("common.form_expired_page"))
 		return
 	}
 	switch {
@@ -270,18 +275,18 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, iss
 	case values.Get("action") == "password":
 		a.changePassword(w, r, tenant, s, user, values.Get("password"), values.Get("new_password"), values.Get("code"))
 	default:
-		page.Error(w, http.StatusBadRequest, "Cannot change the account", "The form is not valid.")
+		page.Error(w, http.StatusBadRequest, i18n.M("account.cannot_change"), i18n.M("common.form_invalid"))
 	}
 }
 
 // fail shows the page again with a problem.
-func (a *Account) fail(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user directory.User, problem string) {
-	a.home(w, r, status, tenant, s, user.ID, "", problem)
+func (a *Account) fail(w http.ResponseWriter, r *http.Request, status int, tenant string, s sso.Session, user directory.User, problem i18n.Msg) {
+	a.home(w, r, status, tenant, s, user.ID, nil, problem)
 }
 
 func (a *Account) changePassword(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, secret, next, code string) {
 	const action = "user.password_change"
-	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
+	show := func(status int, problem i18n.Msg) { a.fail(w, r, status, tenant, s, user, problem) }
 	if !a.verify(w, r, tenant, action, user, secret, show) {
 		return
 	}
@@ -295,17 +300,17 @@ func (a *Account) changePassword(w http.ResponseWriter, r *http.Request, tenant 
 		switch err := a.o.Factors.Verify(r.Context(), tenant, user.ID, code); {
 		case code == "":
 			a.record(r, tenant, action, audit.Failure, user, "mfa_required")
-			show(http.StatusUnauthorized, "Type a code of your authenticator app.")
+			show(http.StatusUnauthorized, i18n.M("account.type_code"))
 			return
 		case err == nil, errors.Is(err, totp.ErrNoFactor): // removed meanwhile
 		case errors.As(err, &limited):
 			w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 			a.record(r, tenant, action, audit.Failure, user, "rate_limited")
-			show(http.StatusTooManyRequests, "Too many attempts. Wait a while and try again.")
+			show(http.StatusTooManyRequests, i18n.M("common.throttled"))
 			return
 		case errors.Is(err, totp.ErrInvalidCode):
 			a.record(r, tenant, action, audit.Failure, user, "invalid_code")
-			show(http.StatusUnauthorized, "The code is not right.")
+			show(http.StatusUnauthorized, i18n.M("common.code_wrong"))
 			return
 		default:
 			a.serverError(w, "cannot check a code", tenant, err)
@@ -315,38 +320,38 @@ func (a *Account) changePassword(w http.ResponseWriter, r *http.Request, tenant 
 	switch err := directory.ChangePassword(r.Context(), a.o.Pool, tenant, user.ID, next, s.ID); {
 	case errors.Is(err, directory.ErrInvalid):
 		a.record(r, tenant, action, audit.Failure, user, "invalid_request")
-		show(http.StatusBadRequest, "The new password is not allowed: "+err.Error())
+		show(http.StatusBadRequest, i18n.M("account.password_not_allowed", "reason", directory.Explanation(err)))
 	case err != nil:
 		a.serverError(w, "cannot change the password", tenant, err)
 	default:
 		a.record(r, tenant, action, audit.Success, user, "")
-		a.home(w, r, http.StatusOK, tenant, s, user.ID, "Your password is changed. Every other session is signed out.", "")
+		a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("account.password_changed"), nil)
 	}
 }
 
 func (a *Account) endOne(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, raw, secret string) {
-	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
+	show := func(status int, problem i18n.Msg) { a.fail(w, r, status, tenant, s, user, problem) }
 	if !a.verify(w, r, tenant, "session.end", user, secret, show) {
 		return
 	}
 	var id pgtype.UUID
 	if err := id.Scan(raw); err != nil || id == s.ID {
-		show(http.StatusNotFound, "That session cannot be signed out here.")
+		show(http.StatusNotFound, i18n.M("account.cannot_end"))
 		return
 	}
 	if _, err := directory.EndUserSession(r.Context(), a.o.Pool, tenant, user.ID, id); errors.Is(err, directory.ErrNotFound) {
-		show(http.StatusNotFound, "That session cannot be signed out here.")
+		show(http.StatusNotFound, i18n.M("account.cannot_end"))
 		return
 	} else if err != nil {
 		a.serverError(w, "cannot end a session", tenant, err)
 		return
 	}
 	a.recordEnd(r, tenant, user, audit.Target{Type: "session", ID: directory.UUIDString(id)})
-	a.home(w, r, http.StatusOK, tenant, s, user.ID, "The session is signed out.", "")
+	a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("account.session_ended"), nil)
 }
 
 func (a *Account) endOthers(w http.ResponseWriter, r *http.Request, tenant string, s sso.Session, user directory.User, secret string) {
-	show := func(status int, problem string) { a.fail(w, r, status, tenant, s, user, problem) }
+	show := func(status int, problem i18n.Msg) { a.fail(w, r, status, tenant, s, user, problem) }
 	if !a.verify(w, r, tenant, "session.end", user, secret, show) {
 		return
 	}
@@ -355,7 +360,7 @@ func (a *Account) endOthers(w http.ResponseWriter, r *http.Request, tenant strin
 		return
 	}
 	a.recordEnd(r, tenant, user, audit.Target{Type: "user", ID: user.Subject()})
-	a.home(w, r, http.StatusOK, tenant, s, user.ID, "You are signed out everywhere else.", "")
+	a.home(w, r, http.StatusOK, tenant, s, user.ID, i18n.M("account.signed_out_others"), nil)
 }
 
 func (a *Account) recordEnd(r *http.Request, tenant string, user directory.User, target audit.Target) {

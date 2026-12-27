@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/db"
 	"github.com/tugrahq/tugra/internal/dbtest"
 )
@@ -112,7 +114,7 @@ func TestBrandingIsStoredPerTenant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := Branding{PageTitle: "Acme Inc", Logo: dataURI("image/png", testImage(t, "png", 8, 8))}
+	want := Branding{PageTitle: "Acme Inc", Logo: dataURI("image/png", testImage(t, "png", 8, 8)), DefaultLocale: i18n.Default}
 	s := DefaultSettings
 	s.Branding = want
 	if err := UpdateSettings(ctx, pool, "acme", s); err != nil {
@@ -124,7 +126,7 @@ func TestBrandingIsStoredPerTenant(t *testing.T) {
 	if got, err := GetBranding(ctx, pool, "acme"); err != nil || got != want {
 		t.Errorf("%v %v", got, err)
 	}
-	if got, err := GetBranding(ctx, pool, "globex"); err != nil || got != (Branding{}) {
+	if got, err := GetBranding(ctx, pool, "globex"); err != nil || got != (Branding{DefaultLocale: i18n.Default}) {
 		t.Errorf("%v %v", got, err)
 	}
 	if _, err := GetBranding(ctx, pool, "nobody"); !errors.Is(err, ErrNotFound) {

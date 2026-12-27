@@ -67,7 +67,7 @@ func (q *Queries) CountSCIMUsers(ctx context.Context, arg CountSCIMUsersParams) 
 const createSCIMUser = `-- name: CreateSCIMUser :one
 INSERT INTO users (tenant_id, email, username, name, external_id, state, email_verified)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type CreateSCIMUserParams struct {
@@ -106,6 +106,7 @@ func (q *Queries) CreateSCIMUser(ctx context.Context, arg CreateSCIMUserParams) 
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -167,7 +168,7 @@ func (q *Queries) ListSCIMRoles(ctx context.Context, arg ListSCIMRolesParams) ([
 }
 
 const listSCIMUsers = `-- name: ListSCIMUsers :many
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id FROM users
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users
 WHERE tenant_id = $1 AND state <> 'deleted'
   AND ($2::uuid IS NULL OR id = $2)
   AND ($3::text IS NULL OR COALESCE(username, email) = $3)
@@ -221,6 +222,7 @@ func (q *Queries) ListSCIMUsers(ctx context.Context, arg ListSCIMUsersParams) ([
 			&i.Metadata,
 			&i.EmailVerified,
 			&i.ExternalID,
+			&i.Locale,
 		); err != nil {
 			return nil, err
 		}
@@ -355,7 +357,7 @@ func (q *Queries) SetUserInvited(ctx context.Context, arg SetUserInvitedParams) 
 const updateSCIMUser = `-- name: UpdateSCIMUser :one
 UPDATE users SET email = $1, username = $2, name = $3, external_id = $4, updated_at = now()
 WHERE tenant_id = $5 AND id = $6 AND state <> 'deleted'
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type UpdateSCIMUserParams struct {
@@ -391,6 +393,7 @@ func (q *Queries) UpdateSCIMUser(ctx context.Context, arg UpdateSCIMUserParams) 
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -418,7 +421,7 @@ func (q *Queries) UserCanSignIn(ctx context.Context, arg UserCanSignInParams) (p
 const verifySCIMEmail = `-- name: VerifySCIMEmail :one
 UPDATE users SET email_verified = true, password_hash = CASE WHEN $1::boolean THEN NULL ELSE password_hash END, updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND state <> 'deleted' AND email IS NOT NULL
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
 `
 
 type VerifySCIMEmailParams struct {
@@ -446,6 +449,7 @@ func (q *Queries) VerifySCIMEmail(ctx context.Context, arg VerifySCIMEmailParams
 		&i.Metadata,
 		&i.EmailVerified,
 		&i.ExternalID,
+		&i.Locale,
 	)
 	return i, err
 }

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -93,9 +95,9 @@ func email(tenant string, user pgtype.UUID) mail.Email {
 	return mail.Email{
 		Tenant: tenant, User: user, Kind: "test", TTL: time.Hour,
 		Content: mail.Content{
-			Subject: "Reset your password", Paragraphs: []string{"Someone asked for a new password."},
-			Action: "Choose a password", Path: "/t/acme/reset", Query: url.Values{"token": {linkToken}},
-			Footnote: "Ignore this message if it was not you.",
+			Subject: i18n.M("mail.reset.subject"), Paragraphs: []i18n.Msg{i18n.M("mail.reset.body")},
+			Action: i18n.M("mail.reset.action"), Path: "/t/acme/reset", Query: url.Values{"token": {linkToken}},
+			Footnote: i18n.M("mail.reset.footnote"),
 		},
 	}
 }
@@ -223,11 +225,13 @@ func TestEnqueueRefuses(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*mail.Email){
-		"a subject with a line break": func(e *mail.Email) { e.Content.Subject = "Hi\r\nBcc: eve@example.net" },
-		"no subject":                  func(e *mail.Email) { e.Content.Subject = "" },
-		"a link to another host":      func(e *mail.Email) { e.Content.Path = "@evil.example/reset" },
-		"no lifetime":                 func(e *mail.Email) { e.TTL = 0 },
-		"no kind":                     func(e *mail.Email) { e.Kind = "" },
+		"a subject with a line break": func(e *mail.Email) {
+			e.Content.Subject = i18n.M("mail.enrol.code", "code", "Hi\r\nBcc: eve@example.net")
+		},
+		"no subject":             func(e *mail.Email) { e.Content.Subject = nil },
+		"a link to another host": func(e *mail.Email) { e.Content.Path = "@evil.example/reset" },
+		"no lifetime":            func(e *mail.Email) { e.TTL = 0 },
+		"no kind":                func(e *mail.Email) { e.Kind = "" },
 	} {
 		e := email("acme", ada)
 		change(&e)
@@ -474,6 +478,32 @@ func TestASilentServerDoesNotHoldUpOtherTenants(t *testing.T) {
 	for deadline := time.Now().Add(10 * time.Second); len(r.server.Messages()) == 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the message of another tenant was not sent")
+		}
+	}
+}
+
+func TestAMessageIsInTheLanguageOfTheUserOrOfTheTenant(t *testing.T) {
+	r := newRig(t, mailtest.Options{})
+	ada := r.user(t, "acme", "ada@example.net")
+	for _, c := range []struct{ tenant, user, want string }{
+		{"en", "", "Reset your password"},
+		{"tr", "", "Parolanızı sıfırlayın"},
+		{"tr", "en", "Reset your password"},
+		{"en", "tr", "Parolanızı sıfırlayın"},
+	} {
+		r.exec(t, "UPDATE tenants SET default_locale = '"+c.tenant+"'")
+		r.exec(t, "UPDATE users SET locale = '"+c.user+"'")
+		sent := len(r.server.Messages())
+		r.enqueue(t, email("acme", ada))
+		r.deliver(t, r.queue)
+		got := r.server.Messages()
+		if len(got) != sent+1 {
+			t.Fatalf("%d messages", len(got))
+		}
+		header, _ := parts(t, got[sent].Data)
+		subject, err := new(mime.WordDecoder).DecodeHeader(header.Get("Subject"))
+		if err != nil || subject != c.want {
+			t.Errorf("tenant %q, user %q: subject %q, %v", c.tenant, c.user, subject, err)
 		}
 	}
 }

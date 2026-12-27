@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -162,7 +164,7 @@ var TokenScopes = []string{ScopeEmail, ScopeOpenID, ScopeProfile}
 // ValidPersonalTokenName checks the name that a user gives a token.
 func ValidPersonalTokenName(name string) error {
 	if name == "" || utf8.RuneCountInString(name) > maxPersonalTokenName || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) || strings.TrimSpace(name) != name {
-		return fmt.Errorf("%w: the name of a token is 1 to %d characters without control characters or space at the ends", ErrInvalid, maxPersonalTokenName)
+		return explain(i18n.M("reason.token_name", "max", maxPersonalTokenName), fmt.Errorf("%w: the name of a token is 1 to %d characters without control characters or space at the ends", ErrInvalid, maxPersonalTokenName))
 	}
 	return nil
 }
@@ -179,7 +181,7 @@ func CreatePersonalToken(ctx context.Context, pool *pgxpool.Pool, tenantID strin
 		return PersonalToken{}, err
 	}
 	if len(in.Scopes) == 0 || len(in.Scopes) > maxPersonalScopes {
-		return PersonalToken{}, fmt.Errorf("%w: a token has 1 to %d scopes", ErrInvalid, maxPersonalScopes)
+		return PersonalToken{}, explain(i18n.M("reason.token_scopes", "max", maxPersonalScopes), fmt.Errorf("%w: a token has 1 to %d scopes", ErrInvalid, maxPersonalScopes))
 	}
 	scopes := slices.Compact(slices.Sorted(slices.Values(in.Scopes)))
 	var row dbgen.PersonalAccessToken
@@ -211,7 +213,7 @@ func CreatePersonalToken(ctx context.Context, pool *pgxpool.Pool, tenantID strin
 		}
 		for _, scope := range scopes {
 			if !slices.Contains(TokenScopes, scope) && !slices.Contains(held, scope) {
-				return fmt.Errorf("%w: the scope %q is neither an OpenID Connect scope (%s) nor a permission of the user", ErrInvalid, scope, strings.Join(TokenScopes, ", "))
+				return explain(i18n.M("reason.token_scope_unknown", "scope", scope, "scopes", strings.Join(TokenScopes, ", ")), fmt.Errorf("%w: the scope %q is neither an OpenID Connect scope (%s) nor a permission of the user", ErrInvalid, scope, strings.Join(TokenScopes, ", ")))
 			}
 		}
 		n, err := q.CountUserPersonalAccessTokens(ctx, dbgen.CountUserPersonalAccessTokensParams{TenantID: tenantID, UserID: userID})
@@ -237,10 +239,10 @@ func CreatePersonalToken(ctx context.Context, pool *pgxpool.Pool, tenantID strin
 func tokenExpiry(in NewPersonalToken, maxDays int, now time.Time) (pgtype.Timestamptz, error) {
 	if in.Never {
 		if maxDays != 0 {
-			return pgtype.Timestamptz{}, fmt.Errorf("%w: this tenant allows tokens for at most %d days, so a token must expire", ErrInvalid, maxDays)
+			return pgtype.Timestamptz{}, explain(i18n.M("reason.token_must_expire", "days", maxDays), fmt.Errorf("%w: this tenant allows tokens for at most %d days, so a token must expire", ErrInvalid, maxDays))
 		}
 		if in.Days != nil {
-			return pgtype.Timestamptz{}, fmt.Errorf("%w: a token that never expires has no number of days", ErrInvalid)
+			return pgtype.Timestamptz{}, explain(i18n.M("reason.token_never_days"), fmt.Errorf("%w: a token that never expires has no number of days", ErrInvalid))
 		}
 		return pgtype.Timestamptz{}, nil
 	}
@@ -251,7 +253,7 @@ func tokenExpiry(in NewPersonalToken, maxDays int, now time.Time) (pgtype.Timest
 	if in.Days != nil {
 		days = *in.Days
 		if limit := cmpMax(maxDays); days < 1 || days > limit {
-			return pgtype.Timestamptz{}, fmt.Errorf("%w: a token lives 1 to %d days here", ErrInvalid, limit)
+			return pgtype.Timestamptz{}, explain(i18n.M("reason.token_days", "days", limit), fmt.Errorf("%w: a token lives 1 to %d days here", ErrInvalid, limit))
 		}
 	}
 	return pgtype.Timestamptz{Time: now.Add(time.Duration(days) * 24 * time.Hour), Valid: true}, nil

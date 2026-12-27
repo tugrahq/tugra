@@ -20,6 +20,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/logsafe"
 )
 
@@ -110,11 +111,11 @@ func (q *Queue) Enqueue(ctx context.Context, e Email) error {
 	switch {
 	case e.Tenant == "" || e.Kind == "" || e.TTL <= 0:
 		return errors.New("mail: tenant, kind and a positive ttl are required")
-	case e.Content.Subject == "" || strings.ContainsFunc(e.Content.Subject, unicode.IsControl):
+	case strings.ContainsFunc(i18n.Text(i18n.Default, e.Content.Subject), unicode.IsControl) || i18n.Text(i18n.Default, e.Content.Subject) == "":
 		return errors.New("mail: a subject is one line of text")
 	case e.Content.Path != "" && !strings.HasPrefix(e.Content.Path, "/"):
 		return errors.New("mail: the path of a link starts with /")
-	case e.Content.Path != "" && e.Content.Action == "":
+	case e.Content.Path != "" && e.Content.Action.Key() == "":
 		return errors.New("mail: a link has a label")
 	case e.Address != "" && !ValidAddress(e.Address):
 		return ErrNoRecipient
@@ -126,10 +127,6 @@ func (q *Queue) Enqueue(ctx context.Context, e Email) error {
 	if err != nil {
 		return err
 	}
-	m, err := render(brand.PageTitle, q.PublicURL, e.Content)
-	if err != nil {
-		return fmt.Errorf("mail: render: %w", err)
-	}
 	err = pgx.BeginFunc(ctx, q.Pool, func(tx pgx.Tx) error {
 		db := dbgen.New(tx)
 		to, err := db.LockEmailRecipient(ctx, dbgen.LockEmailRecipientParams{TenantID: e.Tenant, ID: e.User})
@@ -138,6 +135,14 @@ func (q *Queue) Enqueue(ctx context.Context, e Email) error {
 		}
 		if err != nil {
 			return err
+		}
+		locale, err := db.MessageLocale(ctx, dbgen.MessageLocaleParams{TenantID: e.Tenant, ID: e.User})
+		if err != nil {
+			return err
+		}
+		m, err := render(locale, brand.PageTitle, q.PublicURL, e.Content)
+		if err != nil {
+			return fmt.Errorf("mail: render: %w", err)
 		}
 		m.To = cmp.Or(e.Address, to)
 		plain, err := json.Marshal(m)

@@ -23,6 +23,7 @@ import (
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/suspicious"
 )
 
@@ -133,6 +134,13 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 		return Session{}, err
 	}
 	s.cookies.Set(w, tenant, token, settings.SSOMax)
+	// Emails follow the language of the last sign-in in a browser. A browser
+	// that asked for none leaves it as it is.
+	if locale := i18n.LocaleOf(ctx); locale != "" {
+		if err := dbgen.New(s.pool).SetUserLocale(ctx, dbgen.SetUserLocaleParams{TenantID: tenant, ID: userID, Locale: locale}); err != nil {
+			return Session{}, fmt.Errorf("sso: keep the language: %w", err)
+		}
+	}
 	s.watch.SignedIn(ctx, tenant, userID, amr)
 	return Session{ID: row.ID, UserID: userID, AuthTime: row.AuthTime.Time, AMR: slices.Clone(amr), IDP: in.IDP}, nil
 }

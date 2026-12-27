@@ -19,6 +19,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/egress"
+	"github.com/tugrahq/tugra/internal/i18n"
 	"github.com/tugrahq/tugra/internal/idpstore"
 	"github.com/tugrahq/tugra/internal/mail"
 )
@@ -279,6 +280,7 @@ func tenantSettingsParams(id string, s directory.Settings) dbgen.UpdateTenantSet
 
 		SuspiciousSignIn:  string(s.SuspiciousSignIn),
 		ScimEmailVerified: string(s.SCIMEmailVerified),
+		DefaultLocale:     s.DefaultLocale,
 	}
 }
 
@@ -720,6 +722,10 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out when off, for the same reason.
 		if s.SuspiciousSignIn != string(directory.SuspiciousOff) {
 			field("suspicious_sign_in", s.SuspiciousSignIn)
+		}
+		// Left out at the default, for the same reason.
+		if s.DefaultLocale != i18n.Default {
+			field("default_locale", s.DefaultLocale)
 		}
 		// Left out when off, for the same reason.
 		if s.ScimEmailVerified != string(directory.SCIMEmailVerifiedOff) {

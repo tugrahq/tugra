@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/audit"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/idp"
@@ -65,7 +67,7 @@ type flow struct {
 func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	name := r.PathValue("provider")
 	if !idpstore.ValidKey(name) || !e.canBuild(name) {
-		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("common.no_page"))
 		return
 	}
 	want := http.MethodGet
@@ -77,7 +79,7 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	var ok bool
 	if r.Method != want {
 		w.Header().Set("Allow", want)
-		page.Error(w, http.StatusMethodNotAllowed, "Cannot sign in", "This page does not take this request.")
+		page.Error(w, http.StatusMethodNotAllowed, i18n.M("common.cannot_sign_in"), i18n.M("common.bad_method"))
 		return
 	}
 	if !e.allow(w, r, tenant, ratelimit.SocialCallback) {

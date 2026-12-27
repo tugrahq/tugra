@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/db/dbgen"
+	"github.com/tugrahq/tugra/internal/i18n"
 )
 
 // Limits of the refresh token lifetimes. The database checks them too.
@@ -95,7 +96,7 @@ type Settings struct {
 
 // DefaultSettings are the settings of a tenant that sets none. They are also
 // the defaults of the database.
-var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke, SuspiciousSignIn: SuspiciousOff, SCIMEmailVerified: SCIMEmailVerifiedOff}
+var DefaultSettings = Settings{RefreshIdle: 14 * 24 * time.Hour, RefreshMax: 90 * 24 * time.Hour, SSOIdle: 8 * time.Hour, SSOMax: 24 * time.Hour, InvitationTTL: 7 * 24 * time.Hour, MFA: MFAOff, SecurityNotices: NoticesOn, AccountPage: AccountPageOn, TokenClaims: TokenClaimsFull, PersonalTokens: PersonalTokensOff, PersonalTokenMaxDays: new(DefaultPersonalTokenMaxDays), PersonalTokenPasswordChange: PersonalTokenRevoke, SuspiciousSignIn: SuspiciousOff, SCIMEmailVerified: SCIMEmailVerifiedOff, Branding: Branding{DefaultLocale: i18n.Default}}
 
 // Validate checks the limits of the settings.
 func (s Settings) Validate() error {
@@ -397,6 +398,7 @@ func GetSessionSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string
 
 		SuspiciousSignIn:  SuspiciousSignInPolicy(row.SuspiciousSignIn),
 		SCIMEmailVerified: SCIMEmailVerifiedPolicy(row.ScimEmailVerified),
+		Branding:          Branding{DefaultLocale: row.DefaultLocale},
 	}
 	if len(row.TokenMetadataClaims) > 0 {
 		s.TokenMetadataClaims = slices.Clone(row.TokenMetadataClaims)
@@ -446,6 +448,7 @@ func ReplaceSettings(ctx context.Context, pool *pgxpool.Pool, tenantID string, s
 
 			SuspiciousSignIn:  string(s.SuspiciousSignIn),
 			ScimEmailVerified: string(s.SCIMEmailVerified),
+			DefaultLocale:     s.DefaultLocale,
 		})
 		return translate(err)
 	})

@@ -467,7 +467,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 		Logout:    logout.Serve,
 		Branding: func(ctx context.Context, tenant string) (page.Brand, error) {
 			b, err := directory.GetBranding(ctx, pool, tenant)
-			return page.Brand{Title: b.PageTitle, Logo: b.Logo}, err
+			return page.Brand{Title: b.PageTitle, Logo: b.Logo, DefaultLocale: b.DefaultLocale}, err
 		},
 		UserInfo: userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {

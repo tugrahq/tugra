@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -227,7 +229,7 @@ func redirectURI(issuerURL, provider string) string {
 func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	provider := r.PathValue("provider")
 	if !idpstore.ValidKey(provider) {
-		page.Error(w, http.StatusNotFound, "Not found", "This page does not exist.")
+		page.Error(w, http.StatusNotFound, i18n.M("common.not_found"), i18n.M("common.no_page"))
 		return
 	}
 	if !e.allow(w, r, tenant, ratelimit.SocialStart) {
@@ -363,7 +365,7 @@ func (e *Endpoint) allow(w http.ResponseWriter, r *http.Request, tenant string, 
 		return true
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
-		page.Error(w, http.StatusTooManyRequests, "Cannot sign in", "Too many attempts. Wait a while and try again.")
+		page.Error(w, http.StatusTooManyRequests, i18n.M("common.cannot_sign_in"), i18n.M("common.throttled"))
 	default:
 		e.serverError(w, "cannot count a sign-in with a provider", tenant, err)
 	}
@@ -389,13 +391,13 @@ func (e *Endpoint) countFlow(f flow, result string) {
 
 func (e *Endpoint) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	e.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }
 
 // unusable is the page for a request that cannot start, or a state or ticket
 // that is not good. It says nothing about why.
 func unusable(w http.ResponseWriter) {
-	page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in is not valid or has expired. Go back to the application and start again.")
+	page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("signin.invalid_flow"))
 }
 
 // readForm returns the fields of a small URL-encoded form body.
@@ -413,7 +415,7 @@ func readFormLimit(w http.ResponseWriter, r *http.Request, limit int64) (url.Val
 	if err := r.ParseForm(); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			page.Error(w, http.StatusRequestEntityTooLarge, "Cannot sign in", "The request is too large.")
+			page.Error(w, http.StatusRequestEntityTooLarge, i18n.M("common.cannot_sign_in"), i18n.M("common.request_large"))
 		} else {
 			unusable(w)
 		}

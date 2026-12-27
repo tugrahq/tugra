@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -276,88 +278,88 @@ func hashOf(s string) []byte {
 	return sum[:]
 }
 
-var verifyPage = page.MustParse(`{{define "content"}}{{if not .Code}}<h1>Use your passkey</h1>
-<p>Use the passkey of this account to finish signing in.</p>{{else if .Recovery}}<h1>Use a recovery code</h1>
-<p>Type one of the recovery codes that you saved when you set up your second factor. Each code works once.</p>{{else}}<h1>Enter your code</h1>
-<p>Open your authenticator app and type the 6-digit code it shows.</p>{{end}}
-{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+var verifyPage = page.MustParse(`{{define "content"}}{{if not .Code}}<h1>{{t "passkey.use_title"}}</h1>
+<p>{{t "passkey.use_finish"}}</p>{{else if .Recovery}}<h1>{{t "mfa.recovery_title"}}</h1>
+<p>{{t "mfa.recovery_intro"}}</p>{{else}}<h1>{{t "mfa.enter_code"}}</h1>
+<p>{{t "mfa.open_app"}}</p>{{end}}
+{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
 {{end}}{{if .Code}}<form method="post" action="mfa{{if .Recovery}}?recovery=1{{end}}">
 <input type="hidden" name="step" value="{{.Step}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-{{if .Recovery}}<label for="code">Recovery code</label>
-<input id="code" name="code" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required autofocus{{if .Error}} aria-describedby="error"{{end}}>{{else}}<label for="code">Code</label>
+{{if .Recovery}}<label for="code">{{t "mfa.recovery_code"}}</label>
+<input id="code" name="code" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[A-Za-z0-9 \-]*" maxlength="20" required autofocus{{if .Error}} aria-describedby="error"{{end}}>{{else}}<label for="code">{{t "common.code"}}</label>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required autofocus{{if .Error}} aria-describedby="error"{{end}}>{{end}}
-<button type="submit">Continue</button>
+<button type="submit">{{t "common.continue"}}</button>
 </form>
-{{if .Recovery}}<p><a href="mfa?step={{.Step}}">Use the code of the app</a></p>{{else}}<p><a href="mfa?step={{.Step}}&amp;recovery=1">Use a recovery code</a></p>{{end}}{{end}}{{if .Passkey}}<form method="post" action="mfa">
+{{if .Recovery}}<p><a href="mfa?step={{.Step}}">{{t "mfa.use_app_code"}}</a></p>{{else}}<p><a href="mfa?step={{.Step}}&amp;recovery=1">{{t "mfa.recovery_title"}}</a></p>{{end}}{{end}}{{if .Passkey}}<form method="post" action="mfa">
 <input type="hidden" name="step" value="{{.Step}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="passkey_start">
-<button type="submit"{{if .Code}} class="secondary"{{end}}>Use a passkey</button>
+<button type="submit"{{if .Code}} class="secondary"{{end}}>{{t "passkey.use"}}</button>
 </form>{{end}}{{end}}`)
 
 // codesPage shows the recovery codes of a factor that was just set up. They are
 // not stored anywhere that can be read back, so this is the only time.
-var codesPage = page.MustParse(`{{define "content"}}<h1>Save your recovery codes</h1>
-{{if .Codes}}<p>If you lose your authenticator app, each of these codes lets you sign in once. They are shown only now. Keep them somewhere safe, apart from your password.</p>
+var codesPage = page.MustParse(`{{define "content"}}<h1>{{t "codes.save_title"}}</h1>
+{{if .Codes}}<p>{{t "codes.save_intro"}}</p>
 <ul class="codes">{{range .Codes}}<li>{{.}}</li>
-{{end}}</ul>{{else}}<p>Your recovery codes were shown once, and cannot be shown again. You can make new ones on your account page.</p>{{end}}
+{{end}}</ul>{{else}}<p>{{t "codes.shown_once"}}</p>{{end}}
 <form method="post" action="mfa">
 <input type="hidden" name="step" value="{{.Step}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit">{{if .Codes}}I saved them{{else}}Continue{{end}}</button>
+<button type="submit">{{if .Codes}}{{t "codes.saved"}}{{else}}{{t "common.continue"}}{{end}}</button>
 </form>{{end}}`)
 
 // proofPage asks for the code that proves who is setting up the first factor.
 // The page of the account uses it as well: both have forms that go to "mfa".
-var proofPage = page.MustParse(`{{define "content"}}<h1>Confirm that it is you</h1>
-<p>This site requires a second factor. To set up the first one, you need a code besides your password.</p>
-{{if .Message}}<p role="status" id="status">{{.Message}}</p>
-{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+var proofPage = page.MustParse(`{{define "content"}}<h1>{{t "mfa.confirm_identity"}}</h1>
+<p>{{t "mfa.proof"}}</p>
+{{if .Message}}<p role="status" id="status">{{t .Message}}</p>
+{{end}}{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
 {{end}}<form method="post" action="mfa">
 {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{end}}<input type="hidden" name="action" value="send">
-<p>We can send a code to your email address.</p>
-<button type="submit" class="secondary">Send a code by email</button>
+<p>{{t "mfa.send_intro"}}</p>
+<button type="submit" class="secondary">{{t "mfa.send_button"}}</button>
 </form>
 <form method="post" action="mfa">
 {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{end}}<input type="hidden" name="action" value="prove">
-<label for="enrolment-code">Enrolment code</label>
+<label for="enrolment-code">{{t "mfa.enrol_code"}}</label>
 <input id="enrolment-code" name="enrolment_code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 \-]*" required{{if .Error}} aria-describedby="error"{{end}}>
-<button type="submit">Continue</button>
+<button type="submit">{{t "common.continue"}}</button>
 </form>
-<p class="muted">If you cannot get email, ask an administrator for a code.</p>{{end}}`)
+<p class="muted">{{t "mfa.ask_admin"}}</p>{{end}}`)
 
 // invitationPage is what the user sees when the first factor is set up right
 // after accepting an invitation.
-var invitationPage = page.MustParse(`{{define "content"}}<h1>Your second factor is on</h1>
-<p>Go to the application and sign in with your email address and password. It will ask for a code of your app.</p>{{end}}`)
+var invitationPage = page.MustParse(`{{define "content"}}<h1>{{t "mfa.on_title"}}</h1>
+<p>{{t "mfa.on_detail"}}</p>{{end}}`)
 
-var startPage = page.MustParse(`{{define "content"}}<h1>Set up a second factor</h1>
-<p>This site requires a second factor. You need an authenticator app on your phone or computer.</p>
-{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+var startPage = page.MustParse(`{{define "content"}}<h1>{{t "mfa.setup_title"}}</h1>
+<p>{{t "mfa.setup_intro"}}</p>
+{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
 {{end}}<form method="post" action="mfa">
 <input type="hidden" name="step" value="{{.Step}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="setup">
-<button type="submit">Set up</button>
+<button type="submit">{{t "common.set_up"}}</button>
 </form>{{end}}`)
 
 // setupPage shows a new secret and asks for the first code of it. The page of
 // the account uses it as well: both have a form that goes to "mfa".
-var setupPage = page.MustParse(`{{define "content"}}<h1>Set up your authenticator app</h1>
-<p>Scan this QR code with an authenticator app. If you cannot scan it, type the key into the app.</p>
-<p class="qr"><img src="{{.QR}}" alt="QR code of your key for the authenticator app"></p>
-<p>Key: <span class="secret">{{.Secret}}</span></p>
-<p>Then type the 6-digit code that the app shows.</p>
-{{if .Error}}<p class="alert" id="error" role="alert">{{.Error}}</p>
+var setupPage = page.MustParse(`{{define "content"}}<h1>{{t "mfa.setup_app_title"}}</h1>
+<p>{{t "mfa.scan"}}</p>
+<p class="qr"><img src="{{.QR}}" alt="{{t "mfa.qr_alt"}}"></p>
+<p>{{t "mfa.key"}} <span class="secret">{{.Secret}}</span></p>
+<p>{{t "mfa.type_app_code"}}</p>
+{{if .Error}}<p class="alert" id="error" role="alert">{{t .Error}}</p>
 {{end}}<form method="post" action="mfa">
 {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{end}}<input type="hidden" name="action" value="confirm">
-<label for="code">Code</label>
+<label for="code">{{t "common.code"}}</label>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[0-9 ]*" required autofocus{{if .Error}} aria-describedby="error"{{end}}>
-<button type="submit">Confirm</button>
+<button type="submit">{{t "common.confirm"}}</button>
 </form>{{end}}`)
 
 type field struct{ Name, Value string }
@@ -365,12 +367,13 @@ type field struct{ Name, Value string }
 type setupData struct {
 	QR     template.URL
 	Secret string
-	Error  string
+	Error  i18n.Msg
 	Fields []field
 }
 
 type stepForm struct {
-	Step, CSRF, Error string
+	Step, CSRF string
+	Error      i18n.Msg
 	// Recovery asks for a recovery code instead of the code of the app.
 	Recovery bool
 	// Code says that the user has the app (or a recovery code); Passkey, that
@@ -385,13 +388,13 @@ type codesForm struct {
 
 type proofForm struct {
 	Fields         []field
-	Message, Error string
+	Message, Error i18n.Msg
 }
 
 // invitationDone ends the set-up that follows an invitation: nobody signs in, as
 // the person did not type the password.
 func invitationDone(w http.ResponseWriter, _ *http.Request, _ Passed) {
-	invitationPage.Render(w, http.StatusOK, "Your second factor is on", nil)
+	invitationPage.Render(w, http.StatusOK, i18n.M("mfa.on_title"), nil)
 }
 
 // bound is what the form tokens of a step are bound to.
@@ -408,7 +411,7 @@ func (s *SecondFactor) Show(w http.ResponseWriter, r *http.Request, tenant, _ st
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, tenant, step, data, user, "")
+	s.render(w, r, http.StatusOK, tenant, step, data, user, nil)
 }
 
 // proved says whether the user of the step may set up the first factor: the step
@@ -429,10 +432,10 @@ func (s *SecondFactor) proved(w http.ResponseWriter, r *http.Request, tenant, st
 	return ok, true
 }
 
-func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message string) {
+func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message i18n.Msg) {
 	f := stepForm{Step: step, CSRF: s.csrf.Token(tenant, bound(step)), Error: message, Recovery: r.URL.Query().Get("recovery") == "1"}
 	if data.Kind == StepCodes {
-		codesPage.Render(w, status, "Your recovery codes", codesForm{Step: step, CSRF: f.CSRF})
+		codesPage.Render(w, status, i18n.M("codes.your_title"), codesForm{Step: step, CSRF: f.CSRF})
 		return
 	}
 	if data.Kind == StepEnroll {
@@ -441,10 +444,10 @@ func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int
 			return
 		}
 		if !proved {
-			s.askProof(w, status, tenant, step, "", message)
+			s.askProof(w, status, tenant, step, nil, message)
 			return
 		}
-		startPage.Render(w, status, "Set up a second factor", f)
+		startPage.Render(w, status, i18n.M("mfa.setup_title"), f)
 		return
 	}
 	// A passkey does not follow a passkey.
@@ -465,12 +468,12 @@ func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int
 		}
 		f.Code = confirmed
 	}
-	verifyPage.Render(w, status, "Enter your code", f)
+	verifyPage.Render(w, status, i18n.M("mfa.enter_code"), f)
 }
 
 // askProof shows the page that asks for an enrolment code.
-func (s *SecondFactor) askProof(w http.ResponseWriter, status int, tenant, step, notice, problem string) {
-	proofPage.Render(w, status, "Confirm that it is you", proofForm{
+func (s *SecondFactor) askProof(w http.ResponseWriter, status int, tenant, step string, notice, problem i18n.Msg) {
+	proofPage.Render(w, status, i18n.M("mfa.confirm_identity"), proofForm{
 		Fields:  []field{{"step", step}, {"csrf", s.csrf.Token(tenant, bound(step))}},
 		Message: notice, Error: problem,
 	})
@@ -499,7 +502,7 @@ func (s *SecondFactor) open(w http.ResponseWriter, r *http.Request, tenant, step
 	}
 	cookie, err := r.Cookie(s.o.SSO.Cookies().BindingName(data.CookieID))
 	if err != nil || subtle.ConstantTimeCompare(hashOf(cookie.Value), data.Binding) != 1 {
-		page.Error(w, http.StatusBadRequest, "Cannot sign in", "This sign-in was started in another browser. Go back to the application and start again.")
+		page.Error(w, http.StatusBadRequest, i18n.M("common.cannot_sign_in"), i18n.M("login.other_browser"))
 		return data, user, false
 	}
 	return data, user, true
@@ -508,7 +511,7 @@ func (s *SecondFactor) open(w http.ResponseWriter, r *http.Request, tenant, step
 // Submit serves POST: a code, or a step of the set-up.
 func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL string) {
 	if !page.SameOrigin(r, s.o.PublicURL) {
-		page.Error(w, http.StatusForbidden, "Cannot sign in", "The form did not come from this site. Go back to the application and start again.")
+		page.Error(w, http.StatusForbidden, i18n.M("common.cannot_sign_in"), i18n.M("common.cross_site"))
 		return
 	}
 	values, ok := readForm(w, r)
@@ -517,7 +520,7 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 	}
 	step := values.Get("step")
 	if !s.csrf.Valid(tenant, bound(step), values.Get("csrf")) {
-		page.Error(w, http.StatusForbidden, "Cannot sign in", "The form has expired. Go back to the application and start again.")
+		page.Error(w, http.StatusForbidden, i18n.M("common.cannot_sign_in"), i18n.M("common.form_expired_app"))
 		return
 	}
 	data, user, ok := s.open(w, r, tenant, step)
@@ -556,7 +559,7 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 			return
 		}
 	case values.Get("action") == "setup":
-		s.setup(w, r, tenant, step, user, "")
+		s.setup(w, r, tenant, step, user, nil)
 		return
 	default:
 		switch err := s.o.Factors.Confirm(r.Context(), tenant, user, code); {
@@ -568,7 +571,7 @@ func (s *SecondFactor) Submit(w http.ResponseWriter, r *http.Request, tenant, is
 			}
 		case errors.Is(err, totp.ErrNoFactor):
 			// The set-up is gone: it is too old, or somebody reset the factor.
-			s.setup(w, r, tenant, step, user, "The set-up has expired. Scan the new code.")
+			s.setup(w, r, tenant, step, user, i18n.M("mfa.setup_expired"))
 			return
 		case errors.Is(err, totp.ErrEnrolled):
 			expired(w) // the user has a factor now, and signs in again
@@ -603,7 +606,7 @@ func (s *SecondFactor) showCodes(w http.ResponseWriter, r *http.Request, tenant 
 		s.o.Logger.Error("cannot show the recovery codes", "tenant", logsafe.Clean(tenant), "error", err.Error())
 		return false
 	}
-	codesPage.Render(w, http.StatusOK, "Your recovery codes", codesForm{Step: next, CSRF: s.csrf.Token(tenant, bound(next)), Codes: codes})
+	codesPage.Render(w, http.StatusOK, i18n.M("codes.your_title"), codesForm{Step: next, CSRF: s.csrf.Token(tenant, bound(next)), Codes: codes})
 	return true
 }
 
@@ -628,11 +631,11 @@ func (s *SecondFactor) refused(w http.ResponseWriter, r *http.Request, tenant, s
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		s.record(r, tenant, action, audit.Failure, data, user, "rate_limited")
 		s.refusedBy(r, tenant, data, user)
-		s.again(w, r, http.StatusTooManyRequests, tenant, step, data, user, "Too many attempts. Wait a while and try again.")
+		s.again(w, r, http.StatusTooManyRequests, tenant, step, data, user, i18n.M("common.throttled"))
 	case errors.Is(err, totp.ErrInvalidCode):
 		s.record(r, tenant, action, audit.Failure, data, user, "invalid_code")
 		s.refusedBy(r, tenant, data, user)
-		s.again(w, r, http.StatusUnauthorized, tenant, step, data, user, "The code is not right. Check the code in your app and try again.")
+		s.again(w, r, http.StatusUnauthorized, tenant, step, data, user, i18n.M("mfa.wrong_app_code"))
 	case errors.Is(err, totp.ErrNoFactor):
 		expired(w) // somebody removed the factor meanwhile
 	default:
@@ -649,20 +652,23 @@ func (s *SecondFactor) refusedBy(r *http.Request, tenant string, data stepData, 
 
 // again shows the step once more with a message. The set-up of a new factor
 // cannot show its secret again, so it makes a new one.
-func (s *SecondFactor) again(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message string) {
+func (s *SecondFactor) again(w http.ResponseWriter, r *http.Request, status int, tenant, step string, data stepData, user pgtype.UUID, message i18n.Msg) {
 	if data.Kind == StepVerify {
 		s.render(w, r, status, tenant, step, data, user, message)
 		return
 	}
-	s.setupAs(w, r, status, tenant, step, user, message+" A new key was made, so scan the new code.")
+	s.setupAs(w, r, status, tenant, step, user, withNewKey(message))
 }
 
+// withNewKey adds to a message that the set-up made a new key.
+func withNewKey(message i18n.Msg) i18n.Msg { return i18n.M("mfa.new_key", "message", message) }
+
 // setup starts the set-up of a factor and shows its secret.
-func (s *SecondFactor) setup(w http.ResponseWriter, r *http.Request, tenant, step string, user pgtype.UUID, message string) {
+func (s *SecondFactor) setup(w http.ResponseWriter, r *http.Request, tenant, step string, user pgtype.UUID, message i18n.Msg) {
 	s.setupAs(w, r, http.StatusOK, tenant, step, user, message)
 }
 
-func (s *SecondFactor) setupAs(w http.ResponseWriter, r *http.Request, status int, tenant, step string, user pgtype.UUID, message string) {
+func (s *SecondFactor) setupAs(w http.ResponseWriter, r *http.Request, status int, tenant, step string, user pgtype.UUID, message i18n.Msg) {
 	account, err := directory.GetUser(r.Context(), s.o.Pool, tenant, user)
 	var enrolment totp.Enrolment
 	if err == nil {
@@ -680,14 +686,14 @@ func (s *SecondFactor) setupAs(w http.ResponseWriter, r *http.Request, status in
 }
 
 // showSetup writes the page that shows a new secret.
-func showSetup(w http.ResponseWriter, status int, e totp.Enrolment, message string, fields []field, logger *slog.Logger) {
+func showSetup(w http.ResponseWriter, status int, e totp.Enrolment, message i18n.Msg, fields []field, logger *slog.Logger) {
 	qr, ok := page.QR(e.URI)
 	if !ok {
 		logger.Error("cannot make the QR code of a second factor")
-		page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 		return
 	}
-	setupPage.RenderWithImages(w, status, "Set up your authenticator app", setupData{QR: qr, Secret: groups(e.Secret), Error: message, Fields: fields})
+	setupPage.RenderWithImages(w, status, i18n.M("mfa.setup_app_title"), setupData{QR: qr, Secret: groups(e.Secret), Error: message, Fields: fields})
 }
 
 // groups writes a secret in groups of four characters, which is easier to type.
@@ -719,7 +725,7 @@ func (s *SecondFactor) record(r *http.Request, tenant, action, outcome string, d
 
 func (s *SecondFactor) serverError(w http.ResponseWriter, message, tenant string, err error) {
 	s.o.Logger.Error(message, "tenant", logsafe.Clean(tenant), "error", err.Error())
-	page.Error(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+	page.Error(w, http.StatusInternalServerError, i18n.M("common.wrong_title"), i18n.M("common.try_moment"))
 }
 
 // proof handles a form of the step of a user who has not proved an enrolment
@@ -733,7 +739,7 @@ func (s *SecondFactor) proof(w http.ResponseWriter, r *http.Request, tenant, ste
 		s.prove(w, r, tenant, step, data, user, values.Get("enrolment_code"))
 	default:
 		s.record(r, tenant, "user.mfa_enroll", audit.Failure, data, user, "enrolment_code_required")
-		s.askProof(w, http.StatusUnauthorized, tenant, step, "", "Type the code that you got, or ask for one first.")
+		s.askProof(w, http.StatusUnauthorized, tenant, step, nil, i18n.M("mfa.type_or_ask"))
 	}
 }
 
@@ -749,14 +755,14 @@ func (s *SecondFactor) send(w http.ResponseWriter, r *http.Request, tenant, step
 	switch {
 	case err == nil:
 		s.record(r, tenant, "user.mfa_enrol_code_send", audit.Success, data, user, "")
-		s.askProof(w, http.StatusOK, tenant, step, "A code was sent to your email address. It works for 10 minutes.", "")
+		s.askProof(w, http.StatusOK, tenant, step, i18n.M("mfa.code_sent"), nil)
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		s.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, data, user, "rate_limited")
-		s.askProof(w, http.StatusTooManyRequests, tenant, step, "", "Too many attempts. Wait a while and try again.")
+		s.askProof(w, http.StatusTooManyRequests, tenant, step, nil, i18n.M("common.throttled"))
 	case errors.Is(err, mail.ErrNotConfigured), errors.Is(err, mail.ErrNoRecipient), errors.Is(err, directory.ErrNotFound):
 		s.record(r, tenant, "user.mfa_enrol_code_send", audit.Failure, data, user, "unavailable")
-		s.askProof(w, http.StatusConflict, tenant, step, "", "A code cannot be sent to your email address. Ask an administrator for a code.")
+		s.askProof(w, http.StatusConflict, tenant, step, nil, i18n.M("mfa.cannot_send"))
 	default:
 		s.serverError(w, "cannot send an enrolment code", tenant, err)
 	}
@@ -766,7 +772,7 @@ func (s *SecondFactor) send(w http.ResponseWriter, r *http.Request, tenant, step
 // other, set up the factor.
 func (s *SecondFactor) prove(w http.ResponseWriter, r *http.Request, tenant, step string, data stepData, user pgtype.UUID, input string) {
 	if s.o.Enrol == nil {
-		s.askProof(w, http.StatusUnauthorized, tenant, step, "", "The code is not right, or it has expired. Ask for a new one.")
+		s.askProof(w, http.StatusUnauthorized, tenant, step, nil, i18n.M("mfa.code_expired"))
 		return
 	}
 	source, err := s.o.Enrol.Prove(r.Context(), tenant, user, input, bindingOf(step))
@@ -774,14 +780,14 @@ func (s *SecondFactor) prove(w http.ResponseWriter, r *http.Request, tenant, ste
 	switch {
 	case err == nil:
 		s.recordProof(r, tenant, audit.Success, data, user, source, "")
-		s.render(w, r, http.StatusOK, tenant, step, data, user, "")
+		s.render(w, r, http.StatusOK, tenant, step, data, user, nil)
 	case errors.As(err, &limited):
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		s.recordProof(r, tenant, audit.Failure, data, user, "", "rate_limited")
-		s.askProof(w, http.StatusTooManyRequests, tenant, step, "", "Too many attempts. Wait a while and try again.")
+		s.askProof(w, http.StatusTooManyRequests, tenant, step, nil, i18n.M("common.throttled"))
 	case errors.Is(err, enrolcode.ErrInvalid):
 		s.recordProof(r, tenant, audit.Failure, data, user, "", "invalid_code")
-		s.askProof(w, http.StatusUnauthorized, tenant, step, "", "The code is not right, or it has expired. Ask for a new one.")
+		s.askProof(w, http.StatusUnauthorized, tenant, step, nil, i18n.M("mfa.code_expired"))
 	default:
 		s.serverError(w, "cannot check an enrolment code", tenant, err)
 	}

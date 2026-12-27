@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tugrahq/tugra/internal/i18n"
+
 	"github.com/tugrahq/tugra/internal/directory"
 )
 
@@ -51,10 +53,12 @@ var refused = []struct{ name, code, description string }{
 type authError struct {
 	Code, Description string
 	Page              bool
+	// Reason is Description for the page, in the language of the user.
+	Reason i18n.Msg
 }
 
-func pageError(description string) *authError {
-	return &authError{Code: "invalid_request", Description: description, Page: true}
+func pageError(description string, reason i18n.Msg) *authError {
+	return &authError{Code: "invalid_request", Description: description, Page: true, Reason: reason}
 }
 
 func invalid(description string) *authError {
@@ -95,12 +99,12 @@ type authRequest struct {
 func parseAuthorize(values url.Values, client directory.Client) (authRequest, *authError) {
 	var req authRequest
 	if id, ok := single(values, "client_id"); !ok || id != client.ID || client.Disabled || !slices.Contains(client.Grants, directory.GrantAuthorizationCode) {
-		return req, pageError("the application may not sign users in")
+		return req, pageError("the application may not sign users in", i18n.M("oauth.app_not_allowed"))
 	}
 	requested, ok := single(values, "redirect_uri")
 	uri, allowed := registeredRedirect(client.RedirectURIs, requested)
 	if !ok || !allowed {
-		return req, pageError("the redirect address is not registered for the application")
+		return req, pageError("the redirect address is not registered for the application", i18n.M("oauth.redirect_not_registered"))
 	}
 	req.ClientID, req.RedirectURI = client.ID, uri
 
