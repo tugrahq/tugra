@@ -18,6 +18,8 @@ exclude = [
   '^https://github\.com/tugrahq/tugra/(pull|issues)/',
   '^https://github\.com/tugrahq/tugra/(compare|releases)',
   '^https://ghcr\.io/',
+  # Answers 403 to automated clients.
+  '^https://entra\.microsoft\.com',
 ]
 # The release notes are written by the release tool, and quote old addresses.
 exclude_path = ["CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "web/node_modules", "charts/tugra/templates"]

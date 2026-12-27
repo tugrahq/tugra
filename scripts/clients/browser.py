@@ -32,19 +32,27 @@ socket.getaddrinfo = _resolve
 
 
 class Form(html.parser.HTMLParser):
-    """The fields and the action of the first form of a page."""
+    """The fields and the action of the first form of a page. A browser sends the
+    fields of one form only, so the fields of later forms (the sign-in page has
+    one for "Sign in with a passkey") do not count."""
 
     def __init__(self):
         super().__init__()
         self.fields = {}
         self.action = None
+        self.first = False  # inside the first form
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form" and self.action is None:
             self.action = attrs.get("action") or ""
-        if tag == "input" and attrs.get("name"):
+            self.first = True
+        if tag == "input" and self.first and attrs.get("name"):
             self.fields[attrs["name"]] = attrs.get("value") or ""
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.first = False
 
 
 class Stopped(Exception):
