@@ -233,7 +233,7 @@ export function EventDetail(props: { id: string; ctx: Context; event: AuditEvent
         <dd>{e.target.type === "" && e.target.id === "" ? t("auditlog.no_party") : <PartyValue ctx={ctx} party={e.target} action={e.action} />}</dd>
         <dt>{t("common.details")}</dt>
         <dd>
-          <pre className="json" tabIndex={0} aria-label={t("auditlog.details_of_the_event")}>
+          <pre className="json" tabIndex={0 /* NOSONAR: a block that scrolls needs the keyboard (axe scrollable-region-focusable) */} aria-label={t("auditlog.details_of_the_event")}>
             {detailsText(e.details)}
           </pre>
           {wasTruncated(e) && <span className="muted">{t("auditlog.some_details_were_too_large")}</span>}

@@ -29,7 +29,7 @@ export const locale = pickLocale(typeof document === "undefined" ? "" : document
 export const formats = locale === "en" ? undefined : locale;
 
 export const languages: { code: string; name: string }[] = Object.keys(catalogs)
-  .sort()
+  .sort((a, b) => a.localeCompare(b))
   .map((code) => ({ code, name: catalogs[code]?.["language.name"] ?? code }));
 
 export function setLocale(code: string): void {
