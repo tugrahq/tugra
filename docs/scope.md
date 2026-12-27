@@ -78,7 +78,7 @@ External identity providers, with Google and Apple social login first, are the f
 - Personal access tokens (long-lived keys that end users create)
 - MFA recovery codes, phone verification
 - Suspicious sign-in detection
-- Optional Redis, if load testing shows a need
+- Optional Redis: decided no after load tests, see [decisions](decisions.md#redis)
 - Language SDKs
 - Multiple languages
 - OpenID Certification (prepared in [certification.md](certification.md), not applied for)

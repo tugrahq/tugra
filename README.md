@@ -68,7 +68,7 @@ You are building an application and need users, sign-in, roles and permissions, 
 
 ## What we are aiming for
 
-- **Small.** One binary and a PostgreSQL database. The image is 23 MB, and the process uses about 20 MiB of memory when idle (see [sizing and benchmark](docs/sizing.md)).
+- **Small.** One binary and a PostgreSQL database. The image is 29 MB, and the process uses about 27 MiB of memory when idle (see [sizing and benchmark](docs/sizing.md)).
 - **Simple to configure.** Define tenants, roles, permissions and clients in one YAML file, or manage them in the admin panel.
 - **Your UI or ours.** Call the HTTP API from your backend, or redirect to a minimal sign-in page with OpenID Connect.
 - **Multi-tenant.** Each tenant has its own users, roles and signing keys.
