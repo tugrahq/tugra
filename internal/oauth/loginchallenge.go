@@ -361,26 +361,36 @@ func (e *AuthorizeEndpoint) authenticateLoginClient(w http.ResponseWriter, r *ht
 	if idErr != nil || secretErr != nil || id == "" || secret == "" || !plainText(id, maxClientID) {
 		return refused()
 	}
-	attempt, err := e.o.Limiter.Allow(r.Context(), ratelimit.TokenClient, tenant, ratelimit.Subjects{User: id, Source: e.o.ClientIP.Addr(r)})
+	check, err := e.o.Limiter.Check(r.Context(), ratelimit.TokenClient, tenant, ratelimit.Subjects{User: id, Source: e.o.ClientIP.Addr(r)})
 	var limited *ratelimit.LimitedError
-	var pgErr *pgconn.PgError
-	switch {
-	case errors.As(err, &limited):
+	tooMany := func() (directory.Client, bool) {
 		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
 		apiFail(w, http.StatusTooManyRequests, "too_many_attempts", "")
 		return directory.Client{}, false
-	case errors.As(err, &pgErr) && pgErr.Code == "23503": // there is no such tenant
-		return refused()
+	}
+	switch {
+	case errors.As(err, &limited):
+		return tooMany()
 	case err != nil:
 		e.apiError(w, "cannot count the client authentication", tenant, err)
 		return directory.Client{}, false
 	}
+	defer check.Done()
 	client, err := directory.AuthenticateClient(r.Context(), e.o.Pool, tenant, id, secret)
 	if errors.Is(err, directory.ErrBadCredentials) {
-		return refused()
+		err = check.Failed(r.Context())
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(err, &limited):
+			return tooMany()
+		case err == nil || (errors.As(err, &pgErr) && pgErr.Code == "23503"): // there is no such tenant
+			return refused()
+		}
+		e.apiError(w, "cannot count the client authentication", tenant, err)
+		return directory.Client{}, false
 	}
 	if err == nil {
-		err = attempt.Succeeded(r.Context())
+		err = check.Succeeded(r.Context())
 	}
 	if err != nil {
 		e.apiError(w, "cannot authenticate the client", tenant, err)
