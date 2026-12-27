@@ -2,7 +2,9 @@
 # Checks docs/guides/backup-and-restore.md. It starts Tugra on a database, makes
 # data of every kind (tenants, users, clients, a TOTP factor, sessions, an SMTP
 # password, a queued email, signing keys, audit events), takes a dump with
-# pg_dump, restores it into an empty database and starts Tugra on it. Then it
+# pg_dump, restores it into an empty database and starts Tugra on it. It also
+# imports the dump, as an archive and as SQL, over a database that Tugra already
+# used. Then it
 # checks that sign-in, the second factor, the refresh token, the old access
 # token and the audit log work, that a restore with a wrong encryption key
 # stops at startup with a clear message, and that the key loss steps of the
@@ -151,6 +153,8 @@ guide_sql() {
   [[ -n "$out" ]] || fail "the guide has no SQL block after the marker $1"
   printf '%s\n' "$out"
 }
+# The rows of a database that a failed restore or a wrong key must not change.
+state() { sql "$(database_url "$1")" <<< "SELECT (SELECT count(*) FROM audit_events) || ',' || (SELECT count(*) FROM users) || ',' || (SELECT count(*) FROM tenants);"; }
 kid() { cut -d. -f1 <<< "$1" | tr '_-' '/+' | { base64 -d 2> /dev/null || true; } | jq -er .kid; }
 
 echo "== Making data"
@@ -243,6 +247,26 @@ curl -fs "$base/metrics" | grep -Eq '^tugra_emails_total\{outcome="retried"\} [1
 curl -fs "$base/metrics" | grep -q '^tugra_encryption_values_pending 0$' || fail "values are not under the current key"
 stop
 
+echo "== Import over a database that Tugra used"
+used="$(database_url "${databases[1]}")"
+pg pg_dump "$(database_url "${databases[0]}")" > "$work/tugra.sql"
+before="$(state "${databases[1]}")"
+# The database has tables: the restore fails and, in one transaction, changes nothing.
+pg pg_restore -d "$used" --no-owner --no-privileges --single-transaction < "$work/tugra.dump" 2> "$work/import.log" &&
+  fail "a restore over a used database did not fail"
+[[ "$(state "${databases[1]}")" == "$before" ]] || fail "a failed restore changed the database"
+guide_sql "empty-database" > "$work/empty.sql"
+sql "$used" < "$work/empty.sql" > /dev/null
+pg pg_restore -d "$used" --no-owner --no-privileges --single-transaction < "$work/tugra.dump"
+start "${databases[1]}" "$work/import-archive.log"
+backend /t/acme/sign-in "$(login bob@acme.com)" | jq -e '.status == "authenticated"' > /dev/null || fail "sign-in does not work after the import"
+stop
+sql "$used" < "$work/empty.sql" > /dev/null
+pg psql -v ON_ERROR_STOP=1 -q --single-transaction "$used" -f - < "$work/tugra.sql" > /dev/null
+start "${databases[1]}" "$work/import-sql.log"
+backend /t/acme/sign-in "$(login bob@acme.com)" | jq -e '.status == "authenticated"' > /dev/null || fail "sign-in does not work after the SQL import"
+stop
+
 echo "== A restore with a wrong encryption key"
 refuses "${databases[2]}" "$work/wrongkey.log" "$OTHER_KEY"
 for want in "signing keys: 3" "TOTP secrets: 1" "SMTP passwords: 1" "queued emails: " "TUGRA_ENCRYPTION_DECRYPT_KEYS" "backup-and-restore.md"; do
@@ -251,7 +275,6 @@ done
 grep -q "listening" "$work/wrongkey.log" && fail "Tugra listened with a wrong key"
 grep -q -e "$KEY" -e "$OTHER_KEY" -e "$SMTP_PASSWORD" "$work/wrongkey.log" && fail "a secret is in the log"
 # Nothing was written: the database is as it was restored.
-state() { sql "$(database_url "$1")" <<< "SELECT (SELECT count(*) FROM audit_events) || ',' || (SELECT count(*) FROM users) || ',' || (SELECT count(*) FROM tenants);"; }
 [[ "$(state "${databases[2]}")" == "$(state "${databases[3]}")" ]] || fail "a start with a wrong key wrote to the database"
 
 echo "== The key is lost: the steps of the guide"
