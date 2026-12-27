@@ -58,6 +58,8 @@ async function freeze(page: Page): Promise<void> {
 async function shot(page: Page, name: string): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
   await freeze(page);
+  // A click scrolls, and the sticky sidebar would be drawn where the scroll ended.
+  await page.evaluate(() => window.scrollTo(0, 0));
   // The QR code holds a key made for the run: a plain box in its place.
   await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true, mask: [page.locator("svg.qr")], maskColor: "#808080" });
 }
@@ -237,10 +239,9 @@ test("the sign-in providers and the linked accounts", async ({ page }) => {
   await apple.getByLabel("Private key (.p8 file)").fill(keys.apple.private_key);
   await apple.getByLabel("Offer Sign in with Apple").uncheck();
   // The key is made for the run: a plain box in its place.
-  await page.evaluate(() => {
-    for (const area of document.querySelectorAll("textarea")) area.value = "-----BEGIN PRIVATE KEY-----";
+  await apple.getByLabel("Private key (.p8 file)").evaluate((area: HTMLTextAreaElement) => {
+    area.value = "-----BEGIN PRIVATE KEY-----";
   });
-  await page.evaluate(() => window.scrollTo(0, 0));
   await shot(page, "tenant-providers-apple-form");
   await apple.getByRole("button", { name: "Save" }).click();
   await expect(apple).toContainText("turned off");

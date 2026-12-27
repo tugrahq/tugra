@@ -7,31 +7,21 @@ scripted browser keeps cookies, follows redirects and sends the sign-in form; it
 runs no JavaScript.
 """
 
-import html.parser
 import http.cookiejar
 import json
 import os
 import secrets
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "clients"))
+from browser import Form  # noqa: E402
+
 TUGRA = "http://localhost:8080"
 GRAFANA = "http://localhost:3000"
-
-
-class Form(html.parser.HTMLParser):
-    """The fields of the form of a page."""
-
-    def __init__(self):
-        super().__init__()
-        self.fields = {}
-
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if tag == "input" and attrs.get("name"):
-            self.fields[attrs["name"]] = attrs.get("value") or ""
 
 
 class Browser:
