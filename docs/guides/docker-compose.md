@@ -122,11 +122,11 @@ Run it from cron, copy the files off the host, and test a restore now and then. 
 
 ```bash
 docker compose up -d postgres
-docker compose exec -T postgres pg_restore -U tugra -d tugra --no-owner --exit-on-error < backups/tugra-2026-12-22.dump
+docker compose exec -T postgres pg_restore -U tugra -d tugra --no-owner --no-privileges --single-transaction < backups/tugra-2026-12-22.dump
 docker compose up -d
 ```
 
-The first command creates the empty database `tugra`, the second fills it. A dump taken during or after a [key rotation](#rotate-the-encryption-key) needs the keys of that time. With a key that does not fit the dump, Tugra stops at the start and says so, see [A key that does not fit](backup-and-restore.md#a-key-that-does-not-fit).
+The first command creates the empty database `tugra`, the second fills it. If Tugra has already run on this installation, stop it and [empty the database](backup-and-restore.md#import-into-an-installed-instance) first. A dump taken during or after a [key rotation](#rotate-the-encryption-key) needs the keys of that time. With a key that does not fit the dump, Tugra stops at the start and says so, see [A key that does not fit](backup-and-restore.md#a-key-that-does-not-fit).
 
 ## Upgrade
 

@@ -56,10 +56,16 @@ Later dumps lose less. What you lose is whatever happened after the dump, see [A
 ## Restore into a new instance
 
 1. Make an empty database and a user for it on PostgreSQL 18. Tugra does not create the database.
-2. Restore the dump into it. `--no-owner` makes the tables belong to the user you restore with:
+2. Restore the dump into it. `--no-owner` and `--no-privileges` make the tables belong to the user you restore with and leave out roles that the new server may not have. With `--single-transaction` a restore that fails changes nothing:
 
    ```bash
-   pg_restore -d "$TUGRA_DATABASE_URL" --no-owner --exit-on-error tugra.dump
+   pg_restore -d "$TUGRA_DATABASE_URL" --no-owner --no-privileges --single-transaction tugra.dump
+   ```
+
+   A dump in SQL format, such as from a managed database service, goes through `psql`:
+
+   ```bash
+   psql -v ON_ERROR_STOP=1 --single-transaction "$TUGRA_DATABASE_URL" -f tugra.sql
    ```
 
    For Docker Compose the same command runs in the container, see [its guide](docker-compose.md#backups).
@@ -68,6 +74,23 @@ Later dumps lose less. What you lose is whatever happened after the dump, see [A
 5. Start Tugra. It runs the migrations, checks that the key fits the data, applies the configuration file and listens. Replicas take turns, as at any start.
 6. Check `/readyz`, sign in as an administrator, and look at the audit log. If a user with a second factor can sign in, the key is the right one.
 7. Point the name of `TUGRA_PUBLIC_URL` to the new instance and your proxy to it. Keep the old instance stopped meanwhile: two instances on two copies of the data hand out tokens that the other does not know.
+
+## Import into an installed instance
+
+A new installation that has started once, for example by `helm install` or `docker compose up`, has made its tables and its first administrator. A restore into that database fails with `already exists`. Empty the database first. This deletes everything in it, so check that `TUGRA_DATABASE_URL` names the database that you mean to replace.
+
+1. Stop every Tugra instance that uses the database.
+2. Empty it, as the user that owns the database:
+
+   <!-- restore-test: empty-database -->
+   ```sql
+   DROP SCHEMA public CASCADE;
+   CREATE SCHEMA public;
+   ```
+
+3. Follow [Restore into a new instance](#restore-into-a-new-instance) from step 2.
+
+Do not use `pg_restore --clean` for this. A dump from an older release does not know the newer tables, so `--clean` cannot drop the tables that they depend on, and without a single transaction it leaves a database with constraints and indexes missing.
 
 ## Move to another host
 
