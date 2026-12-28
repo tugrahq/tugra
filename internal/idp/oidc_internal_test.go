@@ -135,6 +135,7 @@ func FuzzParseDiscovery(f *testing.F) {
 		`{"issuer":"` + issuer + `","authorization_endpoint":"https://u:p@idp.example.com/a","token_endpoint":"https://idp.example.com/t","jwks_uri":"https://idp.example.com/k","token_endpoint_auth_methods_supported":["client_secret_post"]}`,
 		`{"issuer":"` + issuer + `","authorization_endpoint":"https://idp.example.com/a","token_endpoint":"https://idp.example.com:8443/t","jwks_uri":"https://idp.example.com/k","token_endpoint_auth_methods_supported":["none"]}`,
 		`{"issuer":"` + issuer + `","issuer":"x"}`,
+		`{"issuer":"` + issuer + `","authorization_endpoint":"httpS://0","token_endpoint":"HTTPS://idp.example.com/t","jwks_uri":"https://idp.example.com/k"}`,
 	} {
 		f.Add([]byte(s))
 	}
@@ -147,7 +148,7 @@ func FuzzParseDiscovery(f *testing.F) {
 			t.Fatalf("issuer %q accepted", d.Issuer)
 		}
 		for _, u := range []string{d.Authorization, d.Token, d.JWKS} {
-			if err := egress.CheckURL(u, egress.Options{}); err != nil || !strings.HasPrefix(u, "https://") {
+			if err := egress.CheckURL(u, egress.Options{}); err != nil || !hasHTTPSScheme(u) {
 				t.Fatalf("endpoint %q accepted: %v", u, err)
 			}
 		}
@@ -155,4 +156,9 @@ func FuzzParseDiscovery(f *testing.F) {
 			t.Fatalf("method %q", d.AuthMethod)
 		}
 	})
+}
+
+// hasHTTPSScheme reports whether the URL uses https. A scheme has no case.
+func hasHTTPSScheme(u string) bool {
+	return len(u) >= len("https://") && strings.EqualFold(u[:len("https://")], "https://")
 }
