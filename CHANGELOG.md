@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.0](https://github.com/tugrahq/tugra/compare/v1.3.0...v1.4.0) (2026-12-28)
+
+
+### Features
+
+* add German, Spanish, French and Portuguese ([#408](https://github.com/tugrahq/tugra/issues/408)) ([3f04a03](https://github.com/tugrahq/tugra/commit/3f04a03a323a67b68e4da6d0b793b960d94dab50))
+* add Russian, Simplified Chinese and Japanese ([#409](https://github.com/tugrahq/tugra/issues/409)) ([d5e06a4](https://github.com/tugrahq/tugra/commit/d5e06a441bdb6a57984346831b5865ed77b79dc4))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/jackc/pgx/v5 to v5.14.0 ([#406](https://github.com/tugrahq/tugra/issues/406)) ([24899a6](https://github.com/tugrahq/tugra/commit/24899a67fc3a2a098abfd54645a29e943f357daf))
+* use the punctuation of the language on the account page ([#410](https://github.com/tugrahq/tugra/issues/410)) ([1701c93](https://github.com/tugrahq/tugra/commit/1701c93d3469d4fc09679f63891edfd98efcece8))
+
 ## [1.3.0](https://github.com/tugrahq/tugra/compare/v1.2.0...v1.3.0) (2026-12-27)
 
 
