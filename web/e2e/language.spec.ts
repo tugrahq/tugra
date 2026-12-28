@@ -15,6 +15,17 @@ const texts = [
     wrong: "hatalı", menu: "Ana menü", entries: ["Kullanıcılar", "Roller", "İstemciler", "Denetim günlüğü", "Ayarlar"],
     heading: "Kullanıcılar", create: "Kullanıcı oluştur", language: "Dil", signOut: "Oturumu kapat",
   },
+  // German and French have the longest texts.
+  {
+    locale: "de-DE", lang: "de", login: "E-Mail oder Benutzername", password: "Passwort", signIn: "Anmelden",
+    wrong: "nicht richtig", menu: "Hauptmenü", entries: ["Benutzer", "Rollen", "Clients", "Audit-Protokoll", "Einstellungen"],
+    heading: "Benutzer", create: "Benutzer erstellen", language: "Sprache", signOut: "Abmelden",
+  },
+  {
+    locale: "fr-FR", lang: "fr", login: "E-mail ou nom d’utilisateur", password: "Mot de passe", signIn: "Se connecter",
+    wrong: "incorrect", menu: "Principal", entries: ["Utilisateurs", "Rôles", "Clients", "Journal d’audit", "Réglages"],
+    heading: "Utilisateurs", create: "Créer un utilisateur", language: "Langue", signOut: "Se déconnecter",
+  },
 ] as const;
 
 for (const text of texts) {

@@ -32,6 +32,9 @@ export const languages: { code: string; name: string }[] = Object.keys(catalogs)
   .sort((a, b) => a.localeCompare(b))
   .map((code) => ({ code, name: catalogs[code]?.["language.name"] ?? code }));
 
+/** A title as it reads inside a sentence: in lower case, except in German, which writes its nouns with a capital. */
+export const inSentence = (text: string): string => (locale === "de" ? text : text.toLocaleLowerCase(locale));
+
 export function setLocale(code: string): void {
   if (!Object.hasOwn(catalogs, code)) {
     return;
