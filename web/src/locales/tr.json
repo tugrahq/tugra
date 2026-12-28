@@ -444,6 +444,7 @@
   "providers.intro": "Kullanıcılar Google, Apple, Microsoft veya GitHub hesabıyla, Okta veya Keycloak gibi bir OpenID Connect sağlayıcısıyla ya da AD FS gibi bir SAML 2.0 kimlik sağlayıcısıyla oturum açabilsin. Önce her sağlayıcının yönlendirme adresini kaydedin, sonra size verdiklerini girin. Adımlar için: {guide}.",
   "providers.key_help": "3 ile 32 küçük harf, rakam ve tire, ilk karakter harf, örneğin {example}. {where} ve idp_hint içinde kullanılır; sonradan değiştiremezsiniz.",
   "providers.key_stored": "Kayıtlı bir anahtar var ve hiç gösterilmez. Korumak için boş bırakın. Yalnızca {what} aynı kalırsa korunur.",
+  "providers.label_for": "{title} için {noun}",
   "providers.link_a_sign_in_to": "Oturum açmayı aynı adresli kullanıcıya bağla",
   "providers.link_by_email": "E-postayla bağlama",
   "providers.metadata_read": ", okunma {date}",

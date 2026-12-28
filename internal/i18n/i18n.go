@@ -86,12 +86,36 @@ func match(tag string) string {
 // parameter (OpenID Connect Core, section 3.1.2.1): tags separated by spaces,
 // the preferred one first. It returns "" if none is supported.
 func MatchUILocales(value string) string {
-	for tag := range strings.FieldsSeq(value[:min(len(value), maxHeader)]) {
-		if l := match(tag); l != "" {
-			return l
+	return first(strings.Fields(value[:min(len(value), maxHeader)]))
+}
+
+// first returns the language of the first tag that has a catalog, or "". There
+// is no Traditional Chinese: a request for it goes on to the next preference,
+// and so does the bare "zh" that a browser adds after it.
+func first(tags []string) string {
+	traditionalSeen := false
+	for _, tag := range tags {
+		switch {
+		case traditional(tag):
+			traditionalSeen = true
+		case traditionalSeen && strings.EqualFold(tag, "zh"):
+		default:
+			if l := match(tag); l != "" {
+				return l
+			}
 		}
 	}
 	return ""
+}
+
+// traditional reports whether tag asks for Chinese in the Traditional script:
+// by its script, or by a region that writes it and no script that says otherwise.
+func traditional(tag string) bool {
+	parts := strings.Split(strings.ToLower(tag), "-")
+	if parts[0] != "zh" || slices.Contains(parts, "hans") {
+		return false
+	}
+	return slices.ContainsFunc(parts[1:], func(p string) bool { return p == "hant" || p == "tw" || p == "hk" || p == "mo" })
 }
 
 // MatchAcceptLanguage returns the supported language that an Accept-Language
@@ -101,15 +125,13 @@ func MatchAcceptLanguage(header string) string {
 	if err != nil {
 		return ""
 	}
+	var wanted []string
 	for i, tag := range tags { // ordered by weight
-		if weights[i] <= 0 {
-			continue
-		}
-		if l := match(tag.String()); l != "" {
-			return l
+		if weights[i] > 0 {
+			wanted = append(wanted, tag.String())
 		}
 	}
-	return ""
+	return first(wanted)
 }
 
 // Msg is a message that is not yet in a language: a key, then pairs of

@@ -348,7 +348,7 @@ function RedirectAddress(props: { name: string; title: string; address: string; 
     <>
       <div className="inline-form address">
         <label htmlFor={id} className="visually-hidden">
-          {noun} for {title}
+          {t("providers.label_for", { noun, title })}
         </label>
         <input id={id} className="mono" readOnly autoComplete="off" spellCheck={false} value={props.address} onFocus={(e) => e.currentTarget.select()} />
         <button type="button" aria-label={t("providers.copy_for", { what: inSentence(noun), title })} onClick={copy}>

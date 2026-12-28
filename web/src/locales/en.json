@@ -444,6 +444,7 @@
   "providers.intro": "Let people sign in with their Google, Apple, Microsoft or GitHub account, with an OpenID Connect provider such as Okta or Keycloak, or with a SAML 2.0 identity provider such as AD FS. Register the redirect address of each provider first, then enter what they give you. The {guide} has the steps.",
   "providers.key_help": "3 to 32 lower case letters, digits and hyphens, a letter first, for example {example}. It is in {where} and in idp_hint, and you cannot change it later.",
   "providers.key_stored": "A key is stored and is never shown. Leave this empty to keep it. It is kept only if the {what} stay as they are.",
+  "providers.label_for": "{noun} for {title}",
   "providers.link_a_sign_in_to": "Link a sign-in to the user that has the same address",
   "providers.link_by_email": "Link by email",
   "providers.metadata_read": ", read {date}",

@@ -8,10 +8,15 @@ The built-in pages, the emails and the admin panel come in these languages:
 | `en` | English |
 | `es` | Spanish |
 | `fr` | French |
+| `ja` | Japanese |
 | `pt` | Portuguese (Brazilian) |
+| `ru` | Russian |
 | `tr` | Turkish |
+| `zh` | Chinese (Simplified) |
 
 The translations other than English were written by a machine and were not reviewed by a native speaker. Corrections are welcome. A browser that asks for `pt-PT` gets the Brazilian Portuguese too.
+
+Chinese is the Simplified script only. A request for Traditional Chinese (`zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO`) goes on to the next preference, and so does the bare `zh` that a browser lists after it. `ui_locales=zh` and the cookie `zh` are Simplified Chinese.
 
 English is the source of every message and the fallback: a message that a language does not have is shown in English, never as a key.
 

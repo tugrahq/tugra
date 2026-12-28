@@ -20,7 +20,7 @@ function textsOf(locale: string) {
   };
 }
 
-const texts = ["en-US", "tr-TR", "de-DE", "fr-FR"].map(textsOf);
+const texts = ["en-US", "tr-TR", "de-DE", "fr-FR", "ru-RU", "zh-CN", "ja-JP"].map(textsOf);
 
 for (const text of texts) {
   test.describe(`a browser that asks for ${text.locale}`, () => {
