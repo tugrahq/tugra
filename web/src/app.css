@@ -551,6 +551,7 @@ button.link:hover:not(:disabled) {
 
 .tabbar > button {
   margin-bottom: var(--space-2);
+  white-space: nowrap;
 }
 
 .tabs {
@@ -713,7 +714,8 @@ button.link:hover:not(:disabled) {
 
 .section-head > div:first-child {
   flex: 1;
-  min-width: 0;
+  /* Long button labels must not squeeze the text to one character a line. */
+  min-width: min(8rem, 100%);
 }
 
 .section h2 {
@@ -784,6 +786,12 @@ button.link:hover:not(:disabled) {
 .section .rows > li {
   padding: var(--space-2) 0;
   min-height: 0;
+}
+
+/* A short label such as "End" must not break between its characters. */
+.section .rows > li > button {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Forms inside a page. */

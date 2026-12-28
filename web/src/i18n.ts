@@ -19,7 +19,18 @@ export function pickLocale(cookie: string, languages: readonly string[]): string
   if (kept !== undefined && known(kept)) {
     return kept;
   }
-  return languages.map((tag) => tag.toLowerCase().split("-")[0] ?? "").find(known) ?? "en";
+  // There is no Traditional Chinese: a browser that asks for it gets its next language, not the
+  // Simplified one, also not by the bare "zh" that it adds after it. The server does the same.
+  let traditional = false;
+  for (const tag of languages) {
+    const [base = "", ...rest] = tag.toLowerCase().split("-");
+    if (base === "zh" && !rest.includes("hans") && rest.some((part) => ["hant", "tw", "hk", "mo"].includes(part))) {
+      traditional = true;
+    } else if (!(traditional && base === "zh" && rest.length === 0) && known(base)) {
+      return base;
+    }
+  }
+  return "en";
 }
 
 /** The language of the panel. It changes only with a reload, so a text may be taken when a module loads. */
@@ -32,8 +43,11 @@ export const languages: { code: string; name: string }[] = Object.keys(catalogs)
   .sort((a, b) => a.localeCompare(b))
   .map((code) => ({ code, name: catalogs[code]?.["language.name"] ?? code }));
 
-/** A title as it reads inside a sentence: in lower case, except in German, which writes its nouns with a capital. */
-export const inSentence = (text: string): string => (locale === "de" ? text : text.toLocaleLowerCase(locale));
+/**
+ * A title as it reads inside a sentence: in lower case, except in German, which writes its nouns with a capital,
+ * and in Chinese and Japanese, which have no case, so only the names in Latin letters would change.
+ */
+export const inSentence = (text: string): string => (["de", "ja", "zh"].includes(locale) ? text : text.toLocaleLowerCase(locale));
 
 export function setLocale(code: string): void {
   if (!Object.hasOwn(catalogs, code)) {

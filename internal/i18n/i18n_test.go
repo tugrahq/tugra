@@ -146,7 +146,7 @@ func TestText(t *testing.T) {
 		}
 	}
 	when := time.Date(2026, 3, 5, 14, 7, 0, 0, time.UTC)
-	for locale, month := range map[string]string{"de": "März", "en": "March", "es": "marzo", "fr": "mars", "pt": "março", "tr": "Mart"} {
+	for locale, month := range map[string]string{"de": "März", "en": "March", "es": "marzo", "fr": "mars", "pt": "março", "ru": "марта", "tr": "Mart", "zh": "3月", "ja": "3月"} {
 		if got := value(locale, when); !strings.Contains(got, month) || !strings.Contains(got, "14:07") {
 			t.Errorf("%s: %q", locale, got)
 		}
@@ -162,6 +162,12 @@ func TestFromRequest(t *testing.T) {
 		{"", "", "es-419", "es"},
 		{"", "", "tr;q=0", ""},
 		{"", "en", "tr", "en"},
+		{"", "", "zh-CN,zh;q=0.9", "zh"},
+		{"", "", "zh-Hans-HK", "zh"},
+		{"", "", "zh-TW,zh;q=0.9,ja;q=0.8", "ja"},
+		{"", "", "zh-Hant", ""},
+		{"", "", "zh-HK,zh-CN;q=0.8", "zh"},
+		{"?ui_locales=zh-MO+zh+ru-RU", "", "", "ru"},
 		{"?ui_locales=tr", "en", "en", "tr"},
 		{"?ui_locales=nl-BE+tr-TR+en", "", "", "tr"},
 		{"?ui_locales=fr-CA+en", "", "", "fr"},

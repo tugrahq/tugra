@@ -448,6 +448,7 @@
   "providers.intro": "Permita que las personas inicien sesión con su cuenta de Google, Apple, Microsoft o GitHub, con un proveedor OpenID Connect como Okta o Keycloak, o con un proveedor de identidad SAML 2.0 como AD FS. Registre primero la dirección de redirección de cada proveedor y después introduzca lo que le den. La {guide} explica los pasos.",
   "providers.key_help": "De 3 a 32 letras minúsculas, dígitos y guiones, empezando por una letra, por ejemplo {example}. Aparece en {where} y en idp_hint, y no podrá cambiarla después.",
   "providers.key_stored": "Hay una clave guardada que nunca se muestra. Déjelo vacío para conservarla. Solo se conserva si esto no cambia: {what}.",
+  "providers.label_for": "{noun} de {title}",
   "providers.link_a_sign_in_to": "Vincular un inicio de sesión con el usuario que tiene la misma dirección",
   "providers.link_by_email": "Vincular por correo",
   "providers.metadata_read": ", leídos el {date}",

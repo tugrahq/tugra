@@ -41,6 +41,11 @@ test("the cookie picks the language, then the browser, else English, and only on
   expect(pickLocale("a=1; tugra_lang=tr", ["en-US"])).toBe("tr");
   expect(pickLocale("tugra_lang=xx", ["nl-NL", "tr-TR"])).toBe("tr");
   expect(pickLocale("", ["pt-BR"])).toBe("pt");
+  expect(pickLocale("", ["zh-CN", "zh"])).toBe("zh");
+  expect(pickLocale("", ["zh-Hans-HK"])).toBe("zh");
+  // Traditional Chinese is not there: the next language counts, and the bare "zh" after it too.
+  expect(pickLocale("", ["zh-TW", "zh", "ja-JP"])).toBe("ja");
+  expect(pickLocale("", ["zh-Hant"])).toBe("en");
   expect(pickLocale("tugra_lang=__proto__", ["constructor"])).toBe("en");
   expect(pickLocale("", [])).toBe("en");
 });

@@ -444,6 +444,7 @@
   "providers.intro": "Lassen Sie Personen sich mit ihrem Google-, Apple-, Microsoft- oder GitHub-Konto, mit einem OpenID-Connect-Anbieter wie Okta oder Keycloak oder mit einem SAML-2.0-Identitätsanbieter wie AD FS anmelden. Registrieren Sie zuerst die Weiterleitungsadresse jedes Anbieters und geben Sie dann ein, was er Ihnen gibt. Die {guide} beschreibt die Schritte.",
   "providers.key_help": "3 bis 32 Kleinbuchstaben, Ziffern und Bindestriche, ein Buchstabe zuerst, zum Beispiel {example}. Er steht in {where} und in idp_hint und kann später nicht geändert werden.",
   "providers.key_stored": "Ein Schlüssel ist gespeichert und wird nie angezeigt. Lassen Sie dieses Feld leer, um ihn zu behalten. Er bleibt nur erhalten, wenn sich Folgendes nicht ändert: {what}.",
+  "providers.label_for": "{noun} für {title}",
   "providers.link_a_sign_in_to": "Eine Anmeldung mit dem Benutzer verknüpfen, der dieselbe Adresse hat",
   "providers.link_by_email": "Per E-Mail verknüpfen",
   "providers.metadata_read": ", gelesen am {date}",
