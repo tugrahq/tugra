@@ -21,35 +21,55 @@ func startQuery(t *testing.T, f *fixture, provider string, extra ...string) url.
 	return u.Query()
 }
 
-func TestReauthenticationIsPassedToGoogle(t *testing.T) {
+// Google documents no parameter that asks for the password again, so the
+// account chooser stays in every case.
+func TestGoogleAlwaysShowsTheAccountChooser(t *testing.T) {
 	f := newFixture(t)
-	for name, tc := range map[string]struct {
-		extra  []string
-		prompt string
-	}{
-		"plain":           {nil, "select_account"},
-		"prompt login":    {[]string{"prompt", "login"}, "login"},
-		"max_age":         {[]string{"max_age", "300"}, "login"},
-		"max_age zero":    {[]string{"max_age", "0"}, "login"},
-		"consent + login": {[]string{"prompt", "login consent"}, "login"},
+	for name, extra := range map[string][]string{
+		"plain":           nil,
+		"prompt login":    {"prompt", "login"},
+		"max_age":         {"max_age", "300"},
+		"max_age zero":    {"max_age", "0"},
+		"consent + login": {"prompt", "login consent"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := startQuery(t, f, "google", tc.extra...).Get("prompt"); got != tc.prompt {
-				t.Errorf("prompt = %q, want %q", got, tc.prompt)
+			q := startQuery(t, f, "google", extra...)
+			if got := q.Get("prompt"); got != "select_account" || q.Has("max_age") {
+				t.Errorf("prompt = %q, max_age = %q", got, q.Get("max_age"))
 			}
 		})
 	}
 }
 
+// Generic providers and Microsoft are asked with max_age too, so that they
+// say when the person signed in.
+func TestAFreshSignInIsAskedOfProvidersThatCanSayWhenItWas(t *testing.T) {
+	f := newFixture(t)
+	f.configureOIDC(nil)
+	f.configureMicrosoft("common", []string{"example.com"}, true)
+	for _, provider := range []string{corpSlug, "microsoft"} {
+		for _, extra := range [][]string{{"prompt", "login"}, {"max_age", "300"}} {
+			q := startQuery(t, f, provider, extra...)
+			if q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+				t.Errorf("%s %v: %s", provider, extra, q.Encode())
+			}
+		}
+		if q := startQuery(t, f, provider); q.Has("max_age") {
+			t.Errorf("%s plain: max_age sent", provider)
+		}
+	}
+}
+
 func TestReauthenticationOnTheSignInPageButton(t *testing.T) {
 	f := newFixture(t)
+	f.configureOIDC(nil)
 	b := f.browser()
 	page := b.get(authorizeURL("prompt", "login"))
 	id := page.location().Query().Get("request")
 	if id == "" {
 		t.Fatalf("no request: %s", page.location())
 	}
-	start := b.get(publicURL + "/t/acme/login/social/google?" + url.Values{"request": {id}, "origin": {"page"}}.Encode())
+	start := b.get(publicURL + "/t/acme/login/social/" + corpSlug + "?" + url.Values{"request": {id}, "origin": {"page"}}.Encode())
 	u, _ := url.Parse(start.Header.Get("Location"))
 	if got := u.Query().Get("prompt"); got != "login" {
 		t.Errorf("prompt = %q, want login", got)

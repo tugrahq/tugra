@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/tugrahq/tugra/internal/i18n"
 
@@ -30,6 +31,7 @@ var (
 	denied       = failure{reasonDenied, "access_denied"}
 	exists       = failure{reasonExists, "access_denied"}
 	privileged   = failure{reasonPrivileged, "access_denied"}
+	notFresh     = failure{reasonNotFresh, "access_denied"}
 	issuerMoved  = failure{reasonIssuer, "access_denied"}
 	unavailable  = failure{reasonUnavailable, "temporarily_unavailable"}
 	misconfig    = failure{reasonUnavailable, "server_error"}
@@ -167,7 +169,7 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 	if name == idpstore.Apple {
 		claims.Name = idp.ParseAppleUser(values.Get("user"))
 	}
-	e.conclude(w, r, f, cfg, data, inside, claims)
+	e.conclude(w, r, f, cfg, data, inside, claims, prov.ProvesAuthTime())
 }
 
 // conclude ends the first step of a flow that the provider answered with
@@ -175,8 +177,20 @@ func (e *Endpoint) Callback(w http.ResponseWriter, r *http.Request, tenant, issu
 // finds or creates the user, and hands the browser a ticket for the second
 // step. Nobody is signed in and no cookie is set: the second step brings the
 // binding cookie, which a cross-site POST cannot.
-func (e *Endpoint) conclude(w http.ResponseWriter, r *http.Request, f flow, cfg idpstore.Config, data stateData, inside secrets, claims idp.Claims) {
+// proves says that the provider can be held to say when the person signed in.
+func (e *Endpoint) conclude(w http.ResponseWriter, r *http.Request, f flow, cfg idpstore.Config, data stateData, inside secrets, claims idp.Claims, proves bool) {
 	tenant, name := f.tenant, f.provider
+	// The request asked for a fresh sign-in. The browser carried the parameters
+	// that ask the provider for it, so the answer has to show that it happened.
+	var authTime int64
+	if data.NotBefore != 0 && proves {
+		if !freshSignIn(claims.AuthTime, time.Unix(data.NotBefore, 0), time.Now()) {
+			e.o.Logger.Warn("the identity provider did not show a fresh sign-in (auth_time or AuthnInstant missing or too old)", "tenant", logsafe.Clean(tenant), "provider", logsafe.Clean(name))
+			e.end(w, r, f, notFresh)
+			return
+		}
+		authTime = claims.AuthTime.Unix()
+	}
 	// A generic provider may be set to vouch for the addresses of its domains.
 	claims.EmailVerified = cfg.Verified(claims.Email, claims.EmailVerified)
 	if !cfg.DomainAllowed(claims.Email, claims.EmailVerified, claims.HostedDomain) {
@@ -198,7 +212,7 @@ func (e *Endpoint) conclude(w http.ResponseWriter, r *http.Request, f flow, cfg 
 		var td []byte
 		td, err = json.Marshal(ticketData{
 			Provider: name, Origin: data.Origin, Sealed: sealed, Cookie: data.Cookie, Binding: data.Binding,
-			SAML: f.saml, Proved: claims.EmailVerified && claims.Email != "" && claims.Email == result.User.Email,
+			SAML: f.saml, AuthTime: authTime, Proved: claims.EmailVerified && claims.Email != "" && claims.Email == result.User.Email,
 		})
 		if err == nil {
 			ticket, err = e.o.Tokens.Issue(r.Context(), onetime.Params{
@@ -258,6 +272,15 @@ func (e *Endpoint) exchange(r *http.Request, f flow, prov idp.Provider, cfg idps
 	}
 	e.o.Logger.Error("cannot exchange the code of a provider", "tenant", logsafe.Clean(f.tenant), "provider", f.provider, "error", err.Error())
 	return idp.Claims{}, &internalFail
+}
+
+// freshSkew is how far the clock of a provider may be off.
+const freshSkew = time.Minute
+
+// freshSignIn says whether a sign-in at authTime, as the provider tells it, is
+// new enough and not in the future. A provider that told nothing shows nothing.
+func freshSignIn(authTime, notBefore, now time.Time) bool {
+	return !authTime.IsZero() && !authTime.Before(notBefore.Add(-freshSkew)) && !authTime.After(now.Add(freshSkew))
 }
 
 // resolveFailure maps the refusals of the linking rules.

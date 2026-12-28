@@ -17,7 +17,7 @@ You need an Entra ID tenant where you can register an application, and a Tugra t
    `<public url>` is `TUGRA_PUBLIC_URL`. `<slug>` is the key you give the provider in Tugra, for example `entra`. The panel and the `redirect_uri` of the API answer show the exact address.
 4. Copy the **Application (client) ID** and the **Directory (tenant) ID** from the overview page.
 5. Open **Certificates & secrets**, **New client secret**. Copy the **Value** at once. Entra ID shows it only once. Use the value, not the secret ID.
-6. Open **Token configuration**, **Add optional claim**, token type **ID**. Add `email` and `xms_edov`. Accept the question about the Microsoft Graph permission. Entra ID does not send `email_verified`. Tugra reads `xms_edov` ("email domain owner verified") in its place.
+6. Open **Token configuration**, **Add optional claim**, token type **ID**. Add `email`, `xms_edov` and `auth_time` (without it, a request with `prompt=login` or `max_age` cannot sign in, see [Signing in again](../social-login.md#signing-in-again-promptlogin-and-max_age)). Accept the question about the Microsoft Graph permission. Entra ID does not send `email_verified`. Tugra reads `xms_edov` ("email domain owner verified") in its place.
 
 ## 2. Add the provider in Tugra
 

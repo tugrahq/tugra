@@ -28,6 +28,7 @@ type provider struct {
 	pkce               bool
 	extra              url.Values // fixed extra parameters of the authorization request
 	reauth             url.Values // replaces extra when the person must sign in again; nil if the provider cannot
+	provesAuthTime     bool       // see Provider.ProvesAuthTime
 	ep                 Endpoints
 	// hashedNonce: the native SDK is given the SHA-256 of the nonce, and the
 	// token carries that (Apple). Google's carries the nonce as it is.
@@ -37,6 +38,11 @@ type provider struct {
 	// clientAuth adds the client credentials to the token request.
 	clientAuth func(cfg ClientConfig, form url.Values, hdr http.Header) error
 }
+
+// freshSignIn are the parameters that ask a provider for a new sign-in.
+// max_age=0 means the same as prompt=login and also makes a provider of OpenID
+// Connect say when the person signed in (auth_time).
+func freshSignIn() url.Values { return url.Values{"prompt": {"login"}, "max_age": {"0"}} }
 
 func newProvider(name, mode, scopes string, pkce bool, extra url.Values, ep Endpoints, c *http.Client, o options) *provider {
 	p := &provider{name: name, mode: mode, scopes: scopes, pkce: pkce, extra: extra, ep: ep}
@@ -48,6 +54,7 @@ func newProvider(name, mode, scopes string, pkce bool, extra url.Values, ep Endp
 
 func (p *provider) Name() string         { return p.name }
 func (p *provider) ResponseMode() string { return p.mode }
+func (p *provider) ProvesAuthTime() bool { return p.provesAuthTime }
 
 func (p *provider) AuthURL(a AuthParams) string {
 	q := url.Values{
@@ -175,9 +182,8 @@ func (p *provider) VerifyIDToken(ctx context.Context, cfg ClientConfig, idToken,
 // constants of Default in production). client nil means NewClient().
 func NewGoogle(ep Endpoints, client *http.Client, opts ...Option) Provider {
 	p := newProvider("google", "query", googleScopes, googlePKCE, url.Values{"prompt": {"select_account"}}, ep, client, collect(opts))
-	// prompt=login makes Google ask for the password again. It replaces the
-	// account chooser, which it would only repeat.
-	p.reauth = url.Values{"prompt": {"login"}}
+	// Google documents none, consent and select_account only: there is no way to
+	// make it ask for the password, so a fresh sign-in keeps the account chooser.
 	p.clientAuth = func(cfg ClientConfig, form url.Values, _ http.Header) error {
 		if len(cfg.ClientSecret) == 0 {
 			return ErrBadClient

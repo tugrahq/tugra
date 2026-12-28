@@ -286,9 +286,26 @@ func TestLinkAsksTheProviderToAskAgain(t *testing.T) {
 	b := f.browser()
 	b.signedInAs(known(f))
 	res := b.accountPost(url.Values{"link": {"google"}, "password": {adaPassword}})
-	if got := res.location().Query().Get("prompt"); got != "login" {
-		t.Errorf("prompt %q, want login", got)
+	if got := res.location().Query().Get("prompt"); got != "select_account" {
+		t.Errorf("prompt %q: Google keeps the account chooser", got)
 	}
+	f.configureOIDC(nil)
+	res = b.accountPost(url.Values{"link": {corpSlug}, "password": {adaPassword}})
+	if q := res.location().Query(); q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+		t.Errorf("generic provider: %s", q.Encode())
+	}
+}
+
+// Linking asks for a new sign-in but does not check it, so a provider that
+// sends no auth_time can still be linked.
+func TestLinkDoesNotNeedAuthTime(t *testing.T) {
+	f := newFixture(t)
+	f.configureOIDC(nil)
+	f.person("ada@corp.example", true)
+	f.claimed(nil)
+	b := f.browser()
+	b.signedInAs(known(f))
+	wantResult(t, b.linkVia(corpSlug, adaPassword), "linked")
 }
 
 func TestLinkNeedsTheSessionThatStartedIt(t *testing.T) {

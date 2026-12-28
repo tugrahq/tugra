@@ -42,6 +42,10 @@ var (
 type Provider interface {
 	// Name is "google", "apple", "microsoft" or "github".
 	Name() string
+	// ProvesAuthTime says whether the provider can be held to say when the
+	// person signed in: it takes max_age and puts auth_time in the ID token
+	// (generic providers and Microsoft). Claims.AuthTime means something only then.
+	ProvesAuthTime() bool
 	// ResponseMode is "query" (the callback is a GET) or "form_post" (a POST).
 	ResponseMode() string
 	// AuthURL is the address to send the browser to. It starts with the fixed
@@ -68,8 +72,9 @@ type AuthParams struct {
 	ClientID, RedirectURI, State, Nonce string
 	// CodeChallenge is the S256 challenge of the PKCE verifier.
 	CodeChallenge string
-	// Reauth asks the provider to make the person sign in again. Google takes
-	// it as prompt=login. Apple has no such parameter and ignores it.
+	// Reauth asks the provider to make the person sign in again. Generic
+	// providers and Microsoft get prompt=login and max_age=0, Google and GitHub
+	// only show the account chooser, and Apple has no parameter at all.
 	Reauth bool
 	// MicrosoftTenant is the tenant setting of Microsoft: it is in the address
 	// of the authorization endpoint. Other providers ignore it.
@@ -110,6 +115,9 @@ type Claims struct {
 	// HostedDomain is the hd claim of Google: the Google Workspace domain of the
 	// account, lower case. It is empty for a consumer account and for Apple.
 	HostedDomain string
+	// AuthTime is the auth_time of the token: when the person signed in at the
+	// provider. It is zero when the token has none that can be read.
+	AuthTime time.Time
 	// Expires is the exp of the token: when it stops being valid, before the
 	// clock skew that the checks allow.
 	Expires time.Time
