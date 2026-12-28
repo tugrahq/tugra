@@ -106,7 +106,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: user + "/phone/verification", permission: usersWrite, tag: "Users", summary: "Send a user a code at their phone number, which they type on the account page; the answer is the same for a number that another user has verified", status: 204, limited: true, audit: "user.phone_verify_request", handle: sendPhoneVerification},
 		{method: "PUT", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Give a user a role", status: 204, guarded: true, audit: "user.role_assign", handle: assignUserRole},
 		{method: "DELETE", path: user + "/roles/{role}", permission: usersWrite, tag: "Users", summary: "Take a role away from a user", status: 204, guarded: true, audit: "user.role_remove", handle: removeUserRole},
-		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user, which ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
+		{method: "DELETE", path: user + "/mfa", permission: usersWrite, tag: "Users", summary: "Reset the second factor of a user: removes the authenticator app and every passkey, and ends their sessions; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_reset", handle: resetMFA},
 		{method: "DELETE", path: user + "/mfa/recovery-codes", permission: usersWrite, tag: "Users", summary: "Delete the recovery codes of a user, who can make new ones with their password and a code; the second factor stays; 404 if the user has none; not for users of the system realm", status: 204, guarded: true, audit: "user.mfa_recovery_reset", handle: resetRecoveryCodes},
 		{method: "POST", path: user + "/mfa/enrolment-code", permission: usersWrite, tag: "Users", summary: "Issue a one-time code, shown once, that lets a user without a second factor set up the first one while the tenant requires it; it works for 10 minutes; not for users of the system realm", response: enrolmentCodeBody{}, status: created, guarded: true, audit: "user.mfa_enrol_code_issue", handle: issueEnrolmentCode},
 		{method: "GET", path: user + "/identities", permission: usersRead, tag: "Users", summary: "List the identities (accounts at Google or Apple) that are linked to a user", response: identityList{}, status: ok, handle: listIdentities},
@@ -452,7 +452,7 @@ func (c *call) addFactors(users []directory.User, out []userBody) error {
 	return nil
 }
 
-// resetMFA removes the factor of a user who lost the device.
+// resetMFA removes the second factors of a user who lost the device.
 func resetMFA(c *call) (any, error) {
 	if c.tenant == directory.SystemTenant {
 		return nil, errCommandLine

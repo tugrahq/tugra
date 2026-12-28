@@ -287,10 +287,10 @@ kubectl exec deploy/tugra -- /tugra mfa reset admin
 
 `<login>` is the email address or username of a user of the system realm. A user of a tenant is not found; reset them with `DELETE /api/v1/tenants/{tenant}/users/{user}/mfa`.
 
-- The command removes the second factor, clears the lockout of wrong codes and ends every session of the user. It prints the user id, never a secret.
+- The command removes the second factor, the authenticator app and every passkey of the user, clears the lockout of wrong codes and ends every session of the user. It prints the user id, never a secret.
 - It reads `TUGRA_DATABASE_URL` and `TUGRA_ENCRYPTION_KEY` (and the decrypt keys), like the server. It runs no migrations and does not apply the configuration file, so run it against a database that the server has migrated.
 - It writes the event `user.mfa_reset` with the actor type `command_line`. Whoever can run it can reach the database, so protect that access as you protect the database.
-- Exit code `1` with a message: no such user, the user has no second factor, or the database cannot be reached. Exit code `2`: wrong arguments.
+- Exit code `1` with a message: no such user, the user has no second factor and no passkey, or the database cannot be reached. Exit code `2`: wrong arguments.
 
 ## Issue an enrolment code for a system administrator
 

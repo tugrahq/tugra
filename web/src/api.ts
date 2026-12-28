@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { usePasskey } from "./passkey";
 // The calls of the panel to Tugra. The panel holds no token: the session is an
 // HttpOnly cookie that scripts cannot read, and the only secret the page holds
 // is the CSRF token, in memory, which every request that changes something sends
@@ -126,7 +127,8 @@ export async function currentSession(): Promise<Session | null> {
 /** What the server asks for after a password. */
 export type Step =
   | { kind: "session"; session: Session; recoveryCodes?: string[] }
-  | { kind: "code"; challenge: string }
+  // The second factor: a code, or with passkey a passkey too; noCode says that only the passkey works.
+  | { kind: "code"; challenge: string; passkey?: true; noCode?: true }
   | { kind: "enrol"; challenge: string; proof?: true };
 
 function stepOf(answer: Answer): Step {
@@ -138,7 +140,10 @@ function stepOf(answer: Answer): Step {
       return codes.length > 0 ? { kind: "session", session: sessionOf(answer), recoveryCodes: codes } : { kind: "session", session: sessionOf(answer) };
     }
     case "mfa_required":
-      return { kind: "code", challenge };
+      if (answer.passkey !== true) {
+        return { kind: "code", challenge };
+      }
+      return answer.code === true ? { kind: "code", challenge, passkey: true } : { kind: "code", challenge, passkey: true, noCode: true };
     case "mfa_enrollment_required":
       // proof says that a code besides the password comes before the set-up.
       return answer.proof === "enrolment_code" ? { kind: "enrol", challenge, proof: true } : { kind: "enrol", challenge };
@@ -158,6 +163,13 @@ export async function signIn(realm: string, login: string, password: string): Pr
 
 export async function sendCode(realm: string, challenge: string, code: string): Promise<Step> {
   return stepOf(await call("POST", "/panel/sign-in/mfa", { realm: realmField(realm), challenge, code }));
+}
+
+/** Answers the second factor with a passkey of the browser. It throws `passkey_cancelled` if the browser gives none. */
+export async function sendPasskey(realm: string, challenge: string): Promise<Step> {
+  const answer = await call("POST", "/panel/sign-in/mfa/passkey", { realm: realmField(realm), challenge });
+  const passkey = { ceremony: answer.ceremony, credential: await usePasskey(answer.options) };
+  return stepOf(await call("POST", "/panel/sign-in/mfa", { realm: realmField(realm), challenge, passkey }));
 }
 
 /** A new second factor to set up: the key to type, the otpauth link and the QR code to draw. */
@@ -212,6 +224,9 @@ export function describe(error: unknown): string {
         : t("api.too_many_attempts_in", { wait: wait(error.retryAfter) });
     case "invalid_code":
       return t("api.the_code_is_not_right");
+    case "invalid_passkey":
+    case "passkey_cancelled":
+      return t("api.the_passkey_did_not_work");
     case "invalid_enrolment_code":
       return t("api.the_enrolment_code_is_not");
     case "enrolment_code_required":

@@ -19,7 +19,12 @@ What Tugra keeps: the credential id, the public key, the counter, the flags (use
 
 **In the browser.** The built-in sign-in page has the button **Sign in with a passkey**. The browser offers the passkeys of the site; the person picks one and checks themselves. If the authenticator checked the person (a fingerprint, a face, a PIN) that is the whole sign-in, and the tokens say `amr: ["hwk", "user", "mfa"]` (`swk` for a synced passkey). It counts as both factors, so a tenant with `mfa: required` does not ask for more. A passkey that did not check the person (some security keys) counts as one factor and the second step follows if the user has an authenticator app or the policy is `required`.
 
-**The second factor.** A user who has a passkey is asked for a second step after the password: **Use a passkey**, or a code of the app or a recovery code if there is one. The tokens then say `amr: ["pwd", "hwk", "user", "mfa"]`. A passkey is not offered after a passkey.
+**The second factor.** A user who has a passkey is asked for a second step after the password: **Use a passkey**, or a code of the app or a recovery code if there is one. The tokens then say `amr: ["pwd", "hwk", "user", "mfa"]`. A passkey is not offered after a passkey. The rule is the same for every way in with a password:
+
+- The admin panel asks for the passkey, for the system realm and for tenants. It never offers to set up an authenticator app instead.
+- The direct API call `change-password` takes a code only, so a user whose only factor is a passkey gets `401 mfa_required` there and uses a password reset. Under `mfa: required`, a user without a factor gets `401 mfa_enrollment_required`.
+- The account page changes the password of such a user only within 10 minutes of a sign-in that had the second factor.
+- A reset of the second factor by an administrator or with `tugra mfa reset` removes the passkeys too.
 
 **A custom screen (direct API).** Authenticate the client as for `/sign-in`, then:
 

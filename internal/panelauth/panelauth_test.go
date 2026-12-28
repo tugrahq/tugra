@@ -31,6 +31,7 @@ import (
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/panelauth"
 	"github.com/tugrahq/tugra/internal/panelsession"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/server"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -52,6 +53,8 @@ type fixture struct {
 	users    map[string]directory.User
 	keys     *keys.Store
 	kit      *enrolcodetest.Kit
+	passkeys *passkey.Store
+	factors  *totp.Store
 }
 
 // newFixture serves the panel with two tenants and these users: root, an
@@ -106,8 +109,11 @@ func newFixture(t *testing.T) fixture {
 	managers := management.NewAuthenticator(pool, f.keys, discard)
 	managers.AcceptPanelSessions(f.sessions)
 	f.kit = enrolcodetest.New(t, pool, box, limiter, discard)
+	f.factors = factors
+	f.passkeys, err = passkey.NewStore(pool, publicURL)
+	must(err)
 	endpoint := panelauth.New(panelauth.Options{
-		Pool: pool, Sessions: f.sessions, Authenticator: signin.NewAuthenticator(pool, limiter, discard), Factors: factors,
+		Pool: pool, Sessions: f.sessions, Authenticator: signin.NewAuthenticator(pool, limiter, discard), Factors: factors, Passkeys: f.passkeys,
 		Challenges: onetime.New(pool), Enrol: f.kit.Service, Audit: recorder, Limiter: limiter, ClientIP: clientip.New(nil), Logger: discard,
 	})
 	srv := httptest.NewServer(server.Handler(server.Options{

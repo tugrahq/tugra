@@ -7525,7 +7525,7 @@
             "bearer": []
           }
         ],
-        "summary": "Reset the second factor of a user, which ends their sessions; not for users of the system realm",
+        "summary": "Reset the second factor of a user: removes the authenticator app and every passkey, and ends their sessions; not for users of the system realm",
         "tags": [
           "Users"
         ],

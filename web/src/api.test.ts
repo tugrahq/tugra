@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, confirmEnrolment, currentSession, describe as describeError, send, sendCode, sendEnrolmentCode, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
+import { ApiError, confirmEnrolment, currentSession, describe as describeError, send, sendCode, sendEnrolmentCode, sendPasskey, signIn, signOut, startEnrolment, whenSignedOut } from "./api";
 
 type Call = { url: string; init: RequestInit };
 
@@ -144,4 +144,54 @@ test("the recovery codes of a new factor come with the session", async () => {
   server({ status: 200, body: { ...authenticated, recovery_codes: ["abcde-fghjk", 7, "mnpqr-stuvw"] } }, { status: 200, body: authenticated });
   expect(await confirmEnrolment("acme", "c", "654321")).toMatchObject({ kind: "session", recoveryCodes: ["abcde-fghjk", "mnpqr-stuvw"] });
   expect(await sendCode("acme", "c", "123456")).not.toHaveProperty("recoveryCodes");
+});
+
+const bytes = (...b: number[]) => Uint8Array.from(b).buffer;
+
+test("a sign-in says that a passkey answers the second factor, alone or besides a code", async () => {
+  server(
+    { status: 200, body: { status: "mfa_required", challenge: "c1", passkey: true } },
+    { status: 200, body: { status: "mfa_required", challenge: "c2", passkey: true, code: true } },
+  );
+  expect(await signIn("acme", "a", "b")).toEqual({ kind: "code", challenge: "c1", passkey: true, noCode: true });
+  expect(await signIn("acme", "a", "b")).toEqual({ kind: "code", challenge: "c2", passkey: true });
+});
+
+test("a passkey answers the challenge with what the browser returns", async () => {
+  const get = vi.fn(async () => ({
+    id: "AQID",
+    rawId: bytes(1, 2, 3),
+    type: "public-key",
+    response: { authenticatorData: bytes(4), clientDataJSON: bytes(5), signature: bytes(251, 255), userHandle: null },
+    getClientExtensionResults: () => ({}),
+  }));
+  vi.stubGlobal("navigator", { credentials: { get } });
+  const calls = server(
+    { status: 200, body: { ceremony: "s", options: { publicKey: { challenge: "-_8", allowCredentials: [{ id: "AQID", type: "public-key" }] } } } },
+    { status: 200, body: authenticated },
+  );
+  expect(await sendPasskey("acme", "c")).toMatchObject({ kind: "session" });
+  expect(get).toHaveBeenCalledWith({ publicKey: { challenge: new Uint8Array([251, 255]).buffer, allowCredentials: [{ id: bytes(1, 2, 3), type: "public-key" }] } });
+  expect(calls.map((c) => c.url)).toEqual(["/api/v1/panel/sign-in/mfa/passkey", "/api/v1/panel/sign-in/mfa"]);
+  expect(JSON.parse(String(calls[1]?.init.body))).toEqual({
+    realm: "acme",
+    challenge: "c",
+    passkey: {
+      ceremony: "s",
+      credential: {
+        id: "AQID",
+        rawId: "AQID",
+        type: "public-key",
+        response: { authenticatorData: "BA", clientDataJSON: "BQ", signature: "-_8", userHandle: null },
+        clientExtensionResults: {},
+      },
+    },
+  });
+});
+
+test("a passkey that the browser does not give is told in words", async () => {
+  vi.stubGlobal("navigator", { credentials: { get: async () => Promise.reject(new Error("no")) } });
+  server({ status: 200, body: { ceremony: "s", options: { publicKey: { challenge: "AQ" } } } });
+  await expect(sendPasskey("acme", "c")).rejects.toMatchObject({ code: "passkey_cancelled" });
+  expect(describeError(new ApiError(0, "passkey_cancelled"))).toContain("passkey");
 });

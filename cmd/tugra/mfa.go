@@ -50,7 +50,7 @@ func executeMFA(args []string, getenv func(string) string, stdout, stderr io.Wri
 		_, _ = fmt.Fprintln(stderr, "tugra:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "The second factor of user %s was removed and their sessions ended.\n", user)
+	_, _ = fmt.Fprintf(stdout, "The second factor of user %s, with their passkeys, was removed and their sessions ended.\n", user)
 	return 0
 }
 

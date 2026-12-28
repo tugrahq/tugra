@@ -564,7 +564,9 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
   useEffect(() => setIssued(null), [user.id]);
   let actions: ReactNode;
   let codesAction: ReactNode = null;
-  if (editable && user.mfaEnabled && !system) {
+  // A passkey is a second factor too, and the reset removes it.
+  const hasFactor = user.mfaEnabled || user.passkeyCount > 0;
+  if (editable && hasFactor && !system) {
     actions = (
       <ConfirmButton
         label={t("userdetail.reset_second_factor")}
@@ -581,7 +583,7 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
         onConfirm={() => action.run(() => resetRecoveryCodes(ctx.tenant, user.id)).then((ok) => { if (ok) props.onChanged(); return ok; })}
       />
     );
-  } else if (editable && !user.mfaEnabled && !system) {
+  } else if (editable && !hasFactor && !system) {
     actions = (
       <ConfirmButton
         label={t("common.enrolment_code")}
@@ -593,15 +595,15 @@ function MfaSection(props: SectionProps & { onChanged: () => void }) {
     );
   }
   return (
-    <Section title={t("common.second_factor")} value={<Status tone={user.mfaEnabled ? "ok" : "off"}>{user.mfaEnabled ? t("common.set_up") : t("userdetail.not_set_up")}</Status>} actions={actions}>
+    <Section title={t("common.second_factor")} value={<Status tone={hasFactor ? "ok" : "off"}>{hasFactor ? t("common.set_up") : t("userdetail.not_set_up")}</Status>} actions={actions}>
       {user.mfaEnabled && (
         <p className="muted">
           {user.recoveryCodesLeft === 0 ? t("userdetail.no_recovery_codes") : t("userdetail.recovery_codes_left", { count: user.recoveryCodesLeft })}
         </p>
       )}
       {codesAction}
-      {system && user.mfaEnabled && <p className="muted">{t("userdetail.a_system_administrator_is_reset")}</p>}
-      {system && !user.mfaEnabled && <p className="muted">{t("userdetail.a_system_administrator_gets_an")}</p>}
+      {system && hasFactor && <p className="muted">{t("userdetail.a_system_administrator_is_reset")}</p>}
+      {system && !hasFactor && <p className="muted">{t("userdetail.a_system_administrator_gets_an")}</p>}
       {issued !== null && <CodeOnce issued={issued} onDone={() => setIssued(null)} />}
       {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
     </Section>

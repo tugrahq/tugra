@@ -426,7 +426,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if cfg.Panel {
 		adminPanel = panel.Handler()
 		adminPanelAPI = panelauth.New(panelauth.Options{
-			Pool: pool, Sessions: panelSessions, Authenticator: authenticator, Factors: factors, Challenges: oneTime, Enrol: enrolment,
+			Pool: pool, Sessions: panelSessions, Authenticator: authenticator, Factors: factors, Passkeys: passkeys, Challenges: oneTime, Enrol: enrolment,
 			Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger,
 		}).Handler()
 		// The cookie of the panel is the one thing besides a token that the
