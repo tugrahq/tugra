@@ -157,12 +157,22 @@ func findByLogin(ctx context.Context, q *dbgen.Queries, tenantID, login string) 
 	return row, translate(err)
 }
 
+// endPendingSignIns stops the sign-ins of the user that are under way: it counts
+// the session epoch up and drops their second steps. The count comes first,
+// because it takes the lock of the user that a sign-in waits for.
+func endPendingSignIns(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
+	if err := q.BumpSessionEpoch(ctx, dbgen.BumpSessionEpochParams{TenantID: tenantID, ID: userID}); err != nil {
+		return err
+	}
+	return onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA)
+}
+
 // EndSessions ends every open session of the user, in the browser, in the admin
 // panel and of the clients, and the open second-factor challenges, as part of the transaction of
 // q. So a password change, a suspension and a reset of the factor all leave
 // nothing behind that a sign-in started earlier could finish.
 func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID pgtype.UUID) error {
-	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA); err != nil {
+	if err := endPendingSignIns(ctx, q, tenantID, userID); err != nil {
 		return err
 	}
 	// A code that was issued before the password changed, or the user was
@@ -182,7 +192,7 @@ func EndSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 // endOtherSessions is EndSessions for every session but the sign-in in the
 // browser keep and the sessions of clients that belong to it.
 func endOtherSessions(ctx context.Context, q *dbgen.Queries, tenantID string, userID, keep pgtype.UUID) error {
-	if err := onetime.Invalidate(ctx, q, tenantID, UUIDString(userID), PurposeMFAChallenge, PurposeMFAStep, PurposePanelMFA); err != nil {
+	if err := endPendingSignIns(ctx, q, tenantID, userID); err != nil {
 		return err
 	}
 	// A code that was issued before the password changed, or the user was

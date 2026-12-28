@@ -332,7 +332,10 @@ func (a *Account) changePassword(w http.ResponseWriter, r *http.Request, tenant 
 		show(http.StatusUnauthorized, i18n.M("account.factor_first"))
 		return
 	}
-	switch err := directory.ChangePassword(r.Context(), a.o.Pool, tenant, user.ID, next, s.ID); {
+	switch err := directory.ChangeOwnPassword(r.Context(), a.o.Pool, tenant, user, next, s.ID); {
+	case errors.Is(err, directory.ErrBadLogin): // the password changed meanwhile
+		a.record(r, tenant, action, audit.Failure, user, "invalid_credentials")
+		show(http.StatusUnauthorized, i18n.M("account.password_wrong"))
 	case errors.Is(err, directory.ErrInvalid):
 		a.record(r, tenant, action, audit.Failure, user, "invalid_request")
 		show(http.StatusBadRequest, i18n.M("account.password_not_allowed", "reason", directory.Explanation(err)))

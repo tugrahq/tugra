@@ -93,6 +93,8 @@ type pendingLogin struct {
 	UserID      string    `json:"user_id,omitempty"`
 	AuthTime    time.Time `json:"auth_time,omitzero"`
 	Context     []byte    `json:"context,omitempty"`
+	// Epoch is the SessionEpoch of the user when the application answered.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // startCustomLogin keeps the request and sends the browser to the login_url of
@@ -248,6 +250,7 @@ func (e *AuthorizeEndpoint) AcceptLogin(w http.ResponseWriter, r *http.Request, 
 	}
 	pending := c.login
 	pending.UserID, pending.AuthTime, pending.Context = user.Subject(), authTime, loginContext
+	pending.Epoch = user.SessionEpoch
 	pending.LoginClient = c.loginClient.ID
 	// The verifier belongs to the user, so that a change that ends the access of
 	// the user also removes it.
@@ -505,7 +508,7 @@ func (e *AuthorizeEndpoint) CompleteLogin(w http.ResponseWriter, r *http.Request
 			e.fail(w, r, tenant, req, "cannot keep a login challenge", err)
 			return
 		}
-		e.o.Second.Begin(w, r, tenant, issuerURL, userID, step, login.SourceLoginURL, req.ClientID, payload)
+		e.o.Second.Begin(w, r, tenant, issuerURL, directory.User{ID: userID, SessionEpoch: p.Epoch}, step, login.SourceLoginURL, req.ClientID, payload)
 		return
 	}
 	e.signedIn(w, r, tenant, req, p, session.Password)
@@ -592,7 +595,7 @@ func (e *AuthorizeEndpoint) establish(w http.ResponseWriter, r *http.Request, te
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
 		e.o.Logger.Error("cannot read the single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
-	session, err := e.o.SSO.EstablishFor(ctx, w, tenant, id, sso.SignIn{AuthTime: p.AuthTime, Context: p.Context, AMR: amr})
+	session, err := e.o.SSO.EstablishFor(ctx, w, tenant, id, sso.SignIn{AuthTime: p.AuthTime, Context: p.Context, AMR: amr, Epoch: p.Epoch})
 	if err != nil {
 		return sso.Session{}, "", err
 	}

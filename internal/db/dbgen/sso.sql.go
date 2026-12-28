@@ -133,16 +133,17 @@ func (q *Queries) EndUserSSOSessionsExcept(ctx context.Context, arg EndUserSSOSe
 
 const establishSSOSession = `-- name: EstablishSSOSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'active' AND u.session_epoch = $3 FOR SHARE
 )
 INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context, amr, idp)
-SELECT $1, active.id, $3, LEAST($4::timestamptz, now()), $5::jsonb, $6::text[], $7::text FROM active
+SELECT $1, active.id, $4, LEAST($5::timestamptz, now()), $6::jsonb, $7::text[], $8::text FROM active
 RETURNING id, auth_time
 `
 
 type EstablishSSOSessionParams struct {
 	TenantID     string
 	UserID       pgtype.UUID
+	SessionEpoch int64
 	TokenHash    []byte
 	AuthTime     pgtype.Timestamptz
 	LoginContext []byte
@@ -162,6 +163,7 @@ func (q *Queries) EstablishSSOSession(ctx context.Context, arg EstablishSSOSessi
 	row := q.db.QueryRow(ctx, establishSSOSession,
 		arg.TenantID,
 		arg.UserID,
+		arg.SessionEpoch,
 		arg.TokenHash,
 		arg.AuthTime,
 		arg.LoginContext,

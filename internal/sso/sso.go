@@ -109,6 +109,9 @@ type SignIn struct {
 	AMR []string
 	// IDP is the external provider that signed the user in, empty if none.
 	IDP string
+	// Epoch is the SessionEpoch of the user as the proof of the sign-in read
+	// them. The session does not start if the sessions of the user ended since.
+	Epoch int64
 }
 
 // EstablishFor is Establish for a sign-in that was made elsewhere.
@@ -123,7 +126,7 @@ func (s *Service) EstablishFor(ctx context.Context, w http.ResponseWriter, tenan
 		amr = []string{Password}
 	}
 	row, err := dbgen.New(s.pool).EstablishSSOSession(ctx, dbgen.EstablishSSOSessionParams{
-		TenantID: tenant, UserID: userID, TokenHash: hash(token), LoginContext: in.Context, Amr: slices.Clone(amr),
+		TenantID: tenant, UserID: userID, TokenHash: hash(token), SessionEpoch: in.Epoch, LoginContext: in.Context, Amr: slices.Clone(amr),
 		AuthTime: pgtype.Timestamptz{Time: in.AuthTime, Valid: !in.AuthTime.IsZero()},
 		Idp:      pgtype.Text{String: in.IDP, Valid: in.IDP != ""},
 	})

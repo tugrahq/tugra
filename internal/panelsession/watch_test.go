@@ -44,7 +44,7 @@ func TestPanelSignInIsWatched(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/api/v1/sign-in", nil)
 		r = r.WithContext(suspicious.WithClient(r.Context(), suspicious.ParseClient(ip, "Mozilla/5.0 (X11; Linux x86_64; rv:1) Firefox/1")))
-		if _, err := s.Start(r.Context(), httptest.NewRecorder(), r, "acme", user.ID, []string{"pwd"}); err != nil {
+		if _, err := s.Start(r.Context(), httptest.NewRecorder(), r, "acme", user.ID, user.SessionEpoch, []string{"pwd"}); err != nil {
 			t.Fatal(err)
 		}
 	}

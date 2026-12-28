@@ -26,6 +26,21 @@ func (q *Queries) AddRefreshToken(ctx context.Context, arg AddRefreshTokenParams
 	return err
 }
 
+const bumpSessionEpoch = `-- name: BumpSessionEpoch :exec
+UPDATE users SET session_epoch = session_epoch + 1 WHERE tenant_id = $1 AND id = $2
+`
+
+type BumpSessionEpochParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// A sign-in that is under way gets no session after this.
+func (q *Queries) BumpSessionEpoch(ctx context.Context, arg BumpSessionEpochParams) error {
+	_, err := q.db.Exec(ctx, bumpSessionEpoch, arg.TenantID, arg.ID)
+	return err
+}
+
 const deleteExpiredRefreshTokens = `-- name: DeleteExpiredRefreshTokens :execrows
 DELETE FROM refresh_tokens rt USING tenants t
 WHERE t.id = rt.tenant_id AND rt.created_at < now() - make_interval(secs => t.refresh_idle_seconds)
@@ -486,27 +501,30 @@ func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHa
 
 const startSession = `-- name: StartSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'active' AND u.session_epoch = $3 FOR SHARE
 )
 INSERT INTO sessions (tenant_id, user_id, client_id, amr, idp)
-SELECT $1, active.id, $3, $4::text[], NULLIF($5::text, '') FROM active
+SELECT $1, active.id, $4, $5::text[], NULLIF($6::text, '') FROM active
 RETURNING id
 `
 
 type StartSessionParams struct {
-	TenantID string
-	UserID   pgtype.UUID
-	ClientID string
-	Amr      []string
-	Idp      string
+	TenantID     string
+	UserID       pgtype.UUID
+	SessionEpoch int64
+	ClientID     string
+	Amr          []string
+	Idp          string
 }
 
 // The share lock waits for a concurrent change of the user's state, so a user
-// who has just been suspended gets no session.
+// who has just been suspended gets no session. So does a sign-in that read the
+// user before the sessions of the user ended (session_epoch).
 func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, startSession,
 		arg.TenantID,
 		arg.UserID,
+		arg.SessionEpoch,
 		arg.ClientID,
 		arg.Amr,
 		arg.Idp,
@@ -688,7 +706,7 @@ func (q *Queries) UseRefreshToken(ctx context.Context, arg UseRefreshTokenParams
 }
 
 const userByEmail = `-- name: UserByEmail :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users WHERE tenant_id = $1 AND email = $2
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale, session_epoch FROM users WHERE tenant_id = $1 AND email = $2
 `
 
 type UserByEmailParams struct {
@@ -713,12 +731,13 @@ func (q *Queries) UserByEmail(ctx context.Context, arg UserByEmailParams) (User,
 		&i.EmailVerified,
 		&i.ExternalID,
 		&i.Locale,
+		&i.SessionEpoch,
 	)
 	return i, err
 }
 
 const userByUsername = `-- name: UserByUsername :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users WHERE tenant_id = $1 AND username = $2
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale, session_epoch FROM users WHERE tenant_id = $1 AND username = $2
 `
 
 type UserByUsernameParams struct {
@@ -743,6 +762,7 @@ func (q *Queries) UserByUsername(ctx context.Context, arg UserByUsernameParams) 
 		&i.EmailVerified,
 		&i.ExternalID,
 		&i.Locale,
+		&i.SessionEpoch,
 	)
 	return i, err
 }

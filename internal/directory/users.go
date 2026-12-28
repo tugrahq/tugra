@@ -67,6 +67,9 @@ type User struct {
 	// ExternalID is the identifier that an identity source (SCIM) gave the user.
 	ExternalID           string
 	CreatedAt, UpdatedAt time.Time
+	// SessionEpoch counts how often the sessions of the user ended. A sign-in
+	// opens its session only if the count is still the one that it read.
+	SessionEpoch int64 `json:"-"`
 }
 
 // CreateUser adds a user to a tenant.
@@ -284,6 +287,18 @@ func SetPassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userI
 // belong to it, stay open, and everything else ends. An invalid keep ends all
 // sessions.
 func ChangePassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, secret string, keep pgtype.UUID) error {
+	return changePassword(ctx, pool, tenantID, userID, nil, secret, keep)
+}
+
+// ChangeOwnPassword is ChangePassword for a user who proved the old password:
+// checked is the user as that proof read them. It returns ErrBadLogin if the
+// sessions of the user ended since, as after a password reset: the old password
+// does not replace a newer one.
+func ChangeOwnPassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, checked User, secret string, keep pgtype.UUID) error {
+	return changePassword(ctx, pool, tenantID, checked.ID, &checked.SessionEpoch, secret, keep)
+}
+
+func changePassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, userID pgtype.UUID, epoch *int64, secret string, keep pgtype.UUID) error {
 	hash, err := hashPassword(ctx, tenantID, secret)
 	if err != nil {
 		return err
@@ -295,6 +310,16 @@ func ChangePassword(ctx context.Context, pool *pgxpool.Pool, tenantID string, us
 				return ErrNotFound
 			}
 			return err
+		}
+		if epoch != nil {
+			// The row is locked, so no other change lands after this look.
+			row, err := q.GetUser(ctx, dbgen.GetUserParams{TenantID: tenantID, ID: userID})
+			if err != nil {
+				return err
+			}
+			if row.SessionEpoch != *epoch {
+				return ErrBadLogin
+			}
 		}
 		if err := affected(q.SetUserPasswordHash(ctx, dbgen.SetUserPasswordHashParams{TenantID: tenantID, ID: userID, PasswordHash: text(hash)})); err != nil {
 			return err
@@ -443,7 +468,8 @@ func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 func toUser(row dbgen.User) (User, error) {
 	u := User{
 		ID: row.ID, State: row.State, EmailVerified: row.EmailVerified,
-		ExternalID: row.ExternalID.String, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		SessionEpoch: row.SessionEpoch,
+		ExternalID:   row.ExternalID.String, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		Profile: Profile{Email: row.Email.String, Username: row.Username.String, Name: row.Name},
 	}
 	if err := json.Unmarshal(row.Metadata, &u.Metadata); err != nil {

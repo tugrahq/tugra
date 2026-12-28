@@ -360,7 +360,11 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			if err != nil || step != login.StepEnroll {
 				return false
 			}
-			secondFactor.BeginEnrolment(w, r, tenant, issuerURL, user)
+			account, err := directory.GetUser(r.Context(), pool, tenant, user)
+			if err != nil {
+				return false
+			}
+			secondFactor.BeginEnrolment(w, r, tenant, issuerURL, account)
 			return true
 		},
 	})
