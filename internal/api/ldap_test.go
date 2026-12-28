@@ -166,14 +166,10 @@ func TestLDAPLinkByEmailAndRolesNeedThePermissionsOfTheCaller(t *testing.T) {
 	if r := f.expect(t, 200, f.root, "PUT", base, body); r.body["link_by_email"] != true {
 		t.Fatalf("%s", r.raw)
 	}
-	// With it on, the caller cannot keep it on, but can turn it off.
-	f.expectError(t, 403, "escalation", settings, "PUT", base, body)
+	// Nor can that caller change anything afterwards.
 	delete(body, "link_by_email")
-	f.expect(t, 200, settings, "PUT", base, body)
-
-	// Default roles: the caller has to be allowed to assign each.
-	body["default_roles"] = []string{"operator"}
 	f.expectError(t, 403, "escalation", settings, "PUT", base, body)
+	body["default_roles"] = []string{"operator"}
 	f.expect(t, 200, f.root, "PUT", base, body)
 	body["default_roles"] = []string{"nobody"}
 	f.expectError(t, 400, "invalid_request", f.root, "PUT", base, body)

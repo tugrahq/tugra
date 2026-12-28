@@ -101,7 +101,7 @@ type identityProviderInput struct {
 	Issuer      string   `json:"issuer,omitempty" doc:"generic providers only, required for them: the issuer URL, https, no query, fragment or trailing slash; its /.well-known/openid-configuration is the discovery document, and the iss of every ID token has to equal it. The multi-tenant issuers of Microsoft (common, organizations, consumers) are refused: use https://login.microsoftonline.com/<tenant id>/v2.0. It cannot change while people have identities at the provider" rule:"idp_issuer"`
 	Scopes      []string `json:"scopes,omitempty" doc:"generic providers only: scopes to ask for besides openid, email and profile; at most 10" rule:"idp_scopes" item:"idp_scope"`
 	ButtonLabel string   `json:"button_label,omitempty" doc:"generic providers only: the text of the button of the sign-in page, at most 40 characters; the slug if left out" rule:"idp_button_label"`
-	LinkByEmail bool     `json:"link_by_email,omitempty" doc:"generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way"`
+	LinkByEmail bool     `json:"link_by_email,omitempty" doc:"generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains; a user with a tugra: permission is never linked this way"`
 	EmailTrust  string   `json:"email_trust,omitempty" enum:"claim,allowed_domains" doc:"generic providers only: how an address counts as verified. claim (default): the email_verified claim of the ID token, or xms_edov of Microsoft. allowed_domains: any address of allowed_domains, which then has to be set; for a provider that sends no such claim, and it says that the directory of the provider is authoritative for those domains"`
 
 	MicrosoftTenant string `json:"microsoft_tenant,omitempty" doc:"Microsoft only, required for it: the directory that may sign in: common (any directory and personal accounts), organizations (any directory), consumers (personal accounts) or the id of one directory, in lower case. common and organizations need allowed_domains, because the address of a person of another directory is set by the administrator of that directory. An address of a work account counts as verified only if the token has xms_edov (add it as an optional claim of the application)" rule:"idp_microsoft_tenant"`
@@ -401,7 +401,9 @@ type meBody struct {
 	Type        string   `json:"type" enum:"user,client"`
 	System      bool     `json:"system" doc:"the caller belongs to the system realm and manages every tenant and the instance"`
 	Permissions []string `json:"permissions" doc:"the tugra: permissions the caller holds now, read from the database, not from the token; a system caller holds all of them"`
-	Token       string   `json:"token,omitempty" doc:"the id of the personal access token that the caller used; absent for another credential. The permissions are those that the token names and the user holds now"`
+	// EveryPermission is what the settings that can take over any user ask for.
+	EveryPermission bool   `json:"every_permission" doc:"the caller holds every tugra: permission, which changing the settings of email delivery and of external sign-in sources needs"`
+	Token           string `json:"token,omitempty" doc:"the id of the personal access token that the caller used; absent for another credential. The permissions are those that the token names and the user holds now"`
 }
 
 type auditEventBody struct {

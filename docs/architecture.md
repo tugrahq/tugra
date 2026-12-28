@@ -97,7 +97,7 @@ System credentials are never given to tenant applications or customers.
 | `tugra:users:read` / `write` | users, their metadata, role assignments, sessions, MFA reset |
 | `tugra:roles:read` / `write` | roles and permissions |
 | `tugra:clients:read` / `write` | clients |
-| `tugra:settings:read` / `write` | tenant settings and [SMTP](management-api.md#smtp) |
+| `tugra:settings:read` / `write` | tenant settings; reading and testing email delivery and sign-in sources. Changing those [needs every `tugra:` permission](management-api.md#settings-that-need-every-permission) |
 | `tugra:audit:read` | the audit log |
 | `tugra:scim:read` / `write` | the [SCIM](guides/scim.md) endpoint of the tenant, and nothing else |
 
@@ -106,6 +106,7 @@ Escalation rules:
 - A role that holds a `tugra:` permission you do not hold, before or after the change, cannot be created, changed, deleted, assigned or removed by you.
 - You cannot manage a user or client that holds a `tugra:` permission you do not hold.
 - A client that has access to the management API, or a role that holds a `tugra:` permission, can be changed only by a system administrator or the configuration file. The same holds for a client with `login_url` (see [tokens.md](tokens.md#openid-connect)): it hands the sign-in of its users to another application. Only the configuration file or a system administrator can set, change or remove a `login_url`, and delete or change the secrets of a client that has one. The client named as `login_client` is protected the same way. A tenant administrator can still read both.
+- The settings of SMTP, LDAP and identity providers can be changed only by a caller who holds every `tugra:` permission, or by the configuration file: they can take over any user.
 - Application permissions (without the prefix) can be assigned freely by anyone allowed to manage roles.
 
 ## Management API

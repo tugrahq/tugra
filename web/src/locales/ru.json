@@ -555,6 +555,7 @@
   "samlapps.start_signing_with_the_prepared": "Начать подписывать подготовленным сертификатом",
   "samlapps.warning_expired": "истёк",
   "samlapps.warning_expires_soon": "скоро истечёт",
+  "settings.needs_every_permission": "Для изменения этих настроек нужны все разрешения tugra:.",
   "settings.read_only": "Вы можете просматривать настройки, но не изменять их.",
   "settings.sign_in_providers": "Провайдеры входа",
   "settings.the_file_is_not_a": "Файл не является изображением PNG или JPEG. SVG и другие форматы не принимаются.",

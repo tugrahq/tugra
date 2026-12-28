@@ -63,8 +63,8 @@ func (a *API) routes() []route {
 		{method: "PUT", path: tenant + "/settings", permission: settingsWrite, tag: "Settings", summary: "Replace the settings of a tenant", request: settingsBody{}, response: settingsBody{}, status: ok, audit: "settings.update", handle: putSettings},
 
 		{method: "GET", path: tenant + "/smtp", permission: settingsRead, tag: "SMTP", summary: "Read the SMTP settings of a tenant; system is the server of tenants without their own", response: smtpBody{}, status: ok, handle: getSMTP},
-		{method: "PUT", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Replace the SMTP settings of a tenant", request: smtpInput{}, response: smtpBody{}, status: ok, audit: "smtp.update", handle: putSMTP},
-		{method: "DELETE", path: tenant + "/smtp", permission: settingsWrite, tag: "SMTP", summary: "Remove the SMTP settings of a tenant, so that those of the system apply", status: 204, audit: "smtp.update", handle: deleteSMTP},
+		{method: "PUT", path: tenant + "/smtp", permission: settingsWrite, fullRights: true, tag: "SMTP", summary: "Replace the SMTP settings of a tenant", request: smtpInput{}, response: smtpBody{}, status: ok, audit: "smtp.update", handle: putSMTP},
+		{method: "DELETE", path: tenant + "/smtp", permission: settingsWrite, fullRights: true, tag: "SMTP", summary: "Remove the SMTP settings of a tenant, so that those of the system apply", status: 204, audit: "smtp.update", handle: deleteSMTP},
 		{method: "POST", path: tenant + "/smtp/test", permission: settingsWrite, tag: "SMTP", summary: "Send a test message with the settings that apply to a tenant", request: smtpTestBody{}, status: 204, sends: true, audit: "smtp.test", handle: testSMTP},
 
 		{method: "GET", path: tenant + "/sms", permission: settingsRead, tag: "SMS", summary: "Read the SMS webhook of the installation (system only); 404 without one, which turns phone verification off", response: smsBody{}, status: ok, systemOnly: true, handle: getSMS},
@@ -72,8 +72,8 @@ func (a *API) routes() []route {
 		{method: "DELETE", path: tenant + "/sms", permission: settingsWrite, tag: "SMS", summary: "Remove the SMS webhook of the installation (system only), which turns phone verification off", status: 204, systemOnly: true, audit: "sms.update", handle: deleteSMS},
 		{method: "POST", path: tenant + "/sms/test", permission: settingsWrite, tag: "SMS", summary: "Send a test message to one number through the SMS webhook (system only)", request: smsTestBody{}, status: 204, sends: true, systemOnly: true, audit: "sms.test", handle: testSMS},
 		{method: "GET", path: tenant + "/ldap", permission: settingsRead, tag: "LDAP", summary: "Read the LDAP or Active Directory settings of a tenant; the system realm has none", response: ldapBody{}, status: ok, handle: getLDAP},
-		{method: "PUT", path: tenant + "/ldap", permission: settingsWrite, tag: "LDAP", summary: "Create or replace the LDAP or Active Directory settings of a tenant", request: ldapInput{}, response: ldapBody{}, status: ok, audit: "ldap.update", handle: putLDAP},
-		{method: "DELETE", path: tenant + "/ldap", permission: settingsWrite, tag: "LDAP", summary: "Remove the LDAP settings of a tenant", status: 204, audit: "ldap.update", handle: deleteLDAP},
+		{method: "PUT", path: tenant + "/ldap", permission: settingsWrite, fullRights: true, tag: "LDAP", summary: "Create or replace the LDAP or Active Directory settings of a tenant", request: ldapInput{}, response: ldapBody{}, status: ok, audit: "ldap.update", handle: putLDAP},
+		{method: "DELETE", path: tenant + "/ldap", permission: settingsWrite, fullRights: true, tag: "LDAP", summary: "Remove the LDAP settings of a tenant", status: 204, audit: "ldap.update", handle: deleteLDAP},
 		{method: "POST", path: tenant + "/ldap/test", permission: settingsWrite, tag: "LDAP", summary: "Connect to the LDAP server of a tenant, bind as the service account and, with a login, search for it; never binds as a person", request: ldapTestInput{}, response: ldapTestBody{}, status: ok, audit: "ldap.test", handle: testLDAP},
 
 		{method: "GET", path: tenant + "/saml-clients", permission: clientsRead, tag: "SAML clients", summary: "List the applications that sign in with SAML 2.0 (Tugra is their identity provider); the system realm has none", response: samlClientList{}, status: ok, paged: true, handle: listSAMLClients},
@@ -88,9 +88,9 @@ func (a *API) routes() []route {
 
 		{method: "GET", path: tenant + "/identity-providers", permission: settingsRead, tag: "Identity providers", summary: "List the identity providers (Google, Apple and generic OpenID Connect) that have settings in a tenant; the system realm has none", response: identityProviderList{}, status: ok, handle: listIdentityProviders},
 		{method: "GET", path: tenant + "/identity-providers/{provider}", permission: settingsRead, tag: "Identity providers", summary: "Read the settings of an identity provider of a tenant", response: identityProviderBody{}, status: ok, handle: getIdentityProvider},
-		{method: "PUT", path: tenant + "/identity-providers/{provider}", permission: settingsWrite, tag: "Identity providers", summary: "Create or replace the settings of an identity provider of a tenant", request: identityProviderInput{}, response: identityProviderBody{}, status: ok, audit: "idp.update", handle: putIdentityProvider},
+		{method: "PUT", path: tenant + "/identity-providers/{provider}", permission: settingsWrite, fullRights: true, tag: "Identity providers", summary: "Create or replace the settings of an identity provider of a tenant", request: identityProviderInput{}, response: identityProviderBody{}, status: ok, audit: "idp.update", handle: putIdentityProvider},
 		{method: "POST", path: tenant + "/identity-providers/{provider}/test", permission: settingsWrite, tag: "Identity providers", summary: "Fetch the discovery document and the keys of a generic OpenID Connect provider and say whether they are usable", response: identityProviderTest{}, status: ok, audit: "idp.test", handle: testIdentityProvider},
-		{method: "DELETE", path: tenant + "/identity-providers/{provider}", permission: settingsWrite, tag: "Identity providers", summary: "Remove the settings of an identity provider of a tenant", status: 204, audit: "idp.update", handle: deleteIdentityProvider},
+		{method: "DELETE", path: tenant + "/identity-providers/{provider}", permission: settingsWrite, fullRights: true, tag: "Identity providers", summary: "Remove the settings of an identity provider of a tenant", status: 204, audit: "idp.update", handle: deleteIdentityProvider},
 
 		{method: "GET", path: users, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List users, or search them with q", response: userList{}, status: ok, paged: true, searches: true, handle: listUsers},
 		{method: "POST", path: users, permission: usersWrite, tag: "Users", summary: "Create a user", request: createUserBody{}, response: userBody{}, status: created, audit: "user.create", handle: createUser},
@@ -1189,5 +1189,5 @@ func getMe(c *call) (any, error) {
 	if c.p.Client {
 		kind = "client"
 	}
-	return meBody{Realm: c.p.Realm, Subject: c.p.Subject, Type: kind, System: c.p.System(), Permissions: normalised(held), Token: c.p.Token}, nil
+	return meBody{Realm: c.p.Realm, Subject: c.p.Subject, Type: kind, System: c.p.System(), Permissions: normalised(held), EveryPermission: c.p.MayHandleRole(directory.ManagementPermissions, nil) == nil, Token: c.p.Token}, nil
 }

@@ -10,7 +10,7 @@ This is a way to check a password. It is not single sign-on: there is no redirec
 - The first successful sign-in of a person with no local password creates the user, if the tenant allows it (`allow_sign_up`), and links the directory entry as an [external identity](social-login.md) of type `ldap`. Later sign-ins find the user by that identity. The identity is the **subject attribute** of the entry (`entryUUID` on OpenLDAP, `objectGUID` on Active Directory), never the login or the DN, so a rename in the directory does not change who the person is.
 - Without `allow_sign_up`, only a user who already exists and is linked (or is linked by address, see below) can sign in.
 - A user with a local password keeps signing in with it. The directory is asked only for people who have no local password, or, with `ldap_first`, first for everybody (the local password is then the second chance).
-- The same rules as for the other providers apply to a new identity: it needs an address (`mail_attribute`); an address of a user who exists is linked only if `link_by_email` is on (it needs `allowed_domains`, and the caller who turns it on needs every `tugra:` permission); a user who holds a `tugra:` permission is never linked by address; an invited user is linked and made active.
+- The same rules as for the other providers apply to a new identity: it needs an address (`mail_attribute`); an address of a user who exists is linked only if `link_by_email` is on (it needs `allowed_domains`); a user who holds a `tugra:` permission is never linked by address; an invited user is linked and made active.
 - The second factor, the sessions and the rate limits of the tenant apply as for a local password. A wrong directory password counts as a wrong password for the login and for the address of the caller, and the sign-in of a locked login is refused before the server is asked.
 - Every failure is the same answer as a wrong password: `invalid_credentials`. The reason (not found, more than one entry, a wrong password, the server down) is only a class in a metric, never in the answer.
 
@@ -20,7 +20,7 @@ The directory is asked at one place, `Authenticator` in `internal/signin`, so it
 
 ## Set it up
 
-Panel: **Settings, LDAP**. API: `PUT /api/v1/tenants/{tenant}/ldap` (see the [management API](management-api.md#ldap)). Reading needs `tugra:settings:read`, the rest `tugra:settings:write`.
+Panel: **Settings, LDAP**. API: `PUT /api/v1/tenants/{tenant}/ldap` (see the [management API](management-api.md#ldap)). Reading needs `tugra:settings:read`, testing `tugra:settings:write`, and changing or removing [every `tugra:` permission](management-api.md#settings-that-need-every-permission).
 
 | Field | Meaning |
 |---|---|

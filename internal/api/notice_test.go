@@ -156,3 +156,37 @@ func TestAFailingQueueDoesNotFailTheChange(t *testing.T) {
 		t.Error("the second factor was not reset")
 	}
 }
+
+// A change of the email server or of a sign-in source is told to the
+// administrators of the tenant, and to no other user.
+func TestAdministratorsAreToldOfChangedSourceSettings(t *testing.T) {
+	f, server := noticeFixture(t)
+	seen := 0
+	if err := directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "boss", Permissions: directory.ManagementPermissions}); err != nil {
+		t.Fatal(err)
+	}
+	// A user who may only read the settings is not one of them.
+	if err := directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "looker", Permissions: []string{"tugra:settings:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	for email, role := range map[string]string{"admin@acme.example": "boss", "looker@acme.example": "looker", "user@acme.example": ""} {
+		u, err := directory.CreateUser(ctx, f.pool, "acme", directory.NewUser{Profile: directory.Profile{Email: email}, Password: "correct horse battery"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if role != "" {
+			if err := directory.AssignRole(ctx, f.pool, "acme", u.ID, role); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.expect(t, 200, f.root, "PUT", "/tenants/acme/identity-providers/corp", entra("secret-value"))
+	to, text := notices(t, f, server, &seen)
+	if len(to) != 1 || to[0] != "admin@acme.example" || !strings.Contains(text, "external sign-in source") {
+		t.Errorf("provider: %v %s", to, text)
+	}
+	f.expect(t, 204, f.root, "DELETE", "/tenants/acme/identity-providers/corp", nil)
+	if to, _ := notices(t, f, server, &seen); len(to) != 1 {
+		t.Errorf("removal: %v", to)
+	}
+}

@@ -543,6 +543,7 @@
   "samlapps.start_signing_with_the_prepared": "Start signing with the prepared certificate",
   "samlapps.warning_expired": "expired",
   "samlapps.warning_expires_soon": "expires soon",
+  "settings.needs_every_permission": "Changing these settings needs every tugra: permission.",
   "settings.read_only": "You can read the settings but not change them.",
   "settings.sign_in_providers": "Sign-in providers",
   "settings.the_file_is_not_a": "The file is not a PNG or JPEG image. SVG and other formats are not accepted.",

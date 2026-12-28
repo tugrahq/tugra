@@ -183,6 +183,10 @@ type route struct {
 	// systemOnly refuses callers that were not issued by the system realm, even
 	// if they hold the permission.
 	systemOnly bool
+	// fullRights needs every tugra: permission besides permission: the change
+	// decides where passwords and reset links go or who answers for a sign-in,
+	// so it can take over any user (the escalation rule).
+	fullRights bool
 	// guarded takes the tenant's management lock first, for changes that check
 	// the escalation rules.
 	guarded bool
@@ -258,9 +262,12 @@ func (a *API) serve(rt route) http.HandlerFunc {
 			body any
 			err  error
 		)
-		if rt.systemOnly && !p.System() {
+		switch {
+		case rt.systemOnly && !p.System():
 			err = errSystemRealm
-		} else {
+		case rt.fullRights && p.MayHandleRole(directory.ManagementPermissions, nil) != nil:
+			err = errFullRights
+		default:
 			body, err = rt.handle(c)
 		}
 		if err != nil {
@@ -295,6 +302,16 @@ type systemRealmError struct{}
 func (systemRealmError) Error() string { return "only a system administrator may do this" }
 
 func (systemRealmError) Is(target error) bool { return target == management.ErrSystemOnly }
+
+// errFullRights is the refusal of a change of a route with fullRights. It is an
+// escalation error like the one of the rules for roles.
+var errFullRights error = fullRightsError{}
+
+type fullRightsError struct{}
+
+func (fullRightsError) Error() string { return "changing this setting needs every tugra: permission" }
+
+func (fullRightsError) Is(target error) bool { return target == management.ErrEscalation }
 
 // errCommandLine refuses to reset the second factor of a system administrator,
 // which only the command line of the binary does.
