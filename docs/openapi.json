@@ -2283,7 +2283,7 @@
             "type": "string"
           },
           "default_locale": {
-            "description": "language of the built-in pages, emails and text messages for someone whose browser asks for no language that there is: en or tr; en for a new tenant, and a request that leaves it out keeps the current value",
+            "description": "language of the built-in pages, emails and text messages for someone whose browser asks for no language that there is: a language code that ui_locales_supported of the discovery document lists; en for a new tenant, and a request that leaves it out keeps the current value",
             "nullable": true,
             "type": "string"
           },

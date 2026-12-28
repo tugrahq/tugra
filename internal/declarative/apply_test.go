@@ -1039,7 +1039,7 @@ func TestApplyTheDefaultLanguage(t *testing.T) {
 	file := func(settings string) string {
 		return "version: 1\ntenants:\n  - id: acme\n    settings:\n      " + settings + "\n"
 	}
-	if _, err := declarative.Parse([]byte(file("default_locale: xx")), applyEnv); err == nil || !strings.Contains(err.Error(), "default_locale is one of en, tr") {
+	if _, err := declarative.Parse([]byte(file("default_locale: xx")), applyEnv); err == nil || !strings.Contains(err.Error(), "default_locale is one of "+strings.Join(i18n.Supported(), ", ")) {
 		t.Fatalf("a language without a catalog: %v", err)
 	}
 	mustApply(t, pool, file("default_locale: tr"))

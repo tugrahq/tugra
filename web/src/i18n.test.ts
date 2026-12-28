@@ -39,7 +39,8 @@ test("every key that the panel asks for is in the English catalog, and every key
 
 test("the cookie picks the language, then the browser, else English, and only one that there is", () => {
   expect(pickLocale("a=1; tugra_lang=tr", ["en-US"])).toBe("tr");
-  expect(pickLocale("tugra_lang=xx", ["de-DE", "tr-TR"])).toBe("tr");
+  expect(pickLocale("tugra_lang=xx", ["nl-NL", "tr-TR"])).toBe("tr");
+  expect(pickLocale("", ["pt-BR"])).toBe("pt");
   expect(pickLocale("tugra_lang=__proto__", ["constructor"])).toBe("en");
   expect(pickLocale("", [])).toBe("en");
 });
@@ -49,7 +50,10 @@ test("a text has its values, its plural form and an English fallback, and is nev
   expect(translate("en", "common.minutes", { count: 1 })).toBe("1 minute");
   expect(translate("en", "common.minutes", { count: 2 })).toBe("2 minutes");
   expect(translate("tr", "common.minutes", { count: 2 })).toBe("2 dakika");
-  expect(translate("de", "common.sign_in")).toBe("Sign in");
+  expect(translate("nl", "common.sign_in")).toBe("Sign in");
+  // French and Portuguese have the form "one" for zero, and Spanish, French and Portuguese "many" for a million.
+  expect(translate("fr", "common.days", { count: 0 })).toBe("0 jour");
+  expect(translate("es", "common.days", { count: 1000000 })).toBe("1000000 de días");
   expect(translate("en", "no.such_key")).toBe("");
   expect(translate("en", "signin.sign_in_to", { realm: "{count}" })).toBe("Sign in to {count}");
   expect(tx("providers.intro", {}, { guide: "G" })).toContain("G");

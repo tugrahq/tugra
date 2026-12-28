@@ -28,7 +28,7 @@ import {
   providerOf,
 } from "./providers";
 import { Check, ConfirmButton, Field, Gate, Notice, Pill, Section, useAction, useLoad } from "./ui";
-import { locale, t, tx } from "./i18n";
+import { t, tx, inSentence } from "./i18n";
 
 /** The name of a provider on the screen: Google, Apple, or the label (else the slug) of a generic one. */
 function titleOf(name: string, stored: Provider | null): string {
@@ -351,7 +351,7 @@ function RedirectAddress(props: { name: string; title: string; address: string; 
           {noun} for {title}
         </label>
         <input id={id} className="mono" readOnly autoComplete="off" spellCheck={false} value={props.address} onFocus={(e) => e.currentTarget.select()} />
-        <button type="button" aria-label={t("providers.copy_for", { what: noun.toLocaleLowerCase(locale), title })} onClick={copy}>
+        <button type="button" aria-label={t("providers.copy_for", { what: inSentence(noun), title })} onClick={copy}>
           {t("common.copy")}
         </button>
       </div>

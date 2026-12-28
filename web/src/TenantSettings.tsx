@@ -23,7 +23,7 @@ import {
   type Unit,
 } from "./settings";
 import { ConfirmButton, Field, Gate, Notice, Pill, Section, Select, useAction, useLoad } from "./ui";
-import { locale, t, languages } from "./i18n";
+import { t, languages, inSentence } from "./i18n";
 
 export function TenantSettingsView(props: { ctx: Context; canWrite: boolean }) {
   const { ctx } = props;
@@ -77,7 +77,7 @@ function Editable(props: { title: string; value: ReactNode; editable: boolean; c
       value={props.value}
       actions={
         props.editable && !open ? (
-          <button type="button" aria-label={t("common.edit_named", { name: props.title.toLocaleLowerCase(locale) })} onClick={() => setOpen(true)}>
+          <button type="button" aria-label={t("common.edit_named", { name: inSentence(props.title) })} onClick={() => setOpen(true)}>
             {t("common.edit")}
           </button>
         ) : undefined
@@ -615,7 +615,7 @@ export function SwitchSection(props: Common & SwitchKind) {
         <>
           <PillValue on={value === "on"} word={value} help={props.help[value]} />
           {note !== undefined && <div className="muted">{note}</div>}
-          {settings.locked && <div className="muted">{lockedReason(t("access.what_setting", { name: props.title.toLocaleLowerCase(locale) }))}</div>}
+          {settings.locked && <div className="muted">{lockedReason(t("access.what_setting", { name: inSentence(props.title) }))}</div>}
         </>
       }
     >

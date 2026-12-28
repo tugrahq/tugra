@@ -130,7 +130,7 @@ func TestText(t *testing.T) {
 	}{
 		{"xx", M("common.continue"), "Weiter"},
 		{"xx", M("common.password"), "Password"},
-		{"fr", M("common.password"), "Password"},
+		{"nl", M("common.password"), "Password"},
 		{"tr", M("common.password"), "Parola"},
 		{"en", M("no.such.key"), ""},
 		{"en", nil, ""},
@@ -146,7 +146,7 @@ func TestText(t *testing.T) {
 		}
 	}
 	when := time.Date(2026, 3, 5, 14, 7, 0, 0, time.UTC)
-	for locale, month := range map[string]string{"en": "March", "tr": "Mart"} {
+	for locale, month := range map[string]string{"de": "März", "en": "March", "es": "marzo", "fr": "mars", "pt": "março", "tr": "Mart"} {
 		if got := value(locale, when); !strings.Contains(got, month) || !strings.Contains(got, "14:07") {
 			t.Errorf("%s: %q", locale, got)
 		}
@@ -157,12 +157,15 @@ func TestFromRequest(t *testing.T) {
 	for _, c := range []struct{ query, cookie, header, want string }{
 		{"", "", "", ""},
 		{"", "", "tr-TR,tr;q=0.9,en;q=0.8", "tr"},
-		{"", "", "de,en;q=0.5,tr;q=0.7", "tr"},
+		{"", "", "nl,en;q=0.5,tr;q=0.7", "tr"},
+		{"", "", "pt-BR,pt;q=0.9,en;q=0.8", "pt"},
+		{"", "", "es-419", "es"},
 		{"", "", "tr;q=0", ""},
 		{"", "en", "tr", "en"},
 		{"?ui_locales=tr", "en", "en", "tr"},
-		{"?ui_locales=fr-CA+tr-TR+en", "", "", "tr"},
-		{"?ui_locales=fr", "tr", "", "tr"},
+		{"?ui_locales=nl-BE+tr-TR+en", "", "", "tr"},
+		{"?ui_locales=fr-CA+en", "", "", "fr"},
+		{"?ui_locales=nl", "tr", "", "tr"},
 		{"", "../../x", "tr", "tr"},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/"+c.query, nil)
