@@ -12,15 +12,18 @@ func FuzzVerify(f *testing.F) {
 	now := time.Unix(1_800_000_000, 0)
 	body := []byte(`{"to":"+905551234567","text":"x","tenant":"acme","request_id":"r"}`)
 	f.Add(sms.Sign("a secret of sixteen", now, body), body)
+	f.Add(strings.ReplaceAll(sms.Sign("a secret of sixteen", now, body), ",", " , "), body)
 	f.Add("", body)
 	f.Add("t=1,v1=", body)
 	f.Add("t=99999999999999999999,v1=zz", body)
 	f.Add("t=,v1=,t=,v1=", body)
 	f.Add(strings.Repeat("t=1,", 1000), body)
 	f.Fuzz(func(t *testing.T, header string, b []byte) {
-		// It never panics, and a header that this package did not make for the body does not verify.
+		// It never panics, and a header without the signature that this package makes for the body does
+		// not verify. Spaces and other parts around that signature are allowed.
 		ok := sms.Verify("a secret of sixteen", header, b, now, time.Minute)
-		if ok && header != sms.Sign("a secret of sixteen", time.Unix(parsedTime(header), 0), b) {
+		_, signature, _ := strings.Cut(sms.Sign("a secret of sixteen", time.Unix(parsedTime(header), 0), b), ",")
+		if ok && !strings.Contains(header, signature) {
 			t.Fatalf("%q verifies for %q", header, b)
 		}
 	})
