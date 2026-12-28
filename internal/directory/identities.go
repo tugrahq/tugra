@@ -317,14 +317,24 @@ func mayLinkByEmail(ctx context.Context, q *dbgen.Queries, tenant string, row db
 	if c.Provider == providerGoogle && !googleAuthoritative(email, c.HostedDomain) {
 		return ErrSocialAccountExists
 	}
-	held, err := q.UserPermissions(ctx, dbgen.UserPermissionsParams{TenantID: tenant, UserID: row.ID})
-	if err != nil {
-		return err
+	held, err := holdsManagementPermission(ctx, q, tenant, row.ID)
+	if err == nil && held {
+		err = ErrSocialAccountPrivileged
 	}
-	if slices.ContainsFunc(held, func(p string) bool { return strings.HasPrefix(p, ManagementPrefix) }) {
-		return ErrSocialAccountPrivileged
-	}
-	return nil
+	return err
+}
+
+// HoldsManagementPermission says whether a role of the user carries a
+// permission of Tugra itself. Such a user is not vouched for by anything
+// weaker than their own sign-in: not by an address, not by the login page of an
+// application.
+func HoldsManagementPermission(ctx context.Context, pool *pgxpool.Pool, tenant string, user pgtype.UUID) (bool, error) {
+	return holdsManagementPermission(ctx, dbgen.New(pool), tenant, user)
+}
+
+func holdsManagementPermission(ctx context.Context, q *dbgen.Queries, tenant string, user pgtype.UUID) (bool, error) {
+	held, err := q.UserPermissions(ctx, dbgen.UserPermissionsParams{TenantID: tenant, UserID: user})
+	return slices.ContainsFunc(held, func(p string) bool { return strings.HasPrefix(p, ManagementPrefix) }), err
 }
 
 // googleAuthoritative says whether Google runs the mail of an address, so that

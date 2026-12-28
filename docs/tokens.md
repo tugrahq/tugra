@@ -236,6 +236,8 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -H 'Content-Type: application/json' \
 
 Errors are `invalid_client` (401), `not_found` (404: the challenge is unknown, expired, answered, or belongs to another `login_client`), `invalid_request`, `invalid_subject` and `login_required` (400), `too_many_attempts` (429) and `server_error` (500). A refused call does not use the challenge up.
 
+**Administrators.** A login application cannot sign in a user who holds any `tugra:` permission through a role: `accept` answers `invalid_subject`, and if the permission is granted after the accept, the browser gets `access_denied` and no session. Such a user signs in on Tugra's own pages: through a client that has no `login_url`, which starts a single sign-on session that then serves the clients of the application too. A request with `prompt=login` or `max_age` to a client with `login_url` goes to the application again, so an administrator cannot complete it there (with [`idp_hint`](social-login.md) the person goes to the provider instead).
+
 Send the browser to `redirect_to` within 2 minutes. It points to `<issuer>/login/complete`. Tugra checks the cookie, so only the browser that started the sign-in can finish it. A browser without the cookie gets an error page and uses nothing up. Then Tugra checks the authorization request against the client again (an answer of an application that is no longer the usable `login_client` gets `access_denied`), starts the single sign-on session as the built-in page does, ends the session that the browser had, and sends the browser back to the application with a code. Other clients of the tenant are then signed in without a new visit to your application.
 
 Your application checks the password, so its own rate limits and lockout protect it.
@@ -698,7 +700,7 @@ The settings for OpenID Connect need the `authorization_code` grant. Their rules
 - Scopes are `openid`, `profile`, `email` and `offline_access`. A list needs `openid`, and `offline_access` needs the `refresh_token` grant. A client with no scopes can request none.
 - A public client always needs PKCE. The management API shows it as `pkce_required`.
 - `login_url` is checked like a redirect URI. It comes with `login_client`, a confidential client of the same tenant that is not the client itself. A client that is some other client's `login_client` cannot be deleted or made public.
-- The secret of a `login_client` answers for who signed in. So while a client names it, only a system administrator or the configuration file can change it: its settings, secrets and roles.
+- The secret of a `login_client` answers for who signed in, except for [users with a `tugra:` permission](#custom-login-page). So while a client names it, only a system administrator or the configuration file can change it: its settings, secrets and roles.
 - Naming an existing client as `login_client` trusts everyone who holds one of its secrets. Use a client made for this, or replace its secrets first. The same applies after upgrading from 0.7.3 or earlier: there a tenant administrator could add a secret to a `login_client`, so replace the secrets of each one.
 - The configuration file locks a client only if the file defines it. Define the `login_client` there too, so that the file also sets its secrets.
 - Only a system administrator or the configuration file can set, change or remove `login_url`. A client of the system realm has none of these settings.

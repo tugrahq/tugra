@@ -248,6 +248,16 @@ func (e *AuthorizeEndpoint) AcceptLogin(w http.ResponseWriter, r *http.Request, 
 		apiFail(w, http.StatusBadRequest, "invalid_subject", "the subject is not an active user of the tenant, or not the one the application asked for")
 		return
 	}
+	privileged, err := directory.HoldsManagementPermission(r.Context(), e.o.Pool, tenant, user.ID)
+	if err != nil {
+		e.apiError(w, "cannot read the permissions of the user", tenant, err)
+		return
+	}
+	if privileged {
+		e.recordLogin(r, tenant, "login_challenge.accept", audit.Failure, c, audit.Target{Type: "user", ID: user.Subject()}, "privileged_subject")
+		apiFail(w, http.StatusBadRequest, "invalid_subject", "the subject holds permissions of Tugra and has to sign in on the pages of Tugra")
+		return
+	}
 	pending := c.login
 	pending.UserID, pending.AuthTime, pending.Context = user.Subject(), authTime, loginContext
 	pending.Epoch = user.SessionEpoch
@@ -563,7 +573,9 @@ func (e *AuthorizeEndpoint) signedIn(w http.ResponseWriter, r *http.Request, ten
 }
 
 // stillTrusted reports whether the application that accepted a challenge is
-// still the one that signs in the users of the client.
+// still the one that signs in the users of the client, and the user is still one
+// that an application may sign in: a permission of Tugra may have been granted
+// since the accept.
 func (e *AuthorizeEndpoint) stillTrusted(ctx context.Context, tenant string, p pendingLogin) (bool, error) {
 	client, err := directory.GetClient(ctx, e.o.Pool, tenant, p.ClientID)
 	if err != nil || client.LoginURL == "" || client.LoginClient != p.LoginClient {
@@ -573,7 +585,15 @@ func (e *AuthorizeEndpoint) stillTrusted(ctx context.Context, tenant string, p p
 	if err != nil {
 		return false, ignoreNotFound(err)
 	}
-	return !loginClient.Public && !loginClient.Disabled, nil
+	if loginClient.Public || loginClient.Disabled {
+		return false, nil
+	}
+	var user pgtype.UUID
+	if err := user.Scan(p.UserID); err != nil {
+		return false, err
+	}
+	privileged, err := directory.HoldsManagementPermission(ctx, e.o.Pool, tenant, user)
+	return err == nil && !privileged, err
 }
 
 func ignoreNotFound(err error) error {
