@@ -58,7 +58,7 @@ If the fuzzer finds an input, it saves it under `testdata/fuzz` next to the test
 SQL lives in `internal/db/queries` and the Go code in `internal/db/dbgen` is generated from it; do not edit it. After changing a query or a migration, regenerate and commit the result:
 
 ```bash
-docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.31.1 generate
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.32.0 generate
 ```
 
 ## Checks and dependency updates
