@@ -47,6 +47,11 @@ const SAMLMetadataPath = "/saml"
 // wish on where the provider can honour it.
 const ReauthParam = "reauth"
 
+// ReauthMaxAgeParam names, next to ReauthParam, the max_age in seconds of a
+// request that did not also ask for prompt=login: a sign-in at a provider may
+// be that old.
+const ReauthMaxAgeParam = "reauth_max_age"
+
 const maxForm = 16 << 10
 
 // Completed is what the page hands over after a sign-in.

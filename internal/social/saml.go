@@ -84,7 +84,7 @@ func acsURL(issuerURL, provider string) string {
 
 // startSAML sends the browser to the identity provider with an authentication
 // request. f has the flow; for a flow in link mode there is no sign-in request.
-func (e *Endpoint) startSAML(w http.ResponseWriter, r *http.Request, f flow, cfg idpstore.Config, reauth bool) {
+func (e *Endpoint) startSAML(w http.ResponseWriter, r *http.Request, f flow, cfg idpstore.Config, reauth bool, notBefore int64) {
 	cfg, err := e.o.Store.RefreshSAML(r.Context(), f.tenant, cfg)
 	if err != nil {
 		e.o.Logger.Warn("cannot refresh the metadata of an identity provider", "provider", logsafe.Clean(f.provider), "class", metadataClass(err))
@@ -100,7 +100,7 @@ func (e *Endpoint) startSAML(w http.ResponseWriter, r *http.Request, f flow, cfg
 	if err == nil {
 		var data []byte
 		data, err = json.Marshal(stateData{
-			Provider: f.provider, Origin: f.origin, Sealed: sealed, Cookie: cookieID, Binding: hashOf(cookie), Link: f.link, SAML: true,
+			Provider: f.provider, Origin: f.origin, Sealed: sealed, Cookie: cookieID, Binding: hashOf(cookie), Link: f.link, SAML: true, NotBefore: notBefore,
 		})
 		if err == nil {
 			state, err = e.o.Tokens.Issue(r.Context(), onetime.Params{Tenant: f.tenant, Purpose: PurposeState, Subject: f.provider, TTL: stateTTL, Data: data})
@@ -221,7 +221,7 @@ func (e *Endpoint) ACS(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	}
 	// A SAML response has no email_verified: the address is verified only if the
 	// administrator vouches for its domain (email_trust), which conclude applies.
-	claims := idp.Claims{Subject: who.Subject, Name: idp.CleanName(who.Name), Expires: assertion.ExpiresAt}
+	claims := idp.Claims{Subject: who.Subject, Name: idp.CleanName(who.Name), AuthTime: assertion.AuthnInstant, Expires: assertion.ExpiresAt}
 	if who.Email != "" {
 		claims.Email = identity.Normalize(who.Email)
 	}
@@ -229,7 +229,7 @@ func (e *Endpoint) ACS(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		e.linkTicket(w, r, f, data, claims, cfg.Issuer)
 		return
 	}
-	e.conclude(w, r, f, cfg, data, inside, claims)
+	e.conclude(w, r, f, cfg, data, inside, claims, true)
 }
 
 // refuseState ends a request whose state is missing, used, expired or not the

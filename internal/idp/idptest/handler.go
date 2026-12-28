@@ -23,7 +23,10 @@ type code struct {
 	user                                           User
 	// tenant is the directory in the path of the Microsoft endpoints.
 	tenant string
-	used   bool
+	// authTime: the request had max_age, so the token says when the person
+	// signed in.
+	authTime bool
+	used     bool
 	// aud and azp replace the audience and the authorized party of the token
 	// (native tokens).
 	aud string
@@ -125,7 +128,7 @@ func (f *Fake) auth(w http.ResponseWriter, r *http.Request, provider string) {
 	}
 	f.mu.Lock()
 	u := f.userFor(provider, q.Get("redirect_uri"))
-	c := &code{provider: provider, clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), nonce: q.Get("nonce"), user: u, tenant: r.PathValue("tenant")}
+	c := &code{provider: provider, clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), nonce: q.Get("nonce"), user: u, tenant: r.PathValue("tenant"), authTime: q.Get("max_age") != ""}
 	if q.Get("code_challenge") != "" {
 		if q.Get("code_challenge_method") != "S256" {
 			f.mu.Unlock()

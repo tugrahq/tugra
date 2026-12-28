@@ -55,6 +55,7 @@ func NewGitHub(ep Endpoints, client *http.Client, opts ...Option) Provider {
 
 func (g *github) Name() string         { return "github" }
 func (g *github) ResponseMode() string { return "query" }
+func (g *github) ProvesAuthTime() bool { return false }
 
 func (g *github) AuthURL(a AuthParams) string {
 	q := url.Values{

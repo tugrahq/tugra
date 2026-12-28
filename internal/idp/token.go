@@ -38,7 +38,7 @@ func invalid(format string, a ...any) error {
 type rawClaims struct {
 	iss, sub, azp, nonce, email, name, hd, tid string
 	aud                                        []string
-	exp, iat, nbf                              time.Time
+	exp, iat, nbf, authTime                    time.Time
 	emailVerified, privateEmail                bool
 	// verifiedSet says that the token has an email_verified claim, true or not.
 	// xmsEdov is the claim of Microsoft Entra ID: the domain of the address is
@@ -113,6 +113,13 @@ func decodeClaims(payload []byte) (rawClaims, error) {
 				return rawClaims{}, invalid("claim %s is not a date", name)
 			}
 			*dst = t
+		}
+	}
+	// An auth_time that cannot be read is like none: it is not a reason to
+	// refuse a sign-in that did not ask for a fresh one.
+	if raw, ok := fields["auth_time"]; ok && !isNull(raw) {
+		if t, err := numericDate(raw); err == nil {
+			c.authTime = t
 		}
 	}
 	c.emailVerified = truthy(fields["email_verified"])
@@ -223,7 +230,7 @@ func validSubject(s string) bool {
 
 // claims turns checked raw claims into the claims of the layer.
 func (c rawClaims) claims() Claims {
-	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail, Expires: c.exp,
+	out := Claims{Subject: c.sub, Name: cleanName(c.name), EmailVerified: c.emailVerified, PrivateEmail: c.privateEmail, AuthTime: c.authTime, Expires: c.exp,
 		HostedDomain: strings.ToLower(strings.TrimSpace(c.hd))}
 	if strings.TrimSpace(c.email) != "" {
 		out.Email = identity.Normalize(c.email)

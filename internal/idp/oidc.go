@@ -109,8 +109,7 @@ func (o *OIDC) Provider(ctx context.Context, slug, issuer string, scopes []strin
 		ver:   &verifier{keys: e.keys, issuers: []string{issuer}, now: o.now, algs: oidcKeys.algs, microsoft: true},
 	}
 	p.clientAuth = clientAuthMethod(d.AuthMethod)
-	// prompt=login is the standard way to ask the person to sign in again.
-	p.reauth = url.Values{"prompt": {"login"}}
+	p.reauth, p.provesAuthTime = freshSignIn(), true
 	return p, nil
 }
 

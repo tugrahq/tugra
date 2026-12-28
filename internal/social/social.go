@@ -86,6 +86,7 @@ const (
 	reasonAssertion   = "assertion_invalid"
 	reasonReplay      = "assertion_replayed"
 	reasonRate        = "rate_limited"
+	reasonNotFresh    = "sign_in_not_fresh"
 	reasonMFA         = "mfa_failed"
 	reasonOther       = "other"
 )
@@ -155,6 +156,10 @@ type stateData struct {
 	// SAML is set when a SAML start made the state, so that it is used at the
 	// assertion consumer service and nowhere else.
 	SAML bool `json:"saml,omitempty"`
+	// NotBefore is set when the request asked for a fresh sign-in: the oldest
+	// time, in seconds since 1970, that the provider may say the person signed
+	// in at.
+	NotBefore int64 `json:"not_before,omitempty"`
 }
 
 // secrets is what is sealed in the state.
@@ -182,6 +187,9 @@ type ticketData struct {
 	Claims []byte   `json:"claims,omitempty"`
 	// SAML says that the provider is a SAML provider (the label of the metric).
 	SAML bool `json:"saml,omitempty"`
+	// AuthTime is when the provider says the person signed in, in seconds since
+	// 1970, for a request that asked for a fresh sign-in.
+	AuthTime int64 `json:"auth_time,omitempty"`
 }
 
 // passage is the payload of the second step.
@@ -252,12 +260,17 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	}
 	stored, _ := url.ParseQuery(string(pending.Data))
 	reauth := stored.Get(login.ReauthParam) == "1"
+	var notBefore int64
+	if reauth {
+		maxAge, _ := strconv.ParseInt(stored.Get(login.ReauthMaxAgeParam), 10, 64) // zero if absent
+		notBefore = time.Now().Unix() - maxAge
+	}
 	cfg, ok := e.lookup(w, r, tenant, provider)
 	if !ok {
 		return
 	}
 	if cfg.SAML != nil {
-		e.startSAML(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: origin, request: id, saml: true}, cfg, reauth)
+		e.startSAML(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: origin, request: id, saml: true}, cfg, reauth, notBefore)
 		return
 	}
 	prov, fail := e.build(r, provider, cfg)
@@ -270,7 +283,7 @@ func (e *Endpoint) Start(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	sealed, err := e.seal(tenant, "social_state", secrets{Request: id, Verifier: verifier})
 	var data []byte
 	if err == nil {
-		data, err = json.Marshal(stateData{Provider: provider, Origin: origin, Nonce: nonce, Sealed: sealed, Cookie: cookieID, Binding: hashOf(cookie)})
+		data, err = json.Marshal(stateData{Provider: provider, Origin: origin, Nonce: nonce, Sealed: sealed, Cookie: cookieID, Binding: hashOf(cookie), NotBefore: notBefore})
 	}
 	var state string
 	if err == nil {

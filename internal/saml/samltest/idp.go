@@ -113,6 +113,8 @@ type Options struct {
 	// Now is the time of the response; the validity of the assertion is
 	// counted from it.
 	Now time.Time
+	// AuthnInstant is when the person signed in at the provider, Now if zero.
+	AuthnInstant time.Time
 	// ACS is the destination and the recipient. Audience is the entity id of
 	// the service provider. InResponseTo is the id of the request.
 	ACS, Audience, InResponseTo string
@@ -145,6 +147,9 @@ type Options struct {
 func (o Options) defaults(i *IdP) Options {
 	if o.Now.IsZero() {
 		o.Now = time.Now()
+	}
+	if o.AuthnInstant.IsZero() {
+		o.AuthnInstant = o.Now
 	}
 	if o.Issuer == "" {
 		o.Issuer = i.EntityID
@@ -226,7 +231,7 @@ func (i *IdP) AssertionXML(o Options) string {
 		`<saml:AttributeStatement>%s</saml:AttributeStatement></saml:Assertion>`,
 		NSAssertion, esc(o.AssertionID), stamp(o.Now), esc(o.Issuer), esc(o.Format), esc(o.NameID),
 		in, stamp(o.Now.Add(o.After)), esc(o.Recipient),
-		stamp(o.Now.Add(-o.Before)), stamp(o.Now.Add(o.After)), aud, stamp(o.Now), attrs.String())
+		stamp(o.Now.Add(-o.Before)), stamp(o.Now.Add(o.After)), aud, stamp(o.AuthnInstant), attrs.String())
 }
 
 // ResponseXML wraps the given assertion XML (possibly empty) in a response, not signed.
