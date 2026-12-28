@@ -219,6 +219,8 @@
   "notice.mfa_removed.text": "您的账户已移除第二重验证。",
   "notice.mfa_reset.subject": "您的第二重验证已重置",
   "notice.mfa_reset.text": "管理员重置了您的第二重验证。下次登录时可以重新设置。",
+  "notice.mfa_wrong_codes.subject": "第二验证因素的验证码多次错误",
+  "notice.mfa_wrong_codes.text": "有人为您账户的第二验证因素多次输入了错误的验证码。如果不是您本人操作，您的密码可能已被他人知晓。",
   "notice.not_you": "如果这不是您本人的操作，请在仍能登录时更改密码，并联系管理员。",
   "notice.passkey_added.subject": "您的账户已添加通行密钥",
   "notice.passkey_added.text": "您的账户已添加通行密钥。",
