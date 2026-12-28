@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/tugrahq/tugra/compare/v1.4.1...v1.5.0) (2026-12-28)
+
+
+### Features
+
+* ask users for consent to clients that require it ([#425](https://github.com/tugrahq/tugra/issues/425)) ([5e3d8f2](https://github.com/tugrahq/tugra/commit/5e3d8f26286154aff8ab99d96098bd02592fa41d))
+
 ## [1.4.1](https://github.com/tugrahq/tugra/compare/v1.4.0...v1.4.1) (2026-12-28)
 
 
