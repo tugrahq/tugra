@@ -101,7 +101,7 @@ func NewFake() *Fake {
 		appleKey: k, defects: map[Defect]bool{}, seen: map[string]bool{}, codes: map[string]*code{},
 		counts: map[string]int{}, maxAge: 3600,
 		users: map[string]User{
-			"google":    {Subject: "google-sub-1", Email: "person@example.com", Name: "Pat Person", EmailVerified: true},
+			"google":    {Subject: "google-sub-1", Email: "person@example.com", Name: "Pat Person", EmailVerified: true, HostedDomain: "example.com"},
 			"apple":     {Subject: "apple-sub-1", Email: "person@example.com", EmailVerified: true},
 			"microsoft": {Subject: "microsoft-sub-1", Email: "person@example.com", Name: "Pat Person", XmsEdov: true},
 			"github":    {Subject: "4242", Email: "person@example.com", Name: "Pat Person", EmailVerified: true, Login: "patperson"},

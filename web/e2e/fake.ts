@@ -16,6 +16,8 @@ export interface Person {
   EmailVerified: boolean;
   /** Apple only: the address is a relay address. */
   PrivateEmail?: boolean;
+  /** Google only: the hd claim, the Workspace domain of the account. */
+  HostedDomain?: string;
 }
 
 /** What the fake accepts as the credentials of the application at the provider. */

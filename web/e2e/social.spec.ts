@@ -22,6 +22,8 @@ const people = (tag: string, provider: "google" | "apple", extra: Partial<Person
   Email: `${tag}-${suffix}@social.test`,
   Name: "",
   EmailVerified: true,
+  // A Workspace account: Google links by address only where it runs the mail.
+  ...(provider === "google" ? { HostedDomain: "social.test" } : {}),
   ...extra,
 });
 

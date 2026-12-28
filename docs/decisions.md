@@ -355,10 +355,17 @@ Tugra becomes the OpenID Connect relying party of Google and of Apple, for each 
 ### Decisions of the owner (fixed)
 
 - An email address is unique per user in a tenant (already true: `UNIQUE (tenant_id, email)`).
-- A social sign-in is **linked automatically** to the existing user with the same email address. There is no "sign in with your password first" step.
+- A social sign-in is **linked automatically** to the existing user with the same email address. There is no "sign in with your password first" step. Two exceptions, added later (issue 428): a user who holds a `tugra:` permission, and a Google address that is neither `@gmail.com` nor of a Workspace account (`hd`), see [Linking exceptions](#linking-exceptions).
 - The first sign-in of a person may be a social one. Tugra then creates the user (if the provider allows sign-up, see [Sign-up](#sign-up-and-the-default-of-allow_sign_up)).
 - The "hide my email" address of Apple is a different address. It matches nobody, so it makes a separate account. This is accepted and is documented, nothing is done about it.
 - Applications start the flow from `/authorize`, with their own screen. Buttons on the built-in page come in addition.
+
+### Linking exceptions
+
+Two rules apply to the link by address of every sign-in, in `directory.mayLinkByEmail`:
+
+- A user who holds a `tugra:` permission through a role is never linked by address, by any provider (`account_privileged`). An address proves too little for an account that administers others.
+- Google links only where it is the authority for the address: `@gmail.com`, or a Workspace account (`hd` claim), as [Google advises](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token). Otherwise the answer is `account_exists`. Sign-up and known identities are not affected.
 
 ### Decisions added by this design
 
@@ -886,7 +893,7 @@ A tenant administrator who may only write identity providers could point a gener
 - `link_by_email: true` needs `allowed_domains` to be set. The API and the file refuse the combination without it.
 - Changing any setting of SMTP, LDAP or an identity provider, `link_by_email` among them, needs the caller to hold every `tugra:` permission (the escalation rule: these settings can take over any user, so they are for a caller who could be any user). The configuration file is the operator and is exempt. The administrators of the tenant are told of a change by a security notice.
 - Linked identities stay when a source is changed to another server or certificate. Binding them to either would break sign-in at a routine server move or certificate rotation, and only a caller who could be any user can make the change.
-- Whatever the setting, a user who holds any `tugra:` permission through a role is never linked by address through a generic provider (`account_privileged`). Such a user can link an identity on the account page.
+- Whatever the setting, a user who holds any `tugra:` permission through a role is never linked by address (`account_privileged`), see [Linking exceptions](#linking-exceptions). Such a user can link an identity on the account page.
 - Sign-up and a known identity are not affected: a known `(provider, subject)` signs its user in as for Google.
 
 ### Issuer swap

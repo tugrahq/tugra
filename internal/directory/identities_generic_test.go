@@ -2,6 +2,7 @@ package directory
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -71,7 +72,7 @@ func TestGenericProviderLinksByAddressOnlyWhenSet(t *testing.T) {
 
 	// Google and Apple are as they were: they link by address without a setting.
 	grace := f.user("grace@example.com", stateActive, true)
-	res, err = ResolveSocialPolicy(ctx, f.pool, "acme", SocialClaims{Provider: "google", Subject: "g-1", Email: "grace@example.com", EmailVerified: true}, SocialPolicy{})
+	res, err = ResolveSocialPolicy(ctx, f.pool, "acme", SocialClaims{Provider: "google", Subject: "g-1", Email: "grace@example.com", EmailVerified: true, HostedDomain: "example.com"}, SocialPolicy{})
 	if err != nil || res.Outcome != OutcomeLinked || res.User.ID != grace.ID {
 		t.Fatalf("google: %+v, %v", res, err)
 	}
@@ -134,6 +135,67 @@ func TestGenericProviderNeverLinksAPrivilegedUserByAddress(t *testing.T) {
 	res, err := ResolveSocialPolicy(ctx, f.pool, "acme", genericClaims("whatever@example.com"), SocialPolicy{})
 	if err != nil || res.Outcome != OutcomeSignedIn || res.User.ID != admin.ID {
 		t.Fatalf("a known identity of a privileged user: %+v, %v", res, err)
+	}
+}
+
+// The rule for a user who holds a permission of Tugra is the same for the
+// fixed providers, in every state of the account.
+func TestFixedProvidersNeverLinkAPrivilegedUserByAddress(t *testing.T) {
+	f := newSocial(t)
+	if err := CreateRole(ctx, f.pool, "acme", Role{ID: "operator", Name: "Operator", Permissions: []string{"tugra:users:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	states := []struct {
+		state    string
+		verified bool
+	}{{stateActive, true}, {stateActive, false}, {stateInvited, false}}
+	for i, provider := range []string{"google", "apple", "microsoft", "github"} {
+		for j, st := range states {
+			email := fmt.Sprintf("admin%d-%d@gmail.com", i, j)
+			admin := f.user(email, st.state, st.verified)
+			if err := AssignRole(ctx, f.pool, "acme", admin.ID, "operator"); err != nil {
+				t.Fatal(err)
+			}
+			c := SocialClaims{Provider: provider, Subject: email, Email: email, EmailVerified: true}
+			if _, err := ResolveSocialPolicy(ctx, f.pool, "acme", c, SocialPolicy{AllowSignUp: true, LinkByEmail: true}); !errors.Is(err, ErrSocialAccountPrivileged) {
+				t.Errorf("%s, %+v: %v, want ErrSocialAccountPrivileged", provider, st, err)
+			}
+		}
+	}
+	if n := f.count("SELECT count(*) FROM user_identities"); n != 0 {
+		t.Errorf("%d identities", n)
+	}
+}
+
+// Google is authoritative for an address only for gmail.com and for a
+// Workspace account (the hd claim). Another address is not linked to a user
+// that exists; it can still create one.
+func TestGoogleLinksByAddressOnlyWhereItIsAuthoritative(t *testing.T) {
+	f := newSocial(t)
+	tests := []struct {
+		email, hd string
+		links     bool
+	}{
+		{"ada@gmail.com", "", true},
+		{"ada@corp.example", "corp.example", true},
+		{"ada@alias.example", "corp.example", true},
+		{"ada@other.example", "", false},
+		{"ada@notgmail.com", "", false},
+		{"ada@gmail.com.example", "", false},
+	}
+	for _, tt := range tests {
+		u := f.user(tt.email, stateActive, true)
+		res, err := ResolveSocialPolicy(ctx, f.pool, "acme", SocialClaims{Provider: "google", Subject: tt.email, Email: tt.email, EmailVerified: true, HostedDomain: tt.hd}, SocialPolicy{AllowSignUp: true})
+		if tt.links && (err != nil || res.Outcome != OutcomeLinked || res.User.ID != u.ID) {
+			t.Errorf("%s hd=%q: %+v, %v, want a link", tt.email, tt.hd, res, err)
+		}
+		if !tt.links && !errors.Is(err, ErrSocialAccountExists) {
+			t.Errorf("%s hd=%q: %v, want ErrSocialAccountExists", tt.email, tt.hd, err)
+		}
+	}
+	res, err := ResolveSocialPolicy(ctx, f.pool, "acme", SocialClaims{Provider: "google", Subject: "new", Email: "new@other.example", EmailVerified: true}, SocialPolicy{AllowSignUp: true})
+	if err != nil || res.Outcome != OutcomeCreated {
+		t.Errorf("sign-up with a third-party address: %+v, %v", res, err)
 	}
 }
 

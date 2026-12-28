@@ -199,7 +199,7 @@ func (e *Endpoint) conclude(w http.ResponseWriter, r *http.Request, f flow, cfg 
 	}
 	result, err := directory.ResolveSocialPolicy(r.Context(), e.o.Pool, tenant, directory.SocialClaims{
 		Provider: name, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
-		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail, Issuer: cfg.Issuer,
+		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail, Issuer: cfg.Issuer, HostedDomain: claims.HostedDomain,
 	}, directory.SocialPolicy{AllowSignUp: cfg.AllowSignUp, DefaultRoles: cfg.DefaultRoles, LinkByEmail: cfg.LinkByEmail})
 	if err != nil {
 		e.end(w, r, f, resolveFailure(err))

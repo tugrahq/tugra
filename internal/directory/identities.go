@@ -91,10 +91,11 @@ var (
 	ErrSocialSignUpDisabled = errors.New("sign-up with the provider is not allowed")
 	// ErrSocialUserNotUsable reports a sign-in of a user who cannot sign in: suspended or deleted.
 	ErrSocialUserNotUsable = errors.New("the user cannot sign in")
-	// ErrSocialAccountExists reports a sign-in of a person at a generic provider
-	// whose verified address belongs to a user already, where the provider may not
-	// link by address. The person links the account on the account page.
-	ErrSocialAccountExists = errors.New("an account with this address exists and the provider may not link to it")
+	// ErrSocialAccountExists reports a sign-in of a person whose verified address
+	// belongs to a user already, where it is not linked by address: a generic
+	// provider that may not, or an address that Google is not the authority for.
+	// The person links the account on the account page.
+	ErrSocialAccountExists = errors.New("an account with this address exists and is not linked by address")
 	// ErrSocialAccountPrivileged reports the same for a user who holds a
 	// permission of Tugra itself: such a user is never linked by address.
 	ErrSocialAccountPrivileged = errors.New("the account holds permissions of Tugra and is not linked by address")
@@ -128,6 +129,9 @@ type SocialClaims struct {
 	EmailVerified bool
 	// PrivateEmail says that Email is an Apple relay address. It decides nothing.
 	PrivateEmail bool
+	// HostedDomain is the hd claim of Google, empty for a consumer account and
+	// for the other providers.
+	HostedDomain string
 }
 
 // SocialResult says who signs in and what happened for it, for the audit event.
@@ -164,7 +168,9 @@ type Identity struct {
 //     address at the provider is now. A user who is not active is refused,
 //     except a deleted one: its identity is removed and the person is new.
 //  2. A new identity needs an address that the provider verified.
-//  3. A user with that address: suspended is refused; invited becomes active;
+//  3. A user with that address who holds a permission of Tugra is refused, and
+//     so is a Google address that Google is not the authority for (not
+//     gmail.com and no hd). Otherwise: suspended is refused; invited becomes active;
 //     active with a verified address is linked; active with an unverified
 //     address is linked and cleaned up (password, sessions, second factors,
 //     enrolment codes and unused tokens are gone, the address is verified).
@@ -183,8 +189,8 @@ func ResolveSocial(ctx context.Context, pool *pgxpool.Pool, tenant string, c Soc
 type SocialPolicy struct {
 	AllowSignUp bool
 	// LinkByEmail lets a generic provider link a new identity to the existing
-	// user that has the verified address. The fixed providers always do. A user who
-	// holds a permission of Tugra is never linked this way.
+	// user that has the verified address. The fixed providers need no setting. A
+	// user who holds a permission of Tugra is never linked this way, by any provider.
 	LinkByEmail bool
 	// DefaultRoles are given to a user that this sign-in creates, in the same
 	// transaction, and to nobody else. A role that does not exist any more is
@@ -272,10 +278,8 @@ func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialCl
 	row, err := q.UserByEmailForUpdate(ctx, dbgen.UserByEmailForUpdateParams{TenantID: tenant, Email: text(email)})
 	switch {
 	case err == nil:
-		if isGeneric(c.Provider) {
-			if err := mayLinkByEmail(ctx, q, tenant, row, policy); err != nil {
-				return SocialResult{}, err
-			}
+		if err := mayLinkByEmail(ctx, q, tenant, row, c, email, policy); err != nil {
+			return SocialResult{}, err
 		}
 		return linkExisting(ctx, q, tenant, row, c, email)
 	case !errors.Is(err, pgx.ErrNoRows):
@@ -301,12 +305,16 @@ func resolveNew(ctx context.Context, q *dbgen.Queries, tenant string, c SocialCl
 	return SocialResult{User: user, IdentityID: id, Outcome: OutcomeCreated, How: HowSignUp}, err
 }
 
-// mayLinkByEmail applies the account takeover rule of the generic provider: it
-// links by address only if its settings say so, and never to a user who holds a
-// permission of Tugra itself, because the administrator of a tenant can point a
-// generic provider at a server that says anything about any address. row is locked.
-func mayLinkByEmail(ctx context.Context, q *dbgen.Queries, tenant string, row dbgen.User, policy SocialPolicy) error {
-	if !policy.LinkByEmail {
+// mayLinkByEmail says whether a new identity may be linked to the user that has
+// its address. No provider links to a user who holds a permission of Tugra
+// itself: an address does not prove that much. A generic provider links only if
+// its settings say so, because the administrator of a tenant can point it at a
+// server that says anything about any address. row is locked.
+func mayLinkByEmail(ctx context.Context, q *dbgen.Queries, tenant string, row dbgen.User, c SocialClaims, email string, policy SocialPolicy) error {
+	if isGeneric(c.Provider) && !policy.LinkByEmail {
+		return ErrSocialAccountExists
+	}
+	if c.Provider == providerGoogle && !googleAuthoritative(email, c.HostedDomain) {
 		return ErrSocialAccountExists
 	}
 	held, err := q.UserPermissions(ctx, dbgen.UserPermissionsParams{TenantID: tenant, UserID: row.ID})
@@ -317,6 +325,15 @@ func mayLinkByEmail(ctx context.Context, q *dbgen.Queries, tenant string, row db
 		return ErrSocialAccountPrivileged
 	}
 	return nil
+}
+
+// googleAuthoritative says whether Google runs the mail of an address, so that
+// its holder is the account: a Gmail address, or a Google Workspace account,
+// which has the hd claim. For any other address Google checked the owner once,
+// when the account was made. See "Verify the Google ID token on your server
+// side" in the documentation of Google Identity.
+func googleAuthoritative(email, hostedDomain string) bool {
+	return hostedDomain != "" || strings.HasSuffix(email, "@gmail.com")
 }
 
 // errIdentityOfDeleted says that the identity belongs to a deleted user. The

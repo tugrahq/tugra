@@ -72,10 +72,15 @@ Tugra decides who the person is when the provider's answer arrives. The rules ar
 
 1. **A person who signed in before** is found by the subject of the provider (`sub`), never by the email address. If the address changed at the provider, nothing changes here. A user who is suspended cannot sign in. The identity of a deleted user is removed, see below.
 2. **A new person needs a verified address.** If the provider gives no email address, or says it is not verified, the sign-in is refused and nothing is created or linked.
-3. **A user with that address exists.** The account of the person at the provider is linked to it, with no password step. The user keeps their roles, password and everything else.
+3. **A user with that address exists.** The account of the person at the provider is linked to it, with no password step, except in the two cases below. The user keeps their roles, password and everything else.
    - If the user has an invitation that is still open, the verified address counts as accepting it. The user becomes active and keeps the roles that were given.
    - A suspended user is refused.
 4. **Nobody has the address.** If the provider has [`allow_sign_up`](#sign-up) on, Tugra creates the user: active, address verified, no password, no roles. If it is off, the sign-in is refused.
+
+Two accounts are never linked by address. The sign-in is refused, nothing changes, and the person [links the account on the account page](#who-is-signed-in-linking) after they signed in the usual way:
+
+- **A user who holds any `tugra:` permission** through a role, with every provider (`account_privileged`). This also holds for an invited administrator: they accept the invitation through its link first.
+- **A Google address that Google is not the authority for** (`account_exists`). Google is the authority for a `@gmail.com` address and for a Google Workspace account (the token has the `hd` claim). For any other address it checked the owner once, when the Google account was made, and the mailbox may have changed hands since; see [Google's advice](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token). Such a Google account can still sign up where `allow_sign_up` is on and no user has the address.
 
 The address of the provider is compared with the addresses of the users after the same normalization as every address in Tugra: Unicode NFKC and lower case. `Ada@Example.com` at the provider is the user `ada@example.com`.
 
@@ -203,7 +208,7 @@ The same rules as the browser flow apply: linking by a verified address, `allow_
 | `400` `invalid_nonce` | No such nonce, or it is used, expired, or for another client or provider. Ask for a new one. |
 | `401` `invalid_client` | Client authentication failed. |
 | `401` `invalid_id_token` | Signature, issuer, audience, `azp`, expiry, nonce or replay check failed. The reason is the same for all. |
-| `403` `email_missing`, `email_not_verified`, `sign_up_disabled`, `domain_not_allowed`, `access_denied` | The linking rules said no, as in the browser flow. |
+| `403` `email_missing`, `email_not_verified`, `sign_up_disabled`, `domain_not_allowed`, `account_exists`, `access_denied` | The linking rules said no, as in the browser flow. With `account_exists` a user with the address exists and is not [linked by address](#who-is-signed-in-linking): the person signs in another way and links the account. |
 | `409` `provider_disabled` | The tenant has no enabled provider of this name. |
 | `429` `too_many_attempts` | Rate limit; see `Retry-After`. |
 | `503` `provider_unavailable` | The keys of the provider could not be fetched. The nonce is not used up: retry. |
@@ -372,7 +377,7 @@ What is the same as for Google and Apple: PKCE and a nonce on every flow, the si
 - **Signatures.** RS256, ES256 and PS256. Any other algorithm, `none` included, is refused. The keys are cached for 15 minutes (the `Cache-Control` of the provider counts, between 1 minute and 1 hour). A token with an unknown `kid` makes one new request a minute at most.
 - **Verified address.** The ID token has to say `email_verified: true`, or `xms_edov: true` (Entra ID) where `email_verified` is missing. With `email_trust: allowed_domains` an address of one of the `allowed_domains` counts as verified, for a provider that says neither. That setting says that the directory of the provider is authoritative for those domains.
 - **The button** has the `button_label` of the provider, or its slug.
-- **Linking by address is off.** If the verified address of the person belongs to a user that exists (active, or invited), the sign-in is refused with the reason `account_exists`: an administrator of a tenant can point a provider at any server, so the address alone proves nothing. The person signs in the usual way and links the account on the account page, which proves the account. With `link_by_email` the provider links by address instead. It needs `allowed_domains`. Changing any setting of a provider needs [every `tugra:` permission](management-api.md#settings-that-need-every-permission). A user who holds any `tugra:` permission through a role is never linked by address, whatever the setting (`account_privileged`). A person who has linked once always signs in with that identity.
+- **Linking by address is off.** If the verified address of the person belongs to a user that exists (active, or invited), the sign-in is refused with the reason `account_exists`: an administrator of a tenant can point a provider at any server, so the address alone proves nothing. The person signs in the usual way and links the account on the account page, which proves the account. With `link_by_email` the provider links by address instead. It needs `allowed_domains`. Changing any setting of a provider needs [every `tugra:` permission](management-api.md#settings-that-need-every-permission). A user who holds any `tugra:` permission through a role is never linked by address, whatever the setting (`account_privileged`); this is the same for [every provider](#who-is-signed-in-linking). A person who has linked once always signs in with that identity.
 - **The issuer is part of the identity.** A link keeps the issuer it was made at. If the issuer of the provider changes later, for example because the provider was deleted and created again under the same slug, a sign-in with such an identity is refused (`issuer_changed`). The API refuses to change the issuer of a provider that has identities.
 - **Metrics** count all generic providers as `oidc`.
 

@@ -52,7 +52,7 @@ func TestDefaultRolesOnlyForTheUserThatTheSignInCreates(t *testing.T) {
 	// A user that exists gets nothing from the list, now or at the next sign-in.
 	ada := f.user("acme", directory.Profile{Email: "ada@example.com", Name: "Ada"}, "correct horse battery")
 	f.exec(`UPDATE users SET email_verified = true WHERE id = $1`, ada.ID)
-	f.fake.SetUser("google", idptest.User{Subject: "g-ada", Email: "ada@example.com", EmailVerified: true})
+	f.fake.SetUser("google", idptest.User{Subject: "g-ada", Email: "ada@example.com", EmailVerified: true, HostedDomain: "example.com"})
 	_, last = f.browser().signIn("google")
 	_ = wantTokens(t, f, last)
 	_, last = f.browser().signIn("google")
