@@ -215,7 +215,7 @@ func linkUsers(t *testing.T, f fixture) identityUsers {
 	f.expect(t, 204, f.root, "PUT", acme+"/"+u.withPassword+"/email-verified", nil)
 	link := func(email, subject string) string {
 		t.Helper()
-		r, err := directory.ResolveSocial(ctx, f.pool, "acme", directory.SocialClaims{Provider: "google", Subject: subject, Email: email, EmailVerified: true}, true)
+		r, err := directory.ResolveSocial(ctx, f.pool, "acme", directory.SocialClaims{Provider: "google", Subject: subject, Email: email, EmailVerified: true, HostedDomain: "example.com"}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,11 +227,12 @@ func linkUsers(t *testing.T, f fixture) identityUsers {
 	u.socialOnly = link("grace@acme.example", "sub-grace")
 	// A user who holds permissions that the limited caller lacks.
 	u.root = f.expect(t, 201, f.root, "POST", acme, map[string]any{"email": "boss@acme.example", "password": "a long password to set"}).body["id"].(string)
-	f.expect(t, 204, f.root, "PUT", acme+"/"+u.root+"/roles/root-role", nil)
 	f.expect(t, 204, f.root, "PUT", acme+"/"+u.root+"/email-verified", nil)
 	if got := link("boss@acme.example", "sub-boss"); got != u.root {
 		t.Fatalf("the sign-in linked to %s", got)
 	}
+	// The role comes after the link: an administrator is not linked by address.
+	f.expect(t, 204, f.root, "PUT", acme+"/"+u.root+"/roles/root-role", nil)
 	return u
 }
 

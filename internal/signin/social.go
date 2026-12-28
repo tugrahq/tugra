@@ -302,7 +302,7 @@ func (e *Endpoint) SocialSignIn(w http.ResponseWriter, r *http.Request, tenant, 
 	}
 	result, err := directory.ResolveSocialPolicy(r.Context(), e.pool, tenant, directory.SocialClaims{
 		Provider: req.Provider, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
-		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail,
+		EmailVerified: claims.EmailVerified, PrivateEmail: claims.PrivateEmail, HostedDomain: claims.HostedDomain,
 	}, directory.SocialPolicy{AllowSignUp: cfg.AllowSignUp, DefaultRoles: cfg.DefaultRoles})
 	switch {
 	case err == nil:
@@ -314,6 +314,13 @@ func (e *Endpoint) SocialSignIn(w http.ResponseWriter, r *http.Request, tenant, 
 		return
 	case errors.Is(err, directory.ErrSocialSignUpDisabled):
 		failed(http.StatusForbidden, "sign_up_disabled", "sign_up_disabled")
+		return
+	case errors.Is(err, directory.ErrSocialAccountExists):
+		failed(http.StatusForbidden, "account_exists", "account_exists")
+		return
+	case errors.Is(err, directory.ErrSocialAccountPrivileged):
+		// The backend is not told that the user is an administrator: the audit event is.
+		failed(http.StatusForbidden, "account_exists", "account_privileged")
 		return
 	case errors.Is(err, directory.ErrSocialUserNotUsable):
 		// Not told apart from a refusal of the provider: the account state is not for the backend.

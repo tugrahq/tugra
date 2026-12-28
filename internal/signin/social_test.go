@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -55,6 +56,10 @@ func (f fixture) enable(t *testing.T, provider string, signUp bool) {
 		ClientSecret: cc.ClientSecret, TeamID: cc.TeamID, KeyID: cc.KeyID, PrivateKey: cc.PrivateKey,
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// ada is no administrator here: an administrator is not linked by address.
+	if err := directory.RemoveRole(context.Background(), f.pool, "acme", f.ada.ID, "operator"); err != nil && !errors.Is(err, directory.ErrNotFound) {
 		t.Fatal(err)
 	}
 	// The addresses of the users are verified, or linking would clean the
@@ -109,7 +114,7 @@ func (f fixture) signInNativeWith(t *testing.T, n native, nonce string) response
 	}
 	user := n.user
 	if user.Subject == "" {
-		user = idptest.User{Subject: n.provider + "-sub-1", Email: "ada@acme.com", EmailVerified: true, Name: "Ada L"}
+		user = idptest.User{Subject: n.provider + "-sub-1", Email: "ada@acme.com", EmailVerified: true, Name: "Ada L", HostedDomain: "acme.com"}
 	}
 	token := f.fake.NativeToken(n.provider, idptest.NativeToken{User: user, Nonce: inToken, Audience: n.audience, AuthorizedParty: n.azp})
 	body := map[string]any{"provider": n.provider, "id_token": token, "nonce": nonce}
@@ -160,10 +165,39 @@ func TestNativeSignInOfAnExistingUser(t *testing.T) {
 	}
 }
 
+// No link by address to an administrator, nor for a Google address that Google
+// is not the authority for. The backend gets the same answer for both.
+func TestNativeSignInDoesNotLinkEveryAddress(t *testing.T) {
+	f := newFixture(t)
+	f.enable(t, "google", true)
+	f.enable(t, "apple", true)
+	third := idptest.User{Subject: "g-third", Email: "ada@acme.com", EmailVerified: true}
+	failedWith(t, "third-party address", f.signInNative(t, native{provider: "google", user: third}), http.StatusForbidden, "account_exists")
+	if err := directory.AssignRole(context.Background(), f.pool, "acme", f.ada.ID, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"google", "apple"} {
+		failedWith(t, provider+" administrator", f.signInNative(t, native{provider: provider}), http.StatusForbidden, "account_exists")
+	}
+	var reasons []any
+	for _, e := range f.events(t, "acme") {
+		if e.Action == "user.sign_in" {
+			reasons = append(reasons, e.Details["reason"])
+		}
+	}
+	if !slices.Equal(reasons, []any{"account_exists", "account_privileged", "account_privileged"}) {
+		t.Errorf("reasons %v", reasons)
+	}
+	var linked int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM user_identities`).Scan(&linked); err != nil || linked != 0 {
+		t.Errorf("identities = %d, %v", linked, err)
+	}
+}
+
 func TestNativeSignInAudit(t *testing.T) {
 	f := newFixture(t)
 	f.enable(t, "google", true)
-	res := f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, Name: "New Person"}})
+	res := f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, HostedDomain: "acme.com", Name: "New Person"}})
 	if res.status != http.StatusOK {
 		t.Fatalf("%d %s", res.status, res.raw)
 	}
@@ -191,7 +225,7 @@ func TestNativeSignInAudit(t *testing.T) {
 func TestNativeSignInCreatesAUserOnlyWithSignUp(t *testing.T) {
 	f := newFixture(t)
 	f.enable(t, "google", false)
-	stranger := idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, Name: "New Person"}
+	stranger := idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, HostedDomain: "acme.com", Name: "New Person"}
 	failedWith(t, "sign-up off", f.signInNative(t, native{provider: "google", user: stranger}), http.StatusForbidden, "sign_up_disabled")
 	f.enable(t, "google", true)
 	res := f.signInNative(t, native{provider: "google", user: stranger})
@@ -293,7 +327,7 @@ func TestNativeNonce(t *testing.T) {
 	failedWith(t, "no nonce in the token", f.signInNative(t, native{provider: "google"}), http.StatusUnauthorized, "invalid_id_token")
 	f.fake.Clear()
 	// The nonce is required, and has to be one that was issued.
-	token := f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "s", Email: "ada@acme.com", EmailVerified: true}, Nonce: "invented"})
+	token := f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "s", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}, Nonce: "invented"})
 	failedWith(t, "no nonce", f.post(t, "/t/acme/sign-in/social", "backend", map[string]any{"provider": "google", "id_token": token}), http.StatusBadRequest, "invalid_request")
 	failedWith(t, "invented nonce", f.post(t, "/t/acme/sign-in/social", "backend", map[string]any{"provider": "google", "id_token": token, "nonce": "invented"}), http.StatusBadRequest, "invalid_nonce")
 	failedWith(t, "malformed nonce", f.post(t, "/t/acme/sign-in/social", "backend", map[string]any{"provider": "google", "id_token": token, "nonce": strings.Repeat("A", 43)}), http.StatusBadRequest, "invalid_nonce")
@@ -304,7 +338,7 @@ func TestNativeNonce(t *testing.T) {
 	mine := f.nonce(t, "google")
 	other := f.post(t, "/t/acme/sign-in/social", "ops", map[string]any{
 		"provider": "google", "nonce": mine,
-		"id_token": f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "s", Email: "ada@acme.com", EmailVerified: true}, Nonce: mine}),
+		"id_token": f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "s", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}, Nonce: mine}),
 	})
 	failedWith(t, "nonce of another client", other, http.StatusBadRequest, "invalid_nonce")
 	if res := f.signInNativeWith(t, native{provider: "google"}, mine); res.status != http.StatusOK {
@@ -328,7 +362,7 @@ func TestNativeTokenIsAcceptedOnce(t *testing.T) {
 	f := newFixture(t)
 	f.enable(t, "google", false)
 	nonce := f.nonce(t, "google")
-	user := idptest.User{Subject: "g-1", Email: "ada@acme.com", EmailVerified: true}
+	user := idptest.User{Subject: "g-1", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}
 	token := f.fake.NativeToken("google", idptest.NativeToken{User: user, Nonce: nonce})
 	body := map[string]any{"provider": "google", "id_token": token, "nonce": nonce}
 	if res := f.post(t, "/t/acme/sign-in/social", "backend", body); res.status != http.StatusOK {
@@ -354,7 +388,7 @@ func TestNativeSeenTokenIsRefusedWithAGoodNonce(t *testing.T) {
 	f := newFixture(t)
 	f.enable(t, "google", false)
 	nonce := f.nonce(t, "google")
-	token := f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "g-1", Email: "ada@acme.com", EmailVerified: true}, Nonce: nonce})
+	token := f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "g-1", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}, Nonce: nonce})
 	if first, err := onetime.New(f.pool).Seen(context.Background(), "acme", "social_native_token", token, time.Hour); err != nil || !first {
 		t.Fatalf("seen: %v, %v", first, err)
 	}
@@ -373,7 +407,7 @@ func TestNativeConcurrentReplayWorksOnce(t *testing.T) {
 	f := newFixture(t)
 	f.enable(t, "google", false)
 	nonce := f.nonce(t, "google")
-	token := f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "g-1", Email: "ada@acme.com", EmailVerified: true}, Nonce: nonce})
+	token := f.fake.NativeToken("google", idptest.NativeToken{User: idptest.User{Subject: "g-1", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}, Nonce: nonce})
 	var wg sync.WaitGroup
 	statuses := make([]int, 8)
 	for i := range statuses {
@@ -408,10 +442,10 @@ func TestNativeLinkingRules(t *testing.T) {
 	failedWith(t, "no email", f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "g-3"}}), http.StatusForbidden, "email_missing")
 	// A suspended user is refused without saying why.
 	f.exec(t, "UPDATE users SET state = 'suspended' WHERE email = 'grace@acme.com'")
-	failedWith(t, "suspended", f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "g-4", Email: "grace@acme.com", EmailVerified: true}}), http.StatusForbidden, "access_denied")
+	failedWith(t, "suspended", f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "g-4", Email: "grace@acme.com", EmailVerified: true, HostedDomain: "acme.com"}}), http.StatusForbidden, "access_denied")
 	// Pre-registration: an account whose address was never verified is cleaned up by the link.
 	f.exec(t, "UPDATE users SET email_verified = false WHERE email = 'ada@acme.com'")
-	if res := f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "g-5", Email: "ada@acme.com", EmailVerified: true}}); res.status != http.StatusOK {
+	if res := f.signInNative(t, native{provider: "google", user: idptest.User{Subject: "g-5", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}}); res.status != http.StatusOK {
 		t.Fatalf("%d %s", res.status, res.raw)
 	}
 	if res := f.backend(t, login("ada", "correct horse battery")); res.status != http.StatusUnauthorized {
@@ -591,7 +625,7 @@ func TestNativeDefaultRolesOnlyForANewUser(t *testing.T) {
 	}
 	f.enable(t, "google", true)
 	f.setPolicy(t, "google", []string{"member"}, nil)
-	stranger := idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, Name: "New Person"}
+	stranger := idptest.User{Subject: "new-1", Email: "new@acme.com", EmailVerified: true, HostedDomain: "acme.com", Name: "New Person"}
 	if res := f.signInNative(t, native{provider: "google", user: stranger}); res.status != http.StatusOK {
 		t.Fatalf("%d %s", res.status, res.raw)
 	}
@@ -632,7 +666,7 @@ func TestNativeAllowedDomains(t *testing.T) {
 	f.setPolicy(t, "apple", nil, []string{"acme.com"})
 	relay := idptest.User{Subject: "a-1", Email: "abc@privaterelay.appleid.com", EmailVerified: true, PrivateEmail: true}
 	failedWith(t, "apple relay", f.signInNative(t, native{provider: "apple", user: relay}), http.StatusForbidden, "domain_not_allowed")
-	if res := f.signInNative(t, native{provider: "apple", user: idptest.User{Subject: "a-2", Email: "ada@acme.com", EmailVerified: true}}); res.status != http.StatusOK {
+	if res := f.signInNative(t, native{provider: "apple", user: idptest.User{Subject: "a-2", Email: "ada@acme.com", EmailVerified: true, HostedDomain: "acme.com"}}); res.status != http.StatusOK {
 		t.Fatalf("apple: %d %s", res.status, res.raw)
 	}
 }

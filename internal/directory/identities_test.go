@@ -81,7 +81,7 @@ func (f *socialFixture) hasPassword(id pgtype.UUID) bool {
 }
 
 func claims(email string) SocialClaims {
-	return SocialClaims{Provider: "google", Subject: "sub-" + email, Email: email, EmailVerified: true}
+	return SocialClaims{Provider: "google", Subject: "sub-" + email, Email: email, EmailVerified: true, HostedDomain: "example.com"}
 }
 
 func TestResolveSocialLinkingRules(t *testing.T) {
@@ -114,7 +114,7 @@ func TestResolveSocialLinkingRules(t *testing.T) {
 		},
 		{
 			name: "address is matched after normalization", setup: verified,
-			claims:      SocialClaims{Provider: "google", Subject: "s1", Email: "  Ada@Example.COM ", EmailVerified: true},
+			claims:      SocialClaims{Provider: "google", Subject: "s1", Email: "  Ada@Example.COM ", EmailVerified: true, HostedDomain: "example.com"},
 			wantOutcome: OutcomeLinked, wantHow: HowEmail, wantIdentities: 1, wantUsers: 1,
 		},
 		{
@@ -176,7 +176,7 @@ func TestResolveSocialLinkingRules(t *testing.T) {
 		},
 		{
 			name:        "nobody has the address, sign-up on",
-			claims:      SocialClaims{Provider: "google", Subject: "s1", Email: "New@Example.com", EmailVerified: true, Name: " Grace Hopper "},
+			claims:      SocialClaims{Provider: "google", Subject: "s1", Email: "New@Example.com", EmailVerified: true, HostedDomain: "example.com", Name: " Grace Hopper "},
 			allowSignUp: true, wantOutcome: OutcomeCreated, wantHow: HowSignUp, wantIdentities: 1, wantUsers: 1,
 			check: func(t *testing.T, f *socialFixture, r SocialResult) {
 				u := f.get(r.User.ID)
@@ -225,11 +225,11 @@ func TestResolveSocialLinkingRules(t *testing.T) {
 			claims: claims("ada@example.com"), wantErr: ErrSocialSignUpDisabled,
 		},
 		{
-			name: "subject too long", claims: SocialClaims{Provider: "google", Subject: strings.Repeat("s", 256), Email: "a@example.com", EmailVerified: true},
+			name: "subject too long", claims: SocialClaims{Provider: "google", Subject: strings.Repeat("s", 256), Email: "a@example.com", EmailVerified: true, HostedDomain: "example.com"},
 			allowSignUp: true, wantErr: ErrInvalid,
 		},
 		{
-			name: "no subject", claims: SocialClaims{Provider: "google", Email: "a@example.com", EmailVerified: true},
+			name: "no subject", claims: SocialClaims{Provider: "google", Email: "a@example.com", EmailVerified: true, HostedDomain: "example.com"},
 			allowSignUp: true, wantErr: ErrInvalid,
 		},
 		{
@@ -281,7 +281,7 @@ func TestResolveSocialKnownIdentityWinsOverTheAddress(t *testing.T) {
 	f := newSocial(t)
 	ada := f.user("ada@example.com", stateActive, true)
 	grace := f.user("grace@example.com", stateActive, true)
-	first, err := ResolveSocial(ctx, f.pool, "acme", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "ada@example.com", EmailVerified: true}, false)
+	first, err := ResolveSocial(ctx, f.pool, "acme", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "ada@example.com", EmailVerified: true, HostedDomain: "example.com"}, false)
 	if err != nil || first.Outcome != OutcomeLinked || first.User.ID != ada.ID {
 		t.Fatalf("link: %+v, %v", first, err)
 	}
@@ -292,7 +292,7 @@ func TestResolveSocialKnownIdentityWinsOverTheAddress(t *testing.T) {
 		name string
 		c    SocialClaims
 	}{
-		{"another address", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: true}},
+		{"another address", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: true, HostedDomain: "example.com"}},
 		{"unverified", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "grace@example.com", EmailVerified: false}},
 		{"no address", SocialClaims{Provider: "google", Subject: "ada-sub"}},
 	} {
@@ -318,7 +318,7 @@ func TestResolveSocialKnownIdentityWinsOverTheAddress(t *testing.T) {
 	if err != nil || r.User.ID != grace.ID || r.Outcome != OutcomeLinked {
 		t.Errorf("apple: %+v, %v", r, err)
 	}
-	if _, err := ResolveSocial(ctx, f.pool, "globex", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "ada@example.com", EmailVerified: true}, false); !errors.Is(err, ErrSocialSignUpDisabled) {
+	if _, err := ResolveSocial(ctx, f.pool, "globex", SocialClaims{Provider: "google", Subject: "ada-sub", Email: "ada@example.com", EmailVerified: true, HostedDomain: "example.com"}, false); !errors.Is(err, ErrSocialSignUpDisabled) {
 		t.Errorf("another tenant: %v", err)
 	}
 }
@@ -506,9 +506,9 @@ func TestListIdentities(t *testing.T) {
 		t.Fatalf("none yet: %v, %v", got, err)
 	}
 	for _, c := range []SocialClaims{
-		{Provider: "google", Subject: "g1", Email: "ada@example.com", EmailVerified: true},
+		{Provider: "google", Subject: "g1", Email: "ada@example.com", EmailVerified: true, HostedDomain: "example.com"},
 		{Provider: "apple", Subject: "a1", Email: "ada@example.com", EmailVerified: true},
-		{Provider: "google", Subject: "g2", Email: "grace@example.com", EmailVerified: true},
+		{Provider: "google", Subject: "g2", Email: "grace@example.com", EmailVerified: true, HostedDomain: "example.com"},
 	} {
 		if _, err := ResolveSocial(ctx, f.pool, "acme", c, false); err != nil {
 			t.Fatal(err)
@@ -598,7 +598,7 @@ func TestUnlinkIdentityConcurrentlyKeepsOneWay(t *testing.T) {
 		user := f.user("ada@example.com", stateActive, true)
 		var ids []pgtype.UUID
 		for _, c := range []SocialClaims{
-			{Provider: "google", Subject: "g", Email: "ada@example.com", EmailVerified: true},
+			{Provider: "google", Subject: "g", Email: "ada@example.com", EmailVerified: true, HostedDomain: "example.com"},
 			{Provider: "apple", Subject: "a", Email: "ada@example.com", EmailVerified: true},
 		} {
 			r, err := ResolveSocial(ctx, f.pool, "acme", c, false)
@@ -647,7 +647,7 @@ func TestUnlinkIdentityWaitsForTheRowOfTheUser(t *testing.T) {
 	user := f.user("ada@example.com", stateActive, true)
 	var ids []pgtype.UUID
 	for _, c := range []SocialClaims{
-		{Provider: "google", Subject: "g", Email: "ada@example.com", EmailVerified: true},
+		{Provider: "google", Subject: "g", Email: "ada@example.com", EmailVerified: true, HostedDomain: "example.com"},
 		{Provider: "apple", Subject: "a", Email: "ada@example.com", EmailVerified: true},
 	} {
 		r, err := ResolveSocial(ctx, f.pool, "acme", c, false)
@@ -841,7 +841,7 @@ func TestPurgeDeletedUserIdentities(t *testing.T) {
 func TestRevokeProviderIdentity(t *testing.T) {
 	link := func(f *socialFixture, email, provider, sub string) {
 		t.Helper()
-		if _, err := ResolveSocial(ctx, f.pool, "acme", SocialClaims{Provider: provider, Subject: sub, Email: email, EmailVerified: true}, false); err != nil {
+		if _, err := ResolveSocial(ctx, f.pool, "acme", SocialClaims{Provider: provider, Subject: sub, Email: email, EmailVerified: true, HostedDomain: "example.com"}, false); err != nil {
 			t.Fatal(err)
 		}
 	}
