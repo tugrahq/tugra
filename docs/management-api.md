@@ -56,7 +56,13 @@ The settings of email delivery and of external sign-in sources decide where pass
 
 ## Clients and OpenID Connect
 
-A client has `redirect_uris`, `post_logout_redirect_uris`, `scopes`, `login_url`, `login_client`, `backchannel_logout_uri` and `backchannel_logout_session_required`. The rules are in [tokens.md](tokens.md#client-capabilities). `pkce_required` is read-only. Because `PUT` replaces the client, omitting a list empties it. Setting, changing or removing `login_url` is `403` with `system_only` for a tenant token, and so is any change of a client that has one, or of a client named as `login_client`, such as deleting it or adding a secret.
+A client has `redirect_uris`, `post_logout_redirect_uris`, `scopes`, `login_url`, `login_client`, `backchannel_logout_uri`, `backchannel_logout_session_required` and `require_consent` ([Consent](tokens.md#consent)). The rules are in [tokens.md](tokens.md#client-capabilities). `pkce_required` is read-only. Because `PUT` replaces the client, omitting a list empties it. Setting, changing or removing `login_url` is `403` with `system_only` for a tenant token, and so is any change of a client that has one, or of a client named as `login_client`, such as deleting it or adding a secret.
+
+## Consents of a user
+
+`GET /api/v1/tenants/{tenant}/users/{user}/consents` lists the applications that a user [consented](tokens.md#consent) to, with `client_id`, `client_name`, `scopes`, `granted_at` and `updated_at`. It needs `tugra:users:read`.
+
+`DELETE .../consents/{client}` revokes one and ends the sessions of the user at that client, so its refresh tokens stop working. It needs `tugra:users:write`, follows the [escalation](#escalation) rules for users and answers `204`, or `404` without a consent.
 
 ## User sessions
 

@@ -188,6 +188,9 @@ func TestOnlyListedQueriesReadClients(t *testing.T) {
 		"ClientIsLoginClient": "any", "CreateClient": "insert",
 		"CreateSAMLClientRow": "insert", "UpdateSAMLClientRow": "saml", "DeleteSAMLClientRow": "saml", "GetSAMLClient": "saml",
 		"ListSAMLClients": "saml", "CountSAMLClients": "saml",
+		// The name of the clients that a user consented to; only OpenID clients
+		// can require consent.
+		"ListConsents": "oidc",
 	}
 	files, err := filepath.Glob("../db/queries/*.sql")
 	if err != nil || len(files) == 0 {

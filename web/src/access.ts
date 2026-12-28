@@ -134,6 +134,7 @@ export interface Client {
   loginClient: string;
   backchannelLogoutUri: string;
   backchannelLogoutSessionRequired: boolean;
+  requireConsent: boolean;
   pkceRequired: boolean;
   locked: boolean;
   /** Only when a single client is read. */
@@ -156,6 +157,7 @@ export function readClient(o: Raw): Client {
     loginClient: text(o, "login_client"),
     backchannelLogoutUri: text(o, "backchannel_logout_uri"),
     backchannelLogoutSessionRequired: o.backchannel_logout_session_required === true,
+    requireConsent: o.require_consent === true,
     pkceRequired: o.pkce_required === true,
     locked: o.locked === true,
     roles: strings(o, "roles"),
@@ -182,6 +184,7 @@ export interface ClientForm {
   loginClient: string;
   backchannelLogoutUri: string;
   backchannelLogoutSessionRequired: boolean;
+  requireConsent: boolean;
   managementApi: boolean;
   disabled: boolean;
 }
@@ -200,6 +203,7 @@ export function emptyClientForm(): ClientForm {
     loginClient: "",
     backchannelLogoutUri: "",
     backchannelLogoutSessionRequired: false,
+    requireConsent: false,
     managementApi: false,
     disabled: false,
   };
@@ -219,6 +223,7 @@ export function formOf(c: Client): ClientForm {
     loginClient: c.loginClient,
     backchannelLogoutUri: c.backchannelLogoutUri,
     backchannelLogoutSessionRequired: c.backchannelLogoutSessionRequired,
+    requireConsent: c.requireConsent,
     managementApi: c.managementApi,
     disabled: c.disabled,
   };
@@ -249,6 +254,7 @@ export function clientBody(f: ClientForm, mode: "create" | "replace"): Record<st
     login_client: f.loginClient.trim(),
     backchannel_logout_uri: f.backchannelLogoutUri.trim(),
     backchannel_logout_session_required: f.backchannelLogoutSessionRequired,
+    require_consent: f.requireConsent,
     audience: f.audience.trim(),
     name: f.name.trim(),
   };

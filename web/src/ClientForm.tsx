@@ -76,6 +76,7 @@ export function ClientFormView(props: {
             checked={f.backchannelLogoutSessionRequired}
             onChange={(on) => set({ backchannelLogoutSessionRequired: on })}
           />
+          <Check id="client-consent" label={t("clientform.ask_the_user_for_consent")} checked={f.requireConsent} onChange={(on) => set({ requireConsent: on })} />
         </>
       )}
       <Field label={t("common.audience_optional")} id="client-audience" help={t("clientform.the_aud_of_its_access")}>

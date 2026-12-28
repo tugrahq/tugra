@@ -116,6 +116,8 @@ func (a *API) routes() []route {
 		{method: "GET", path: sessions, permission: usersRead, cursor: "uuid_or_empty", tag: "Users", summary: "List the open sessions of a user", response: sessionList{}, status: ok, paged: true, handle: listSessions},
 		{method: "DELETE", path: sessions + "/{session}", permission: usersWrite, tag: "Users", summary: "End a session of a user; a single sign-on session ends with its client sessions", status: 204, guarded: true, audit: "session.end", handle: endSession},
 		{method: "DELETE", path: sessions, permission: usersWrite, tag: "Users", summary: "End every session of a user", status: 204, guarded: true, audit: "session.end", handle: endAllSessions},
+		{method: "GET", path: user + "/consents", permission: usersRead, tag: "Users", summary: "List the applications that a user consented to, and the scopes granted to each", response: consentList{}, status: ok, handle: listConsents},
+		{method: "DELETE", path: user + "/consents/{client}", permission: usersWrite, tag: "Users", summary: "Revoke the consent of a user for a client, which ends the sessions of the user at that client; 404 without a consent", status: 204, guarded: true, audit: "consent.revoke", handle: revokeConsent},
 
 		{method: "GET", path: user + "/tokens", permission: usersRead, tag: "Users", summary: "List the personal access tokens of a user; the secrets are never returned", response: tokenList{}, status: ok, handle: listUserTokens},
 		{method: "DELETE", path: user + "/tokens/{token}", permission: usersWrite, tag: "Users", summary: "Revoke a personal access token of a user", status: 204, audit: "pat.revoke", handle: revokeUserToken},
@@ -746,6 +748,41 @@ func toSessionBody(s directory.UserSession) sessionBody {
 	return body
 }
 
+// Consents
+
+func listConsents(c *call) (any, error) {
+	id, err := userID(c.param("user"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.user(id); err != nil {
+		return nil, err
+	}
+	rows, err := directory.ListConsents(c.ctx(), c.pool, c.tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	out := consentList{Items: make([]consentBody, len(rows))}
+	for i, r := range rows {
+		out.Items[i] = consentBody{
+			ClientID: r.ClientID, ClientName: r.ClientName, Scopes: nonNil(r.Scopes),
+			GrantedAt: r.Granted.UTC().Format(time.RFC3339), UpdatedAt: r.Updated.UTC().Format(time.RFC3339),
+		}
+	}
+	return out, nil
+}
+
+func revokeConsent(c *call) (any, error) {
+	client := c.param("client")
+	user, err := c.manageUser()
+	if err != nil {
+		return nil, err
+	}
+	c.targetType, c.target = "client", client
+	c.details = map[string]any{"via": "management", "user": directory.UUIDString(user)}
+	return nil, directory.RevokeConsent(c.ctx(), c.pool, c.tenant, user, client)
+}
+
 // Every session.end of the API says who it was about and that an administrator
 // ended it.
 func (c *call) sessionEndDetails(user pgtype.UUID) {
@@ -955,6 +992,7 @@ func toClientBody(cl directory.Client) clientBody {
 		RedirectURIs: nonNil(cl.RedirectURIs), PostLogoutRedirectURIs: nonNil(cl.PostLogoutRedirectURIs), Scopes: nonNil(cl.Scopes),
 		LoginURL: cl.LoginURL, LoginClient: cl.LoginClient, PKCERequired: cl.RequiresPKCE(),
 		BackchannelLogoutURI: cl.BackchannelLogoutURI, BackchannelLogoutSessionRequired: cl.BackchannelLogoutSessionRequired,
+		RequireConsent: cl.RequireConsent,
 	}
 }
 
@@ -1011,6 +1049,7 @@ func createClient(c *call) (any, error) {
 		ID: in.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled,
 		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
 		BackchannelLogoutURI: in.BackchannelLogoutURI, BackchannelLogoutSessionRequired: in.BackchannelLogoutSessionRequired,
+		RequireConsent: in.RequireConsent,
 	}
 	c.target, c.details = in.ID, clientDetails(cl)
 	// The checks of the input come before any query: a NUL byte in the id would
@@ -1073,6 +1112,7 @@ func putClient(c *call) (any, error) {
 		ID: cl.ID, Name: in.Name, Audience: in.Audience, Grants: in.Grants, Public: in.Public, ManagementAPI: in.ManagementAPI, Disabled: in.Disabled,
 		RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: in.Scopes, LoginURL: in.LoginURL, LoginClient: in.LoginClient,
 		BackchannelLogoutURI: in.BackchannelLogoutURI, BackchannelLogoutSessionRequired: in.BackchannelLogoutSessionRequired,
+		RequireConsent: in.RequireConsent,
 	}
 	c.details = clientDetails(update)
 	after := management.ClientState{ManagementAPI: in.ManagementAPI, LoginURL: in.LoginURL != "", Permissions: before.Permissions}
@@ -1167,6 +1207,7 @@ func clientDetails(cl directory.Client) map[string]any {
 		"redirect_uris": len(cl.RedirectURIs), "post_logout_redirect_uris": len(cl.PostLogoutRedirectURIs),
 		"scopes": normalised(cl.Scopes), "login_url": cl.LoginURL != "",
 		"backchannel_logout": cl.BackchannelLogoutURI != "", "backchannel_logout_session_required": cl.BackchannelLogoutSessionRequired,
+		"require_consent": cl.RequireConsent,
 	}
 }
 

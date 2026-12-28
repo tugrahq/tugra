@@ -290,6 +290,25 @@ export async function endAllSessions(tenant: string, id: string): Promise<void> 
   await send("DELETE", `${user(tenant, id)}/sessions`);
 }
 
+export interface Consent {
+  clientId: string;
+  clientName: string;
+  scopes: string[];
+  updatedAt: string;
+}
+
+export function readConsent(o: Raw): Consent {
+  return { clientId: text(o, "client_id"), clientName: text(o, "client_name"), scopes: strings(o, "scopes"), updatedAt: text(o, "updated_at") };
+}
+
+export async function listConsents(tenant: string, id: string): Promise<Consent[]> {
+  return objects(await send("GET", `${user(tenant, id)}/consents`)).map(readConsent);
+}
+
+export async function revokeConsent(tenant: string, id: string, client: string): Promise<void> {
+  await send("DELETE", `${user(tenant, id)}/consents/${enc(client)}`);
+}
+
 export async function listTokens(tenant: string, id: string): Promise<PersonalToken[]> {
   return objects(await send("GET", `${user(tenant, id)}/tokens`)).map(readToken);
 }

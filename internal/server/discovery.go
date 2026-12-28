@@ -207,7 +207,7 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 			doc.ResponseModes = []string{"query"}
 			doc.CodeChallengeMethods = []string{"S256"}
 			doc.UILocales = i18n.Supported()
-			doc.PromptValues = []string{"none", "login"}
+			doc.PromptValues = []string{"none", "login", "consent"}
 			doc.ClaimTypes = []string{"normal"}
 			doc.ScopesSupported = slices.Clone(directory.Scopes)
 			doc.ClaimsSupported = claimsSupported
@@ -250,6 +250,10 @@ func issuers(mux *http.ServeMux, o Options, logger *slog.Logger) {
 	if o.Authorize != nil {
 		tenantOnly(http.MethodGet, oauth.AuthorizePath, pages(o.Authorize))
 		tenantOnly(http.MethodPost, oauth.AuthorizePath, pages(o.Authorize))
+	}
+	if o.Consent != nil && o.ConsentSubmit != nil {
+		tenantOnly(http.MethodGet, oauth.ConsentPath, pages(o.Consent))
+		tenantOnly(http.MethodPost, oauth.ConsentPath, pages(o.ConsentSubmit))
 	}
 	if o.LoginChallenge != nil && o.AcceptLogin != nil && o.RejectLogin != nil && o.CompleteLogin != nil {
 		tenantOnly(http.MethodGet, oauth.LoginChallengePath, o.LoginChallenge)

@@ -120,7 +120,7 @@ func (c Client) RequiresPKCE() bool { return c.Public }
 
 // HasOpenIDSettings reports whether any setting for OpenID Connect is in use.
 func (c Client) HasOpenIDSettings() bool {
-	return len(c.RedirectURIs) > 0 || len(c.PostLogoutRedirectURIs) > 0 || len(c.Scopes) > 0 || c.LoginURL != "" || c.BackchannelLogoutURI != ""
+	return len(c.RedirectURIs) > 0 || len(c.PostLogoutRedirectURIs) > 0 || len(c.Scopes) > 0 || c.LoginURL != "" || c.BackchannelLogoutURI != "" || c.RequireConsent
 }
 
 // uriList sorts and de-duplicates a list of URIs and checks each one.
@@ -173,6 +173,16 @@ func (c Client) normalizeOpenID() (Client, error) {
 		}
 	} else if c.BackchannelLogoutSessionRequired {
 		return c, fmt.Errorf("%w: backchannel_logout_session_required needs backchannel_logout_uri", ErrInvalid)
+	}
+	if c.RequireConsent {
+		if !slices.Contains(c.Grants, GrantAuthorizationCode) {
+			return c, fmt.Errorf("%w: require_consent needs the authorization_code grant", ErrInvalid)
+		}
+		// The direct API takes the password of the user from the client, so
+		// there is no page on which the user could agree.
+		if slices.Contains(c.Grants, GrantDirectSignIn) {
+			return c, fmt.Errorf("%w: require_consent cannot be used with the direct_sign_in grant", ErrInvalid)
+		}
 	}
 	if (c.LoginURL == "") != (c.LoginClient == "") {
 		return c, fmt.Errorf("%w: login_url and login_client are set together", ErrInvalid)

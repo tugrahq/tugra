@@ -421,6 +421,7 @@ func (a *applier) client(tenant string, c Client) error {
 				RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 				LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 				BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+				RequireConsent: c.RequireConsent,
 			})
 			if err != nil {
 				return err
@@ -432,6 +433,7 @@ func (a *applier) client(tenant string, c Client) error {
 				RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 				LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 				BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+				RequireConsent: c.RequireConsent,
 			})
 			if err != nil {
 				return err
@@ -776,6 +778,9 @@ func (a *applier) digest(o object) ([]byte, bool, error) {
 		// Left out when not set, so the digests of clients without it stay.
 		if c.BackchannelLogoutUri != "" || c.BackchannelLogoutSessionRequired {
 			field("backchannel_logout", c.BackchannelLogoutUri, c.BackchannelLogoutSessionRequired)
+		}
+		if c.RequireConsent {
+			field("require_consent", c.RequireConsent)
 		}
 	}
 	return h.Sum(nil), true, nil

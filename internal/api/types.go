@@ -239,6 +239,18 @@ type sessionList struct {
 	Next  string        `json:"next,omitempty"`
 }
 
+type consentBody struct {
+	ClientID   string   `json:"client_id"`
+	ClientName string   `json:"client_name"`
+	Scopes     []string `json:"scopes"`
+	GrantedAt  string   `json:"granted_at" doc:"RFC 3339, like updated_at"`
+	UpdatedAt  string   `json:"updated_at" doc:"when the user last granted a scope"`
+}
+
+type consentList struct {
+	Items []consentBody `json:"items"`
+}
+
 type createUserBody struct {
 	Email    string         `json:"email,omitempty" rule:"email_or_empty"`
 	Username string         `json:"username,omitempty" rule:"username"`
@@ -315,6 +327,7 @@ type clientBody struct {
 	LoginClient                      string   `json:"login_client,omitempty" doc:"the confidential client of the tenant that completes a sign-in started at login_url"`
 	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty" doc:"where Tugra posts a logout token (OpenID Connect Back-Channel Logout 1.0) when a session of the client ends; https, or http for a loopback host if the operator allows it; only for addresses of the public network unless the operator allows the host; needs the authorization_code grant"`
 	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required" doc:"the client needs the sid claim in the logout token; the token has it in any case; needs backchannel_logout_uri"`
+	RequireConsent                   bool     `json:"require_consent" doc:"a user has to agree, on a page of Tugra, before the client gets tokens for them; needs the authorization_code grant and cannot be used with direct_sign_in"`
 	PKCERequired                     bool     `json:"pkce_required" doc:"true for a public client: its authorization code needs a PKCE code challenge"`
 	Locked                           bool     `json:"locked" doc:"the configuration file defines the client, so it cannot be changed or deleted here"`
 }
@@ -340,6 +353,7 @@ type createClientBody struct {
 	LoginClient                      string   `json:"login_client,omitempty" rule:"role_id_or_empty"`
 	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty" rule:"uri_or_empty"`
 	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required,omitempty"`
+	RequireConsent                   bool     `json:"require_consent,omitempty"`
 }
 
 type updateClientBody struct {
@@ -357,6 +371,7 @@ type updateClientBody struct {
 	LoginClient                      string   `json:"login_client" rule:"role_id_or_empty" optional:"yes"`
 	BackchannelLogoutURI             string   `json:"backchannel_logout_uri" rule:"uri_or_empty" optional:"yes"`
 	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required" optional:"yes"`
+	RequireConsent                   bool     `json:"require_consent" optional:"yes"`
 }
 
 type secretBody struct {

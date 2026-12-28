@@ -279,7 +279,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
 		Pool: pool, SSO: ssoSessions, Logins: logins, Codes: codes, Audit: recorder, Limiter: limiter, Watch: watch,
 		ClientIP: resolver, Keys: signingKeys.Public, Challenges: oneTime, Second: secondFactor, Logger: logger,
-		Providers: idps.Enabled,
+		Providers: idps.Enabled, PublicURL: cfg.PublicURL, CSRFKeys: box.DeriveAll("consent-csrf"),
 	})
 	// The sign-in page and the sign-in with a provider go on with the request
 	// that was stored: an authorization request, or one of an application that
@@ -468,7 +468,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			return directory.HasPublicCodeClients(ctx, pool, tenant)
 		},
 		Authorize: authorize.Serve,
-		Logout:    logout.Serve,
+		Consent:   authorize.Consent, ConsentSubmit: authorize.ConsentSubmit,
+		Logout: logout.Serve,
 		Branding: func(ctx context.Context, tenant string) (page.Brand, error) {
 			b, err := directory.GetBranding(ctx, pool, tenant)
 			return page.Brand{Title: b.PageTitle, Logo: b.Logo, DefaultLocale: b.DefaultLocale}, err

@@ -271,6 +271,10 @@
             },
             "type": "array"
           },
+          "require_consent": {
+            "description": "a user has to agree, on a page of Tugra, before the client gets tokens for them; needs the authorization_code grant and cannot be used with direct_sign_in",
+            "type": "boolean"
+          },
           "roles": {
             "description": "only when a single client is read",
             "items": {
@@ -297,6 +301,7 @@
           "post_logout_redirect_uris",
           "scopes",
           "backchannel_logout_session_required",
+          "require_consent",
           "pkce_required",
           "locked"
         ],
@@ -313,6 +318,54 @@
           },
           "next": {
             "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "consentBody": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "granted_at": {
+            "description": "RFC 3339, like updated_at",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "description": "when the user last granted a scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "client_name",
+          "scopes",
+          "granted_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "consentList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/consentBody"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -407,6 +460,10 @@
             "maxItems": 20,
             "nullable": true,
             "type": "array"
+          },
+          "require_consent": {
+            "nullable": true,
+            "type": "boolean"
           },
           "scopes": {
             "items": {
@@ -2959,6 +3016,10 @@
             "maxItems": 20,
             "nullable": true,
             "type": "array"
+          },
+          "require_consent": {
+            "nullable": true,
+            "type": "boolean"
           },
           "scopes": {
             "items": {
@@ -7221,6 +7282,139 @@
           }
         ],
         "summary": "Replace the profile of a user",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:write",
+        "x-tugra-serializable": true,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/consents": {
+      "get": {
+        "operationId": "listConsents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/consentList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the applications that a user consented to, and the scopes granted to each",
+        "tags": [
+          "Users"
+        ],
+        "x-tugra-permission": "tugra:users:read",
+        "x-tugra-serializable": false,
+        "x-tugra-system-only": false
+      }
+    },
+    "/tenants/{tenant}/users/{user}/consents/{client}": {
+      "delete": {
+        "operationId": "revokeConsent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke the consent of a user for a client, which ends the sessions of the user at that client; 404 without a consent",
         "tags": [
           "Users"
         ],

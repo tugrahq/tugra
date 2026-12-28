@@ -16,6 +16,7 @@ A client can have these settings for OpenID Connect. They follow the same rules 
 | `post_logout_redirect_uris` | where the browser may be sent after sign-out |
 | `scopes` | `openid`, `profile`, `email`, `offline_access` |
 | `backchannel_logout_uri`, `backchannel_logout_session_required` | where Tugra sends the [logout token](tokens.md#back-channel-logout), and whether the token must carry the `sid`. The address is checked against the rules for outgoing requests when the file is applied |
+| `require_consent` | users have to agree before the application gets tokens for them, see [Consent](tokens.md#consent). `false` by default; not with `direct_sign_in` |
 | `login_url`, `login_client` | sign in at your own application; both or neither. `login_client` is a confidential client of the same tenant, defined in the file or existing already |
 
 The file may set `login_url`. A tenant administrator cannot do that through the API. Clients of the `system` section have none of these settings.

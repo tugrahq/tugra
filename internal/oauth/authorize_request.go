@@ -83,7 +83,12 @@ type authRequest struct {
 	// request has none. Whether the tenant offers it is checked later.
 	IDPHint string
 
-	// Prompt values. None and Login are supported, Consent is taken as given, and
+	// ClientName and RequireConsent are those of the client.
+	ClientName     string
+	RequireConsent bool
+
+	// Prompt values. None and Login are supported, Consent asks again if the
+	// client requires consent and is taken as given otherwise, and
 	// SelectAccount would need a screen that does not exist.
 	None, Login, Consent, SelectAccount bool
 	// MaxAge is how old the sign-in may be, in seconds, if HasMaxAge.
@@ -97,7 +102,7 @@ type authRequest struct {
 // that, and the request must not be answered with a redirect. For any other
 // error the returned request has the redirect URI and the state.
 func parseAuthorize(values url.Values, client directory.Client) (authRequest, *authError) {
-	var req authRequest
+	req := authRequest{ClientName: client.Name, RequireConsent: client.RequireConsent}
 	if id, ok := single(values, "client_id"); !ok || id != client.ID || client.Disabled || !slices.Contains(client.Grants, directory.GrantAuthorizationCode) {
 		return req, pageError("the application may not sign users in", i18n.M("oauth.app_not_allowed"))
 	}
@@ -275,6 +280,10 @@ func (r authRequest) stored() []byte {
 	}
 	if r.CodeChallenge != "" {
 		v.Set("code_challenge_method", "S256")
+	}
+	// Kept so that the consent page still shows after the sign-in.
+	if r.Consent {
+		v.Set("prompt", "consent")
 	}
 	return []byte(v.Encode())
 }

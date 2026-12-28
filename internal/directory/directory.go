@@ -156,6 +156,9 @@ func changeState(ctx context.Context, q *dbgen.Queries, tenantID string, userID 
 		if err := q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err
 		}
+		if err := q.DeleteUserConsents(ctx, dbgen.DeleteUserConsentsParams{TenantID: tenantID, UserID: userID}); err != nil {
+			return err
+		}
 		if err := q.RemoveAllRoles(ctx, dbgen.RemoveAllRolesParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err
 		}

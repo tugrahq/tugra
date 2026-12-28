@@ -74,10 +74,11 @@ test("a new client sends only what was filled in, and a replacement names every 
     post_logout_redirect_uris: [],
     scopes: ["openid"],
     backchannel_logout_session_required: false,
+    require_consent: false,
   });
   const replaced = clientBody({ ...form, redirectUris: "" }, "replace");
   expect(Object.keys(replaced).sort()).toEqual(
-    ["audience", "backchannel_logout_session_required", "backchannel_logout_uri", "disabled", "grants", "login_client", "login_url", "management_api", "name", "post_logout_redirect_uris", "public", "redirect_uris", "scopes"],
+    ["audience", "backchannel_logout_session_required", "backchannel_logout_uri", "disabled", "grants", "login_client", "login_url", "management_api", "name", "post_logout_redirect_uris", "public", "redirect_uris", "require_consent", "scopes"],
   );
   expect(replaced.redirect_uris).toEqual([]);
   expect(replaced.login_url).toBe("");
