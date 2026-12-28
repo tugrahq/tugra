@@ -4,17 +4,18 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test } from "@playwright/test";
+import type english from "../src/locales/en.json";
 import { admin, inspect } from "./support";
 
 // The expected texts come from the catalogs of the panel. German and French have the longest texts.
 function textsOf(locale: string) {
   const lang = locale.slice(0, 2);
   const file = new URL(`../src/locales/${lang}.json`, import.meta.url);
-  const t = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+  const t = JSON.parse(readFileSync(file, "utf8")) as typeof english;
   return {
     locale, lang, login: t["signin.email_or_username"], password: t["common.password"], signIn: t["common.sign_in"],
     wrong: t["api.the_email_or_username_or"], menu: t["common.main"], heading: t["common.users"],
-    entries: ["users", "roles", "clients", "audit_log", "settings"].map((key) => t[`common.${key}`]),
+    entries: [t["common.users"], t["common.roles"], t["common.clients"], t["common.audit_log"], t["common.settings"]],
     create: t["common.create_user"], signOut: t["common.sign_out"],
   };
 }
