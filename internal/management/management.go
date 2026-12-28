@@ -218,11 +218,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, realm, issuerURL strin
 		if claims.ClientID != claims.Subject {
 			return Principal{}, ErrUnauthenticated
 		}
-		client, err := directory.GetClient(ctx, a.pool, realm, claims.Subject)
-		if errors.Is(err, directory.ErrNotFound) || err == nil && (client.Disabled || !client.ManagementAPI) {
-			return Principal{}, ErrUnauthenticated
-		}
-		if err != nil {
+		if err := a.checkClient(ctx, realm, claims.Subject); err != nil {
 			return Principal{}, err
 		}
 		access, err = directory.ClientAccess(ctx, a.pool, realm, claims.Subject)
@@ -299,17 +295,32 @@ func (a *Authenticator) verify(ctx context.Context, realm, issuerURL, bearer str
 	return claims, nil
 }
 
+// checkClient refuses a token of a client that is gone, disabled or may not use
+// the management API. It applies to the tokens of the client and to those of the
+// users who signed in through it.
+func (a *Authenticator) checkClient(ctx context.Context, realm, id string) error {
+	client, err := directory.GetClient(ctx, a.pool, realm, id)
+	if errors.Is(err, directory.ErrNotFound) || err == nil && (client.Disabled || !client.ManagementAPI) {
+		return ErrUnauthenticated
+	}
+	return err
+}
+
 func (a *Authenticator) userAccess(ctx context.Context, realm string, claims tokenClaims) (directory.Access, error) {
 	var id pgtype.UUID
 	if err := id.Scan(claims.Subject); err != nil || claims.SessionID == "" {
 		return directory.Access{}, ErrUnauthenticated
 	}
-	open, err := directory.SessionOpen(ctx, a.pool, realm, claims.SessionID)
+	client, err := directory.OpenSessionClient(ctx, a.pool, realm, claims.SessionID)
+	if errors.Is(err, directory.ErrNotFound) {
+		return directory.Access{}, ErrUnauthenticated
+	}
 	if err != nil {
 		return directory.Access{}, err
 	}
-	if !open {
-		return directory.Access{}, ErrUnauthenticated
+	// The client that the user signed in through, as for a client token.
+	if err := a.checkClient(ctx, realm, client); err != nil {
+		return directory.Access{}, err
 	}
 	user, err := directory.GetUser(ctx, a.pool, realm, id)
 	if errors.Is(err, directory.ErrNotFound) {

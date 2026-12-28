@@ -32,7 +32,7 @@ func userToken(t *testing.T, f fixture, realm, email string, roles ...string) (b
 	for _, role := range roles {
 		must(directory.AssignRole(ctx, f.pool, realm, user.ID, role))
 	}
-	client := directory.Client{ID: "panel", Grants: []string{directory.GrantDirectSignIn}}
+	client := directory.Client{ID: "panel", Grants: []string{directory.GrantDirectSignIn}, ManagementAPI: true}
 	if err := directory.CreateClient(ctx, f.pool, realm, client); err != nil {
 		must(err)
 	}

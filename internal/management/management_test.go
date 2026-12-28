@@ -586,3 +586,28 @@ func TestOnlyASystemAdministratorChangesAClientWithManagementAccess(t *testing.T
 		}
 	}
 }
+
+// A user token is as good as the client that it came through: it is refused once
+// the client may not use the management API, like a token of the client itself.
+func TestUserTokenFollowsItsClient(t *testing.T) {
+	for name, change := range map[string]func(*directory.Client){
+		"disabled":              func(c *directory.Client) { c.Disabled = true },
+		"management api is off": func(c *directory.Client) { c.ManagementAPI = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			bearer := f.userToken(t, directory.ManagementAudience)
+			if code, body := f.call(t, "acme", acmeURL, bearer, "tugra:users:read"); code != http.StatusOK {
+				t.Fatalf("before the change: %d %s", code, body)
+			}
+			client := f.client
+			change(&client)
+			if err := directory.UpdateClient(ctx, f.pool, "acme", client); err != nil {
+				t.Fatal(err)
+			}
+			if code, body := f.call(t, "acme", acmeURL, bearer, "tugra:users:read"); code != http.StatusUnauthorized {
+				t.Fatalf("after the change: %d %s, want 401", code, body)
+			}
+		})
+	}
+}
