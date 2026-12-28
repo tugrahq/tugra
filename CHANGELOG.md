@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.1](https://github.com/tugrahq/tugra/compare/v1.4.0...v1.4.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* apply one second step rule to every password entry point ([#417](https://github.com/tugrahq/tugra/issues/417)) ([a85757d](https://github.com/tugrahq/tugra/commit/a85757d50bd0bd760dabb2ad78ded1e753981c2e)), refs [#412](https://github.com/tugrahq/tugra/issues/412)
+* check the client of a user token at the management API ([#418](https://github.com/tugrahq/tugra/issues/418)) ([164e997](https://github.com/tugrahq/tugra/commit/164e9973328eef4b9394af514249e884b0fda00c)), refs [#414](https://github.com/tugrahq/tugra/issues/414)
+* require every tugra: permission to change delivery and sign-in settings ([#419](https://github.com/tugrahq/tugra/issues/419)) ([8ecc6e9](https://github.com/tugrahq/tugra/commit/8ecc6e904bedd772db069bd93af08127a85d0263))
+* start a session only if the sessions of the user did not end meanwhile ([#421](https://github.com/tugrahq/tugra/issues/421)) ([c14dd8e](https://github.com/tugrahq/tugra/commit/c14dd8e7a76104175566598d2241693a0533014e))
+* tell the user when wrong second factor codes repeat ([#422](https://github.com/tugrahq/tugra/issues/422)) ([a1e4355](https://github.com/tugrahq/tugra/commit/a1e43552a2d7710ec4c01ee84e94c2b45d362fcd)), refs [#416](https://github.com/tugrahq/tugra/issues/416)
+
 ## [1.4.0](https://github.com/tugrahq/tugra/compare/v1.3.0...v1.4.0) (2026-12-28)
 
 
