@@ -372,5 +372,8 @@
   "verify.has_password": "An account with this address already has a password. Enter it to keep it, or say that it is not yours.",
   "verify.intro": "Confirm that the email address that got the link is yours.",
   "verify.refused": "Cannot verify the address",
-  "verify.title": "Verify your email address"
+  "verify.title": "Verify your email address",
+  "punct.comma": ", ",
+  "punct.period": ". ",
+  "punct.stop": "."
 }

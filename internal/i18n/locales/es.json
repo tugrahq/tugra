@@ -374,5 +374,8 @@
   "verify.has_password": "Una cuenta con esta dirección ya tiene una contraseña. Introdúzcala para conservarla o indique que no es suya.",
   "verify.intro": "Confirme que la dirección de correo que ha recibido el enlace es suya.",
   "verify.refused": "No se puede verificar la dirección",
-  "verify.title": "Verifique su dirección de correo"
+  "verify.title": "Verifique su dirección de correo",
+  "punct.comma": ", ",
+  "punct.period": ". ",
+  "punct.stop": "."
 }

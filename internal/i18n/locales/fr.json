@@ -374,5 +374,8 @@
   "verify.has_password": "Un compte avec cette adresse a déjà un mot de passe. Saisissez-le pour le conserver, ou indiquez qu’il n’est pas de vous.",
   "verify.intro": "Confirmez que l’adresse e-mail qui a reçu le lien est la vôtre.",
   "verify.refused": "Impossible de vérifier l’adresse",
-  "verify.title": "Vérifiez votre adresse e-mail"
+  "verify.title": "Vérifiez votre adresse e-mail",
+  "punct.comma": ", ",
+  "punct.period": ". ",
+  "punct.stop": "."
 }

@@ -374,5 +374,8 @@
   "verify.has_password": "Uma conta com este endereço já tem uma senha. Digite-a para mantê-la ou informe que ela não é sua.",
   "verify.intro": "Confirme que o endereço de e-mail que recebeu o link é seu.",
   "verify.refused": "Não é possível verificar o endereço",
-  "verify.title": "Verifique seu endereço de e-mail"
+  "verify.title": "Verifique seu endereço de e-mail",
+  "punct.comma": ", ",
+  "punct.period": ". ",
+  "punct.stop": "."
 }

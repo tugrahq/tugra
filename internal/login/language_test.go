@@ -75,3 +75,17 @@ func TestAWrongPasswordIsToldInTurkish(t *testing.T) {
 		t.Errorf("%s", res.body)
 	}
 }
+
+func TestTheAccountPageJoinsTextWithThePunctuationOfTheLanguage(t *testing.T) {
+	f := newFixture(t)
+	f.policy(t, "optional")
+	f.exec(t, `UPDATE tenants SET default_locale = 'zh' WHERE id = 'acme'`)
+	cookie := f.browser(t)
+	body := f.homePage(t, cookie).body
+	if !strings.Contains(body, `</a>。</p>`) || !strings.Contains(body, "，") {
+		t.Errorf("no Chinese punctuation:\n%s", body)
+	}
+	if strings.Contains(body, `</a>.</p>`) {
+		t.Errorf("a Latin full stop:\n%s", body)
+	}
+}

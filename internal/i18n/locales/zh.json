@@ -372,5 +372,8 @@
   "verify.has_password": "使用此地址的账户已设有密码。输入该密码可保留它，或说明它不是您设置的。",
   "verify.intro": "请确认收到链接的邮箱地址属于您。",
   "verify.refused": "无法验证该地址",
-  "verify.title": "验证您的邮箱地址"
+  "verify.title": "验证您的邮箱地址",
+  "punct.comma": "，",
+  "punct.period": "。",
+  "punct.stop": "。"
 }
