@@ -77,3 +77,17 @@ test("the codes step shows the recovery codes once and goes on", () => {
 test("the code step takes a recovery code", () => {
   expect(html({ kind: "code", challenge: "c" })).toContain("recovery code");
 });
+
+test("a user with both factors gets the code field and a passkey button", () => {
+  const page = html({ kind: "code", challenge: "c", passkey: true });
+  expect(page).toContain("6-digit code");
+  expect(page).toContain("Use a passkey");
+});
+
+test("a user with only a passkey gets no code field", () => {
+  const page = html({ kind: "code", challenge: "c", passkey: true, noCode: true });
+  expect(page).not.toContain("one-time-code");
+  expect(page).toContain("Use a passkey");
+  expect(page).toContain("Use your passkey to finish signing in.");
+  expect(page.match(/class="primary"/g)).toHaveLength(1);
+});

@@ -16,6 +16,8 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
 	"github.com/tugrahq/tugra/internal/mail"
+	"github.com/tugrahq/tugra/internal/passkey"
+	"github.com/tugrahq/tugra/internal/passkey/passkeytest"
 )
 
 func TestMFAReset(t *testing.T) {
@@ -131,6 +133,21 @@ func TestMFAReset(t *testing.T) {
 	// Nothing left to reset.
 	if code, _, stderr := run("mfa", "reset", "admin"); code != 1 || !strings.Contains(stderr, "no second factor") {
 		t.Errorf("%d %s", code, stderr)
+	}
+	// A user with only a passkey has something to reset.
+	store, err := passkey.NewStore(pool, env["TUGRA_PUBLIC_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, ceremony, err := store.Begin(ctx, directory.SystemTenant, admin, "admin", "Admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Finish(ctx, directory.SystemTenant, admin, ceremony, "Key", passkeytest.New(env["TUGRA_PUBLIC_URL"]).Create(options)); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := run("mfa", "reset", "admin"); code != 0 || !strings.Contains(stdout, "passkeys") || count("SELECT count(*) FROM passkeys") != 0 {
+		t.Errorf("reset of a passkey: %d %s %s", code, stdout, stderr)
 	}
 	// A wrong command line reaches nothing.
 	for _, args := range [][]string{{"mfa"}, {"mfa", "reset"}, {"mfa", "reset", ""}, {"mfa", "remove", "admin"}, {"mfa", "reset", "admin", "more"}} {

@@ -200,23 +200,17 @@ func (s *SecondFactor) NeedsAfterPasskey(ctx context.Context, tenant string, use
 }
 
 func (s *SecondFactor) needs(ctx context.Context, tenant string, user pgtype.UUID, passkeys bool) (Step, error) {
-	confirmed, err := s.o.Factors.Confirmed(ctx, tenant, user)
-	if err == nil && !confirmed && passkeys && s.o.Passkeys != nil {
-		var n int
-		n, err = s.o.Passkeys.Count(ctx, tenant, user)
-		confirmed = n > 0
+	store := s.o.Passkeys
+	if !passkeys {
+		store = nil
 	}
-	if err != nil {
+	step, err := signin.NextStep(ctx, s.o.Pool, s.o.Factors, store, tenant, user)
+	switch {
+	case err != nil:
 		return StepNone, err
-	}
-	if confirmed {
+	case step.Verify():
 		return StepVerify, nil
-	}
-	policy, err := directory.GetMFAPolicy(ctx, s.o.Pool, tenant)
-	if err != nil {
-		return StepNone, err
-	}
-	if policy == directory.MFARequired {
+	case step.Enrol:
 		return StepEnroll, nil
 	}
 	return StepNone, nil
@@ -451,23 +445,17 @@ func (s *SecondFactor) render(w http.ResponseWriter, r *http.Request, status int
 		return
 	}
 	// A passkey does not follow a passkey.
-	f.Code, f.Passkey = true, false
-	if s.o.Passkeys != nil && data.Source != SourcePasskey {
-		n, err := s.o.Passkeys.Count(r.Context(), tenant, user)
-		if err != nil {
-			s.serverError(w, "cannot read the passkeys", tenant, err)
-			return
-		}
-		f.Passkey = n > 0
+	passkeys := s.o.Passkeys
+	if data.Source == SourcePasskey {
+		passkeys = nil
 	}
-	if f.Passkey {
-		confirmed, err := s.o.Factors.Confirmed(r.Context(), tenant, user)
-		if err != nil {
-			s.serverError(w, "cannot read the second factor", tenant, err)
-			return
-		}
-		f.Code = confirmed
+	have, err := signin.NextStep(r.Context(), s.o.Pool, s.o.Factors, passkeys, tenant, user)
+	if err != nil {
+		s.serverError(w, "cannot read the second factor", tenant, err)
+		return
 	}
+	// Without a passkey the page always asks for a code.
+	f.Code, f.Passkey = have.Code || !have.Passkey, have.Passkey
 	verifyPage.Render(w, status, i18n.M("mfa.enter_code"), f)
 }
 

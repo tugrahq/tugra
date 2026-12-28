@@ -5,8 +5,8 @@
 // The sign-in uses the checks of every other sign-in: the rate limits and the
 // lockout of signin.Authenticator, the same answer for a wrong login, a wrong
 // password and an account that may not use the panel, and the second factor
-// with the rules of the realm (a code if the user has a factor, a set-up first
-// if the policy is required).
+// with the rules of the realm (signin.NextStep): a code or a passkey if the
+// user has a factor, and a set-up first if the policy is required.
 package panelauth
 
 import (
@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/tugrahq/tugra/internal/onetime"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/panelsession"
+	"github.com/tugrahq/tugra/internal/passkey"
 	"github.com/tugrahq/tugra/internal/ratelimit"
 	"github.com/tugrahq/tugra/internal/session"
 	"github.com/tugrahq/tugra/internal/signin"
@@ -68,8 +70,11 @@ type Options struct {
 	Sessions      *panelsession.Service
 	Authenticator *signin.Authenticator
 	Factors       *totp.Store
-	Challenges    *onetime.Store
-	Audit         *audit.Recorder
+	// Passkeys checks a passkey as the second factor. It may be nil: the
+	// installation has no passkeys then.
+	Passkeys   *passkey.Store
+	Challenges *onetime.Store
+	Audit      *audit.Recorder
 	// Limiter counts the lookups of challenges. Without it they are not limited.
 	Limiter *ratelimit.Limiter
 	// Enrol sends and checks the codes that set up the first factor under the
@@ -92,6 +97,7 @@ func (e *Endpoint) Handler() http.Handler {
 	mux.HandleFunc("DELETE "+Prefix+"session", e.SignOut)
 	mux.HandleFunc("POST "+Prefix+"sign-in", e.SignIn)
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa", e.MFA)
+	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/passkey", e.MFAPasskeyOptions)
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/enroll", e.MFAEnroll)
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/confirm", e.MFAConfirm)
 	mux.HandleFunc("POST "+Prefix+"sign-in/mfa/enrol-code", e.MFAEnrolCode)
@@ -115,6 +121,20 @@ type challengeRequest struct {
 	Code      string `json:"code"`
 	// EnrolmentCode is the one-time code that sets up the first factor.
 	EnrolmentCode string `json:"enrolment_code"`
+	// Passkey is the answer of a passkey to the ceremony that sign-in/mfa/passkey
+	// started, in place of Code.
+	Passkey *passkeyAnswer `json:"passkey"`
+}
+
+type passkeyAnswer struct {
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
+}
+
+type passkeyOptionsResponse struct {
+	Ceremony  string          `json:"ceremony"`
+	Options   json.RawMessage `json:"options"`
+	ExpiresIn int             `json:"expires_in"`
 }
 
 type challengeResponse struct {
@@ -124,6 +144,10 @@ type challengeResponse struct {
 	// Proof is set when the user has to prove something besides the password
 	// before the factor is set up: enrolment_code.
 	Proof string `json:"proof,omitempty"`
+	// Code and Passkey say how mfa_required can be answered: with a code of the
+	// authenticator app, with a passkey, or either.
+	Code    bool `json:"code,omitempty"`
+	Passkey bool `json:"passkey,omitempty"`
 }
 
 type qrBody struct {
@@ -269,49 +293,31 @@ func (e *Endpoint) SignIn(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	step, ttl, err := e.next(r.Context(), realm, user.ID)
+	step, err := signin.NextStep(r.Context(), e.o.Pool, e.o.Factors, e.o.Passkeys, realm, user.ID)
 	if err != nil {
 		e.serverError(w, "cannot read the second factor", realm, err)
 		return
 	}
-	if step == "" {
+	if !step.Needed() {
 		e.start(w, r, realm, user.ID, session.Password, nil)
 		return
 	}
+	kind, ttl := kindVerify, verifyTTL
+	answer := challengeResponse{Status: statusMFARequired, Code: step.Code, Passkey: step.Passkey}
+	if step.Enrol {
+		kind, ttl = kindEnroll, enrollTTL
+		answer = challengeResponse{Status: statusMFAEnrollmentRequired, Proof: "enrolment_code"}
+	}
 	// One open challenge per user, so that repeated sign-ins leave nothing behind.
 	value, err := e.o.Challenges.Issue(r.Context(), onetime.Params{
-		Tenant: realm, Purpose: directory.PurposePanelMFA, Subject: directory.UUIDString(user.ID), TTL: ttl, Data: []byte(`{"kind":"` + step + `"}`), Replace: true,
+		Tenant: realm, Purpose: directory.PurposePanelMFA, Subject: directory.UUIDString(user.ID), TTL: ttl, Data: []byte(`{"kind":"` + kind + `"}`), Replace: true,
 	})
 	if err != nil {
 		e.serverError(w, "cannot issue a challenge", realm, err)
 		return
 	}
-	status, proof := statusMFARequired, ""
-	if step == kindEnroll {
-		status, proof = statusMFAEnrollmentRequired, "enrolment_code"
-	}
-	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof})
-}
-
-// next says what the user has to do after the password: type a code if they
-// have a factor, whatever the policy says, and set one up if the realm requires
-// it. An empty step means that the sign-in is complete.
-func (e *Endpoint) next(ctx context.Context, realm string, user pgtype.UUID) (kind string, ttl time.Duration, err error) {
-	confirmed, err := e.o.Factors.Confirmed(ctx, realm, user)
-	if err != nil {
-		return "", 0, err
-	}
-	if confirmed {
-		return kindVerify, verifyTTL, nil
-	}
-	policy, err := directory.GetMFAPolicy(ctx, e.o.Pool, realm)
-	if err != nil {
-		return "", 0, err
-	}
-	if policy == directory.MFARequired {
-		return kindEnroll, enrollTTL, nil
-	}
-	return "", 0, nil
+	answer.Challenge, answer.ExpiresIn = value, int(ttl.Seconds())
+	reply(w, http.StatusOK, answer)
 }
 
 // qualified reports whether the user may use the panel now.
@@ -489,14 +495,14 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, req challengeReq
 }
 
 // finish uses up the challenge and starts the session.
-func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, challenge string, codes []string) {
+func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, challenge string, amr, codes []string) {
 	if _, err := e.o.Challenges.Consume(r.Context(), realm, directory.PurposePanelMFA, challenge); err != nil {
 		// Used by a request that came first.
 		e.failure(r, realm, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge")
 		return
 	}
-	e.start(w, r, realm, user, session.PasswordAndTOTP, codes)
+	e.start(w, r, realm, user, amr, codes)
 }
 
 // MFA finishes a sign-in that answered mfa_required.
@@ -506,7 +512,15 @@ func (e *Endpoint) MFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	realm, user, ok := e.open(w, r, req, kindVerify)
-	if !ok || !codeGiven(w, req.Code) {
+	if !ok {
+		return
+	}
+	// A passkey answers in place of a code.
+	if req.Passkey != nil {
+		e.mfaWithPasskey(w, r, realm, user, req)
+		return
+	}
+	if !codeGiven(w, req.Code) {
 		return
 	}
 	// A wrong code leaves the challenge as it is, and counts against the limit
@@ -515,7 +529,93 @@ func (e *Endpoint) MFA(w http.ResponseWriter, r *http.Request) {
 		e.codeRefused(w, r, realm, "user.mfa_verify", user, err)
 		return
 	}
-	e.finish(w, r, realm, user, req.Challenge, nil)
+	e.finish(w, r, realm, user, req.Challenge, session.PasswordAndTOTP, nil)
+}
+
+// MFAPasskeyOptions starts the answer of a passkey to a challenge that answered
+// mfa_required.
+func (e *Endpoint) MFAPasskeyOptions(w http.ResponseWriter, r *http.Request) {
+	req, ok := begin[challengeRequest](e, w, r)
+	if !ok {
+		return
+	}
+	realm, user, ok := e.open(w, r, req, kindVerify)
+	if !ok || !e.passkeyAllowed(w, r, realm, ratelimit.PasskeyStart) {
+		return
+	}
+	options, ceremony, err := e.o.Passkeys.BeginAssertion(r.Context(), realm, user)
+	switch {
+	case errors.Is(err, passkey.ErrNoUser):
+		fail(w, http.StatusConflict, "mfa_not_enrolled")
+	case err != nil:
+		e.serverError(w, "cannot start a passkey assertion", realm, err)
+	default:
+		reply(w, http.StatusOK, passkeyOptionsResponse{Ceremony: ceremony, Options: options, ExpiresIn: int(passkey.CeremonyTTL.Seconds())})
+	}
+}
+
+// passkeyAllowed answers and returns false if there are no passkeys, or the
+// address has started or answered too many ceremonies.
+func (e *Endpoint) passkeyAllowed(w http.ResponseWriter, r *http.Request, realm string, purpose ratelimit.Purpose) bool {
+	if e.o.Passkeys == nil {
+		fail(w, http.StatusNotFound, "not_found")
+		return false
+	}
+	if e.o.Limiter == nil {
+		return true
+	}
+	var address netip.Addr
+	if e.o.ClientIP != nil {
+		address = e.o.ClientIP.Addr(r)
+	}
+	_, err := e.o.Limiter.Allow(r.Context(), purpose, realm, ratelimit.Subjects{Source: address})
+	var limited *ratelimit.LimitedError
+	switch {
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(limited.Seconds()))
+		fail(w, http.StatusTooManyRequests, "too_many_attempts")
+	case err != nil:
+		e.serverError(w, "cannot count the attempt", realm, err)
+	}
+	return err == nil
+}
+
+// mfaWithPasskey finishes a challenge with a passkey in place of a code.
+func (e *Endpoint) mfaWithPasskey(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, req challengeRequest) {
+	if req.Passkey.Ceremony == "" || len(req.Passkey.Credential) == 0 {
+		fail(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if !e.passkeyAllowed(w, r, realm, ratelimit.PasskeyFinish) {
+		return
+	}
+	got, err := e.o.Passkeys.FinishAssertion(r.Context(), realm, user, req.Passkey.Ceremony, req.Passkey.Credential)
+	subject := directory.UUIDString(user)
+	event := audit.Event{
+		Tenant: realm, Action: "passkey.sign_in", Outcome: audit.Success,
+		Actor:   audit.Actor{Type: audit.User, ID: subject, Realm: realm},
+		Target:  audit.Target{Type: "user", ID: subject},
+		Details: map[string]any{"via": "panel"},
+	}
+	switch {
+	case errors.Is(err, passkey.ErrCloned), errors.Is(err, passkey.ErrAssertion):
+		reason := "invalid_assertion"
+		if errors.Is(err, passkey.ErrCloned) {
+			reason = "cloned"
+			e.o.Logger.Warn("passkey counter went back; the passkey may be cloned", "tenant", logsafe.Clean(realm), "user", subject)
+		}
+		event.Outcome, event.Details["reason"] = audit.Failure, reason
+		e.o.Audit.Record(r.Context(), event)
+		fail(w, http.StatusUnauthorized, "invalid_passkey")
+		return
+	case err != nil:
+		e.serverError(w, "cannot check a passkey", realm, err)
+		return
+	}
+	event.Target = audit.Target{Type: "passkey", ID: directory.UUIDString(got.Passkey)}
+	event.Details["user_verified"] = got.UserVerified
+	e.o.Audit.Record(r.Context(), event)
+	e.finish(w, r, realm, user, req.Challenge, session.PasskeyAMR("pwd", got.BackedUp, got.UserVerified), nil)
 }
 
 // MFAEnroll starts the set-up of a factor in a sign-in that answered
@@ -587,7 +687,7 @@ func (e *Endpoint) MFAConfirm(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		e.o.Logger.Error("cannot make recovery codes", "tenant", logsafe.Clean(realm), "error", err.Error())
 	}
-	e.finish(w, r, realm, user, req.Challenge, codes)
+	e.finish(w, r, realm, user, req.Challenge, session.PasswordAndTOTP, codes)
 }
 
 func codeGiven(w http.ResponseWriter, code string) bool {

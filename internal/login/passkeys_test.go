@@ -575,3 +575,32 @@ func TestASuspendedUserDoesNotSignInWithAPasskey(t *testing.T) {
 		t.Errorf("%d", res.StatusCode)
 	}
 }
+
+// The account page cannot run a passkey ceremony in its password form: the
+// recent second step of the browser stands for it.
+func TestAccountPasswordChangeOfAPasskeyUserNeedsARecentSecondStep(t *testing.T) {
+	f := newFixture(t)
+	a := passkeytest.New(publicURL)
+	f.registered(t, a)
+	s := f.password(t)
+	page := f.showStep(t, s)
+	start := f.submit(t, s, func() url.Values { v := pageFields(t, page.body); v.Set("action", "passkey_start"); return v }())
+	form := pageFields(t, start.body)
+	form.Set("response", string(a.Get(optionsOf(t, start.body))))
+	cookie := ssoCookie(f.submit(t, s, form))
+	if cookie == nil {
+		t.Fatal("no session")
+	}
+	if _, err := f.pool.Exec(bg, `UPDATE sso_sessions SET auth_time = auth_time - interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.change(t, cookie, password, "another long password"); res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.body, "Sign in again") {
+		t.Fatalf("an old second step: %d\n%s", res.StatusCode, res.body)
+	}
+	if _, err := f.pool.Exec(bg, `UPDATE sso_sessions SET auth_time = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.change(t, cookie, password, "another long password"); res.StatusCode != http.StatusOK || !f.canSignIn(t, "another long password") {
+		t.Fatalf("a recent second step: %d\n%s", res.StatusCode, res.body)
+	}
+}

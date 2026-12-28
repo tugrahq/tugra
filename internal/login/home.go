@@ -3,6 +3,7 @@ package login
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/page"
 	"github.com/tugrahq/tugra/internal/ratelimit"
+	"github.com/tugrahq/tugra/internal/signin"
 	"github.com/tugrahq/tugra/internal/sso"
 	"github.com/tugrahq/tugra/internal/totp"
 )
@@ -290,12 +292,13 @@ func (a *Account) changePassword(w http.ResponseWriter, r *http.Request, tenant 
 	if !a.verify(w, r, tenant, action, user, secret, show) {
 		return
 	}
-	confirmed, err := a.o.Factors.Confirmed(r.Context(), tenant, user.ID)
+	step, err := signin.NextStep(r.Context(), a.o.Pool, a.o.Factors, a.o.Passkeys, tenant, user.ID)
 	if err != nil {
 		a.serverError(w, "cannot read the second factor", tenant, err)
 		return
 	}
-	if confirmed {
+	switch {
+	case step.Code:
 		var limited *ratelimit.LimitedError
 		switch err := a.o.Factors.Verify(r.Context(), tenant, user.ID, code); {
 		case code == "":
@@ -316,6 +319,18 @@ func (a *Account) changePassword(w http.ResponseWriter, r *http.Request, tenant 
 			a.serverError(w, "cannot check a code", tenant, err)
 			return
 		}
+	case step.Passkey:
+		// The form cannot run a passkey ceremony, so the second step of the
+		// sign-in of this browser stands for it, and only while it is recent.
+		if s.Age > RecentAuth || !slices.Contains(s.AMR, "mfa") {
+			a.record(r, tenant, action, audit.Failure, user, "mfa_required")
+			show(http.StatusUnauthorized, i18n.M("account.reauth_password"))
+			return
+		}
+	case step.Enrol:
+		a.record(r, tenant, action, audit.Failure, user, "mfa_enrollment_required")
+		show(http.StatusUnauthorized, i18n.M("account.factor_first"))
+		return
 	}
 	switch err := directory.ChangePassword(r.Context(), a.o.Pool, tenant, user.ID, next, s.ID); {
 	case errors.Is(err, directory.ErrInvalid):

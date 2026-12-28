@@ -44,7 +44,7 @@ func Default(h http.Header) {
 }
 
 // AllowPasskeys lets the page itself, and no frame, make and use passkeys. It is
-// for the pages that run the script of a passkey ceremony, and for nothing else.
+// for the pages that run a passkey ceremony, and for nothing else.
 func AllowPasskeys(h http.Header) {
 	h.Set("Permissions-Policy", strings.NewReplacer(
 		"publickey-credentials-create=()", "publickey-credentials-create=(self)",

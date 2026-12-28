@@ -154,6 +154,8 @@ func handler(files fs.FS) http.Handler {
 func setHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	secheaders.Default(h)
+	// The sign-in of the panel asks for a passkey as the second factor.
+	secheaders.AllowPasskeys(h)
 	secheaders.IsolateWindow(h)
 	h.Set("Content-Security-Policy", policy)
 	h.Set("X-Frame-Options", "DENY")

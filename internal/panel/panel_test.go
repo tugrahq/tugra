@@ -57,6 +57,13 @@ func TestServesTheBuild(t *testing.T) {
 	}
 }
 
+// passkeysAllowed is the policy of a page that may use a passkey.
+func passkeysAllowed() string {
+	h := http.Header{}
+	secheaders.AllowPasskeys(h)
+	return h.Get("Permissions-Policy")
+}
+
 func TestHeadersOnEveryAnswer(t *testing.T) {
 	h := handler(build)
 	for _, target := range []string{"/admin/", "/admin/assets/index-abc.js", "/admin/missing.js", "/admin/../etc/passwd"} {
@@ -65,7 +72,7 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 			"X-Frame-Options":        "DENY",
 			"Referrer-Policy":        "no-referrer",
 			"X-Content-Type-Options": "nosniff",
-			"Permissions-Policy":     secheaders.PermissionsPolicy,
+			"Permissions-Policy":     passkeysAllowed(),
 			// Nobody opens the panel in a popup, so its window is isolated.
 			"Cross-Origin-Opener-Policy":   "same-origin",
 			"Cross-Origin-Resource-Policy": "same-origin",

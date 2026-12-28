@@ -4,6 +4,7 @@ import {
   describe,
   sendCode,
   sendEnrolmentCode,
+  sendPasskey,
   signIn,
   startEnrolment,
   type Enrolment,
@@ -16,7 +17,7 @@ import { t } from "./i18n";
 /** What the form shows now. */
 export type View =
   | { kind: "password" }
-  | { kind: "code"; challenge: string }
+  | { kind: "code"; challenge: string; passkey?: true; noCode?: true }
   | { kind: "proof"; challenge: string }
   | { kind: "enrol"; challenge: string; enrolment: Enrolment | null }
   /** The recovery codes of the factor that was just set up, shown once before the session opens. */
@@ -32,6 +33,8 @@ interface FormProps {
   onPassword: (login: string, password: string) => void;
   onCode: (code: string) => void;
   onBack: () => void;
+  /** Answers the second factor with a passkey. */
+  onPasskey?: () => void;
   /** Sends the enrolment code by email. */
   onSend?: () => void;
   /** Goes on after the recovery codes were shown. */
@@ -67,11 +70,14 @@ function value(form: HTMLFormElement, name: string): string {
 }
 
 /** The form of the sign-in, without any state of its own, so that each step can be shown and tested alone. */
-export function SignInForm({ realm, view, busy, error, notice = "", onPassword, onCode, onBack, onSend, onContinue }: FormProps) {
+export function SignInForm({ realm, view, busy, error, notice = "", onPassword, onCode, onBack, onSend, onContinue, onPasskey }: FormProps) {
+  const passkeyOnly = view.kind === "code" && view.noCode === true;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
-    if (view.kind === "password") {
+    if (passkeyOnly) {
+      onPasskey?.();
+    } else if (view.kind === "password") {
       onPassword(value(form, "login").trim(), value(form, "password"));
     } else if (view.kind === "codes") {
       onContinue?.();
@@ -91,7 +97,8 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
               <Field id="password" label={t("common.password")} type="password" autoComplete="current-password" />
             </>
           )}
-          {view.kind === "code" && (
+          {passkeyOnly && <p className="muted">{t("signin.use_your_passkey_to_finish")}</p>}
+          {view.kind === "code" && !passkeyOnly && (
             <>
               <p className="muted">{t("signin.enter_the_6_digit_code")}</p>
               <Field id="code" label={t("signin.code_or_recovery_code")} autoComplete="one-time-code" className="code" autoFocus />
@@ -143,8 +150,13 @@ export function SignInForm({ realm, view, busy, error, notice = "", onPassword, 
             </p>
           )}
           <button type="submit" className="primary" disabled={busy || (view.kind === "enrol" && view.enrolment === null)}>
-            {view.kind === "password" ? t("common.sign_in") : view.kind === "code" ? t("common.verify") : view.kind === "proof" ? t("common.continue") : view.kind === "codes" ? t("signin.i_saved_them") : t("signin.turn_on_and_sign_in")}
+            {view.kind === "password" ? t("common.sign_in") : passkeyOnly ? t("signin.use_a_passkey") : view.kind === "code" ? t("common.verify") : view.kind === "proof" ? t("common.continue") : view.kind === "codes" ? t("signin.i_saved_them") : t("signin.turn_on_and_sign_in")}
           </button>
+          {view.kind === "code" && view.passkey === true && !passkeyOnly && (
+            <button type="button" className="link" disabled={busy} onClick={onPasskey}>
+              {t("signin.use_a_passkey")}
+            </button>
+          )}
           {view.kind === "proof" && onSend !== undefined && (
             <button type="button" className="link" disabled={busy} onClick={onSend}>
               {t("signin.send_me_a_code_by")}
@@ -200,7 +212,7 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
         onSession(step.session);
       }
     } else if (step.kind === "code") {
-      setView({ kind: "code", challenge: step.challenge });
+      setView(step);
     } else if (step.proof === true) {
       setView({ kind: "proof", challenge: step.challenge });
     } else {
@@ -232,6 +244,11 @@ export function SignIn(props: { realm: string; onSession: (session: Session) => 
               setBusy(false);
             }
           })();
+        }
+      }}
+      onPasskey={() => {
+        if (view.kind === "code") {
+          void run(() => sendPasskey(realm, view.challenge));
         }
       }}
       onContinue={() => {

@@ -147,29 +147,22 @@ func (e *Endpoint) challenged(w http.ResponseWriter, r *http.Request, tenant str
 // did not check the user (prior is its amr), or with a password (prior is nil).
 // A passkey is a second factor after a password, but not after a passkey.
 func (e *Endpoint) challengedAfter(w http.ResponseWriter, r *http.Request, tenant string, client directory.Client, user directory.User, audience, idp string, prior []string) bool {
-	confirmed, err := e.factors.Confirmed(r.Context(), tenant, user.ID)
-	hasPasskey := false
-	if err == nil && prior == nil && e.passkeys != nil {
-		var n int
-		n, err = e.passkeys.Count(r.Context(), tenant, user.ID)
-		hasPasskey = n > 0
+	// A passkey does not answer for another passkey.
+	passkeys := e.passkeys
+	if prior != nil {
+		passkeys = nil
 	}
-	confirmed = confirmed || hasPasskey
-	var policy directory.MFAPolicy
-	if err == nil && !confirmed {
-		policy, err = directory.GetMFAPolicy(r.Context(), e.pool, tenant)
-	}
+	step, err := NextStep(r.Context(), e.pool, e.factors, passkeys, tenant, user.ID)
 	if err != nil {
 		e.serverError(w, "cannot read the second factor", tenant, err)
 		return true
 	}
-	kind, status, ttl, proof := kindVerify, statusMFARequired, verifyTTL, ""
-	switch {
-	case confirmed:
-	case policy == directory.MFARequired:
-		kind, status, ttl, proof = kindEnroll, statusMFAEnrollmentRequired, enrollTTL, proofEnrolmentCode
-	default:
+	if !step.Needed() {
 		return false
+	}
+	kind, status, ttl, proof := kindVerify, statusMFARequired, verifyTTL, ""
+	if step.Enrol {
+		kind, status, ttl, proof = kindEnroll, statusMFAEnrollmentRequired, enrollTTL, proofEnrolmentCode
 	}
 	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience, IDP: idp, Prior: prior})
 	// Replace: one open challenge per user, so that repeated sign-ins leave
@@ -181,7 +174,7 @@ func (e *Endpoint) challengedAfter(w http.ResponseWriter, r *http.Request, tenan
 		e.serverError(w, "cannot issue a challenge", tenant, err)
 		return true
 	}
-	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof, Passkey: hasPasskey && kind == kindVerify})
+	reply(w, http.StatusOK, challengeResponse{Status: status, Challenge: value, ExpiresIn: int(ttl.Seconds()), Proof: proof, Passkey: step.Passkey})
 	return true
 }
 
@@ -569,23 +562,33 @@ func (e *Endpoint) SelfRemove(w http.ResponseWriter, r *http.Request, tenant, _ 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// secondFactor checks the code that a request of a user who has a factor has to
-// carry. It answers and returns false unless the code is right, or the user has
-// no factor.
+// secondFactor applies the second factor rules to a request of the direct API
+// that acts with the password alone. It answers and returns false unless the
+// password is enough, or code is a right code of the factor. A call that cannot
+// check a passkey, and a user who has to set up a factor first, are refused
+// with the error that names the step of the sign-in.
 func (e *Endpoint) secondFactor(w http.ResponseWriter, r *http.Request, tenant, action string, client directory.Client, user directory.User, code string) bool {
-	confirmed, err := e.factors.Confirmed(r.Context(), tenant, user.ID)
+	step, err := NextStep(r.Context(), e.pool, e.factors, e.passkeys, tenant, user.ID)
 	if err != nil {
 		e.serverError(w, "cannot read the second factor", tenant, err)
 		return false
 	}
-	if !confirmed {
+	if !step.Needed() {
 		return true
 	}
-	if code == "" {
+	refuse := func(reason, description string) bool {
 		e.record(r, tenant, action, audit.Failure, audit.Actor{Type: audit.User, ID: user.Subject(), Realm: tenant},
-			audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "reason": "mfa_required"})
-		fail(w, http.StatusUnauthorized, "mfa_required", "the user has a second factor: send its code as code")
+			audit.Target{Type: "user", ID: user.Subject()}, map[string]any{"client": client.ID, "reason": reason})
+		fail(w, http.StatusUnauthorized, reason, description)
 		return false
+	}
+	switch {
+	case step.Enrol:
+		return refuse(statusMFAEnrollmentRequired, "the tenant requires a second factor: the user sets one up at a sign-in first")
+	case !step.Code:
+		return refuse(statusMFARequired, "the user has a passkey as the second factor, which this call cannot check: use a password reset")
+	case code == "":
+		return refuse(statusMFARequired, "the user has a second factor: send its code as code")
 	}
 	if err := e.factors.Verify(r.Context(), tenant, user.ID, code); err != nil {
 		e.codeRefused(w, r, tenant, action, client, user.ID, err)

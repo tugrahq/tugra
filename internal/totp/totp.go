@@ -231,10 +231,12 @@ func deleteFactor(ctx context.Context, q *dbgen.Queries, tenant string, user pgt
 	return err
 }
 
-// Reset is Remove for a user who lost the device: it also ends every session of
-// the user, in one transaction. The caller has to be allowed to reset the user.
-// It returns ErrNoFactor, and ends nothing, if there is nothing to remove, and
-// ErrNoUser if the user does not exist.
+// Reset removes every second factor of a user who lost the device, the factor
+// of the authenticator app and the passkeys, and ends every session of the
+// user, in one transaction. The caller has to be allowed to reset the user. It
+// returns ErrNoFactor, and ends nothing, if there is nothing to remove, and
+// ErrNoUser if the user does not exist. A passkey goes also if it is the only
+// way of the user to sign in: a password reset gives a new one.
 func (s *Store) Reset(ctx context.Context, tenant string, user pgtype.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
@@ -244,7 +246,14 @@ func (s *Store) Reset(ctx context.Context, tenant string, user pgtype.UUID) erro
 			}
 			return err
 		}
-		if err := deleteFactor(ctx, q, tenant, user); err != nil {
+		passkeys, err := q.CountPasskeys(ctx, dbgen.CountPasskeysParams{TenantID: tenant, UserID: user})
+		if err != nil {
+			return err
+		}
+		if err := deleteFactor(ctx, q, tenant, user); err != nil && (!errors.Is(err, ErrNoFactor) || passkeys == 0) {
+			return err
+		}
+		if err := q.DeleteUserPasskeys(ctx, dbgen.DeleteUserPasskeysParams{TenantID: tenant, UserID: user}); err != nil {
 			return err
 		}
 		return directory.EndSessions(ctx, q, tenant, user)
