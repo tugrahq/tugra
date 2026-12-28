@@ -63,7 +63,7 @@ type OIDC struct {
 type oidcCode struct {
 	clientID, redirect, nonce, challenge string
 	user                                 User
-	used                                 bool
+	authTime, used                       bool
 }
 
 // NewOIDC starts the fake. The server is closed when the test ends.
@@ -329,7 +329,7 @@ func (o *OIDC) auth(w http.ResponseWriter, r *http.Request) {
 	}
 	value := randomToken()
 	o.mu.Lock()
-	o.codes[value] = &oidcCode{clientID: q.Get("client_id"), redirect: target, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), user: o.userFor(target)}
+	o.codes[value] = &oidcCode{clientID: q.Get("client_id"), redirect: target, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), user: o.userFor(target), authTime: q.Get("max_age") != ""}
 	o.mu.Unlock()
 	redirect, err := url.Parse(target)
 	if err != nil {
@@ -393,12 +393,16 @@ func (o *OIDC) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"access_token": "fake-access-token-" + randomToken(), "token_type": "Bearer", "expires_in": 3600, "id_token": o.IDToken(c.user, c.nonce),
+		"access_token": "fake-access-token-" + randomToken(), "token_type": "Bearer", "expires_in": 3600, "id_token": o.idToken(c.user, c.nonce, c.authTime),
 	})
 }
 
 // IDToken signs an ID token for a person with the settings that are on.
-func (o *OIDC) IDToken(u User, nonce string) string {
+func (o *OIDC) IDToken(u User, nonce string) string { return o.idToken(u, nonce, false) }
+
+// idToken is IDToken with auth_time, which a provider has to send when the
+// request had max_age.
+func (o *OIDC) idToken(u User, nonce string, authTime bool) string {
 	o.mu.Lock()
 	alg, fn, signing := o.alg, o.claims, o.signing
 	if o.unlisted {
@@ -416,6 +420,9 @@ func (o *OIDC) IDToken(u User, nonce string) string {
 	}
 	if u.Name != "" {
 		claims["name"] = u.Name
+	}
+	if authTime {
+		claims["auth_time"] = time.Now().Unix()
 	}
 	if fn != nil {
 		fn(claims)

@@ -93,7 +93,7 @@ func (e *Endpoint) StartLink(w http.ResponseWriter, r *http.Request, tenant, iss
 	}
 	link := &linkRef{User: user.Subject(), Session: directory.UUIDString(session)}
 	if cfg.SAML != nil {
-		e.startSAML(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: OriginLink, link: link, saml: true}, cfg, true)
+		e.startSAML(w, r, flow{tenant: tenant, issuerURL: issuerURL, provider: provider, origin: OriginLink, link: link, saml: true}, cfg, true, 0)
 		return
 	}
 	prov, fail := e.build(r, provider, cfg)

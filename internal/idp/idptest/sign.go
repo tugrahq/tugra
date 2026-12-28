@@ -35,6 +35,10 @@ func (f *Fake) idToken(provider string, c *code) string {
 		"iss": base, "aud": f.clientID(provider), "sub": c.user.Subject, "nonce": c.nonce,
 		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
 	}
+	// Only Microsoft sends the claim here: Google and Apple ignore max_age.
+	if c.authTime && provider == "microsoft" {
+		claims["auth_time"] = now.Unix()
+	}
 	if c.user.Email != "" {
 		claims["email"] = c.user.Email
 		claims["email_verified"] = c.user.EmailVerified

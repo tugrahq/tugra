@@ -80,7 +80,9 @@ func microsoftVerified(c rawClaims) bool {
 // constants of Default in production). client nil means NewClient().
 func NewMicrosoft(ep Endpoints, client *http.Client, opts ...Option) Provider {
 	p := newProvider("microsoft", "query", microsoftScopes, true, url.Values{"prompt": {"select_account"}}, ep, client, collect(opts))
-	p.reauth = url.Values{"prompt": {"login"}}
+	// auth_time is an optional claim of Entra ID: the app registration has to
+	// add it, or a request for a fresh sign-in is refused.
+	p.reauth, p.provesAuthTime = freshSignIn(), true
 	p.ver.msIssuer = ep.IssuerTemplate
 	p.ver.algs = rs256
 	p.clientAuth = func(cfg ClientConfig, form url.Values, _ http.Header) error {

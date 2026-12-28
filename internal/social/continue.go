@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -90,7 +91,11 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 		return
 	}
 	if step == login.StepNone {
-		e.finish(w, r, f, user, session.Federated)
+		var authTime time.Time
+		if data.AuthTime != 0 {
+			authTime = time.Unix(data.AuthTime, 0)
+		}
+		e.finish(w, r, f, user, session.Federated, authTime)
 		return
 	}
 	req, err := e.o.Logins.Get(r.Context(), tenant, f.request)
@@ -137,7 +142,7 @@ func (e *Endpoint) passed(w http.ResponseWriter, r *http.Request, p login.Passed
 		return
 	}
 	user.SessionEpoch = p.Epoch // as the first factor read the user
-	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request, saml: pass.SAML}, user, p.AMR(session.FederatedAndTOTP))
+	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request, saml: pass.SAML}, user, p.AMR(session.FederatedAndTOTP), time.Time{})
 }
 
 // refused counts and audits a second factor that did not work: a wrong code, or
@@ -159,15 +164,17 @@ func (e *Endpoint) refused(r *http.Request, p login.Passed) {
 }
 
 // finish starts the single sign-on session of a user who has proved all that is
-// needed and goes on with the authorization request.
-func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, f flow, user directory.User, amr []string) {
+// needed and goes on with the authorization request. authTime is when the
+// provider says the person signed in, for a request that asked for a fresh
+// sign-in; zero means now, also after a second factor, which was proved now.
+func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, f flow, user directory.User, amr []string, authTime time.Time) {
 	ctx := r.Context()
 	// The session that the browser had is replaced, not kept beside the new one.
 	before, err := e.o.SSO.FromRequest(ctx, r, f.tenant)
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
 		e.o.Logger.Error("cannot read the single sign-on session", "tenant", logsafe.Clean(f.tenant), "error", err.Error())
 	}
-	established, err := e.o.SSO.EstablishFor(ctx, w, f.tenant, user.ID, sso.SignIn{AMR: amr, IDP: f.provider, Epoch: user.SessionEpoch})
+	established, err := e.o.SSO.EstablishFor(ctx, w, f.tenant, user.ID, sso.SignIn{AuthTime: authTime, AMR: amr, IDP: f.provider, Epoch: user.SessionEpoch})
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		e.end(w, r, f, notUsable)
 		return

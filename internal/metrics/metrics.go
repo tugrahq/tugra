@@ -267,7 +267,7 @@ func (m *Metrics) UnusualSignIn(action string) {
 var socialResults = []string{
 	"success", "state_invalid", "binding_failed", "provider_denied", "provider_unavailable", "token_invalid",
 	"email_missing", "email_not_verified", "sign_up_disabled", "user_not_usable", "domain_not_allowed",
-	"rate_limited", "mfa_failed", "account_exists", "account_privileged", "issuer_changed",
+	"rate_limited", "mfa_failed", "sign_in_not_fresh", "account_exists", "account_privileged", "issuer_changed",
 	"signature_invalid", "response_invalid", "assertion_invalid", "assertion_replayed",
 }
 

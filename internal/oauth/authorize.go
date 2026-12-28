@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -364,7 +365,11 @@ func (e *AuthorizeEndpoint) store(w http.ResponseWriter, r *http.Request, tenant
 		data = append(data, "&"+url.Values{hintedUser: {hinted}}.Encode()...)
 	}
 	if req.Login || req.HasMaxAge {
-		data = append(data, "&"+url.Values{login.ReauthParam: {"1"}}.Encode()...)
+		fresh := url.Values{login.ReauthParam: {"1"}}
+		if !req.Login && req.MaxAge > 0 {
+			fresh.Set(login.ReauthMaxAgeParam, strconv.FormatInt(int64(req.MaxAge), 10))
+		}
+		data = append(data, "&"+fresh.Encode()...)
 	}
 	id, err := e.o.Logins.Create(r.Context(), tenant, login.Request{ClientID: req.ClientID, LoginHint: req.LoginHint, Data: data})
 	if err != nil {
