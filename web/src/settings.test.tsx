@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "./api";
 import { contextOf } from "./context";
 import { describeAction, smtpReason, type Caller } from "./manage";
+import { SettingsScreen } from "./Settings";
 import { SmtpFormView, SmtpSections } from "./Smtp";
 import {
   claimList,
@@ -387,4 +388,12 @@ test("the SCIM email switch reads, shows and is kept when another setting is sav
   expect(sent(fetchMock, 1).body).toMatchObject({ scim_email_verified: "on" });
   const html = renderToString(<SwitchSection ctx={contextOf(admin, "acme")} settings={readSettings(on)} editable onSaved={() => {}} onLocked={() => {}} {...scimEmailSwitch} />).replaceAll("<!-- -->", "");
   expect(html.replace(/<[^>]+>/g, "")).toContain("counts as verified");
+});
+
+test("email delivery is read only without every management permission", () => {
+  const ctx = contextOf(admin, "acme");
+  const limited = renderToString(<SettingsScreen ctx={ctx} view="smtp" />);
+  expect(limited).toContain("every tugra: permission");
+  const full = renderToString(<SettingsScreen ctx={{ ...ctx, caller: { ...admin, everyPermission: true } }} view="smtp" />);
+  expect(full).not.toContain("every tugra: permission");
 });

@@ -64,6 +64,8 @@ export interface Caller {
   realm: string;
   system: boolean;
   permissions: string[];
+  /** Holds every `tugra:` permission, which the settings of email delivery and of sign-in sources ask for. */
+  everyPermission?: boolean;
 }
 
 export type Raw = Record<string, unknown>;
@@ -145,7 +147,7 @@ const user = (tenant: string, id: string) => `${users(tenant)}/${enc(id)}`;
 
 export async function me(): Promise<Caller> {
   const a = await send("GET", "/me");
-  return { realm: text(a, "realm"), system: a.system === true, permissions: strings(a, "permissions") };
+  return { realm: text(a, "realm"), system: a.system === true, permissions: strings(a, "permissions"), everyPermission: a.every_permission === true };
 }
 
 /** Whether the caller holds a permission. The server still decides. */

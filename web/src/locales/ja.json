@@ -542,6 +542,7 @@
   "samlapps.start_signing_with_the_prepared": "準備した証明書で署名を開始",
   "samlapps.warning_expired": "期限切れ",
   "samlapps.warning_expires_soon": "まもなく期限切れ",
+  "settings.needs_every_permission": "これらの設定を変更するには、すべての tugra: 権限が必要です。",
   "settings.read_only": "設定は閲覧できますが、変更はできません。",
   "settings.sign_in_providers": "サインインプロバイダー",
   "settings.the_file_is_not_a": "ファイルが PNG または JPEG 画像ではありません。SVG などの形式は受け付けません。",

@@ -163,10 +163,21 @@ var byAction = map[string]what{
 
 var emailChanged = notice("email_changed")
 
+// settingsChanged goes to the administrators of the tenant, not to one user.
+var settingsChanged = notice("settings_changed")
+
+// adminActions change where passwords and reset links go or who answers for a
+// sign-in.
+var adminActions = map[string]bool{"smtp.update": true, "ldap.update": true, "idp.update": true}
+
 // Observe is the Notify of the audit recorder. It queues a notice for an event
 // that changed an account, and ignores every other event.
 func (n *Notifier) Observe(ctx context.Context, e audit.Event) {
 	if n == nil || e.Outcome != audit.Success {
+		return
+	}
+	if adminActions[e.Action] {
+		n.tellAdministrators(ctx, e.Tenant)
 		return
 	}
 	w, ok := byAction[e.Action]
@@ -205,6 +216,21 @@ func (n *Notifier) EmailChanged(ctx context.Context, tenant string, user pgtype.
 	n.send(ctx, tenant, user, emailChanged, old)
 }
 
+// tellAdministrators queues the notice of a changed setting to every
+// administrator of the tenant.
+func (n *Notifier) tellAdministrators(ctx context.Context, tenant string) {
+	list, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	users, err := directory.TenantAdministrators(list, n.o.Pool, tenant)
+	if err != nil {
+		n.o.Logger.Warn("cannot list the administrators for a security notice", "tenant", logsafe.Clean(tenant), "error", err.Error())
+		return
+	}
+	for _, user := range users {
+		n.send(ctx, tenant, user, settingsChanged, "")
+	}
+}
+
 // unusualSignIn is the notice of a sign-in from a context that the user has not
 // used before. It names the browser family and the network, never the address.
 func unusualSignIn(network, browser string) what {
@@ -237,7 +263,13 @@ func (n *Notifier) send(ctx context.Context, tenant string, user pgtype.UUID, w 
 		// The error names a step, never the address or the content.
 		n.o.Logger.Warn(msg, "tenant", logsafe.Clean(tenant), "kind", w.kind, "error", err.Error())
 	}
-	if ok, first := n.allow(tenant, user); !ok {
+	// The notices to administrators are counted apart, so that they cannot use
+	// up those about the account of the administrator.
+	bucket, advice := tenant, i18n.M("notice.not_you")
+	if w.kind == settingsChanged.kind {
+		bucket, advice = tenant+"/administrators", i18n.M("notice.settings_changed.check")
+	}
+	if ok, first := n.allow(bucket, user); !ok {
 		if first {
 			fail("security notices of a user are limited, more are dropped", errors.New("rate limit"))
 		}
@@ -260,7 +292,7 @@ func (n *Notifier) send(ctx context.Context, tenant string, user pgtype.UUID, w 
 			Paragraphs: []i18n.Msg{
 				w.text,
 				i18n.M("notice.when", "time", n.o.Now().UTC().Format("2006-01-02 15:04")),
-				i18n.M("notice.not_you"),
+				advice,
 			},
 			Footnote: i18n.M("notice.footnote"),
 		},

@@ -547,6 +547,7 @@
   "samlapps.start_signing_with_the_prepared": "Empezar a firmar con el certificado preparado",
   "samlapps.warning_expired": "caducado",
   "samlapps.warning_expires_soon": "caduca pronto",
+  "settings.needs_every_permission": "Para cambiar estos ajustes se necesitan todos los permisos tugra:.",
   "settings.read_only": "Puede ver los ajustes, pero no cambiarlos.",
   "settings.sign_in_providers": "Proveedores de inicio de sesión",
   "settings.the_file_is_not_a": "El archivo no es una imagen PNG ni JPEG. No se admiten SVG ni otros formatos.",

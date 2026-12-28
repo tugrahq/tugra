@@ -63,6 +63,9 @@ func operation(rt route, schemas map[string]any) map[string]any {
 	if rt.permission != "" {
 		op["x-tugra-permission"] = rt.permission
 	}
+	if rt.fullRights {
+		op["description"] = "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user."
+	}
 	var params []any
 	for _, m := range pathParam.FindAllStringSubmatch(rt.path, -1) {
 		schema := map[string]any{"type": "string"}

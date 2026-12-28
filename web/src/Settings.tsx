@@ -49,6 +49,9 @@ export function SettingsScreen(props: { ctx: Context; view: SettingsView }) {
   const view: SettingsView = (props.view === "tenants" && !ctx.caller.system) || ((props.view === "providers" || props.view === "ldap" || props.view === "saml") && ctx.tenant === "system") || (props.view === "sms" && ctx.tenant !== "system") ? "settings" : props.view;
   const canRead = holds(ctx.caller, "tugra:settings:read");
   const canWrite = holds(ctx.caller, "tugra:settings:write");
+  // Email delivery and sign-in sources can take over any user, so changing them needs every permission.
+  const canWriteSources = canWrite && (ctx.caller.system || ctx.caller.everyPermission === true);
+  const sourceView = view === "smtp" || view === "providers" || view === "ldap";
   const [creating, setCreating] = useState(false);
   return (
     <>
@@ -67,11 +70,12 @@ export function SettingsScreen(props: { ctx: Context; view: SettingsView }) {
       ) : (
         <>
           {!canWrite && <p className="muted">{t("settings.read_only")}</p>}
+          {canWrite && !canWriteSources && sourceView && <p className="muted">{t("settings.needs_every_permission")}</p>}
           {view === "settings" && <TenantSettingsView ctx={ctx} canWrite={canWrite} />}
-          {view === "smtp" && <SmtpView ctx={ctx} canWrite={canWrite} />}
+          {view === "smtp" && <SmtpView ctx={ctx} canWrite={canWriteSources} />}
           {view === "sms" && <SmsView ctx={ctx} canWrite={canWrite} />}
-          {view === "providers" && <ProvidersView ctx={ctx} canWrite={canWrite} />}
-          {view === "ldap" && <LdapView ctx={ctx} canWrite={canWrite} />}
+          {view === "providers" && <ProvidersView ctx={ctx} canWrite={canWriteSources} />}
+          {view === "ldap" && <LdapView ctx={ctx} canWrite={canWriteSources} />}
           {view === "saml" && <SamlAppsView ctx={ctx} canWrite={canWrite} />}
           {view === "tenants" && <TenantsView creating={creating} onDone={() => setCreating(false)} />}
         </>

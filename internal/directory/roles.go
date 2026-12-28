@@ -243,3 +243,9 @@ func affected(rows int64, err error) error {
 	}
 	return err
 }
+
+// TenantAdministrators returns the active users of the tenant who hold a tugra:
+// permission, and every active user of the system realm; at most 100.
+func TenantAdministrators(ctx context.Context, pool *pgxpool.Pool, tenantID string) ([]pgtype.UUID, error) {
+	return dbgen.New(pool).TenantAdministrators(ctx, tenantID)
+}

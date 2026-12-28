@@ -882,7 +882,8 @@ A tenant administrator who may only write identity providers could point a gener
 
 - A generic provider never links a new identity to an existing user by address unless `link_by_email` is `true`. With `false`, an address that an existing user holds (active or invited) refuses the sign-in (`account_exists`). The person signs in the way they did, and links the identity on the account page, which proves they hold the account.
 - `link_by_email: true` needs `allowed_domains` to be set. The API and the file refuse the combination without it.
-- Turning `link_by_email` on needs the caller to hold every `tugra:` permission (the escalation rule: the setting can take over any user, so it is for a caller who could be any user). The configuration file is the operator and is exempt.
+- Changing any setting of SMTP, LDAP or an identity provider, `link_by_email` among them, needs the caller to hold every `tugra:` permission (the escalation rule: these settings can take over any user, so they are for a caller who could be any user). The configuration file is the operator and is exempt. The administrators of the tenant are told of a change by a security notice.
+- Linked identities stay when a source is changed to another server or certificate. Binding them to either would break sign-in at a routine server move or certificate rotation, and only a caller who could be any user can make the change.
 - Whatever the setting, a user who holds any `tugra:` permission through a role is never linked by address through a generic provider (`account_privileged`). Such a user can link an identity on the account page.
 - Sign-up and a known identity are not affected: a known `(provider, subject)` signs its user in as for Google.
 

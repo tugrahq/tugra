@@ -542,6 +542,7 @@
   "samlapps.start_signing_with_the_prepared": "开始使用预备证书签名",
   "samlapps.warning_expired": "已过期",
   "samlapps.warning_expires_soon": "即将过期",
+  "settings.needs_every_permission": "更改这些设置需要全部 tugra: 权限。",
   "settings.read_only": "您可以查看设置，但不能更改。",
   "settings.sign_in_providers": "登录提供商",
   "settings.the_file_is_not_a": "该文件不是 PNG 或 JPEG 图片。不接受 SVG 及其他格式。",

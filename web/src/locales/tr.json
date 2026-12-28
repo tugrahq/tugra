@@ -542,6 +542,7 @@
   "samlapps.start_signing_with_the_prepared": "Hazırlanan sertifikayla imzalamaya başla",
   "samlapps.warning_expired": "süresi doldu",
   "samlapps.warning_expires_soon": "yakında sona eriyor",
+  "settings.needs_every_permission": "Bu ayarları değiştirmek için tüm tugra: izinleri gerekir.",
   "settings.read_only": "Ayarları görebilirsiniz ama değiştiremezsiniz.",
   "settings.sign_in_providers": "Oturum açma sağlayıcıları",
   "settings.the_file_is_not_a": "Dosya PNG veya JPEG değil. SVG ve diğer biçimler kabul edilmez.",

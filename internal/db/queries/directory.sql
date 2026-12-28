@@ -179,3 +179,15 @@ UPDATE users SET locale = @locale WHERE tenant_id = @tenant_id AND id = @id AND 
 SELECT COALESCE(NULLIF(u.locale, ''), t.default_locale)::text AS locale
 FROM users u JOIN tenants t ON t.id = u.tenant_id
 WHERE u.tenant_id = @tenant_id AND u.id = @id;
+
+-- name: TenantAdministrators :many
+-- The users who are told that a sensitive setting of the tenant changed: the
+-- active ones with a tugra: permission, and every one of the system realm.
+SELECT u.id FROM users u
+WHERE u.tenant_id = @tenant_id AND u.state = 'active'
+  AND (u.tenant_id = 'system' OR EXISTS (
+    SELECT 1 FROM user_roles ur
+    JOIN role_permissions rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id
+    WHERE ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND rp.permission LIKE 'tugra:%'))
+ORDER BY u.id
+LIMIT 100;

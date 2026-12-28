@@ -75,7 +75,7 @@ type ldapInput struct {
 	LDAPFirst      bool `json:"ldap_first,omitempty" doc:"also check the server first for a person who has a local password, which stays the second chance. Without it a person with a local password signs in with it, and the server is for the others"`
 
 	AllowSignUp    bool     `json:"allow_sign_up,omitempty" doc:"whether a person of the directory who has no account here gets one at the first sign-in; false if left out"`
-	LinkByEmail    bool     `json:"link_by_email,omitempty" doc:"link the entry to the existing user that has its address, at the first sign-in. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way"`
+	LinkByEmail    bool     `json:"link_by_email,omitempty" doc:"link the entry to the existing user that has its address, at the first sign-in. false if left out. It needs allowed_domains; a user with a tugra: permission is never linked this way"`
 	DefaultRoles   []string `json:"default_roles,omitempty" doc:"ids of roles that a user gets when a sign-in creates it, and no other user; at most 20; each has to exist, and the caller has to be allowed to assign it" rule:"idp_roles" item:"role_id"`
 	AllowedDomains []string `json:"allowed_domains,omitempty" doc:"if there are any, only an entry with an address of one of these domains may sign in; lower case; at most 50" rule:"idp_domains" item:"idp_domain"`
 }
@@ -140,24 +140,14 @@ func putLDAP(c *call) (any, error) {
 		"enabled": in.Enabled, "ldap_first": in.LDAPFirst, "allow_sign_up": in.AllowSignUp, "link_by_email": in.LinkByEmail,
 		"default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains), "group_filter_set": in.GroupFilter != "", "ca_cert_set": in.CACert != "",
 	}
-	// A setting that links by address can take over any user of the tenant, so the
-	// caller has to be allowed to be any of them (the escalation rule).
-	if in.LinkByEmail {
-		if err := c.p.MayHandleRole(directory.ManagementPermissions, directory.ManagementPermissions); err != nil {
-			return nil, err
-		}
-	}
-	// The roles are given to whoever signs up, so the caller may name only the
-	// roles that the caller could assign to a user.
+	// The roles are given to whoever signs up. The route asks for every tugra:
+	// permission, so the caller may assign any role that exists.
 	for _, role := range in.DefaultRoles {
-		permissions, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, role)
+		_, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, role)
 		if errors.Is(err, directory.ErrNotFound) {
 			return nil, fmt.Errorf("%w: default_roles: the role %q does not exist", directory.ErrInvalid, role)
 		}
 		if err != nil {
-			return nil, err
-		}
-		if err := c.p.MayHandleRole(permissions, permissions); err != nil {
 			return nil, err
 		}
 	}

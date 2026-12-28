@@ -165,24 +165,14 @@ func putIdentityProvider(c *call) (any, error) {
 	// No secret is part of the details, and neither is the client id: the event
 	// says that there is one.
 	c.details = map[string]any{"provider": provider, "enabled": in.Enabled, "allow_sign_up": in.AllowSignUp, "client_id_set": in.ClientID != "", "additional_client_ids": len(in.AdditionalClientIDs), "default_roles": in.DefaultRoles, "allowed_domains": len(in.AllowedDomains), "type": kind, "link_by_email": in.LinkByEmail, "microsoft_tenant": in.MicrosoftTenant}
-	// A provider that links by address can take over any user of the tenant, so
-	// the caller has to be allowed to be any of them (the escalation rule).
-	if in.LinkByEmail {
-		if err := c.p.MayHandleRole(directory.ManagementPermissions, directory.ManagementPermissions); err != nil {
-			return nil, err
-		}
-	}
-	// The roles are given to whoever signs up, so the caller may name only the
-	// roles that the caller could assign to a user.
+	// The roles are given to whoever signs up. The route asks for every tugra:
+	// permission, so the caller may assign any role that exists.
 	for _, role := range in.DefaultRoles {
-		permissions, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, role)
+		_, err := directory.RolePermissions(c.ctx(), c.pool, c.tenant, role)
 		if errors.Is(err, directory.ErrNotFound) {
 			return nil, fmt.Errorf("%w: default_roles: the role %q does not exist", directory.ErrInvalid, role)
 		}
 		if err != nil {
-			return nil, err
-		}
-		if err := c.p.MayHandleRole(permissions, permissions); err != nil {
 			return nil, err
 		}
 	}

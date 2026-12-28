@@ -414,7 +414,7 @@ func TestIdentityProviderPolicy(t *testing.T) {
 	for _, r := range []directory.Role{
 		{ID: "member", Name: "Member"},
 		{ID: "operator", Name: "Operator", Permissions: []string{"tugra:users:write"}},
-		{ID: "idp-admin-role", Permissions: []string{"tugra:settings:read", "tugra:settings:write"}},
+		{ID: "idp-admin-role", Permissions: directory.ManagementPermissions},
 	} {
 		if err := directory.CreateRole(ctx, f.pool, "acme", r); err != nil {
 			t.Fatal(err)
@@ -444,10 +444,8 @@ func TestIdentityProviderPolicy(t *testing.T) {
 		t.Errorf("apple: %s", r.raw)
 	}
 
-	// The roles go to whoever signs up: the caller may name only roles that the caller could assign.
 	body["default_roles"] = []string{"operator"}
-	f.expectError(t, 403, "escalation", admin, "PUT", base+"/google", body)
-	f.expect(t, 200, f.root, "PUT", base+"/google", body)
+	f.expect(t, 200, admin, "PUT", base+"/google", body)
 	body["default_roles"] = []string{"nobody"}
 	f.expectError(t, 400, "invalid_request", f.root, "PUT", base+"/google", body)
 	delete(body, "default_roles")
@@ -558,14 +556,10 @@ func TestLinkByEmailNeedsEveryManagementPermission(t *testing.T) {
 	if r := f.expect(t, 200, f.root, "PUT", base, link); r.body["link_by_email"] != true {
 		t.Errorf("root: %s", r.raw)
 	}
-	// With it on, the caller who lacks the permissions cannot keep it on while
-	// changing the domains, but can turn it off.
-	link["allowed_domains"] = []string{"attacker.example"}
-	f.expectError(t, 403, "escalation", settings, "PUT", base, link)
+	// Nor can the caller who lacks the permissions change anything afterwards.
 	delete(link, "link_by_email")
-	if r := f.expect(t, 200, settings, "PUT", base, link); r.body["link_by_email"] == true {
-		t.Errorf("turned off: %s", r.raw)
-	}
+	f.expectError(t, 403, "escalation", settings, "PUT", base, link)
+	f.expectError(t, 403, "escalation", settings, "DELETE", base, nil)
 	// And the audit event says what the setting was, without a secret.
 	events := f.expect(t, 200, f.root, "GET", "/tenants/acme/audit-events?action=idp.update", nil)
 	if strings.Contains(events.raw, "secret-value") || !strings.Contains(events.raw, `"link_by_email":true`) {

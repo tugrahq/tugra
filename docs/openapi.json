@@ -829,7 +829,7 @@
             "type": "string"
           },
           "link_by_email": {
-            "description": "generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way",
+            "description": "generic providers only: link a new identity to the existing user that has the verified address. false if left out. It needs allowed_domains; a user with a tugra: permission is never linked this way",
             "nullable": true,
             "type": "boolean"
           },
@@ -1203,7 +1203,7 @@
             "type": "boolean"
           },
           "link_by_email": {
-            "description": "link the entry to the existing user that has its address, at the first sign-in. false if left out. It needs allowed_domains, and the caller has to hold every tugra: permission, because the setting can take over any user; a user with a tugra: permission is never linked this way",
+            "description": "link the entry to the existing user that has its address, at the first sign-in. false if left out. It needs allowed_domains; a user with a tugra: permission is never linked this way",
             "nullable": true,
             "type": "boolean"
           },
@@ -1320,6 +1320,10 @@
       "meBody": {
         "additionalProperties": false,
         "properties": {
+          "every_permission": {
+            "description": "the caller holds every tugra: permission, which changing the settings of email delivery and of external sign-in sources needs",
+            "type": "boolean"
+          },
           "permissions": {
             "description": "the tugra: permissions the caller holds now, read from the database, not from the token; a system caller holds all of them",
             "items": {
@@ -1356,7 +1360,8 @@
           "subject",
           "type",
           "system",
-          "permissions"
+          "permissions",
+          "every_permission"
         ],
         "type": "object"
       },
@@ -4289,6 +4294,7 @@
     },
     "/tenants/{tenant}/identity-providers/{provider}": {
       "delete": {
+        "description": "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user.",
         "operationId": "deleteIdentityProvider",
         "parameters": [
           {
@@ -4445,6 +4451,7 @@
         "x-tugra-system-only": false
       },
       "put": {
+        "description": "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user.",
         "operationId": "putIdentityProvider",
         "parameters": [
           {
@@ -4888,6 +4895,7 @@
     },
     "/tenants/{tenant}/ldap": {
       "delete": {
+        "description": "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user.",
         "operationId": "deleteLDAP",
         "parameters": [
           {
@@ -4990,6 +4998,7 @@
         "x-tugra-system-only": false
       },
       "put": {
+        "description": "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user.",
         "operationId": "putLDAP",
         "parameters": [
           {
@@ -6636,6 +6645,7 @@
     },
     "/tenants/{tenant}/smtp": {
       "delete": {
+        "description": "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user.",
         "operationId": "deleteSMTP",
         "parameters": [
           {
@@ -6738,6 +6748,7 @@
         "x-tugra-system-only": false
       },
       "put": {
+        "description": "Needs every `tugra:` permission besides the one of the operation, because the change can take over any user.",
         "operationId": "putSMTP",
         "parameters": [
           {
