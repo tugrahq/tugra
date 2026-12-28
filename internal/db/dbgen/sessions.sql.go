@@ -416,6 +416,23 @@ func (q *Queries) LockRefreshToken(ctx context.Context, arg LockRefreshTokenPara
 	return i, err
 }
 
+const openSessionClient = `-- name: OpenSessionClient :one
+SELECT client_id FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL
+`
+
+type OpenSessionClientParams struct {
+	TenantID string
+	ID       pgtype.UUID
+}
+
+// The client of a session that has not ended.
+func (q *Queries) OpenSessionClient(ctx context.Context, arg OpenSessionClientParams) (string, error) {
+	row := q.db.QueryRow(ctx, openSessionClient, arg.TenantID, arg.ID)
+	var client_id string
+	err := row.Scan(&client_id)
+	return client_id, err
+}
+
 const refreshTokenSession = `-- name: RefreshTokenSession :one
 SELECT rt.session_id, s.client_id, s.user_id, (s.ended_at IS NULL)::boolean AS open
 FROM refresh_tokens rt
@@ -447,22 +464,6 @@ func (q *Queries) RefreshTokenSession(ctx context.Context, arg RefreshTokenSessi
 		&i.Open,
 	)
 	return i, err
-}
-
-const sessionOpen = `-- name: SessionOpen :one
-SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL)
-`
-
-type SessionOpenParams struct {
-	TenantID string
-	ID       pgtype.UUID
-}
-
-func (q *Queries) SessionOpen(ctx context.Context, arg SessionOpenParams) (bool, error) {
-	row := q.db.QueryRow(ctx, sessionOpen, arg.TenantID, arg.ID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const setUserPasswordHash = `-- name: SetUserPasswordHash :execrows

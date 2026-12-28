@@ -99,8 +99,9 @@ WHERE t.id = rt.tenant_id AND rt.created_at < now() - make_interval(secs => t.re
 -- name: SetUserPasswordHash :execrows
 UPDATE users SET password_hash = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND state <> 'deleted';
 
--- name: SessionOpen :one
-SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL);
+-- name: OpenSessionClient :one
+-- The client of a session that has not ended.
+SELECT client_id FROM sessions WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL;
 
 -- name: GetOpenSession :one
 -- A session that was started from a sign-in in a browser is open only while that

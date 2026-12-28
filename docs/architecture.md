@@ -113,7 +113,7 @@ Escalation rules:
 The management API accepts only access tokens issued for the audience `tugra`. The [admin panel](#admin-panel), once built, is the one exception: it uses its own server-side session.
 
 - A client may request that audience only if it has `management_api: true`. Tokens for other audiences never carry `tugra:` permissions, so an application that receives a user's token cannot manage Tugra with it.
-- Tugra checks permissions against the current database state, not only the token claims. A token of a client that was disabled or lost `management_api`, or of a user whose session ended or who is no longer active, is refused at once.
+- Tugra checks permissions against the current database state, not only the token claims. A token of a client that was disabled or lost `management_api` is refused at once, the client's own token and the token of a user who signed in through it alike. So is the token of a user whose session ended or who is no longer active.
 - A token for the `tugra` audience has exactly one audience and carries only `tugra:` permissions. A token for any other audience carries none.
 - System administrators and system clients hold every permission without roles, and reach every tenant. Everyone else reaches their own tenant only.
 - A user gets a management token by signing in with `"audience": "tugra"`, and it comes without a refresh token: sign in again when it expires.

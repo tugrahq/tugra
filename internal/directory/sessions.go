@@ -208,13 +208,15 @@ func EndOtherSessions(ctx context.Context, pool *pgxpool.Pool, tenantID string, 
 	})
 }
 
-// SessionOpen reports whether the session exists and has not ended.
-func SessionOpen(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (bool, error) {
+// OpenSessionClient returns the client of the session, or ErrNotFound if there
+// is no such session or it has ended.
+func OpenSessionClient(ctx context.Context, pool *pgxpool.Pool, tenantID, sessionID string) (string, error) {
 	var id pgtype.UUID
 	if err := id.Scan(sessionID); err != nil {
-		return false, nil
+		return "", ErrNotFound
 	}
-	return dbgen.New(pool).SessionOpen(ctx, dbgen.SessionOpenParams{TenantID: tenantID, ID: id})
+	client, err := dbgen.New(pool).OpenSessionClient(ctx, dbgen.OpenSessionClientParams{TenantID: tenantID, ID: id})
+	return client, translate(err)
 }
 
 // OpenSession is a session that has not ended.
