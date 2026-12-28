@@ -428,3 +428,25 @@ func TestHomePageRevokesAConsent(t *testing.T) {
 		t.Errorf("audit %+v", got)
 	}
 }
+
+func TestHomePageWithoutTheConsentStore(t *testing.T) {
+	f := newFixture(t)
+	cookie := f.browser(t)
+	f.exec(t, `INSERT INTO clients (tenant_id, id, name, public, grants, management_api, audience, disabled, require_consent) VALUES ('acme', 'unnamed', '', false, '{authorization_code}', false, '', false, true)`)
+	if err := directory.GrantConsent(context.Background(), f.pool, "acme", f.ada.ID, "unnamed", []string{"openid"}); err != nil {
+		t.Fatal(err)
+	}
+	page := f.homePage(t, cookie)
+	if !strings.Contains(page.body, "unnamed") {
+		t.Errorf("an application without a name shows its id:\n%s", page.body)
+	}
+	csrf := csrfOf(t, page.body)
+	f.exec(t, `ALTER TABLE consents RENAME TO consents_gone`)
+	if res := f.homePage(t, cookie); res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("page: %d", res.StatusCode)
+	}
+	res := f.homePost(t, cookie, url.Values{"csrf": {csrf}, "revoke_consent": {"unnamed"}, "password": {password}})
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("revoke: %d", res.StatusCode)
+	}
+}

@@ -268,3 +268,62 @@ func TestConsentAfterACustomLogin(t *testing.T) {
 	res := f.follow(t, f.redirectTo(t, f.accept(t, s.challenge, f.ada)), s.cookie)
 	f.consentPage(t, res, ssoCookie(res))
 }
+
+func (f *authFixture) sql(t *testing.T, query string) {
+	t.Helper()
+	if _, err := f.pool.Exec(context.Background(), query); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noCode fails if the answer lets the client go on.
+func noCode(t *testing.T, res reply) {
+	t.Helper()
+	if loc := res.Header.Get("Location"); strings.Contains(loc, "code=") || strings.Contains(loc, "/consent?") {
+		t.Fatalf("redirect %s", loc)
+	}
+}
+
+// What cannot be read or stored is not taken as granted.
+func TestConsentFailsClosed(t *testing.T) {
+	f := newAuthFixture(t)
+	f.thirdParty(t)
+	cookie, _ := f.session(t, "acme", f.ada)
+	page := f.consentPage(t, f.get(t, "acme", third(), withCookie(cookie)), cookie)
+
+	f.sql(t, "ALTER TABLE consents RENAME TO consents_gone")
+	noCode(t, f.get(t, "acme", third(), withCookie(cookie)))
+	noCode(t, f.answer(t, page, "allow", cookie))
+	f.sql(t, "ALTER TABLE consents_gone RENAME TO consents")
+
+	// The page cannot be made or opened without the store of one-time tokens.
+	f.sql(t, "ALTER TABLE one_time_tokens RENAME TO one_time_tokens_gone")
+	noCode(t, f.get(t, "acme", third(), withCookie(cookie)))
+	if res := f.openConsent(t, page.token, cookie); strings.Contains(res.body, `name="csrf"`) {
+		t.Error("a form without its request")
+	}
+	noCode(t, f.answer(t, page, "allow", cookie))
+}
+
+func TestConsentOfAUserWithoutAnEmailAddress(t *testing.T) {
+	f := newAuthFixture(t)
+	f.thirdParty(t)
+	f.sql(t, "UPDATE users SET email = NULL, username = 'lovelace' WHERE tenant_id = 'acme' AND email = 'ada@acme.com'")
+	cookie, _ := f.session(t, "acme", f.ada)
+	if page := f.consentPage(t, f.get(t, "acme", third(), withCookie(cookie)), cookie); !strings.Contains(page.body, "lovelace") {
+		t.Errorf("%s", page.body)
+	}
+}
+
+// The request is checked again when the page is opened and answered.
+func TestConsentOfADisabledClient(t *testing.T) {
+	f := newAuthFixture(t)
+	f.thirdParty(t)
+	cookie, _ := f.session(t, "acme", f.ada)
+	page := f.consentPage(t, f.get(t, "acme", third(), withCookie(cookie)), cookie)
+	f.sql(t, "UPDATE clients SET disabled = true WHERE tenant_id = 'acme' AND id = 'third'")
+	if res := f.openConsent(t, page.token, cookie); strings.Contains(res.body, `name="csrf"`) {
+		t.Error("the page of a disabled client has a form")
+	}
+	noCode(t, f.answer(t, page, "allow", cookie))
+}
