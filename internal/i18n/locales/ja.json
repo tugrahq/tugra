@@ -219,6 +219,8 @@
   "notice.mfa_removed.text": "アカウントから第2要素が削除されました。",
   "notice.mfa_reset.subject": "第2要素がリセットされました",
   "notice.mfa_reset.text": "管理者が第2要素をリセットしました。次回のサインイン時に新しく設定できます。",
+  "notice.mfa_wrong_codes.subject": "二要素目の認証コードが何度も間違っています",
+  "notice.mfa_wrong_codes.text": "お使いのアカウントの二要素目で、誤ったコードが何度も入力されました。心当たりがない場合は、パスワードが他の人に知られている可能性があります。",
   "notice.not_you": "お心当たりがない場合は、まだサインインできればパスワードを変更し、管理者に連絡してください。",
   "notice.passkey_added.subject": "アカウントにパスキーが追加されました",
   "notice.passkey_added.text": "アカウントにパスキーが追加されました。",

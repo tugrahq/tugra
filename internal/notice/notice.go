@@ -150,6 +150,7 @@ var byAction = map[string]what{
 	"user.mfa_enroll":              notice("mfa_added"),
 	"user.mfa_remove":              notice("mfa_removed"),
 	"user.mfa_reset":               notice("mfa_reset"),
+	"user.mfa_wrong_codes":         notice("mfa_wrong_codes"),
 	"user.mfa_recovery_use":        notice("mfa_recovery_used"),
 	"user.mfa_recovery_regenerate": notice("mfa_recovery_regenerated"),
 	"user.mfa_recovery_reset":      notice("mfa_recovery_reset"),

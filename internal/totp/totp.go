@@ -172,6 +172,9 @@ func (s *Store) check(ctx context.Context, tenant string, user pgtype.UUID, inpu
 	}
 	matched, ok := match(secret, given, s.now(), factor.LastUsedStep)
 	if !ok {
+		if confirmed {
+			s.wrongCode(ctx, tenant, user)
+		}
 		return ErrInvalidCode
 	}
 	// One update decides who used the code: the step only moves forward. The
@@ -193,6 +196,31 @@ func (s *Store) check(ctx context.Context, tenant string, user pgtype.UUID, inpu
 		s.logger.Error("cannot reset the attempts", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
 	return nil
+}
+
+// wrongCode counts a wrong code of a confirmed factor and writes the event
+// user.mfa_wrong_codes when they repeat, from which the security notice to the
+// user follows. It never fails: the answer to the code is the same.
+func (s *Store) wrongCode(ctx context.Context, tenant string, user pgtype.UUID) {
+	if s.recorder == nil {
+		return
+	}
+	// A caller that hangs up does not stop the count.
+	ctx = context.WithoutCancel(ctx)
+	subject := directory.UUIDString(user)
+	_, err := s.limiter.Allow(ctx, ratelimit.TOTPWarning, tenant, ratelimit.Subjects{ID: subject})
+	var limited *ratelimit.LimitedError
+	switch {
+	case errors.As(err, &limited):
+		if limited.Started {
+			s.recorder.Record(ctx, audit.Event{
+				Tenant: tenant, Action: "user.mfa_wrong_codes", Outcome: audit.Success,
+				Actor: audit.Actor{Type: audit.User, ID: subject, Realm: tenant}, Target: audit.Target{Type: "user", ID: subject},
+			})
+		}
+	case err != nil:
+		s.logger.Error("cannot count a wrong code", "tenant", logsafe.Clean(tenant), "error", err.Error())
+	}
 }
 
 // Confirmed reports whether the user has a second factor. An enrolment that was

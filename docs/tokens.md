@@ -481,12 +481,13 @@ A person should hear when something important about their account changes, so th
 - the password is changed (the direct API, the account pages), reset with a link, or set by an administrator,
 - a second factor is added, removed, or reset by an administrator or on the command line,
 - a recovery code is used, new recovery codes are made, or an administrator deletes them,
+- three wrong codes of the second factor are entered within an hour, in any place that asks for a code; at most one such notice per user and day, counted in the database,
 - the email address is changed: this message goes to the **old** address, and does not name the new one,
 - all sessions of the user are ended by someone else (the management API). A user who ends their own sessions, and the end of a single session, send nothing.
 
 Administrators (users with `tugra:settings:write`, at most 100; in the system realm every user) get a notice when the settings of the email server, of LDAP or of an identity provider of their tenant are changed or removed through the management API or the panel. It is counted apart from the notices about their own account. A notice about the email server is sent with the settings that apply after the change.
 
-Each notice says what happened and when (UTC) and what to do if it was not the user: change the password, if they can still sign in, and contact an administrator. It has no link at all, so it cannot sign anyone in or reset anything, and it holds no password, code or token. A change leaves one notice, and a failed attempt leaves none. Audit events are the same as before.
+Each notice says what happened and when (UTC) and what to do if it was not the user: change the password, if they can still sign in, and contact an administrator. It has no link at all, so it cannot sign anyone in or reset anything, and it holds no password, code or token. A change leaves one notice. A single failed attempt leaves none. Audit events are the same as before.
 
 - **Setting.** `security_notices` is `on` (the default) or `off`, per tenant and for the system realm, in the [settings API](management-api.md#settings-and-the-mfa-policy) and in the [configuration file](declarative-config.md#security-notices). A settings request that leaves it out keeps the current value.
 - **No SMTP, no notice.** Without an SMTP server for the tenant or the system, nothing is queued and nothing fails. A user without an email address, a suspended and a deleted user get nothing.

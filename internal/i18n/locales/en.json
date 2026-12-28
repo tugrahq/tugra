@@ -219,6 +219,8 @@
   "notice.mfa_removed.text": "A second factor was removed from your account.",
   "notice.mfa_reset.subject": "Your second factor was reset",
   "notice.mfa_reset.text": "Your second factor was reset by an administrator. You can set up a new one when you sign in.",
+  "notice.mfa_wrong_codes.subject": "Wrong codes for your second factor",
+  "notice.mfa_wrong_codes.text": "Someone entered several wrong codes for the second factor of your account. If this was not you, your password may be known to someone else.",
   "notice.not_you": "If this was not you, change your password if you can still sign in, and contact an administrator.",
   "notice.passkey_added.subject": "A passkey was added to your account",
   "notice.passkey_added.text": "A passkey was added to your account.",

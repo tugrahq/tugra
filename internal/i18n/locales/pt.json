@@ -221,6 +221,8 @@
   "notice.mfa_removed.text": "Um segundo fator foi removido da sua conta.",
   "notice.mfa_reset.subject": "Seu segundo fator foi redefinido",
   "notice.mfa_reset.text": "Seu segundo fator foi redefinido por um administrador. Você pode configurar um novo ao entrar.",
+  "notice.mfa_wrong_codes.subject": "Códigos incorretos no seu segundo fator",
+  "notice.mfa_wrong_codes.text": "Foram introduzidos vários códigos incorretos para o segundo fator da sua conta. Se não foi você, é possível que outra pessoa conheça a sua palavra-passe.",
   "notice.not_you": "Se não foi você, altere sua senha, caso ainda consiga entrar, e fale com um administrador.",
   "notice.passkey_added.subject": "Uma chave de acesso foi adicionada à sua conta",
   "notice.passkey_added.text": "Uma chave de acesso foi adicionada à sua conta.",

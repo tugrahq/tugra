@@ -177,6 +177,7 @@ func (s *Store) useRecoveryCode(ctx context.Context, tenant string, user pgtype.
 		return Used{}, err
 	}
 	if n == 0 {
+		s.wrongCode(ctx, tenant, user)
 		return Used{}, ErrInvalidCode
 	}
 	// The code is used up, so failing now would only cost the user a code.

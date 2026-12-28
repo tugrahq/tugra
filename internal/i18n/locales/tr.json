@@ -219,6 +219,8 @@
   "notice.mfa_removed.text": "Hesabınızdan ikinci doğrulama adımı kaldırıldı.",
   "notice.mfa_reset.subject": "İkinci doğrulama adımınız sıfırlandı",
   "notice.mfa_reset.text": "İkinci doğrulama adımınız bir yönetici tarafından sıfırlandı. Oturum açarken yenisini kurabilirsiniz.",
+  "notice.mfa_wrong_codes.subject": "İkinci doğrulama adımında yanlış kodlar girildi",
+  "notice.mfa_wrong_codes.text": "Hesabınızın ikinci doğrulama adımı için birkaç kez yanlış kod girildi. Bu siz değilseniz, parolanız başka birinin eline geçmiş olabilir.",
   "notice.not_you": "Bunu siz yapmadıysanız, hâlâ oturum açabiliyorsanız parolanızı değiştirin ve bir yöneticiye başvurun.",
   "notice.passkey_added.subject": "Hesabınıza bir geçiş anahtarı eklendi",
   "notice.passkey_added.text": "Hesabınıza bir geçiş anahtarı eklendi.",

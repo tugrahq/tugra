@@ -219,6 +219,8 @@
   "notice.mfa_removed.text": "Ein zweiter Faktor wurde von Ihrem Konto entfernt.",
   "notice.mfa_reset.subject": "Ihr zweiter Faktor wurde zurückgesetzt",
   "notice.mfa_reset.text": "Ihr zweiter Faktor wurde von einem Administrator zurückgesetzt. Sie können bei der Anmeldung einen neuen einrichten.",
+  "notice.mfa_wrong_codes.subject": "Falsche Codes für Ihren zweiten Faktor",
+  "notice.mfa_wrong_codes.text": "Für den zweiten Faktor Ihres Kontos wurden mehrmals falsche Codes eingegeben. Wenn Sie das nicht waren, kennt möglicherweise jemand anderes Ihr Passwort.",
   "notice.not_you": "Wenn Sie das nicht waren, ändern Sie Ihr Passwort, sofern Sie sich noch anmelden können, und wenden Sie sich an einen Administrator.",
   "notice.passkey_added.subject": "Ein Passkey wurde zu Ihrem Konto hinzugefügt",
   "notice.passkey_added.text": "Ein Passkey wurde zu Ihrem Konto hinzugefügt.",

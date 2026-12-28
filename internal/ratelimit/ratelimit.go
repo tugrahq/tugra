@@ -75,6 +75,13 @@ var (
 		Name: "totp",
 		User: Rule{Max: 5, Window: time.Hour, Lockout: time.Hour},
 	}
+	// TOTPWarning counts the wrong codes of the second factor, per user. It
+	// refuses nothing that is asked for: the third wrong code of an hour is the
+	// one that tells the user, and no other one does so for a day.
+	TOTPWarning = Purpose{
+		Name: "totp_warning",
+		User: Rule{Max: 2, Window: time.Hour, Lockout: 24 * time.Hour},
+	}
 	// SMTPTest limits the test messages of the management API: per caller, per
 	// recipient and per tenant. Each one makes a connection and may send mail.
 	SMTPTest = Purpose{
