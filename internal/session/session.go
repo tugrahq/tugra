@@ -36,6 +36,10 @@ var ErrInvalidGrant = errors.New("invalid refresh token")
 // session has. Nothing is used up.
 var ErrInvalidScope = errors.New("a refresh keeps the scope of the session")
 
+// ErrConsentRequired says that the user has not agreed to what a client that
+// requires consent asks for. It is a directory.ErrNotFound: there is no grant.
+var ErrConsentRequired = fmt.Errorf("%w: the user has not consented", directory.ErrNotFound)
+
 // ReuseError is an ErrInvalidGrant for a refresh token that was used before.
 // The session is ended. It names the session and its user for the audit log.
 type ReuseError struct{ SessionID, UserID string }
@@ -176,6 +180,21 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		var err error
+		// The one place where a session, and so a token for a user, begins: a
+		// client that requires consent gets one only through a browser sign-in
+		// whose scopes the user granted.
+		if client.RequireConsent {
+			if !ssoSessionID.Valid {
+				return ErrConsentRequired
+			}
+			granted, err := q.LockConsentScopes(ctx, dbgen.LockConsentScopesParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !directory.ConsentCovers(granted, scopes)) {
+				return ErrConsentRequired
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if ssoSessionID.Valid {
 			// The session repeats how the user signed in to the browser.
 			var started dbgen.StartSSOClientSessionRow
@@ -233,6 +252,17 @@ func (s *Service) Refresh(ctx context.Context, tenant, issuerURL string, client 
 		if row.ClientID != client.ID || row.EndedAt.Valid || row.UserState != "active" || !row.SignInAlive ||
 			now.After(row.CreatedAt.Time.Add(idle)) || now.After(row.SessionCreatedAt.Time.Add(maximum)) {
 			return ErrInvalidGrant
+		}
+		// A revoked grant ends the session. This also covers a client that
+		// requires consent only since the session began.
+		if client.RequireConsent {
+			granted, err := q.ConsentScopes(ctx, dbgen.ConsentScopesParams{TenantID: tenant, UserID: row.UserID, ClientID: client.ID})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !directory.ConsentCovers(granted, row.Scopes)) {
+				return ErrInvalidGrant
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if len(scopes) > 0 && !slices.Equal(slices.Sorted(slices.Values(scopes)), slices.Sorted(slices.Values(row.Scopes))) {
 			return ErrInvalidScope

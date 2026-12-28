@@ -9,7 +9,9 @@ import {
   holds,
   issueEnrolmentCode,
   listSessions,
+  listConsents,
   listTokens,
+  revokeConsent,
   revokeToken,
   type PersonalToken,
   markVerified,
@@ -88,6 +90,7 @@ function Detail(props: { ctx: Context; user: User; reload: () => void }) {
       <RolesSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <MfaSection ctx={ctx} user={user} editable={editable} onChanged={reload} onLocked={() => setLocked(true)} />
       <SessionsSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />
+      {ctx.tenant !== "system" && <ConsentsSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />}
       {ctx.tenant !== "system" && <TokensSection ctx={ctx} user={user} editable={editable} onLocked={() => setLocked(true)} />}
       <DeleteSection ctx={ctx} user={user} editable={editable} onDeleted={() => setGone(true)} onLocked={() => setLocked(true)} />
     </>
@@ -666,6 +669,42 @@ export function tokenLine(token: PersonalToken): string {
   const expiry = token.expiresAt === "" ? t("common.never_expires") : token.expired ? t("userdetail.expired_at", { time: formatTime(token.expiresAt) }) : t("common.expires_at", { time: formatTime(token.expiresAt) });
   const used = token.lastUsedAt === "" ? t("common.never_used") : token.lastUsedIp === "" ? t("common.last_used_at", { time: formatTime(token.lastUsedAt) }) : t("userdetail.last_used_from", { time: formatTime(token.lastUsedAt), ip: token.lastUsedIp });
   return `${token.scopes.join(" ")} · ${expiry} · ${used}`;
+}
+
+function ConsentsSection(props: SectionProps) {
+  const { ctx, user, editable } = props;
+  const { state, reload } = useLoad(() => listConsents(ctx.tenant, user.id), [ctx.tenant, user.id]);
+  const action = useGuarded(props.onLocked);
+  const consents = state.kind === "ready" ? state.data : [];
+  return (
+    <Section title={t("userdetail.application_access")} value={state.kind === "ready" && consents.length === 0 ? t("userdetail.no_application_access") : undefined}>
+      {consents.length > 0 && (
+        <ul className="rows" aria-label={t("userdetail.application_access")}>
+          {consents.map((c) => {
+            const name = c.clientName !== "" ? c.clientName : c.clientId;
+            return (
+              <li key={c.clientId}>
+                <div>
+                  <div>{name}</div>
+                  <div className="muted">{`${c.scopes.join(" ")} · ${formatTime(c.updatedAt)}`}</div>
+                </div>
+                {editable && (
+                  <ConfirmButton
+                    label={t("common.revoke")}
+                    question={t("userdetail.revoke_consent_question", { name })}
+                    confirm={t("common.revoke")}
+                    onConfirm={() => action.run(() => revokeConsent(ctx.tenant, user.id, c.clientId)).then((ok) => { if (ok) reload(); return ok; })}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {state.kind === "error" && <Notice kind="error">{state.message}</Notice>}
+      {action.error !== "" && <Notice kind="error">{action.error}</Notice>}
+    </Section>
+  );
 }
 
 function TokensSection(props: SectionProps) {

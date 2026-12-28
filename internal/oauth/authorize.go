@@ -53,8 +53,13 @@ type AuthorizeOptions struct {
 	ClientIP *clientip.Resolver
 	// Keys verifies the id_token_hint.
 	Keys PublicKeys
-	// Challenges keeps the sign-ins that wait at a custom login page.
+	// Challenges keeps the sign-ins that wait at a custom login page, and the
+	// requests that wait at the consent page.
 	Challenges *onetime.Store
+	// PublicURL is TUGRA_PUBLIC_URL, and CSRFKeys sign the token of the consent
+	// form: the first one signs, all of them verify.
+	PublicURL string
+	CSRFKeys  [][]byte
 	// Second asks for the second factor. The endpoint registers itself as the
 	// source of the sign-ins of custom login pages.
 	Second *login.SecondFactor
@@ -70,11 +75,14 @@ type AuthorizeOptions struct {
 
 // AuthorizeEndpoint answers authorization requests of every tenant. The system
 // realm has none.
-type AuthorizeEndpoint struct{ o AuthorizeOptions }
+type AuthorizeEndpoint struct {
+	o    AuthorizeOptions
+	csrf page.CSRF
+}
 
 // NewAuthorizeEndpoint returns the authorization endpoint.
 func NewAuthorizeEndpoint(o AuthorizeOptions) *AuthorizeEndpoint {
-	e := &AuthorizeEndpoint{o: o}
+	e := &AuthorizeEndpoint{o: o, csrf: page.NewCSRF(o.CSRFKeys...)}
 	if o.Second != nil {
 		o.Second.Handle(login.SourceLoginURL, e.passedLogin)
 	}
@@ -111,9 +119,10 @@ func (e *AuthorizeEndpoint) Serve(w http.ResponseWriter, r *http.Request, tenant
 // is valid.
 func (e *AuthorizeEndpoint) authorize(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, client directory.Client, req authRequest) {
 	ctx := r.Context()
-	// There is no consent screen: an administrator registers every client, which
-	// grants it. So prompt=consent, which relying parties send to get
-	// offline_access (OpenID Connect Core, section 11), asks for nothing more.
+	// The registration of a client grants it, unless the client requires consent:
+	// then issue asks the user. So without that setting prompt=consent, which
+	// relying parties send to get offline_access (OpenID Connect Core, section
+	// 11), asks for nothing more.
 	if req.SelectAccount {
 		// There is no screen to pick an account.
 		e.refuse(w, r, tenant, req, &authError{Code: "interaction_required", Description: "account selection is not supported"})
@@ -248,8 +257,30 @@ func (e *AuthorizeEndpoint) resume(w http.ResponseWriter, r *http.Request, tenan
 	return req, true
 }
 
-// issue makes the code and sends the browser back to the application.
+// issue answers a request for a user who is signed in. Every way of signing in
+// ends here, so a client that requires consent gets its code only after the
+// user granted the scopes.
 func (e *AuthorizeEndpoint) issue(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, session sso.Session) {
+	if req.RequireConsent {
+		granted, err := e.consented(r.Context(), tenant, req, session.UserID)
+		if err != nil {
+			e.fail(w, r, tenant, req, "cannot read the consent", err)
+			return
+		}
+		if !granted || req.Consent {
+			if req.None {
+				e.refuse(w, r, tenant, req, &authError{Code: "consent_required", Description: "the user has to consent"})
+				return
+			}
+			e.askConsent(w, r, tenant, req, session)
+			return
+		}
+	}
+	e.mint(w, r, tenant, req, session)
+}
+
+// mint makes the code and sends the browser back to the application.
+func (e *AuthorizeEndpoint) mint(w http.ResponseWriter, r *http.Request, tenant string, req authRequest, session sso.Session) {
 	code, err := e.o.Codes.Issue(r.Context(), tenant, Code{
 		ClientID: req.ClientID, UserID: session.UserID, RedirectURI: req.RedirectURI, Scopes: req.Scopes, Nonce: req.Nonce,
 		CodeChallenge: req.CodeChallenge, SSOSessionID: session.ID, AuthTime: session.AuthTime,

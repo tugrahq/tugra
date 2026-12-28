@@ -67,6 +67,9 @@ type Client struct {
 	// carries the sid claim in any case.
 	BackchannelLogoutURI             string
 	BackchannelLogoutSessionRequired bool
+	// RequireConsent says that a user has to agree, on a page of Tugra, before
+	// the client gets tokens for them.
+	RequireConsent bool
 	// Kind is KindOIDC or KindSAML. Only the management API reads a client of
 	// any kind; GetClient and every other read of the OAuth paths see KindOIDC
 	// only, so a SAML client cannot get a token or sign in with OpenID Connect.
@@ -86,7 +89,8 @@ func clientOf(row dbgen.Client) Client {
 		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris, Scopes: row.Scopes,
 		LoginURL: row.LoginUrl, LoginClient: row.LoginClient,
 		BackchannelLogoutURI: row.BackchannelLogoutUri, BackchannelLogoutSessionRequired: row.BackchannelLogoutSessionRequired,
-		Kind: row.Kind,
+		RequireConsent: row.RequireConsent,
+		Kind:           row.Kind,
 	}
 }
 
@@ -142,6 +146,7 @@ func createParams(tenantID string, c Client) dbgen.CreateClientParams {
 		RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 		LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 		BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+		RequireConsent: c.RequireConsent,
 	}
 }
 
@@ -206,6 +211,7 @@ func UpdateClient(ctx context.Context, pool *pgxpool.Pool, tenantID string, clie
 			RedirectUris: c.RedirectURIs, PostLogoutRedirectUris: c.PostLogoutRedirectURIs, Scopes: c.Scopes,
 			LoginUrl: c.LoginURL, LoginClient: c.LoginClient,
 			BackchannelLogoutUri: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+			RequireConsent: c.RequireConsent,
 		}))
 	})
 	var pgErr *pgconn.PgError

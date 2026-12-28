@@ -433,6 +433,10 @@ func dropCredentials(ctx context.Context, q *dbgen.Queries, tenant string, id pg
 	if err := revokePersonalTokens(ctx, q, tenant, id); err != nil {
 		return err
 	}
+	// What they allowed an application, the owner of the address did not.
+	if err := q.DeleteUserConsents(ctx, dbgen.DeleteUserConsentsParams{TenantID: tenant, UserID: id}); err != nil {
+		return err
+	}
 	return q.DeleteUserIdentities(ctx, dbgen.DeleteUserIdentitiesParams{TenantID: tenant, UserID: id})
 }
 

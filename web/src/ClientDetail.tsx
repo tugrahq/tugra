@@ -136,6 +136,7 @@ function SettingsSection(props: SectionProps & { onChanged: () => void }) {
           {c.backchannelLogoutSessionRequired && <>{t("clientdetail.session_id_required")}</>}
         </div>
       )}
+      {c.requireConsent && <div>{t("clientdetail.asks_users_for_consent")}</div>}
       <div>{t("common.audience")}{" "}{c.audience !== "" ? <span className="mono">{c.audience}</span> : t("clientdetail.is_the_client_id")}</div>
       {c.loginUrl !== "" && (
         <div>

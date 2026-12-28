@@ -1047,3 +1047,35 @@ func TestApplyTheDefaultLanguage(t *testing.T) {
 		t.Errorf("%+v %v", b, err)
 	}
 }
+
+func TestRequireConsentOfTheFile(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	file := func(extra string) string {
+		return `version: 1
+tenants:
+  - id: acme
+    clients:
+      - id: web
+        secret: ${S1}
+        grants: [authorization_code]
+        redirect_uris: [https://web.example/cb]
+` + extra
+	}
+	with := file("        require_consent: true\n")
+	if r := mustApply(t, pool, with); !has(r, "created client web") {
+		t.Fatalf("%v", actions(r))
+	}
+	if got, err := directory.GetClient(ctx, pool, "acme", "web"); err != nil || !got.RequireConsent {
+		t.Errorf("%+v %v", got, err)
+	}
+	if r := mustApply(t, pool, with); len(r.Changes) != 0 {
+		t.Errorf("the same file changed %v", actions(r))
+	}
+	if r := mustApply(t, pool, file("")); !has(r, "updated client web") {
+		t.Errorf("%v", actions(r))
+	}
+	if got, err := directory.GetClient(ctx, pool, "acme", "web"); err != nil || got.RequireConsent {
+		t.Errorf("%+v %v", got, err)
+	}
+}

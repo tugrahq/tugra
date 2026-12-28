@@ -60,6 +60,17 @@ var homePage = page.MustParse(`{{define "content"}}<h1>{{t "account.title"}}</h1
 {{end}}{{range .Offer}}<button type="submit" class="secondary" name="link" value="{{.Name}}" formnovalidate>{{t "account.link" "provider" .Label}}</button>
 {{end}}{{else}}<p>{{t "account.sign_in_to_link"}}</p>
 {{end}}</form>
+{{end}}{{if .Apps}}<h2>{{t "account.apps"}}</h2>
+<p>{{t "account.apps_intro"}}</p>
+<form method="post" action="account">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<ul>
+{{range .Apps}}<li>{{.Name}} ({{range $i, $s := .Scopes}}{{if $i}}{{t "punct.comma"}}{{end}}{{t $s}}{{end}}){{if $.CanChange}} <button type="submit" class="secondary" name="revoke_consent" value="{{.ID}}">{{t "account.remove_access"}}</button>{{end}}</li>
+{{end}}</ul>
+{{if not .CanChange}}<p>{{t "account.reauth_apps"}}</p>
+{{else if .HasPassword}}<label for="consent_password">{{t "account.current_password"}}</label>
+<input id="consent_password" name="password" type="password" autocomplete="current-password" required>
+{{end}}</form>
 {{end}}{{if .Tokens.Show}}<h2>{{t "tokens.title"}}</h2>
 {{if .Tokens.New}}<p>{{t "tokens.new"}}</p>
 <p><code id="new-token">{{.Tokens.New}}</code></p>
@@ -138,6 +149,8 @@ type homeView struct {
 	ShowLinks, CanChange, HasPassword bool
 	Identities                        []homeIdentity
 	Offer                             []homeProvider
+	// Apps are the applications that the user consented to.
+	Apps []homeApp
 	// Tokens is the part for personal access tokens.
 	Tokens tokensView
 	// ShowPasskeys says that the site has passkeys; PasskeyRoom, that the user
@@ -208,6 +221,10 @@ func (a *Account) homeToken(w http.ResponseWriter, r *http.Request, status int, 
 		a.serverError(w, "cannot read the linked accounts", tenant, err)
 		return
 	}
+	if err := a.apps(r.Context(), tenant, user, &v); err != nil {
+		a.serverError(w, "cannot read the consents", tenant, err)
+		return
+	}
 	if err := a.tokens(r.Context(), tenant, user, newToken, &v); err != nil {
 		a.serverError(w, "cannot read the personal access tokens", tenant, err)
 		return
@@ -258,6 +275,8 @@ func (a *Account) SubmitHome(w http.ResponseWriter, r *http.Request, tenant, iss
 	switch {
 	case values.Has("end"):
 		a.endOne(w, r, tenant, s, user, values.Get("end"), values.Get("password"))
+	case values.Has("revoke_consent"):
+		a.revokeConsent(w, r, tenant, s, user, values.Get("revoke_consent"), values.Get("password"))
 	case values.Has("revoke_token"):
 		a.revokeToken(w, r, tenant, s, user, values.Get("revoke_token"), values.Get("password"))
 	case values.Get("action") == "token_create":

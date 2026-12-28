@@ -74,6 +74,7 @@ type Client struct {
 	BackchannelLogoutUri             string
 	BackchannelLogoutSessionRequired bool
 	Kind                             string
+	RequireConsent                   bool
 }
 
 type ClientRole struct {
@@ -104,6 +105,15 @@ type ConfigState struct {
 	Singleton bool
 	Revision  int64
 	AppliedAt pgtype.Timestamptz
+}
+
+type Consent struct {
+	TenantID  string
+	UserID    pgtype.UUID
+	ClientID  string
+	Scopes    []string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type EmailQueue struct {

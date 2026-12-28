@@ -255,7 +255,7 @@ Your application checks the password, so its own rate limits and lockout protect
 | `scope` | required, has to include `openid`, and only scopes that the client may request |
 | `state`, `nonce` | optional, at most 512 characters, no control characters |
 | `code_challenge`, `code_challenge_method` | `S256` only (`plain` is refused). Required for a public client. A request that has a challenge needs the `code_verifier` at the token endpoint, for every client |
-| `prompt` | `none` and `login`. `consent` asks for nothing: an administrator registers every client, so there is no consent screen, and relying parties that send it to get `offline_access` work. `select_account` is answered with `interaction_required`, because Tugra has no such screen. `none` cannot be combined |
+| `prompt` | `none`, `login` and `consent`. `consent` shows the [consent page](#consent) again for a client with `require_consent`; other clients ask for nothing, so relying parties that send it to get `offline_access` work. `select_account` is answered with `interaction_required`, because Tugra has no such screen. `none` cannot be combined |
 | `max_age` | seconds; a sign-in that is older, or `0`, makes the user sign in again |
 | `login_hint` | shown in the login field of the sign-in page |
 | `id_token_hint` | an ID token of this issuer for this client, expired or not. If it names another user than the one who is signed in, the session is not used |
@@ -326,9 +326,9 @@ Hidden-frame `prompt=none` is not supported, because the pages send `X-Frame-Opt
 
 Every tenant has a built-in page where a signed-in user manages their own account, with no application code: `<issuer>/account`, that is `https://<public host>/t/<tenant>/account`. An application can send its users there, for example from a "Manage your account" link, or let them reach it from the confirmation page of the [end session endpoint](#end-session-endpoint), which links to it. It needs the single sign-on session of the browser, so a browser without one gets `401`: send the user through a sign-in first.
 
-The page has three plain sections. **Password**: the current and a new password, with the rules of the direct API (`PUT .../change-password`), and the code of the second factor if the user has an authenticator app. A user whose only factor is a passkey changes the password within 10 minutes of a sign-in that had the second factor, or with a password reset. Under `mfa: required`, a user without a factor sets one up first. A change ends every other session and all refresh tokens of the user. The browser that made the change stays signed in. **Two-factor sign-in**: a link to `<issuer>/account/mfa`, see [Second factor](#second-factor). **Sessions**: the browsers and applications that are signed in, with "Sign out" for each and "Sign out everywhere else". The page asks for the current password again for every change, even though the user is signed in. It cannot end the session of the browser it runs in (use the sign-out page) and cannot touch the sessions of other users.
+The page has these sections. **Password**: the current and a new password, with the rules of the direct API (`PUT .../change-password`), and the code of the second factor if the user has an authenticator app. A user whose only factor is a passkey changes the password within 10 minutes of a sign-in that had the second factor, or with a password reset. Under `mfa: required`, a user without a factor sets one up first. A change ends every other session and all refresh tokens of the user. The browser that made the change stays signed in. **Two-factor sign-in**: a link to `<issuer>/account/mfa`, see [Second factor](#second-factor). **Sessions**: the browsers and applications that are signed in, with "Sign out" for each and "Sign out everywhere else". The page asks for the current password again for every change, even though the user is signed in. It cannot end the session of the browser it runs in (use the sign-out page) and cannot touch the sessions of other users. **Applications with access**: shown when the user has [consented](#consent) to an application, with the scopes and "Remove access".
 
-The forms have a CSRF token that belongs to the sign-in of the browser, and the page refuses a request that does not come from the public origin. A wrong password counts against the same rate limit as sign-in and gives `429` with `Retry-After` when it is reached. The page is in the [language of the user](guides/languages.md), has the [branding](#branding) of the tenant, loads no script, and is never cached. The audit events are the ones of the direct API with `via: account`: `user.password_change` and `session.end`, see [audit.md](audit.md). The user also gets the [security notice](#security-notices) for a new password.
+The forms have a CSRF token that belongs to the sign-in of the browser, and the page refuses a request that does not come from the public origin. A wrong password counts against the same rate limit as sign-in and gives `429` with `Retry-After` when it is reached. The page is in the [language of the user](guides/languages.md), has the [branding](#branding) of the tenant, loads no script, and is never cached. The audit events are the ones of the direct API with `via: account`: `user.password_change`, `session.end` and `consent.revoke`, see [audit.md](audit.md). The user also gets the [security notice](#security-notices) for a new password.
 
 **Setting.** `account_page` is `on` (the default) or `off`, per tenant, in the [settings API](management-api.md#settings-and-the-mfa-policy) and in the [configuration file](declarative-config.md#account-page). Under `off` the page answers `404` and the sign-out page has no link to it. The second factor page `<issuer>/account/mfa` is not affected.
 
@@ -522,6 +522,19 @@ An application that asks for the password in its own UI can use the direct API: 
 
 Sending needs [SMTP settings](installation.md#email-smtp). At most 3 invitations an hour go to one address and 300 an hour in one tenant, counting resends. The system realm has no invitations.
 
+### Consent
+
+A client with `require_consent` gets tokens for a user only after the user agreed. It is off by default: an administrator registers every client, so set it for applications that are not your own. It needs the `authorization_code` grant and cannot be combined with `direct_sign_in`. It can be set in the panel, the [management API](management-api.md#clients-and-openid-connect) and the [configuration file](declarative-config.md).
+
+After the sign-in (by any method, also on a [custom login page](#custom-login-page)) Tugra shows its own page, `<issuer>/consent`. It names the application and what each requested scope gives, and offers "Allow" and "Deny". The page also says that the application learns who the user is: its access token carries the id, name, username, email address, roles and permissions of the user whatever the scopes are (see [Access token claims](#access-token-claims)). "Deny" sends the browser back to the client with `access_denied` and stores nothing. The page belongs to the sign-in of the browser, works once and for 10 minutes, and has the same protection as the other built-in pages: no framing, a CSRF token and a check of the origin.
+
+- The granted scopes are stored per user and client. The page is shown again only when the request asks for a scope that is not granted yet (the earlier ones stay), or with `prompt=consent`.
+- With `prompt=none` and a scope that is not granted, the answer is `consent_required`.
+- The grant is checked again when the code is exchanged and at every refresh. So after a revocation, or after `require_consent` was set for a client that users already use, the refresh gets `invalid_grant` and the client sends the user through the authorization endpoint again.
+- The user removes access on the [account page](#account-page); an administrator lists and revokes the grants of a user in the panel or through the [management API](management-api.md#consents-of-a-user). Revoking ends the sessions, and so the refresh tokens, of that application for the user. Access tokens already issued stay valid until they expire.
+
+While a rolling upgrade runs, a replica of the earlier version does not ask. Turn the setting on after every replica is upgraded.
+
 ### ID token and scopes
 
 | Scope | Claims in the ID token and UserInfo |
@@ -674,12 +687,14 @@ Each client lists what it may do. These are protocol capabilities, not an author
 | `scopes` | the scopes the client may request |
 | `backchannel_logout_uri` | where Tugra sends a logout token when a session of the client ends, see [Back-channel logout](#back-channel-logout) |
 | `backchannel_logout_session_required` | the token must carry the `sid` (it always does; the flag is advertised to the application and needs the address) |
+| `require_consent` | a user has to agree before the client gets tokens for them, see [Consent](#consent) |
 | `login_url`, `login_client` | sign in at your own application, see [OpenID Connect](#openid-connect) |
 
 The settings for OpenID Connect need the `authorization_code` grant. Their rules:
 
 - A redirect URI is `https`, or `http` for `localhost`, `127.0.0.1` and `[::1]`. It has no fragment, user information or wildcard, and only printable ASCII. Custom schemes are not supported. A client has at most 20 URIs of each kind, 2048 characters each.
 - The comparison is exact. Only a loopback URI may differ in its port, as RFC 8252 says, because a native app picks a free port.
+- `require_consent` cannot be combined with `direct_sign_in`.
 - Scopes are `openid`, `profile`, `email` and `offline_access`. A list needs `openid`, and `offline_access` needs the `refresh_token` grant. A client with no scopes can request none.
 - A public client always needs PKCE. The management API shows it as `pkce_required`.
 - `login_url` is checked like a redirect URI. It comes with `login_client`, a confidential client of the same tenant that is not the client itself. A client that is some other client's `login_client` cannot be deleted or made public.

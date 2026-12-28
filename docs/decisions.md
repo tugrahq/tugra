@@ -136,7 +136,8 @@ Phase 2 added these. Details are in [tokens.md](tokens.md).
 - A browser sign-in makes one single sign-on session. The client sessions started from it point to it; `sid` stays the id of the client session.
 - The system realm has no authorization endpoint, sign-in pages or email flows.
 - `request`, `request_uri` and `registration` are refused, and discovery says so. `claims` and `acr_values` are ignored, as OpenID Connect makes them voluntary. Discovery says `claims_parameter_supported` is `false`, and there is no `acr` claim.
-- There is no consent screen, because an administrator registers every client. `prompt=consent` asks for nothing.
+- A client asks its users for consent only if `require_consent` is set ([Consent](tokens.md#consent)). It is off by default, because an administrator registers every client and most are the administrator's own applications. A relying party that sends `prompt=consent` to get `offline_access` keeps working: a client without the setting ignores it.
+- Consent is checked twice: at the authorization endpoint, before a code, and where a session is made or refreshed, so that no other path can issue tokens without a grant. For the same reason `require_consent` cannot be combined with `direct_sign_in`, which has no browser to ask in.
 - The built-in pages cannot be framed, so `prompt=none` in a hidden frame does not work. CORS is limited to the origins of the redirect URIs of the client.
 - Cookies and every link in redirects and emails come from `TUGRA_PUBLIC_URL`, never from the request.
 - A refresh issues a new ID token without a `nonce`. `argocd login --sso` needs it.

@@ -177,7 +177,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	f.watch = suspicious.New(suspicious.Options{Pool: pool, Audit: recorder, Logger: logger})
 	f.sso.WatchSignIns(f.watch)
 	authorize := oauth.NewAuthorizeEndpoint(oauth.AuthorizeOptions{
-		Watch: f.watch, Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool), Second: f.second,
+		Watch: f.watch, Pool: pool, SSO: f.sso, Logins: logins, Codes: f.codes, Audit: recorder, Limiter: limiter, ClientIP: resolver, Logger: logger, Challenges: onetime.New(pool), Second: f.second, PublicURL: publicURL, CSRFKeys: box.DeriveAll("consent-csrf"),
 		Keys: func(ctx context.Context, tenant string) (jose.JSONWebKeySet, error) {
 			if f.keysDown.Load() {
 				return jose.JSONWebKeySet{}, errors.New("keys are down")
@@ -211,7 +211,7 @@ func newAuthFixture(t *testing.T, mods ...func(*server.Options)) *authFixture {
 	})
 	opts := server.Options{
 		Logout: logout.Serve,
-		Ready:  pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, AdvertiseCodeFlow: true,
+		Ready:  pool.Ping, PublicURL: publicURL, PublicKeys: f.keys.Public, Authorize: authorize.Serve, Consent: authorize.Consent, ConsentSubmit: authorize.ConsentSubmit, AdvertiseCodeFlow: true,
 		UserInfo: userinfo.Serve, UserInfoPreflight: userinfo.Preflight,
 		AllowOrigin: func(ctx context.Context, tenant, origin string) (bool, error) {
 			return oauth.OriginAllowedFor(ctx, pool, tenant, origin)
@@ -422,7 +422,7 @@ func TestRequestValidation(t *testing.T) {
 		{"empty prompt value", valid("prompt", "login  none"), "invalid_request"},
 		{"prompt none with login", valid("prompt", "none login"), "invalid_request"},
 		{"prompt none with consent", valid("prompt", "none consent"), "invalid_request"},
-		// There is no consent screen: an administrator registers every client.
+		// A client without require_consent asks for nothing.
 		{"prompt consent", valid("prompt", "consent"), ""},
 		{"prompt select_account", valid("prompt", "select_account"), "interaction_required"},
 		{"prompt consent and select_account", valid("prompt", "consent select_account"), "interaction_required"},
@@ -988,7 +988,7 @@ func TestDiscovery(t *testing.T) {
 		"response_types_supported":              []any{"code"},
 		"response_modes_supported":              []any{"query"},
 		"code_challenge_methods_supported":      []any{"S256"},
-		"prompt_values_supported":               []any{"none", "login"},
+		"prompt_values_supported":               []any{"none", "login", "consent"},
 		"claim_types_supported":                 []any{"normal"},
 		"userinfo_endpoint":                     publicURL + "/t/acme/userinfo",
 		"scopes_supported":                      []any{"email", "offline_access", "openid", "phone", "profile"},
