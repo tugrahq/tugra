@@ -904,13 +904,13 @@ WHERE u.tenant_id = $1 AND u.state = 'active'
   AND (u.tenant_id = 'system' OR EXISTS (
     SELECT 1 FROM user_roles ur
     JOIN role_permissions rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id
-    WHERE ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND rp.permission LIKE 'tugra:%'))
+    WHERE ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND rp.permission = 'tugra:settings:write'))
 ORDER BY u.id
 LIMIT 100
 `
 
 // The users who are told that a sensitive setting of the tenant changed: the
-// active ones with a tugra: permission, and every one of the system realm.
+// active ones who may change settings, and every one of the system realm.
 func (q *Queries) TenantAdministrators(ctx context.Context, tenantID string) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, tenantAdministrators, tenantID)
 	if err != nil {

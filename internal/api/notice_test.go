@@ -165,7 +165,11 @@ func TestAdministratorsAreToldOfChangedSourceSettings(t *testing.T) {
 	if err := directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "boss", Permissions: directory.ManagementPermissions}); err != nil {
 		t.Fatal(err)
 	}
-	for email, role := range map[string]string{"admin@acme.example": "boss", "user@acme.example": ""} {
+	// A user who may only read the settings is not one of them.
+	if err := directory.CreateRole(ctx, f.pool, "acme", directory.Role{ID: "looker", Permissions: []string{"tugra:settings:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	for email, role := range map[string]string{"admin@acme.example": "boss", "looker@acme.example": "looker", "user@acme.example": ""} {
 		u, err := directory.CreateUser(ctx, f.pool, "acme", directory.NewUser{Profile: directory.Profile{Email: email}, Password: "correct horse battery"})
 		if err != nil {
 			t.Fatal(err)
