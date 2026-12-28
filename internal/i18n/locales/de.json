@@ -372,5 +372,8 @@
   "verify.has_password": "Ein Konto mit dieser Adresse hat bereits ein Passwort. Geben Sie es ein, um es zu behalten, oder geben Sie an, dass es nicht von Ihnen stammt.",
   "verify.intro": "Bestätigen Sie, dass die E-Mail-Adresse, an die der Link gesendet wurde, Ihnen gehört.",
   "verify.refused": "Die Adresse kann nicht bestätigt werden",
-  "verify.title": "Bestätigen Sie Ihre E-Mail-Adresse"
+  "verify.title": "Bestätigen Sie Ihre E-Mail-Adresse",
+  "punct.comma": ", ",
+  "punct.period": ". ",
+  "punct.stop": "."
 }

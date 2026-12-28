@@ -43,14 +43,14 @@ var homePage = page.MustParse(`{{define "content"}}<h1>{{t "account.title"}}</h1
 </form>
 <p>{{t "account.change_signs_out"}}</p>
 <h2>{{t "account.two_factor"}}</h2>
-<p>{{if .Factor}}{{t "account.have_factor"}}{{else}}{{t "account.no_factor"}}{{end}} <a href="account/mfa">{{t "account.manage"}}</a>.</p>
+<p>{{if .Factor}}{{t "account.have_factor"}}{{else}}{{t "account.no_factor"}}{{end}} <a href="account/mfa">{{t "account.manage"}}</a>{{t "punct.stop"}}</p>
 {{if .Phone}}<h2>{{t "phone.title"}}</h2>
-<p>{{t "account.phone_intro"}} <a href="account/phone">{{t "account.manage"}}</a>.</p>
+<p>{{t "account.phone_intro"}} <a href="account/phone">{{t "account.manage"}}</a>{{t "punct.stop"}}</p>
 {{end}}{{if .ShowLinks}}<h2>{{t "account.linked_accounts"}}</h2>
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Identities}}<ul>
-{{range .Identities}}<li>{{.Label}}{{if .Email}}, {{.Email}}{{end}}, {{t "account.linked_on" "date" .Linked}}{{if $.CanChange}} <button type="submit" class="secondary" name="unlink" value="{{.ID}}">{{t "account.unlink"}}</button>{{end}}</li>
+{{range .Identities}}<li>{{.Label}}{{if .Email}}{{t "punct.comma"}}{{.Email}}{{end}}{{t "punct.comma"}}{{t "account.linked_on" "date" .Linked}}{{if $.CanChange}} <button type="submit" class="secondary" name="unlink" value="{{.ID}}">{{t "account.unlink"}}</button>{{end}}</li>
 {{end}}</ul>
 {{else}}<p>{{t "account.no_links"}}</p>
 {{end}}{{if .CanChange}}{{if .HasPassword}}<label for="link_password">{{t "account.current_password"}}</label>
@@ -67,7 +67,7 @@ var homePage = page.MustParse(`{{define "content"}}<h1>{{t "account.title"}}</h1
 <label for="token_password">{{t "account.current_password"}}</label>
 <input id="token_password" name="password" type="password" autocomplete="current-password" required>
 {{if .Tokens.List}}<ul>
-{{range .Tokens.List}}<li>{{.Name}} ({{.ID}}), {{.Scopes}}, {{t .Expires}}, {{t .Used}} <button type="submit" class="secondary" name="revoke_token" value="{{.ID}}">{{t "tokens.revoke"}}</button></li>
+{{range .Tokens.List}}<li>{{.Name}} ({{.ID}}){{t "punct.comma"}}{{.Scopes}}{{t "punct.comma"}}{{t .Expires}}{{t "punct.comma"}}{{t .Used}} <button type="submit" class="secondary" name="revoke_token" value="{{.ID}}">{{t "tokens.revoke"}}</button></li>
 {{end}}</ul>
 {{else}}<p>{{t "tokens.none"}}</p>
 {{end}}<h3>{{t "tokens.make_title"}}</h3>
@@ -85,7 +85,7 @@ var homePage = page.MustParse(`{{define "content"}}<h1>{{t "account.title"}}</h1
 <form method="post" action="account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Passkeys}}<ul>
-{{range .Passkeys}}<li>{{.Name}}, {{t "passkey.added_on" "date" .Added}}{{if .Used}}, {{t "common.last_used" "date" .Used}}{{else}}, {{t "common.never_used"}}{{end}}{{if .Synced}}, {{t "passkey.synced"}}{{end}}{{if .Cloned}}. {{t "passkey.cloned"}}{{end}}{{if $.CanChange}} <button type="submit" class="secondary" name="remove_passkey" value="{{.ID}}">{{t "common.remove"}}</button>{{end}}</li>
+{{range .Passkeys}}<li>{{.Name}}{{t "punct.comma"}}{{t "passkey.added_on" "date" .Added}}{{if .Used}}{{t "punct.comma"}}{{t "common.last_used" "date" .Used}}{{else}}{{t "punct.comma"}}{{t "common.never_used"}}{{end}}{{if .Synced}}{{t "punct.comma"}}{{t "passkey.synced"}}{{end}}{{if .Cloned}}{{t "punct.period"}}{{t "passkey.cloned"}}{{end}}{{if $.CanChange}} <button type="submit" class="secondary" name="remove_passkey" value="{{.ID}}">{{t "common.remove"}}</button>{{end}}</li>
 {{end}}</ul>
 {{else}}<p>{{t "passkey.none"}}</p>
 {{end}}{{if not .CanChange}}<p>{{t "passkey.sign_in_to_change"}}</p>
@@ -102,7 +102,7 @@ var homePage = page.MustParse(`{{define "content"}}<h1>{{t "account.title"}}</h1
 <label for="session_password">{{t "account.current_password"}}</label>
 <input id="session_password" name="password" type="password" autocomplete="current-password" required>
 <ul>
-{{range .Sessions}}<li>{{t .Name}}, {{t "common.last_used" "date" .Used}}{{if .Current}}. {{t "account.this_browser"}}.{{else}} <button type="submit" class="secondary" name="end" value="{{.ID}}">{{t "account.sign_out"}}</button>{{end}}</li>
+{{range .Sessions}}<li>{{t .Name}}{{t "punct.comma"}}{{t "common.last_used" "date" .Used}}{{if .Current}}{{t "punct.period"}}{{t "account.this_browser"}}{{t "punct.stop"}}{{else}} <button type="submit" class="secondary" name="end" value="{{.ID}}">{{t "account.sign_out"}}</button>{{end}}</li>
 {{end}}</ul>
 {{if .Others}}<button type="submit" class="secondary" name="action" value="others">{{t "account.sign_out_others"}}</button>
 {{end}}</form>{{end}}`)

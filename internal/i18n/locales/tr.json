@@ -372,5 +372,8 @@
   "verify.has_password": "Bu adrese ait bir hesabın zaten parolası var. Korumak için girin veya sizin olmadığını belirtin.",
   "verify.intro": "Bağlantının gönderildiği e-posta adresinin size ait olduğunu onaylayın.",
   "verify.refused": "Adres doğrulanamıyor",
-  "verify.title": "E-posta adresinizi doğrulayın"
+  "verify.title": "E-posta adresinizi doğrulayın",
+  "punct.comma": ", ",
+  "punct.period": ". ",
+  "punct.stop": "."
 }
