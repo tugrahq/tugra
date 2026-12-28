@@ -72,6 +72,8 @@ type challenge struct {
 	// Prior is the amr of a passkey sign-in that did not check the user: the
 	// second step follows it, in place of a password.
 	Prior []string `json:"prior,omitempty"`
+	// Epoch is the SessionEpoch of the user when the password was right.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 type challengeResponse struct {
@@ -164,7 +166,7 @@ func (e *Endpoint) challengedAfter(w http.ResponseWriter, r *http.Request, tenan
 	if step.Enrol {
 		kind, status, ttl, proof = kindEnroll, statusMFAEnrollmentRequired, enrollTTL, proofEnrolmentCode
 	}
-	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience, IDP: idp, Prior: prior})
+	data, _ := json.Marshal(challenge{Kind: kind, Client: client.ID, Audience: audience, IDP: idp, Prior: prior, Epoch: user.SessionEpoch})
 	// Replace: one open challenge per user, so that repeated sign-ins leave
 	// nothing behind.
 	value, err := e.challenges.Issue(r.Context(), onetime.Params{
@@ -230,7 +232,7 @@ func (e *Endpoint) finishWith(w http.ResponseWriter, r *http.Request, tenant, is
 		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")
 		return
 	}
-	tokens, err := e.sessions.StartFederated(r.Context(), tenant, issuerURL, directory.User{ID: user}, client, audience, amr, data.IDP)
+	tokens, err := e.sessions.StartFederated(r.Context(), tenant, issuerURL, directory.User{ID: user, SessionEpoch: data.Epoch}, client, audience, amr, data.IDP)
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		e.recordFailure(r, tenant, "user.sign_in", client, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge", "the challenge is unknown, expired, used or not for this client")

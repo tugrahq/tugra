@@ -109,10 +109,10 @@ func (e *Endpoint) Continue(w http.ResponseWriter, r *http.Request, tenant, issu
 	}
 	if data.Proved {
 		// The provider vouched for the address, as accepting an invitation does.
-		e.o.Second.BeginProved(w, r, tenant, issuerURL, user.ID, step, login.SourceSocial, req.ClientID, payload)
+		e.o.Second.BeginProved(w, r, tenant, issuerURL, user, step, login.SourceSocial, req.ClientID, payload)
 		return
 	}
-	e.o.Second.Begin(w, r, tenant, issuerURL, user.ID, step, login.SourceSocial, req.ClientID, payload)
+	e.o.Second.Begin(w, r, tenant, issuerURL, user, step, login.SourceSocial, req.ClientID, payload)
 }
 
 // passed goes on with a sign-in whose second factor worked.
@@ -136,6 +136,7 @@ func (e *Endpoint) passed(w http.ResponseWriter, r *http.Request, p login.Passed
 		e.serverError(w, "cannot read the user", p.Tenant, err)
 		return
 	}
+	user.SessionEpoch = p.Epoch // as the first factor read the user
 	e.finish(w, r, flow{tenant: p.Tenant, issuerURL: p.IssuerURL, provider: pass.Provider, origin: pass.Origin, request: inside.Request, saml: pass.SAML}, user, p.AMR(session.FederatedAndTOTP))
 }
 
@@ -166,7 +167,7 @@ func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, f flow, user d
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
 		e.o.Logger.Error("cannot read the single sign-on session", "tenant", logsafe.Clean(f.tenant), "error", err.Error())
 	}
-	established, err := e.o.SSO.EstablishFor(ctx, w, f.tenant, user.ID, sso.SignIn{AMR: amr, IDP: f.provider})
+	established, err := e.o.SSO.EstablishFor(ctx, w, f.tenant, user.ID, sso.SignIn{AMR: amr, IDP: f.provider, Epoch: user.SessionEpoch})
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		e.end(w, r, f, notUsable)
 		return

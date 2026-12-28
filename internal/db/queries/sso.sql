@@ -2,7 +2,7 @@
 -- The share lock waits for a concurrent change of the user's state, so a user
 -- who has just been suspended gets no session.
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.state = 'active' AND u.session_epoch = @session_epoch FOR SHARE
 )
 INSERT INTO sso_sessions (tenant_id, user_id, token_hash, auth_time, login_context, amr, idp)
 -- LEAST ignores a null, so without a time it is now, and it is never later.

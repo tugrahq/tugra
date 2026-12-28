@@ -476,6 +476,7 @@ type User struct {
 	EmailVerified bool
 	ExternalID    pgtype.Text
 	Locale        string
+	SessionEpoch  int64
 }
 
 type UserIdentity struct {

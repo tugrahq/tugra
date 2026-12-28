@@ -165,10 +165,10 @@ func Qualifies(realm string, access directory.Access) bool {
 // whoever planted it, and the session that the browser had is ended. amr says
 // how the user signed in. It returns directory.ErrNotFound unless the user is
 // active.
-func (s *Service) Start(ctx context.Context, w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, amr []string) (Session, error) {
+func (s *Service) Start(ctx context.Context, w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, epoch int64, amr []string) (Session, error) {
 	token := newToken()
 	q := dbgen.New(s.o.Pool)
-	row, err := q.StartPanelSession(ctx, dbgen.StartPanelSessionParams{TenantID: realm, UserID: user, TokenHash: hash(token), Amr: slices.Clone(amr)})
+	row, err := q.StartPanelSession(ctx, dbgen.StartPanelSessionParams{SessionEpoch: epoch, TenantID: realm, UserID: user, TokenHash: hash(token), Amr: slices.Clone(amr)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, directory.ErrNotFound
 	}

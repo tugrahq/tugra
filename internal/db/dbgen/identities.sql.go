@@ -106,7 +106,7 @@ func (q *Queries) CountUserIdentities(ctx context.Context, arg CountUserIdentiti
 const createSocialUser = `-- name: CreateSocialUser :one
 INSERT INTO users (tenant_id, email, name, state, email_verified)
 VALUES ($1, $2, $3, 'active', true)
-RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale
+RETURNING id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale, session_epoch
 `
 
 type CreateSocialUserParams struct {
@@ -134,6 +134,7 @@ func (q *Queries) CreateSocialUser(ctx context.Context, arg CreateSocialUserPara
 		&i.EmailVerified,
 		&i.ExternalID,
 		&i.Locale,
+		&i.SessionEpoch,
 	)
 	return i, err
 }
@@ -336,7 +337,7 @@ func (q *Queries) TouchIdentity(ctx context.Context, arg TouchIdentityParams) (i
 }
 
 const userByEmailForUpdate = `-- name: UserByEmailForUpdate :one
-SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale FROM users WHERE tenant_id = $1 AND email = $2 FOR UPDATE
+SELECT id, tenant_id, email, username, password_hash, state, created_at, updated_at, name, metadata, email_verified, external_id, locale, session_epoch FROM users WHERE tenant_id = $1 AND email = $2 FOR UPDATE
 `
 
 type UserByEmailForUpdateParams struct {
@@ -361,6 +362,7 @@ func (q *Queries) UserByEmailForUpdate(ctx context.Context, arg UserByEmailForUp
 		&i.EmailVerified,
 		&i.ExternalID,
 		&i.Locale,
+		&i.SessionEpoch,
 	)
 	return i, err
 }

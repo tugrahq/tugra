@@ -186,7 +186,7 @@ func TestInvitationSetsUpTheFirstFactorWithoutACode(t *testing.T) {
 	f := newFixture(t)
 	f.policy(t, "required")
 	rec := httpRecorder()
-	f.second.BeginEnrolment(rec, rec.request(), "acme", publicURL+"/t/acme", f.ada.ID)
+	f.second.BeginEnrolment(rec, rec.request(), "acme", publicURL+"/t/acme", f.ada)
 	res := rec.result()
 	loc := res.Header.Get("Location")
 	if res.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "/t/acme/login/mfa?step=") {

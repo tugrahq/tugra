@@ -270,7 +270,7 @@ func (p *Pages) Submit(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 	if step != StepNone {
 		// No session and no cookie yet: the sign-in is not complete.
 		ref, _ := parse(id) // the request was read, so the id is one
-		p.o.Second.Begin(w, r, tenant, issuerURL, account.ID, step, SourcePassword, req.ClientID, ref)
+		p.o.Second.Begin(w, r, tenant, issuerURL, account, step, SourcePassword, req.ClientID, ref)
 		return
 	}
 	p.finish(w, r, tenant, issuerURL, id, req, user, account)
@@ -287,6 +287,7 @@ func (p *Pages) passed(w http.ResponseWriter, r *http.Request, pass Passed) {
 		p.serverError(w, "cannot read the user", pass.Tenant, err)
 		return
 	}
+	account.SessionEpoch = pass.Epoch // as the first factor read the user
 	req, err := p.o.Store.getRef(r.Context(), pass.Tenant, pass.Payload)
 	if errors.Is(err, ErrNotFound) {
 		expired(w)
@@ -320,7 +321,7 @@ func (p *Pages) complete(w http.ResponseWriter, r *http.Request, tenant, issuerU
 	if err != nil && !errors.Is(err, sso.ErrNoSession) {
 		p.o.Logger.Error("cannot read the single sign-on session", "tenant", logsafe.Clean(tenant), "error", err.Error())
 	}
-	established, err := p.o.SSO.EstablishFor(ctx, w, tenant, account.ID, sso.SignIn{AMR: amr})
+	established, err := p.o.SSO.EstablishFor(ctx, w, tenant, account.ID, sso.SignIn{AMR: amr, Epoch: account.SessionEpoch})
 	if errors.Is(err, directory.ErrNotFound) { // suspended in the meantime
 		suspended(w)
 		return

@@ -180,7 +180,7 @@ func (p *Pages) finishPasskey(w http.ResponseWriter, r *http.Request, tenant, is
 		}
 		if step != StepNone {
 			payload := append([]byte{amr[0][0]}, ref...) // 's' or 'h'
-			p.o.Second.Begin(w, r, tenant, issuerURL, account.ID, step, SourcePasskey, req.ClientID, payload)
+			p.o.Second.Begin(w, r, tenant, issuerURL, account, step, SourcePasskey, req.ClientID, payload)
 			return
 		}
 	}
@@ -211,6 +211,7 @@ func (p *Pages) passedPasskey(w http.ResponseWriter, r *http.Request, pass Passe
 		p.serverError(w, "cannot read the user", pass.Tenant, err)
 		return
 	}
+	account.SessionEpoch = pass.Epoch // as the first factor read the user
 	req, err := p.o.Store.getRef(r.Context(), pass.Tenant, ref)
 	if errors.Is(err, ErrNotFound) {
 		expired(w)

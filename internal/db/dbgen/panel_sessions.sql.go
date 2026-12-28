@@ -146,18 +146,19 @@ func (q *Queries) FindPanelSession(ctx context.Context, arg FindPanelSessionPara
 
 const startPanelSession = `-- name: StartPanelSession :one
 WITH active AS (
-    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'active' FOR SHARE
+    SELECT u.id FROM users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'active' AND u.session_epoch = $3 FOR SHARE
 )
 INSERT INTO panel_sessions (tenant_id, user_id, token_hash, amr)
-SELECT $1, active.id, $3, $4::text[] FROM active
+SELECT $1, active.id, $4, $5::text[] FROM active
 RETURNING id, created_at
 `
 
 type StartPanelSessionParams struct {
-	TenantID  string
-	UserID    pgtype.UUID
-	TokenHash []byte
-	Amr       []string
+	TenantID     string
+	UserID       pgtype.UUID
+	SessionEpoch int64
+	TokenHash    []byte
+	Amr          []string
 }
 
 type StartPanelSessionRow struct {
@@ -171,6 +172,7 @@ func (q *Queries) StartPanelSession(ctx context.Context, arg StartPanelSessionPa
 	row := q.db.QueryRow(ctx, startPanelSession,
 		arg.TenantID,
 		arg.UserID,
+		arg.SessionEpoch,
 		arg.TokenHash,
 		arg.Amr,
 	)

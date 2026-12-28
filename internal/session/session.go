@@ -182,7 +182,7 @@ func (s *Service) start(ctx context.Context, tenant, issuerURL string, user dire
 			started, err = q.StartSSOClientSession(ctx, dbgen.StartSSOClientSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, SsoSessionID: ssoSessionID, Scopes: slices.Concat([]string{}, scopes)})
 			sid, amr, idp = started.ID, started.Amr, started.Idp.String
 		} else {
-			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, Amr: amr, Idp: idp})
+			sid, err = q.StartSession(ctx, dbgen.StartSessionParams{TenantID: tenant, UserID: user.ID, ClientID: client.ID, Amr: amr, Idp: idp, SessionEpoch: user.SessionEpoch})
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return directory.ErrNotFound

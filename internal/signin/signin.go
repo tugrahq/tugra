@@ -16,6 +16,7 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tugrahq/tugra/internal/audit"
@@ -192,7 +193,12 @@ func (e *Endpoint) ChangePassword(w http.ResponseWriter, r *http.Request, tenant
 	if !e.secondFactor(w, r, tenant, "user.password_change", client, user, req.Code) {
 		return
 	}
-	err := directory.SetPassword(r.Context(), e.pool, tenant, user.ID, req.NewPassword)
+	err := directory.ChangeOwnPassword(r.Context(), e.pool, tenant, user, req.NewPassword, pgtype.UUID{})
+	if errors.Is(err, directory.ErrBadLogin) { // the password changed meanwhile
+		e.recordFailure(r, tenant, "user.password_change", client, "invalid_credentials")
+		fail(w, http.StatusUnauthorized, "invalid_credentials", "")
+		return
+	}
 	if errors.Is(err, directory.ErrInvalid) {
 		fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return

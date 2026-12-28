@@ -93,6 +93,8 @@ type stepData struct {
 	Binding  []byte `json:"binding"`
 	// Payload is what the source needs to go on. The step does not read it.
 	Payload []byte `json:"payload"`
+	// Epoch is the SessionEpoch of the user when the first factor was right.
+	Epoch int64 `json:"epoch,omitempty"`
 	// Second is the amr of a passkey that answered the step. It is set by Submit
 	// only, in memory, to hand it to the source.
 	Second []string `json:"-"`
@@ -113,6 +115,9 @@ type Passed struct {
 	Client string
 	// Payload is what the source gave to Begin.
 	Payload []byte
+	// Epoch is the SessionEpoch of the user when the first factor was right,
+	// for the session that the source starts.
+	Epoch int64
 	// Second is the amr of the second step when it was not a code of the
 	// authenticator app: a passkey. It is empty for a code.
 	Second []string
@@ -220,7 +225,7 @@ func (s *SecondFactor) needs(ctx context.Context, tenant string, user pgtype.UUI
 // browser to the page. kind comes from Needs. No session and no cookie of one
 // exist yet. The step is bound to this browser by a cookie of its own. It
 // answers with a page if it cannot do that.
-func (s *SecondFactor) Begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte) {
+func (s *SecondFactor) Begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user directory.User, kind Step, source, client string, payload []byte) {
 	s.begin(w, r, tenant, issuerURL, user, kind, source, client, payload, false)
 }
 
@@ -228,18 +233,18 @@ func (s *SecondFactor) Begin(w http.ResponseWriter, r *http.Request, tenant, iss
 // email address of the user (a provider that vouches for it), so that a user
 // without a factor sets one up without an enrolment code. kind comes from
 // Needs; for StepVerify, proved changes nothing.
-func (s *SecondFactor) BeginProved(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte) {
+func (s *SecondFactor) BeginProved(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user directory.User, kind Step, source, client string, payload []byte) {
 	s.begin(w, r, tenant, issuerURL, user, kind, source, client, payload, true)
 }
 
 // BeginEnrolment is Begin for the set-up of the first factor of a user who just
 // proved control of the email address, which is what accepting an invitation
 // does. It asks for no enrolment code, and the source is SourceInvitation.
-func (s *SecondFactor) BeginEnrolment(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID) {
+func (s *SecondFactor) BeginEnrolment(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user directory.User) {
 	s.begin(w, r, tenant, issuerURL, user, StepEnroll, SourceInvitation, "", nil, true)
 }
 
-func (s *SecondFactor) begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user pgtype.UUID, kind Step, source, client string, payload []byte, proved bool) {
+func (s *SecondFactor) begin(w http.ResponseWriter, r *http.Request, tenant, issuerURL string, user directory.User, kind Step, source, client string, payload []byte, proved bool) {
 	value := make([]byte, 32)
 	_, _ = rand.Read(value) // never fails since Go 1.24
 	cookie := base64.RawURLEncoding.EncodeToString(value)
@@ -250,11 +255,11 @@ func (s *SecondFactor) begin(w http.ResponseWriter, r *http.Request, tenant, iss
 		ttl = enrollTTL
 	}
 	cookieID := hex.EncodeToString(id)
-	data, err := json.Marshal(stepData{Kind: kind, Source: source, Client: client, CookieID: cookieID, Binding: hashOf(cookie), Payload: payload, Proved: proved})
+	data, err := json.Marshal(stepData{Kind: kind, Source: source, Client: client, CookieID: cookieID, Binding: hashOf(cookie), Payload: payload, Proved: proved, Epoch: user.SessionEpoch})
 	var step string
 	if err == nil {
 		step, err = s.o.Steps.Issue(r.Context(), onetime.Params{
-			Tenant: tenant, Purpose: directory.PurposeMFAStep, Subject: directory.UUIDString(user), TTL: ttl, Data: data,
+			Tenant: tenant, Purpose: directory.PurposeMFAStep, Subject: directory.UUIDString(user.ID), TTL: ttl, Data: data,
 		})
 	}
 	if err != nil {
@@ -608,7 +613,7 @@ func (s *SecondFactor) complete(w http.ResponseWriter, r *http.Request, tenant, 
 		s.serverError(w, "cannot use the second step", tenant, err)
 		return
 	}
-	finish(w, r, Passed{Tenant: tenant, IssuerURL: issuerURL, User: user, Client: data.Client, Payload: data.Payload, Second: data.Second})
+	finish(w, r, Passed{Tenant: tenant, IssuerURL: issuerURL, User: user, Client: data.Client, Payload: data.Payload, Second: data.Second, Epoch: data.Epoch})
 }
 
 // refused answers a code that does not work, or a user who tried too often.

@@ -299,7 +299,7 @@ func (e *Endpoint) SignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !step.Needed() {
-		e.start(w, r, realm, user.ID, session.Password, nil)
+		e.start(w, r, realm, user.ID, user.SessionEpoch, session.Password, nil)
 		return
 	}
 	kind, ttl := kindVerify, verifyTTL
@@ -310,7 +310,7 @@ func (e *Endpoint) SignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	// One open challenge per user, so that repeated sign-ins leave nothing behind.
 	value, err := e.o.Challenges.Issue(r.Context(), onetime.Params{
-		Tenant: realm, Purpose: directory.PurposePanelMFA, Subject: directory.UUIDString(user.ID), TTL: ttl, Data: []byte(`{"kind":"` + kind + `"}`), Replace: true,
+		Tenant: realm, Purpose: directory.PurposePanelMFA, Subject: directory.UUIDString(user.ID), TTL: ttl, Data: []byte(`{"kind":"` + kind + `","epoch":` + strconv.FormatInt(user.SessionEpoch, 10) + `}`), Replace: true,
 	})
 	if err != nil {
 		e.serverError(w, "cannot issue a challenge", realm, err)
@@ -330,11 +330,11 @@ func (e *Endpoint) qualified(ctx context.Context, realm string, user pgtype.UUID
 }
 
 // start opens the session and answers with it.
-func (e *Endpoint) start(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, amr, codes []string) {
+func (e *Endpoint) start(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, epoch int64, amr, codes []string) {
 	qualified, err := e.qualified(r.Context(), realm, user)
 	var sess panelsession.Session
 	if err == nil && qualified {
-		sess, err = e.o.Sessions.Start(r.Context(), w, r, realm, user, amr)
+		sess, err = e.o.Sessions.Start(r.Context(), w, r, realm, user, epoch, amr)
 	}
 	if err == nil && !qualified || errors.Is(err, directory.ErrNotFound) { // suspended or changed in the meantime
 		e.failure(r, realm, "no_access")
@@ -496,13 +496,20 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request, req challengeReq
 
 // finish uses up the challenge and starts the session.
 func (e *Endpoint) finish(w http.ResponseWriter, r *http.Request, realm string, user pgtype.UUID, challenge string, amr, codes []string) {
-	if _, err := e.o.Challenges.Consume(r.Context(), realm, directory.PurposePanelMFA, challenge); err != nil {
+	used, err := e.o.Challenges.Consume(r.Context(), realm, directory.PurposePanelMFA, challenge)
+	var data struct {
+		Epoch int64 `json:"epoch"`
+	}
+	if err == nil {
+		err = json.Unmarshal(used.Data, &data)
+	}
+	if err != nil {
 		// Used by a request that came first.
 		e.failure(r, realm, "invalid_challenge")
 		fail(w, http.StatusBadRequest, "invalid_challenge")
 		return
 	}
-	e.start(w, r, realm, user, amr, codes)
+	e.start(w, r, realm, user, data.Epoch, amr, codes)
 }
 
 // MFA finishes a sign-in that answered mfa_required.

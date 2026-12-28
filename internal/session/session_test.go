@@ -75,7 +75,12 @@ func newFixture(t *testing.T) fixture {
 
 func (f fixture) start(t *testing.T, client directory.Client) session.Tokens {
 	t.Helper()
-	tokens, err := f.service.Start(ctx, "acme", issuerURL, f.user, client, client.TokenAudience())
+	// As a sign-in that begins now: an earlier case may have ended sessions.
+	user, err := directory.GetUser(ctx, f.pool, "acme", f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := f.service.Start(ctx, "acme", issuerURL, user, client, client.TokenAudience())
 	if err != nil {
 		t.Fatal(err)
 	}
