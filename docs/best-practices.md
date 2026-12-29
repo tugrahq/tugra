@@ -216,7 +216,7 @@ Project URL and repository URL: `https://github.com/tugrahq/tugra`.
 
 ### crypto_keylength
 
-**Met.** The keys that Tugra makes meet the NIST minimums (RSA 2048, AES-256, SHA-256). Shorter RSA keys of others are refused: of an OpenID Connect provider (https://github.com/tugrahq/tugra/blob/main/internal/idp/jwks.go) and of SAML certificates (https://github.com/tugrahq/tugra/blob/main/internal/saml/keys.go), from the release after 1.5.0: https://github.com/tugrahq/tugra/blob/main/docs/versioning.md#saml-certificates-with-short-rsa-keys
+**Met.** The keys that Tugra makes meet the NIST minimums (RSA 2048, AES-256, SHA-256). Shorter RSA keys of others are refused: of an OpenID Connect provider (https://github.com/tugrahq/tugra/blob/main/internal/idp/jwks.go) and of SAML certificates (https://github.com/tugrahq/tugra/blob/main/internal/saml/keys.go), from the release after 1.6.0: https://github.com/tugrahq/tugra/blob/main/docs/versioning.md#saml-certificates-with-short-rsa-keys
 
 ### crypto_working
 

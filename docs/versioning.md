@@ -66,7 +66,7 @@ No name is deprecated today.
 
 ### SAML certificates with short RSA keys
 
-From the release after 1.5.0, Tugra neither trusts nor uses a SAML certificate with an RSA key under 2048 bits, the minimum that it already has for OpenID Connect keys. Earlier releases accepted them. The server starts as before, and nothing stored is changed, but:
+From the release after 1.6.0, Tugra neither trusts nor uses a SAML certificate with an RSA key under 2048 bits, the minimum that it already has for OpenID Connect keys. Earlier releases accepted them. The server starts as before, and nothing stored is changed, but:
 
 - Sign-in with a SAML provider whose certificates are all too short fails. Ask the identity provider for a new certificate and save the metadata again. Metadata from an address is fetched again by itself once it is 12 hours old.
 - An application that has to sign its requests, with such certificates only, is refused (`certificate_weak` in the audit log). Register a new certificate. An update of an application that still sends a short one is `400`.
