@@ -74,7 +74,7 @@ func TestHTMLLayoutIsRobustAndLoadsNothing(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<meta name="color-scheme" content="light dark">`, "prefers-color-scheme:dark", `role="presentation"`,
-		">Tugra</div>", "system-ui", "#9b2c2f", // the plain wordmark, the system fonts and the seal red
+		">Tugra</div>", "system-ui", "#00706c", // the plain wordmark, the system fonts and the brand teal
 	} {
 		if !strings.Contains(m.HTML, want) {
 			t.Errorf("html part without %q", want)

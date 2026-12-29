@@ -70,11 +70,6 @@ for (const [mode, t] of Object.entries(modes)) {
   });
 }
 
-test("the brand placeholders are marked", () => {
-  expect(light).toContain("TEMPORARY BRAND");
-  expect(dark).toContain("TEMPORARY BRAND");
-});
-
 test("no other stylesheet holds a raw color", () => {
   const app = appCss.replace(/\/\*[\s\S]*?\*\//g, "");
   expect(app).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);

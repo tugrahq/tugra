@@ -1,7 +1,7 @@
 # Admin panel design
 
 These are the design principles of the admin panel, approved by the owner on
-2026-12-22 (issues #163 and #169). The look (graphite ramp, seal red accent,
+2026-12-22 (issues #163 and #169). The look (graphite ramp, one accent,
 sidebar, cards) is the approved preview of issue #200. Every screen follows
 them. A change to them needs the owner's approval.
 
@@ -20,7 +20,7 @@ The panel is lightweight, simple and quiet.
   view and the filters of the address, and a detail page leads to its list.
 - The content is at most 1200 px wide. Each page has a title at the top and at
   most one primary action next to it.
-- The sign-in is one centered card on the page background: the word `Tugra`,
+- The sign-in is one centered card on the page background: the logo,
   the title, the fields and one primary button. The built-in pages use the same
   card.
 - A list with no rows says so in one quiet line below it. The audit log of a
@@ -52,7 +52,7 @@ The panel is lightweight, simple and quiet.
 ## Appearance
 
 - Light and dark follow the system (`prefers-color-scheme`). There is no toggle.
-- A neutral graphite ramp and one accent, the seal red. Danger and errors are
+- A neutral graphite ramp and one accent, a teal from the logo. Danger and errors are
   an orange-red, so they never read as the accent. "On" and Active are green.
 - Text meets WCAG AA contrast (4.5:1) in both modes. The edge of a control, the
   status dots and the accent meet 3:1. `src/theme.test.ts` checks this.
@@ -66,24 +66,16 @@ The panel is lightweight, simple and quiet.
 
 ## Brand
 
-The brand is not decided (#190). Until then the logo is the plain text `Tugra`
-in medium weight, with no mark. It is drawn in one place: the component
-`Wordmark` (`src/Wordmark.tsx`) in the panel and the template `wordmark` in
-`internal/page/page.go` for the built-in pages (a tenant's own title or logo
-replaces it there). A real logo replaces those two. Every placeholder carries
-the comment `TEMPORARY BRAND`: the wordmark and the accent color
-(`src/theme.css`, `src/app.css`), and the favicon (`src/favicon.svg` and
-`index.html`). Search for the comment to find them all.
+The logo is the mark with the word `tugra`, in navy (`#041b33`) and teal
+(`#00d0c8`); on dark backgrounds the navy becomes near white. It is inline SVG
+in the component `Wordmark` (`src/Wordmark.tsx`) and in the template `wordmark`
+of `internal/page/page.go`; a tenant's own title or logo replaces it on the
+built-in pages. The favicon is `src/favicon.svg`. Source files are in
+`docs/brand/`.
 
-The email templates (`internal/mail/templates/email.html`) and the fallback
-page of a binary without the panel (`internal/panel/panel.go`) use the same
-tokens: tables and inline styles in the mail (it works in light and dark mail
-clients, loads nothing), one style with its own hash in the fallback page. Keep
-them in step when a token changes.
-
-The built-in pages (`internal/page/page.go`) hold their own copy of the colors,
-because their content security policy names the hash of one inline style. Keep
-the two in step when a token changes.
+The logo teal is too light for text on white, so the accent is `#00706c` in
+light mode and `#00d0c8` in dark mode. Emails use the accent and write the name
+as text, because mail clients do not show SVG.
 
 ## Tokens
 

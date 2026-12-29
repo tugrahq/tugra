@@ -1,5 +1,12 @@
 # Tugra
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo.svg" alt="Tugra" width="320">
+  </picture>
+</p>
+
 A lightweight, self-hosted identity and access management service.
 
 A *tuğra* was the official signature of an Ottoman sultan: the mark that showed a document was genuine and carried authority.

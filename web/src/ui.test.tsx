@@ -62,10 +62,10 @@ test("a gate shows loading, the error with a retry, or the content", () => {
   expect(show({ kind: "ready", data: "<i>" })).toContain("<b>&lt;i&gt;</b>");
 });
 
-test("the wordmark is the plain text Tugra, with no mark or image", () => {
+test("the wordmark is the inline logo, named Tugra for a screen reader", () => {
   const html = renderToString(<Wordmark />);
-  expect(html).toContain("Tugra");
-  expect(html).not.toMatch(/<svg|<img/);
+  expect(html).toContain('aria-label="Tugra"');
+  expect(html).not.toContain("<img");
 });
 
 test("an icon is decoration for a screen reader", () => {

@@ -10,7 +10,7 @@ function html(view: View, error = "", realm = "system", busy = false, notice = "
 
 test("the sign-in is the word Tugra above one form with two fields", () => {
   const page = html({ kind: "password" });
-  expect(page).toContain(">Tugra<");
+  expect(page).toContain('aria-label="Tugra"');
   expect(page.match(/<form/g)).toHaveLength(1);
   expect(page).toContain('autoComplete="username"');
   expect(page).toContain('type="password"');
@@ -61,7 +61,7 @@ test("the proof step asks for the enrolment code, offers one by email and shows 
   expect(page).toContain("Send me a code by email");
   expect(page).toContain("ask an administrator");
   expect(page).toContain('role="status"');
-  expect(page).not.toContain("<svg");
+  expect(page.match(/<svg/g)).toHaveLength(1); // the logo, no QR code
   expect(page).not.toContain("secret");
 });
 

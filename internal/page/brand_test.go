@@ -86,18 +86,18 @@ func TestBrandedUnwraps(t *testing.T) {
 	}
 }
 
-// The product name on a page is one plain-text partial: no mark, no image. A
-// tenant that has its own title or logo replaces it, as before the redesign.
-func TestWordmarkIsPlainTextAndGivesWayToTheBrand(t *testing.T) {
+// The product logo on a page is one inline SVG, so the policy needs no image
+// source. A tenant that has its own title or logo replaces it.
+func TestWordmarkIsInlineAndGivesWayToTheBrand(t *testing.T) {
 	body := render(nil).Body.String()
-	if !strings.Contains(body, `<div class="wordmark">Tugra</div>`) {
+	if !strings.Contains(body, `<div class="wordmark"><svg viewBox=`) {
 		t.Errorf("no wordmark:\n%s", body)
 	}
-	if strings.Count(body, "Tugra") != 1 || strings.Contains(body, "<svg") || strings.Contains(body, "<img") {
-		t.Errorf("the wordmark is more than the text:\n%s", body)
+	if strings.Count(body, "Tugra") != 1 || strings.Count(body, "<svg") != 1 || strings.Contains(body, "<img") {
+		t.Errorf("the wordmark is not one inline logo:\n%s", body)
 	}
 	for _, brand := range []page.Brand{{Title: "Acme Inc"}, {Logo: logoURI}} {
-		if got := render(&brand).Body.String(); strings.Contains(got, "wordmark\">") || strings.Contains(got, ">Tugra<") {
+		if got := render(&brand).Body.String(); strings.Contains(got, "wordmark\">") || strings.Contains(got, `aria-label="Tugra"`) {
 			t.Errorf("the wordmark shows beside the brand %+v:\n%s", brand, got)
 		}
 	}
