@@ -84,13 +84,9 @@ func NewKey(tb testing.TB, entityID string, ec bool) *IdP {
 	return fromKey(tb, entityID, key, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
 }
 
-// NewWeak makes a provider whose RSA key is too short to be trusted.
-func NewWeak(tb testing.TB, entityID string) *IdP {
+// FromKey makes a provider that signs with the given key.
+func FromKey(tb testing.TB, entityID string, key crypto.Signer) *IdP {
 	tb.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
-	if err != nil {
-		tb.Fatal(err)
-	}
 	return fromKey(tb, entityID, key, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
 }
 

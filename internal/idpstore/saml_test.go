@@ -1,6 +1,8 @@
 package idpstore_test
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -176,7 +178,7 @@ func TestSAMLRefusals(t *testing.T) {
 
 func TestSAMLWeakCertificates(t *testing.T) {
 	s, pool := samlStore(t)
-	weak := samltest.NewWeak(t, samlEntity)
+	weak := weakIdP(t, samlEntity)
 	weak.SSOURL = "https://idp.example.com/sso"
 	// A new provider with such a certificate is refused, pasted or fetched.
 	pasted := samlConfig(weak)
@@ -396,4 +398,14 @@ func TestSAMLDefine(t *testing.T) {
 	if a, err := define(u); err != nil || a != "" || srv.hits.Load() != 1 {
 		t.Errorf("same address: %q %v %d", a, err, srv.hits.Load())
 	}
+}
+
+// weakIdP makes a provider whose RSA key is too short to be trusted.
+func weakIdP(t *testing.T, entityID string) *samltest.IdP {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
+	if err != nil {
+		t.Fatal(err)
+	}
+	return samltest.FromKey(t, entityID, key)
 }

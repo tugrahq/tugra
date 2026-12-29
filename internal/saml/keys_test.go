@@ -17,7 +17,7 @@ import (
 )
 
 func TestWeakCertificatesAreNotTrusted(t *testing.T) {
-	weak := samltest.NewWeak(t, "https://idp.example/entity")
+	weak := weakIdP(t, "https://idp.example/entity")
 	strong := idp(t)
 	ec := samltest.NewKey(t, "x", true)
 	if !saml.WeakKey(weak.Cert) || saml.WeakKey(strong.Cert) || saml.WeakKey(ec.Cert) {
@@ -47,7 +47,7 @@ func TestWeakCertificatesAreNotTrusted(t *testing.T) {
 }
 
 func TestWeakCertificateDoesNotVerifyARequest(t *testing.T) {
-	weak := samltest.NewWeak(t, "x")
+	weak := weakIdP(t, "x")
 	q := "SAMLRequest=abc&SigAlg=" + url.QueryEscape(saml.SigAlgRSASHA256)
 	sum := sha256.Sum256([]byte(q))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, weak.Key.(*rsa.PrivateKey), crypto.SHA256, sum[:])
@@ -70,7 +70,7 @@ func TestWeakCertificateInTheMetadataOfAnApplication(t *testing.T) {
 		return []byte(`<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sp.example/e"><md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
 			keys.String() + `<md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://sp.example/acs" index="0"/></md:SPSSODescriptor></md:EntityDescriptor>`)
 	}
-	weak, strong := samltest.NewWeak(t, "x"), idp(t)
+	weak, strong := weakIdP(t, "x"), idp(t)
 	d, err := saml.ParseSPMetadata(doc(weak, strong), now)
 	if err != nil || len(d.Certificates) != 1 {
 		t.Fatalf("mixed: %v, %d certificates", err, len(d.Certificates))
@@ -78,4 +78,14 @@ func TestWeakCertificateInTheMetadataOfAnApplication(t *testing.T) {
 	if _, err := saml.ParseSPMetadata(doc(weak), now); !errors.Is(err, saml.ErrWeakKey) {
 		t.Fatalf("weak only: %v", err)
 	}
+}
+
+// weakIdP makes a provider whose RSA key is too short to be trusted.
+func weakIdP(t *testing.T, entityID string) *samltest.IdP {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
+	if err != nil {
+		t.Fatal(err)
+	}
+	return samltest.FromKey(t, entityID, key)
 }
