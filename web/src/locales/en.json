@@ -486,6 +486,7 @@
   "providers.the_addresses_below": "the addresses below",
   "providers.the_android_and_ios_client": "the Android and iOS client IDs",
   "providers.the_answer_is_not_a": "The answer is not a valid discovery document or valid metadata, or it names another issuer, or its keys are not usable.",
+  "providers.weak_key": "The metadata has no signing certificate with an RSA key of 2048 bits or more. Ask the identity provider for a new certificate.",
   "providers.the_bundle_id_of_the": "the bundle ID of the iOS app",
   "providers.the_google_account_has_to": "The Google account has to belong to the Workspace of the domain: a private Google account is refused.",
   "providers.the_https_address_of_the": "The https address of the metadata of the identity provider. Tugra fetches it now and again every 12 hours before a sign-in, so a new certificate needs no change here. Leave it empty to paste the document instead, or to keep the stored metadata.",

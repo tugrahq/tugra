@@ -23,6 +23,7 @@ import (
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 	"github.com/tugrahq/tugra/internal/directory"
 	"github.com/tugrahq/tugra/internal/encrypt"
+	"github.com/tugrahq/tugra/internal/saml"
 )
 
 // The lifetimes of the signing keys.
@@ -104,7 +105,7 @@ func (k *Keys) check(tenant string) error {
 // generate makes a key and a self-signed certificate: RSA 2048, SHA-256,
 // subject CN=Tugra SAML <tenant>.
 func (k *Keys) generate(tenant, state string, publishDays int) (generated, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	priv, err := rsa.GenerateKey(rand.Reader, saml.MinRSABits)
 	if err != nil {
 		return generated{}, err
 	}
@@ -364,6 +365,9 @@ func (k *Keys) Signer(ctx context.Context, tenant string) (crypto.Signer, *x509.
 		cert, err := x509.ParseCertificate(r.Certificate)
 		if err != nil {
 			return nil, nil, err
+		}
+		if saml.WeakKey(cert) {
+			return nil, nil, fmt.Errorf("SAML signing key of %s: %w", tenant, saml.ErrWeakKey)
 		}
 		if !k.now().Before(cert.NotAfter) {
 			return nil, nil, ErrCertExpired

@@ -158,6 +158,10 @@ func (r *refreshes) allow(key string, now time.Time) bool {
 	return true
 }
 
+// classWeakKey: the metadata has no signing certificate with a key of
+// saml.MinRSABits or more.
+const classWeakKey egress.Class = "weak_key"
+
 // ErrMetadata is the failure to get or read the metadata of a provider. The
 // class is that of package egress, or bad_response for a document that cannot
 // be used. It is never the text of the document.
@@ -167,6 +171,8 @@ func (e *ErrMetadata) Error() string { return "idpstore: metadata: " + string(e.
 
 func metadataFailure(err error) error {
 	switch {
+	case errors.Is(err, saml.ErrWeakKey):
+		return &ErrMetadata{Class: classWeakKey}
 	case errors.Is(err, saml.ErrMalformed), errors.Is(err, saml.ErrNotIdP), errors.Is(err, saml.ErrMetadataExpired), errors.Is(err, saml.ErrUnsupported), errors.Is(err, saml.ErrStructure):
 		return &ErrMetadata{Class: egress.BadResponse}
 	}
@@ -211,6 +217,9 @@ func (s *Store) metadataOf(ctx context.Context, c Config) (*saml.IdPMetadata, er
 // metadataErr turns a failure to get metadata into the error of a write.
 func metadataErr(err error) error {
 	var m *ErrMetadata
+	if errors.As(err, &m) && m.Class == classWeakKey {
+		return invalid("the metadata cannot be used: its signing certificates have RSA keys under %d bits", saml.MinRSABits)
+	}
 	if errors.As(err, &m) {
 		return invalid("the metadata cannot be used (%s): check the address or the document", m.Class)
 	}
@@ -311,14 +320,24 @@ func checkSAMLLimits(ctx context.Context, q *dbgen.Queries, tenant string, c Con
 // address that was fetched less than MetadataMaxAge ago is not fetched again,
 // so that applying the file on every start costs no request.
 func (s *Store) metadataForDefine(ctx context.Context, c Config, old *dbgen.LockIdentityProviderRow) (*saml.IdPMetadata, error) {
-	if c.SAML == nil || c.SAML.MetadataXML != "" {
-		return s.metadataOf(ctx, c)
-	}
-	if old != nil && old.Saml && old.SamlMetadataUrl == c.SAML.MetadataURL && old.SamlSsoUrl != "" && old.SamlFetchedAt.Valid &&
+	if c.SAML != nil && c.SAML.MetadataXML == "" && old != nil && old.Saml && old.SamlMetadataUrl == c.SAML.MetadataURL && old.SamlSsoUrl != "" && old.SamlFetchedAt.Valid &&
 		s.clock().Sub(old.SamlFetchedAt.Time) < MetadataMaxAge {
 		return nil, nil
 	}
-	return s.metadataOf(ctx, c)
+	m, err := s.metadataOf(ctx, c)
+	var failed *ErrMetadata
+	// What an earlier release stored from the same source, with weak keys only,
+	// stays: the server starts, the sign-in refuses it and the start warns.
+	if errors.As(err, &failed) && failed.Class == classWeakKey && old != nil && old.Saml && old.SamlMetadataUrl == c.SAML.MetadataURL && onlyWeak(old.SamlCerts) {
+		return nil, nil
+	}
+	return m, err
+}
+
+// onlyWeak says whether there are stored certificates and none can be used.
+func onlyWeak(certs []string) bool {
+	parsed, err := SAML{Certificates: certs}.Parsed()
+	return err == nil && len(parsed) > 0 && len(saml.StrongCertificates(parsed)) == 0
 }
 
 // RefreshSAML fetches the metadata again if it came from an address and is

@@ -299,7 +299,7 @@ func VerifyRedirectSignature(rawQuery string, certs []*x509.Certificate) error {
 	}
 	signed += "&SigAlg=" + rawAlg
 	sum := sha256.Sum256([]byte(signed))
-	for _, c := range certs {
+	for _, c := range StrongCertificates(certs) {
 		if pub, ok := c.PublicKey.(*rsa.PublicKey); ok && rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig) == nil { // NOSONAR: PKCS#1 v1.5 with SHA-256 is the only signature that the SAML redirect binding defines; this verifies, nothing is encrypted
 			return nil
 		}

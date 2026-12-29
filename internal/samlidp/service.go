@@ -159,6 +159,8 @@ func (s *Service) resolve(ctx context.Context, in Registration) (directory.SAMLC
 	now := s.now()
 	d, err := saml.ParseSPMetadata(doc, now)
 	switch {
+	case errors.Is(err, saml.ErrWeakKey):
+		return c, invalid("the signing certificates in the metadata have RSA keys under 2048 bits")
 	case errors.Is(err, saml.ErrMetadataExpired):
 		return c, invalid("the metadata has expired")
 	case err != nil:

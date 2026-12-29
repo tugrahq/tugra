@@ -486,6 +486,7 @@
   "providers.the_addresses_below": "den Adressen unten",
   "providers.the_android_and_ios_client": "die Android- und iOS-Client-IDs",
   "providers.the_answer_is_not_a": "Die Antwort ist kein gültiges Discovery-Dokument und keine gültigen Metadaten, oder sie nennt einen anderen Issuer, oder ihre Schlüssel sind nicht verwendbar.",
+  "providers.weak_key": "Die Metadaten enthalten kein Signaturzertifikat mit einem RSA-Schlüssel von mindestens 2048 Bit. Fordern Sie beim Identity Provider ein neues Zertifikat an.",
   "providers.the_bundle_id_of_the": "die Bundle-ID der iOS-App",
   "providers.the_google_account_has_to": "Das Google-Konto muss zum Workspace der Domain gehören: Ein privates Google-Konto wird abgelehnt.",
   "providers.the_https_address_of_the": "Die https-Adresse der Metadaten des Identitätsanbieters. Tugra ruft sie jetzt und danach alle 12 Stunden vor einer Anmeldung ab, sodass ein neues Zertifikat hier keine Änderung erfordert. Lassen Sie das Feld leer, um stattdessen das Dokument einzufügen oder die gespeicherten Metadaten zu behalten.",

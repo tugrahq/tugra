@@ -490,6 +490,7 @@
   "providers.the_addresses_below": "las direcciones de abajo",
   "providers.the_android_and_ios_client": "los ID de cliente de Android e iOS",
   "providers.the_answer_is_not_a": "La respuesta no es un documento de descubrimiento válido ni metadatos válidos, o indica otro emisor, o sus claves no se pueden usar.",
+  "providers.weak_key": "Los metadatos no tienen ningún certificado de firma con una clave RSA de 2048 bits o más. Pida un certificado nuevo al proveedor de identidad.",
   "providers.the_bundle_id_of_the": "el bundle ID de la aplicación iOS",
   "providers.the_google_account_has_to": "La cuenta de Google tiene que pertenecer al Workspace del dominio: una cuenta de Google personal se rechaza.",
   "providers.the_https_address_of_the": "La dirección https de los metadatos del proveedor de identidad. Tugra los obtiene ahora y de nuevo cada 12 horas antes de un inicio de sesión, así que un certificado nuevo no requiere cambios aquí. Déjelo vacío para pegar el documento en su lugar o para conservar los metadatos guardados.",

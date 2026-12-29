@@ -891,7 +891,7 @@
             "type": "boolean"
           },
           "metadata_url": {
-            "description": "SAML only: the https address of the metadata of the identity provider. It is fetched when the provider is saved and again before a sign-in once it is 12 hours old. Give this or metadata_xml; with neither, the stored metadata stays. The entity id of the identity provider, its single sign-on address (HTTP-Redirect binding) and its signing certificates (at most 5) are read from it",
+            "description": "SAML only: the https address of the metadata of the identity provider. It is fetched when the provider is saved and again before a sign-in once it is 12 hours old. Give this or metadata_xml; with neither, the stored metadata stays. The entity id of the identity provider, its single sign-on address (HTTP-Redirect binding) and its signing certificates (at most 5; one with an RSA key under 2048 bits is left out) are read from it",
             "maxLength": 1024,
             "minLength": 1,
             "nullable": true,
@@ -989,14 +989,15 @@
         "additionalProperties": false,
         "properties": {
           "error": {
-            "description": "what went wrong, as a class: blocked_address and blocked_scheme (the egress rules of the installation do not allow it), too_large, timeout, unreachable, bad_response (not valid, or another issuer). Never a status, a body or an address",
+            "description": "what went wrong, as a class: blocked_address and blocked_scheme (the egress rules of the installation do not allow it), too_large, timeout, unreachable, bad_response (not valid, or another issuer), weak_key (SAML: no signing certificate with an RSA key of 2048 bits or more). Never a status, a body or an address",
             "enum": [
               "blocked_address",
               "blocked_scheme",
               "too_large",
               "timeout",
               "unreachable",
-              "bad_response"
+              "bad_response",
+              "weak_key"
             ],
             "type": "string"
           },
@@ -1800,7 +1801,7 @@
             "type": "array"
           },
           "certificates": {
-            "description": "PEM certificates of the application that verify its signed requests",
+            "description": "PEM certificates of the application that verify its signed requests; an RSA key has at least 2048 bits",
             "items": {
               "type": "string"
             },

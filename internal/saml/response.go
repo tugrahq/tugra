@@ -125,6 +125,11 @@ func Validate(set Settings, encoded, requestID string) (Assertion, error) {
 	if requestID == "" || set.IdPEntityID == "" || set.SPEntityID == "" || set.ACSURL == "" || len(set.Certificates) == 0 {
 		return Assertion{}, ErrStructure
 	}
+	// A certificate with a weak key verifies nothing.
+	roots := StrongCertificates(set.Certificates)
+	if len(roots) == 0 {
+		return Assertion{}, ErrWeakKey
+	}
 	if len(encoded) == 0 || len(encoded) > MaxResponse {
 		return Assertion{}, ErrMalformed
 	}
@@ -157,7 +162,7 @@ func Validate(set Settings, encoded, requestID string) (Assertion, error) {
 		IdentityProviderIssuer:      set.IdPEntityID,
 		AssertionConsumerServiceURL: set.ACSURL,
 		AudienceURI:                 set.SPEntityID,
-		IDPCertificateStore:         &dsig.MemoryX509CertificateStore{Roots: set.Certificates},
+		IDPCertificateStore:         &dsig.MemoryX509CertificateStore{Roots: roots},
 		Clock:                       dsig.NewFakeClock(clockwork.NewFakeClockAt(now.Add(-skew))),
 		MaximumDecompressedBodySize: MaxResponse,
 		MaximumXMLTokens:            maxElements * 3,

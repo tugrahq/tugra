@@ -650,6 +650,49 @@ func (q *Queries) SealSAMLSigningKey(ctx context.Context, arg SealSAMLSigningKey
 	return result.RowsAffected(), nil
 }
 
+const storedSAMLCertificates = `-- name: StoredSAMLCertificates :many
+SELECT tenant_id, provider AS id, saml_certs AS certificates, 'identity provider'::text AS kind
+FROM identity_providers WHERE saml AND cardinality(saml_certs) > 0
+UNION ALL
+SELECT tenant_id, client_id, certificates, 'application'::text
+FROM saml_clients WHERE cardinality(certificates) > 0
+ORDER BY 1, 4, 2
+`
+
+type StoredSAMLCertificatesRow struct {
+	TenantID     string
+	ID           string
+	Certificates []string
+	Kind         string
+}
+
+// Every stored certificate of an identity provider or an application, of all
+// tenants: the start of the server warns about the ones that are too weak.
+func (q *Queries) StoredSAMLCertificates(ctx context.Context) ([]StoredSAMLCertificatesRow, error) {
+	rows, err := q.db.Query(ctx, storedSAMLCertificates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StoredSAMLCertificatesRow
+	for rows.Next() {
+		var i StoredSAMLCertificatesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.Certificates,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateSAMLClient = `-- name: UpdateSAMLClient :execrows
 UPDATE saml_clients SET entity_id = $1, acs_urls = $2, default_acs = $3,
     name_id_format = $4, sign = $5, attribute_map = $6, required_roles = $7,

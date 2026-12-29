@@ -486,6 +486,7 @@
   "providers.the_addresses_below": "下面的地址",
   "providers.the_android_and_ios_client": "Android 和 iOS 客户端 ID",
   "providers.the_answer_is_not_a": "应答不是有效的发现文档或元数据，或指向其他颁发者，或其密钥不可用。",
+  "providers.weak_key": "元数据中没有 RSA 密钥长度至少为 2048 位的签名证书。请向身份提供商申请新证书。",
   "providers.the_bundle_id_of_the": "iOS 应用的 Bundle ID",
   "providers.the_google_account_has_to": "Google 账户必须属于该域名的 Workspace：个人 Google 账户会被拒绝。",
   "providers.the_https_address_of_the": "身份提供商元数据的 https 地址。Tugra 现在获取一次，之后在登录前每 12 小时重新获取，因此更换证书时无需在此修改。留空可改为粘贴文档，或保留已保存的元数据。",

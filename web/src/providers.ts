@@ -76,6 +76,7 @@ export const testFailures: Record<string, string> = {
   timeout: t("ldap.the_server_did_not_answer"),
   unreachable: t("ldap.the_server_cannot_be_reached"),
   bad_response: t("providers.the_answer_is_not_a"),
+  weak_key: t("providers.weak_key"),
 };
 
 // ---- Provider settings ------------------------------------------------------

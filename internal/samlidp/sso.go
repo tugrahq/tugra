@@ -49,6 +49,7 @@ const (
 	reasonEmail       = "email_not_verified"
 	reasonCertificate = "certificate_expired"
 	reasonSignature   = "signature_invalid"
+	reasonWeakKey     = "certificate_weak"
 	reasonNameIDTaken = "name_id_conflict"
 	reasonBadValue    = "bad_value"
 	reasonStatus      = "refused"
@@ -175,6 +176,11 @@ func (e *Endpoint) check(w http.ResponseWriter, r *http.Request, tenant string, 
 	}
 	if c.RequireSignedRequests {
 		certs, err := parseCertificates(c.Certificates)
+		if err == nil && len(certs) > 0 && len(saml.StrongCertificates(certs)) == 0 {
+			e.Logger.Error("the request signing certificates of a SAML client have RSA keys under 2048 bits: register a new certificate", "tenant", logsafe.Clean(tenant), "client", logsafe.Clean(c.ID))
+			e.failure(w, r, tenant, c.ID, reasonWeakKey, http.StatusBadRequest, i18n.M("saml.unsigned"))
+			return "", false
+		}
 		if err != nil || !req.Signed || saml.VerifyRedirectSignature(r.URL.RawQuery, certs) != nil {
 			e.failure(w, r, tenant, c.ID, reasonSignature, http.StatusBadRequest, i18n.M("saml.unsigned"))
 			return "", false

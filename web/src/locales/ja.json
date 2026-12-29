@@ -486,6 +486,7 @@
   "providers.the_addresses_below": "下記のアドレス",
   "providers.the_android_and_ios_client": "Android と iOS のクライアント ID",
   "providers.the_answer_is_not_a": "応答が正しいディスカバリー文書またはメタデータでないか、別の発行者を指しているか、キーが使用できません。",
+  "providers.weak_key": "メタデータに、2048 ビット以上の RSA キーを持つ署名証明書がありません。ID プロバイダーに新しい証明書を依頼してください。",
   "providers.the_bundle_id_of_the": "iOS アプリのバンドル ID",
   "providers.the_google_account_has_to": "Google アカウントはそのドメインの Workspace に属している必要があります。個人の Google アカウントは拒否されます。",
   "providers.the_https_address_of_the": "ID プロバイダーのメタデータの https アドレス。Tugra は今取得し、以後はサインイン前に12時間ごとに再取得するため、証明書が変わってもここを変更する必要はありません。文書を貼り付ける場合や保存済みのメタデータを維持する場合は空欄にしてください。",

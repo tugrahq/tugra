@@ -175,6 +175,7 @@ func ParseSPMetadata(doc []byte, now time.Time) (SPDescriptor, error) {
 		}
 		sort.Strings(out.ACSURLs)
 		out.ACSURLs = compact(out.ACSURLs)
+		weak := false
 		for _, k := range d.Keys {
 			if k.Use != "" && k.Use != "signing" {
 				continue
@@ -184,13 +185,21 @@ func ParseSPMetadata(doc []byte, now time.Time) (SPDescriptor, error) {
 				if err != nil {
 					return SPDescriptor{}, ErrNotSP
 				}
-				if _, err := x509.ParseCertificate(der); err != nil {
+				cert, err := x509.ParseCertificate(der)
+				if err != nil {
 					return SPDescriptor{}, ErrNotSP
+				}
+				if WeakKey(cert) {
+					weak = true // not trusted: left out
+					continue
 				}
 				if !hasCert(out.Certificates, der) {
 					out.Certificates = append(out.Certificates, der)
 				}
 			}
+		}
+		if len(out.Certificates) == 0 && weak {
+			return SPDescriptor{}, ErrWeakKey
 		}
 		if len(out.Certificates) > MaxCertificates {
 			return SPDescriptor{}, ErrNotSP

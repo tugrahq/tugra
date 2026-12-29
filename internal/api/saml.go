@@ -50,7 +50,7 @@ type samlClientBody struct {
 	Attributes            []samlAttributeBody `json:"attributes" doc:"what is released besides the name identifier; nothing if empty"`
 	RequiredRoles         []string            `json:"required_roles" doc:"role ids; the user needs any one; every active user if empty; checked at every sign-in"`
 	RequireSignedRequests bool                `json:"require_signed_requests" doc:"the request has to be signed (HTTP-Redirect signature), with one of certificates"`
-	Certificates          []string            `json:"certificates" doc:"PEM certificates of the application that verify its signed requests"`
+	Certificates          []string            `json:"certificates" doc:"PEM certificates of the application that verify its signed requests; an RSA key has at least 2048 bits"`
 	SessionSeconds        int                 `json:"session_seconds" doc:"the longest SessionNotOnOrAfter of an assertion, in seconds"`
 	MetadataURL           string              `json:"metadata_url,omitempty" doc:"where the metadata was fetched from; it is not fetched again by itself"`
 	MetadataReadAt        string              `json:"metadata_read_at,omitempty" doc:"when the metadata was read"`

@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tugrahq/tugra/internal/saml"
+
 	"github.com/tugrahq/tugra/internal/db/dbgen"
 )
 
@@ -206,8 +208,12 @@ func (c SAMLClient) Normalized(o SAMLOptions) (SAMLClient, error) {
 		if err != nil {
 			return c, fmt.Errorf("%w: a certificate is not base64", ErrInvalid)
 		}
-		if _, err := x509.ParseCertificate(der); err != nil {
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
 			return c, fmt.Errorf("%w: a certificate is not a certificate", ErrInvalid)
+		}
+		if saml.WeakKey(parsed) {
+			return c, fmt.Errorf("%w: a certificate has an RSA key under %d bits", ErrInvalid, saml.MinRSABits)
 		}
 	}
 	if c.Certificates == nil {

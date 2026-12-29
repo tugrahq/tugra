@@ -64,6 +64,16 @@ No name is deprecated today.
 - **Migrations only add inside a major version** ("expand only"). They add tables, columns with defaults, indexes and wider checks. They do not drop, rename, narrow or retype anything that the release before can still read or write. Something that has to be removed is first left unused for a release, and removed in the next major version. Tugra never runs a down migration.
 - **Behavior that needs every replica on the new release** is switched on by a setting and not by the upgrade, and the notes and the documentation say so. An example is the policy `mfa` in [Turn on MFA](installation.md#turn-on-mfa): an old replica does not know it.
 
+### SAML certificates with short RSA keys
+
+From the release after 1.5.0, Tugra neither trusts nor uses a SAML certificate with an RSA key under 2048 bits, the minimum that it already has for OpenID Connect keys. Earlier releases accepted them. The server starts as before, and nothing stored is changed, but:
+
+- Sign-in with a SAML provider whose certificates are all too short fails. Ask the identity provider for a new certificate and save the metadata again. Metadata from an address is fetched again by itself once it is 12 hours old.
+- An application that has to sign its requests, with such certificates only, is refused (`certificate_weak` in the audit log). Register a new certificate. An update of an application that still sends a short one is `400`.
+- Metadata (pasted, fetched or in the configuration file) with no other signing certificate is refused. A configuration file that repeats what is already stored does not stop the start.
+
+**What to check.** After the upgrade, look for `a SAML certificate has an RSA key under 2048 bits` in the log of the start: there is one line for each provider and application, with the tenant and the id. Before the upgrade, `openssl x509 -noout -text` shows the size of the key (`Public-Key: (2048 bit)`) of each certificate of your providers and applications. The signing keys that Tugra makes itself have 2048 bits and need nothing.
+
 ### Rolling back
 
 Roll back by starting the image of the release before. Inside a major version this works at any time, because the new schema is compatible with the old release (the test below starts the old release again on the upgraded database and signs in). What you must know:
