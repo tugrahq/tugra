@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.6.0](https://github.com/tugrahq/tugra/compare/v1.5.0...v1.6.0) (2026-12-29)
+
+
+### Features
+
+* use the Tugra logo and colors in the panel, pages and docs ([#433](https://github.com/tugrahq/tugra/issues/433)) ([de4e6e2](https://github.com/tugrahq/tugra/commit/de4e6e2cb4bf64b62bf39d3eb6be41dc797075ed))
+
+
+### Bug Fixes
+
+* apply one account linking rule to every identity provider ([#431](https://github.com/tugrahq/tugra/issues/431)) ([a4f0cd1](https://github.com/tugrahq/tugra/commit/a4f0cd1bf8640a11497eb1b87f2a292dc4d735bc)), refs [#428](https://github.com/tugrahq/tugra/issues/428)
+* limit which users a login application can sign in ([#434](https://github.com/tugrahq/tugra/issues/434)) ([407630f](https://github.com/tugrahq/tugra/commit/407630fdd924c6b4d741b45a78d350083ab402a5)), refs [#429](https://github.com/tugrahq/tugra/issues/429)
+* make asking for a fresh sign-in at an upstream provider reliable ([#430](https://github.com/tugrahq/tugra/issues/430)) ([490ea30](https://github.com/tugrahq/tugra/commit/490ea3076d96646b38a9526f22878c1c7d6fd4ef)), refs [#427](https://github.com/tugrahq/tugra/issues/427)
+
 ## [1.5.0](https://github.com/tugrahq/tugra/compare/v1.4.1...v1.5.0) (2026-12-28)
 
 
