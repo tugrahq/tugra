@@ -9,6 +9,10 @@
 
 ## [1.4.1](https://github.com/tugrahq/tugra/compare/v1.4.0...v1.4.1) (2026-12-28)
 
+### Security
+
+This release fixes weaknesses in authentication and authorization of 1.4.0 and earlier: [GHSA-4m8w-wv8x-2xmm](https://github.com/tugrahq/tugra/security/advisories/GHSA-4m8w-wv8x-2xmm). Read the behaviour changes there before you upgrade.
+
 
 ### Bug Fixes
 
