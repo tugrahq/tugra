@@ -7,6 +7,12 @@ Thank you for your interest. A very useful contribution is feedback: open an iss
 - Open an issue before large changes, so the approach can be agreed first.
 - Write code, comments, commit messages and documentation in English.
 
+## What a change needs
+
+- **Tests.** A new feature comes with automated tests of it, and a bug fix with a test that fails without the fix.
+- **Formatting and lint.** Go code is formatted with `gofmt` and passes `golangci-lint run` (the version is in `.github/workflows/ci.yml`, the settings in `.golangci.yml`). Web code passes `npm run typecheck`.
+- **Documentation.** A change of behaviour updates the documentation in the same pull request.
+
 ## Development
 
 You need Go 1.22 or newer; the version set in `go.mod` is downloaded automatically.
@@ -63,7 +69,7 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src sqlc/sqlc:1.32.0 g
 
 ## Checks and dependency updates
 
-A pull request merges only when `lint`, `test`, `image`, `govulncheck`, `sonar` and `pr-title` pass. The jobs `fuzz`, `upgrade`, `dco` and `codeql` also run; they become required checks once the first release exists. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
+A pull request merges only when the required checks pass: `pr-title`, `lint`, `test`, `panel`, `panel-e2e`, `fuzz`, `image`, `chart`, `compose`, `upgrade`, `govulncheck`, `sonar`, `dco` and `codeql`. The `sonar` job fails when the SonarCloud quality gate does. It is skipped for pull requests from forks, which have no access to the token.
 
 [Renovate](https://docs.renovatebot.com/) keeps Go, modules, npm packages, images and actions current. The Node major (`Dockerfile`, `panel` job) and the PostgreSQL major are raised by hand. Every update, including major ones, merges on its own once the checks pass, three days after its release. Security fixes do not wait, and are committed as `fix(deps)` so that they produce a patch release.
 
@@ -162,6 +168,7 @@ Maintainers turn on auto-merge for their own pull requests (`gh pr merge --auto 
 [release-please](https://github.com/googleapis/release-please) reads the Conventional Commits on `main` and keeps one release pull request open, titled `chore(main): release X.Y.Z`. It holds the new version in `.release-please-manifest.json` and the notes in `CHANGELOG.md`.
 
 - **A maintainer merges the release pull request**, by hand, when it is time to release. This is the only pull request that is not merged by auto-merge. The merge creates the tag `vX.Y.Z` and the GitHub release with the notes. The workflow `Release` then builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/tugrahq/tugra` as `X.Y.Z`, `X.Y` and `latest`, with provenance and SBOM attestations. The binary gets its version from the tag (`tugra --version`).
+- **A release that fixes a vulnerability** with a CVE or a published advisory names it: the maintainer adds the line to `CHANGELOG.md` and to the notes of the GitHub release.
 - **The checks run on the release pull request**, including the title check. Pull requests that the default `GITHUB_TOKEN` opens do not start other workflows, so the workflow uses the repository secret `RELEASE_PLEASE_TOKEN` (a fine-grained personal access token with Contents and Pull requests write, or a token of a GitHub App). Without the secret, the workflow logs a warning and the checks do not run until the secret is set. The `dco` check is skipped for this pull request.
 - **The configuration file can be checked offline.** `tugra config check <file>` uses the code of the startup check, so keep every rule of the file in `internal/declarative` and not in `apply.go` when it needs no database. The `chart` job runs it on the file of `charts/tugra/ci/full.yaml` with the image.
 - **Release branches** make the patch releases of the previous minor line, see [Release branches](#release-branches).
