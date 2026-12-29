@@ -80,11 +80,18 @@ a {
   font-weight: var(--font-weight-strong);
 }
 
-.wordmark {
-  /* TEMPORARY BRAND: the logo is the text Tugra until the brand is decided (#190). */
-  font-size: var(--font-size-wordmark);
-  line-height: 1.5rem;
-  font-weight: var(--font-weight-strong);
+.wordmark svg {
+  display: block;
+  width: auto;
+  height: 2.5rem;
+}
+
+.logo-ink {
+  fill: var(--color-logo);
+}
+
+.logo-accent {
+  fill: var(--color-logo-accent);
 }
 
 .field {
@@ -266,7 +273,10 @@ button.link:hover:not(:disabled) {
 
 .side .wordmark {
   padding: var(--space-1) var(--space-2);
-  font-size: 1rem;
+}
+
+.side .wordmark svg {
+  height: 2rem;
 }
 
 .menu {

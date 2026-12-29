@@ -3,7 +3,7 @@
  * the only file that holds a raw color or a size in px/rem that other files
  * share; every other stylesheet reads these custom properties. See DESIGN.md.
  *
- * A neutral graphite ramp and one accent, the seal red. Light and dark follow
+ * A neutral graphite ramp and one accent, a teal from the logo. Light and dark follow
  * the system (prefers-color-scheme). There is no toggle. Text and its background
  * meet WCAG AA (4.5:1) in both modes, and the border of a control meets 3:1;
  * src/theme.test.ts checks it.
@@ -27,10 +27,13 @@
   --color-status-warn: #9a6700;
   --color-status-off: #6e7781;
 
-  /* TEMPORARY BRAND: the accent color is a placeholder until the brand is decided (#190). */
-  --color-accent: #9b2c2f;
+  /* Brand: the navy and the teal of the logo. The teal of the logo is too light
+     for text on white, so the accent is a darker shade of it in light mode. */
+  --color-logo: #041b33;
+  --color-logo-accent: #00d0c8;
+  --color-accent: #00706c;
   --color-accent-text: #ffffff; /* text on the accent */
-  --color-accent-soft: rgba(155, 44, 47, 0.08);
+  --color-accent-soft: rgba(0, 112, 108, 0.08);
 
   /* A QR code needs black on white in both modes, or scanners fail. */
   --color-qr-bg: #ffffff;
@@ -61,7 +64,6 @@
   --font-size-micro: 0.75rem;
   --font-size-base: 0.875rem;
   --font-size-title: 1.25rem;
-  --font-size-wordmark: 1.25rem;
   --font-weight-normal: 400;
   --font-weight-strong: 500;
   --line-height: 1.4286;
@@ -91,9 +93,9 @@
     --color-status-warn: #d4a72c;
     --color-status-off: #8b949e;
 
-    /* TEMPORARY BRAND */
-    --color-accent: #e0706f;
-    --color-accent-text: #1a0b0b;
-    --color-accent-soft: rgba(224, 112, 111, 0.12);
+    --color-logo: #e8eef5;
+    --color-accent: #00d0c8;
+    --color-accent-text: #041b33;
+    --color-accent-soft: rgba(0, 208, 200, 0.12);
   }
 }

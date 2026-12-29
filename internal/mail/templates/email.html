@@ -13,8 +13,8 @@
 .card{background-color:#191919!important;border-color:#2a2a29!important}
 .tx{color:#ececea!important}
 .mu{color:#b0b0aa!important}
-.btn{background-color:#e0706f!important;border-color:#e0706f!important}
-.btn a{color:#1a0b0b!important}
+.btn{background-color:#00d0c8!important;border-color:#00d0c8!important}
+.btn a{color:#041b33!important}
 }
 @media (max-width:30em){.card{padding:24px!important}}
 </style>
@@ -26,7 +26,7 @@
 <tr><td class="card" style="padding:32px;background-color:#ffffff;border:1px solid #e4e4e2;border-radius:12px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:14px;line-height:20px;color:#1c1c1a">
 <div class="tx" style="margin:0 0 32px;font-size:20px;line-height:24px;font-weight:500;color:#1c1c1a">{{with .Brand}}{{.}}{{else}}Tugra{{end}}</div>
 {{range .Paragraphs}}<p class="tx" style="margin:0 0 16px;color:#1c1c1a">{{.}}</p>
-{{end}}{{if .Link}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px"><tr><td class="btn" style="background-color:#9b2c2f;border:1px solid #9b2c2f;border-radius:8px"><a href="{{.Link}}" style="display:inline-block;padding:10px 20px;font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none">{{.Action}}</a></td></tr></table>
+{{end}}{{if .Link}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px"><tr><td class="btn" style="background-color:#00706c;border:1px solid #00706c;border-radius:8px"><a href="{{.Link}}" style="display:inline-block;padding:10px 20px;font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none">{{.Action}}</a></td></tr></table>
 <p class="mu" style="margin:0 0 16px;font-size:13px;line-height:20px;color:#55554f;word-break:break-all">{{.Link}}</p>
 {{end}}{{with .Footnote}}<p class="mu" style="margin:0;font-size:13px;line-height:20px;color:#55554f">{{.}}</p>
 {{end}}</td></tr>
