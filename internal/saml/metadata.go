@@ -103,6 +103,7 @@ func ParseIdPMetadata(doc []byte, now time.Time) (IdPMetadata, error) {
 			return IdPMetadata{}, ErrMetadataExpired
 		}
 	}
+	weak := false
 	for _, d := range e.IDP {
 		if !containsToken(d.Protocols, protocol20) {
 			continue
@@ -122,8 +123,13 @@ func ParseIdPMetadata(doc []byte, now time.Time) (IdPMetadata, error) {
 				if err != nil {
 					return IdPMetadata{}, ErrNotIdP
 				}
-				if _, err := x509.ParseCertificate(der); err != nil {
+				cert, err := x509.ParseCertificate(der)
+				if err != nil {
 					return IdPMetadata{}, ErrNotIdP
+				}
+				if WeakKey(cert) {
+					weak = true // not trusted: left out
+					continue
 				}
 				if !hasCert(out.Certificates, der) {
 					out.Certificates = append(out.Certificates, der)
@@ -131,6 +137,9 @@ func ParseIdPMetadata(doc []byte, now time.Time) (IdPMetadata, error) {
 			}
 		}
 		break // the first descriptor for SAML 2.0
+	}
+	if len(out.Certificates) == 0 && weak {
+		return IdPMetadata{}, ErrWeakKey
 	}
 	if len(out.Certificates) == 0 || len(out.Certificates) > MaxCertificates || CheckSSOURL(out.SSOURL) != nil {
 		return IdPMetadata{}, ErrNotIdP

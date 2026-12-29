@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/flate"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
@@ -273,6 +275,21 @@ func TestSAMLSignedByAnotherKey(t *testing.T) {
 	if got := f.results(); len(got) != 1 || got[0] != "saml/signature_invalid" {
 		t.Errorf("metrics %v", got)
 	}
+}
+
+// A certificate with a short RSA key that an earlier release stored signs
+// nobody in.
+func TestSAMLStoredWeakCertificate(t *testing.T) {
+	f := newFixture(t)
+	f.configureSAML(newIdP(t), nil)
+	weak := weakIdP(t, samlEntity)
+	weak.SSOURL = samlSSO
+	if _, err := f.pool.Exec(context.Background(), `UPDATE identity_providers SET saml_certs = ARRAY[$1]`, base64.StdEncoding.EncodeToString(weak.Cert.Raw)); err != nil {
+		t.Fatal(err)
+	}
+	b := f.browser()
+	a := b.startSAML()
+	wantAppError(t, b.respond(weak, a, nil), "server_error")
 }
 
 func TestSAMLReplayAndStateReuse(t *testing.T) {
@@ -616,4 +633,14 @@ func TestSAMLServiceProviderMetadata(t *testing.T) {
 	if r := f.browser().do(http.MethodPost, url, visit{form: map[string][]string{"a": {"b"}}}); r.StatusCode != http.StatusMethodNotAllowed && r.StatusCode != http.StatusNotFound {
 		t.Errorf("POST: %d", r.StatusCode)
 	}
+}
+
+// weakIdP makes a provider whose RSA key is too short to be trusted.
+func weakIdP(t *testing.T, entityID string) *samltest.IdP {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
+	if err != nil {
+		t.Fatal(err)
+	}
+	return samltest.FromKey(t, entityID, key)
 }

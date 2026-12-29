@@ -486,6 +486,7 @@
   "providers.the_addresses_below": "aşağıdaki adreslerde",
   "providers.the_android_and_ios_client": "Android ve iOS istemci kimlikleri",
   "providers.the_answer_is_not_a": "Yanıt geçerli bir keşif belgesi veya geçerli üst veri değil, ya da başka bir yayıncı belirtiyor veya anahtarları kullanılamıyor.",
+  "providers.weak_key": "Üst veride RSA anahtarı 2048 bit veya daha uzun bir imzalama sertifikası yok. Kimlik sağlayıcıdan yeni bir sertifika isteyin.",
   "providers.the_bundle_id_of_the": "iOS uygulamasının bundle kimliği",
   "providers.the_google_account_has_to": "Google hesabı alan adının Workspace’ine ait olmalı: özel bir Google hesabı reddedilir.",
   "providers.the_https_address_of_the": "Kimlik sağlayıcının üst verisinin https adresi. Tugra şimdi alır ve oturum açmadan önce her 12 saatte yeniden alır; yeni sertifika için burada değişiklik gerekmez. Belgeyi yapıştırmak veya kayıtlı üst veriyi korumak için boş bırakın.",

@@ -233,6 +233,9 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 			return fmt.Errorf("%s: %w", cfg.ConfigPath, err)
 		}
 	}
+	if err := samlidp.WarnWeakCertificates(ctx, pool, logger); err != nil {
+		logger.Error("cannot check the stored SAML certificates", "error", err.Error())
+	}
 	meter.ReportPendingReencryption(pendingSecrets(secrets...))
 	meter.ReportSAMLSigningCertExpiry(samlKeys.SecondsToExpiry)
 	issuer := token.NewIssuer(signingKeys)

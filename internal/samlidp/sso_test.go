@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"html"
 	"io"
 	"log/slog"
@@ -529,6 +530,75 @@ func TestSSOSignedRequests(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(f.failures(), " "), "signature_invalid") {
 		t.Error("no signature_invalid event")
+	}
+}
+
+// A certificate with a short RSA key is refused at registration, and one that
+// an earlier release stored verifies nothing and is named at the start.
+func TestSSOWeakCertificates(t *testing.T) {
+	f := newSSO(t)
+	_, cookies := f.session()
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := base64.StdEncoding.EncodeToString(selfSigned(t, key))
+	c, err := directory.GetSAMLClient(ctx, f.svc.Pool, "acme", "wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Certificates = []string{cert}
+	if err := directory.UpdateSAMLClient(ctx, f.svc.Pool, "acme", c, directory.SAMLOptions{}); !errors.Is(err, directory.ErrInvalid) {
+		t.Fatalf("a weak certificate was registered: %v", err)
+	}
+	doc := `<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://weak.example/e"><md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
+		`<md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>` + cert + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>` +
+		`<md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://weak.example/acs" index="0"/></md:SPSSODescriptor></md:EntityDescriptor>`
+	_, err = f.svc.Create(ctx, "acme", samlidp.Registration{SAMLClient: directory.SAMLClient{ID: "weak", Name: "Weak"}, MetadataXML: doc})
+	if !errors.Is(err, directory.ErrInvalid) || !strings.Contains(err.Error(), "2048 bits") {
+		t.Fatalf("metadata: %v", err)
+	}
+
+	if _, err := f.svc.Pool.Exec(ctx, `UPDATE saml_clients SET require_signed_requests = true, certificates = ARRAY[$1]`, cert); err != nil {
+		t.Fatal(err)
+	}
+	q := query(t, "_w1", wikiEntity, wikiACS, nil) + "&SigAlg=" + url.QueryEscape(saml.SigAlgRSASHA256)
+	sum := sha256.Sum256([]byte(q))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.get(q+"&Signature="+url.QueryEscape(base64.StdEncoding.EncodeToString(sig)), cookies)
+	if w.Code != 400 || strings.Contains(w.Body.String(), "SAMLResponse") {
+		t.Fatalf("%d", w.Code)
+	}
+	if !strings.Contains(strings.Join(f.failures(), " "), "certificate_weak") {
+		t.Errorf("%v", f.failures())
+	}
+	var logged bytes.Buffer
+	if err := samlidp.WarnWeakCertificates(ctx, f.svc.Pool, slog.New(slog.NewTextHandler(&logged, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "tenant=acme id=wiki") {
+		t.Errorf("no warning: %q", logged.String())
+	}
+}
+
+// Tugra makes its own keys long enough; a stored one that is not does not sign.
+func TestSignerRefusesAWeakKey(t *testing.T) {
+	f := newSSO(t)
+	if err := f.keys.Ensure(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Pool.Exec(ctx, `UPDATE saml_signing_keys SET certificate = $1`, selfSigned(t, key)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.keys.Signer(ctx, "acme"); !errors.Is(err, saml.ErrWeakKey) {
+		t.Errorf("signer: %v", err)
 	}
 }
 

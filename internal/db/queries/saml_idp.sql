@@ -136,3 +136,13 @@ SELECT name_id FROM saml_name_ids WHERE tenant_id = $1 AND client_id = $2 AND us
 INSERT INTO saml_name_ids (tenant_id, client_id, user_id, name_id) VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id, client_id, user_id) DO UPDATE SET name_id = saml_name_ids.name_id
 RETURNING name_id;
+
+-- name: StoredSAMLCertificates :many
+-- Every stored certificate of an identity provider or an application, of all
+-- tenants: the start of the server warns about the ones that are too weak.
+SELECT tenant_id, provider AS id, saml_certs AS certificates, 'identity provider'::text AS kind
+FROM identity_providers WHERE saml AND cardinality(saml_certs) > 0
+UNION ALL
+SELECT tenant_id, client_id, certificates, 'application'::text
+FROM saml_clients WHERE cardinality(certificates) > 0
+ORDER BY 1, 4, 2;

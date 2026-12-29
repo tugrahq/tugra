@@ -1,6 +1,9 @@
 package idpstore_test
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -170,6 +173,45 @@ func TestSAMLRefusals(t *testing.T) {
 	g.Provider = "okta"
 	if err := s.Put(ctx, "acme", g); err == nil {
 		t.Error("type change accepted")
+	}
+}
+
+func TestSAMLWeakCertificates(t *testing.T) {
+	s, pool := samlStore(t)
+	weak := weakIdP(t, samlEntity)
+	weak.SSOURL = "https://idp.example.com/sso"
+	// A new provider with such a certificate is refused, pasted or fetched.
+	pasted := samlConfig(weak)
+	fetched := samlConfig(weak)
+	fetched.SAML = &idpstore.SAML{MetadataURL: newSAMLServer(t, weak.MetadataXML()).URL}
+	for name, c := range map[string]idpstore.Config{"pasted": pasted, "fetched": fetched} {
+		err := s.Put(ctx, "acme", c)
+		if !errors.Is(err, directory.ErrInvalid) || !strings.Contains(err.Error(), "2048 bits") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	define := func(c idpstore.Config) error {
+		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			_, err := s.Define(ctx, dbgen.New(tx), "acme", c)
+			return err
+		})
+	}
+	if err := define(pasted); err == nil {
+		t.Error("the configuration file added a weak certificate")
+	}
+	// What an earlier release stored from the same source stays, so that the
+	// server starts; replacing a good certificate with a weak one does not.
+	if err := define(samlConfig(samlIdP(t))); err != nil {
+		t.Fatal(err)
+	}
+	if err := define(pasted); err == nil {
+		t.Error("a good certificate was replaced by a weak one")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE identity_providers SET saml_certs = ARRAY[$1]`, base64.StdEncoding.EncodeToString(weak.Cert.Raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := define(pasted); err != nil {
+		t.Errorf("the server would not start: %v", err)
 	}
 }
 
@@ -356,4 +398,14 @@ func TestSAMLDefine(t *testing.T) {
 	if a, err := define(u); err != nil || a != "" || srv.hits.Load() != 1 {
 		t.Errorf("same address: %q %v %d", a, err, srv.hits.Load())
 	}
+}
+
+// weakIdP makes a provider whose RSA key is too short to be trusted.
+func weakIdP(t *testing.T, entityID string) *samltest.IdP {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // NOSONAR: the test of the refusal
+	if err != nil {
+		t.Fatal(err)
+	}
+	return samltest.FromKey(t, entityID, key)
 }

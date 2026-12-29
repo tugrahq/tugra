@@ -490,6 +490,7 @@
   "providers.the_addresses_below": "les adresses ci-dessous",
   "providers.the_android_and_ios_client": "les ID client Android et iOS",
   "providers.the_answer_is_not_a": "La réponse n’est ni un document de découverte valide ni des métadonnées valides, ou elle désigne un autre émetteur, ou ses clés sont inutilisables.",
+  "providers.weak_key": "Les métadonnées ne contiennent aucun certificat de signature avec une clé RSA d’au moins 2048 bits. Demandez un nouveau certificat au fournisseur d’identité.",
   "providers.the_bundle_id_of_the": "le bundle ID de l’application iOS",
   "providers.the_google_account_has_to": "Le compte Google doit appartenir au Workspace du domaine : un compte Google personnel est refusé.",
   "providers.the_https_address_of_the": "L’adresse https des métadonnées du fournisseur d’identité. Tugra les récupère maintenant puis toutes les 12 heures avant une connexion, un nouveau certificat ne demande donc aucune modification ici. Laissez vide pour coller le document à la place, ou pour conserver les métadonnées enregistrées.",

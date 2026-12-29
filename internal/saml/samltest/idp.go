@@ -84,6 +84,12 @@ func NewKey(tb testing.TB, entityID string, ec bool) *IdP {
 	return fromKey(tb, entityID, key, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
 }
 
+// FromKey makes a provider that signs with the given key.
+func FromKey(tb testing.TB, entityID string, key crypto.Signer) *IdP {
+	tb.Helper()
+	return fromKey(tb, entityID, key, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
+}
+
 // NewExpired makes a provider whose certificate has ended.
 func NewExpired(tb testing.TB, entityID string) *IdP {
 	tb.Helper()

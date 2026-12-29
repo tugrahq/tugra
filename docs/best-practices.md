@@ -8,10 +8,9 @@ Project URL and repository URL: `https://github.com/tugrahq/tugra`.
 
 1. **Register** the project on [bestpractices.dev](https://www.bestpractices.dev) with your GitHub account and fill in the answers below.
 2. **Confirm `know_secure_design` and `know_common_errors`.** They are about what the maintainer knows: the [eight design principles of Saltzer and Schroeder](https://www.bestpractices.dev/en/criteria/0?details=true), least privilege and input validation with allow lists among them, and the common classes of errors of a web service and how to counter them (the OWASP Top 10). If that is so, answer Met and say it in your own words.
-3. **`crypto_keylength` is Unmet** until Tugra refuses SAML certificates with RSA keys under 2048 bits. The badge needs it (it is a MUST). That is a change of behaviour that needs a release of its own.
-4. **`vulnerability_report_response`**: N/A is right only if no private report reached you by any other way, such as email.
-5. **Name the advisory in the GitHub release v1.4.1** (the line that `CHANGELOG.md` has).
-6. After the badge is passing, add it to the README.
+3. **`vulnerability_report_response`**: N/A is right only if no private report reached you by any other way, such as email.
+4. **Name the advisory in the GitHub release v1.4.1** (the line that `CHANGELOG.md` has).
+5. After the badge is passing, add it to the README.
 
 ## Basics
 
@@ -217,7 +216,7 @@ Project URL and repository URL: `https://github.com/tugrahq/tugra`.
 
 ### crypto_keylength
 
-**Unmet.** The keys that Tugra makes meet the NIST minimums (RSA 2048, AES-256, SHA-256), and keys of an OpenID Connect provider under 2048 bits are refused (https://github.com/tugrahq/tugra/blob/main/internal/idp/jwks.go). But an administrator can still register a SAML certificate with a 1024-bit RSA key, and signatures made with it are accepted.
+**Met.** The keys that Tugra makes meet the NIST minimums (RSA 2048, AES-256, SHA-256). Shorter RSA keys of others are refused: of an OpenID Connect provider (https://github.com/tugrahq/tugra/blob/main/internal/idp/jwks.go) and of SAML certificates (https://github.com/tugrahq/tugra/blob/main/internal/saml/keys.go), from the release after 1.6.0: https://github.com/tugrahq/tugra/blob/main/docs/versioning.md#saml-certificates-with-short-rsa-keys
 
 ### crypto_working
 

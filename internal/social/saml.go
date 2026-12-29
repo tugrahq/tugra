@@ -197,6 +197,11 @@ func (e *Endpoint) ACS(w http.ResponseWriter, r *http.Request, tenant, issuerURL
 		e.end(w, r, f, misconfig)
 		return
 	}
+	if len(saml.StrongCertificates(certs)) == 0 {
+		e.o.Logger.Error("the certificates of an identity provider have RSA keys under 2048 bits: get new metadata from the provider", "tenant", logsafe.Clean(tenant), "provider", logsafe.Clean(name))
+		e.end(w, r, f, misconfig)
+		return
+	}
 	assertion, err := saml.Validate(saml.Settings{
 		IdPEntityID: cfg.Issuer, SPEntityID: cfg.ClientID, ACSURL: acsURL(issuerURL, name), Certificates: certs,
 	}, response, inside.SAMLRequest)
