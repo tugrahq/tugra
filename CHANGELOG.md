@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/tugrahq/tugra/compare/v1.6.0...v1.6.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* require RSA keys of at least 2048 bits in SAML certificates ([#438](https://github.com/tugrahq/tugra/issues/438)) ([5cb8cca](https://github.com/tugrahq/tugra/commit/5cb8ccabfaf844f90c6065fd42224fc2d9db218f))
+
 ## [1.6.0](https://github.com/tugrahq/tugra/compare/v1.5.0...v1.6.0) (2026-12-29)
 
 
