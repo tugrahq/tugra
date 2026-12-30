@@ -270,7 +270,7 @@ Project URL and repository URL: `https://github.com/tugrahq/tugra`.
 
 ### static_analysis_fixed
 
-**Met.** No open CodeQL finding and no open SonarCloud vulnerability (2026-12-29; the open code scanning alerts are Scorecard project checks). Three CodeQL results were dismissed as false positives: https://sonarcloud.io/project/overview?id=tugrahq_tugra , https://github.com/tugrahq/tugra/security/code-scanning
+**Met.** No open CodeQL finding and no open SonarCloud vulnerability (2026-12-29; the open code scanning alerts are Scorecard project checks). Three CodeQL results were dismissed as false positives: https://sonarcloud.io/project/overview?id=tugrahq_tugra , and the code scanning alerts in the Security tab of the repository (visible to maintainers only).
 
 ### static_analysis_often
 

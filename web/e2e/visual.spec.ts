@@ -249,7 +249,7 @@ test("the sign-in providers and the linked accounts", async ({ page }) => {
 
   // A person with a verified address signs in with Google: the account is linked, and the page lists it.
   await register(realm);
-  await person(realm, "google", { Subject: "visual-google-subject", Email: "cleo@visual.test", Name: "Cleo Linked", EmailVerified: true });
+  await person(realm, "google", { Subject: "visual-google-subject", Email: "cleo@visual.test", Name: "Cleo Linked", EmailVerified: true, HostedDomain: "visual.test" });
   const cleo = (await call(page, "POST", `/tenants/${realm}/users`, { email: "cleo@visual.test", name: "Cleo Linked", password: newPassword() })).id as string;
   await call(page, "PUT", `/tenants/${realm}/users/${cleo}/email-verified`);
 

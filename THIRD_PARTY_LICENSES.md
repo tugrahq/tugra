@@ -37,7 +37,7 @@ not part of the binary and are not listed.
 | [github.com/gorilla/securecookie](https://github.com/gorilla/securecookie/blob/v1.1.2/LICENSE) | v1.1.2 | BSD-3-Clause |
 | [github.com/jackc/pgpassfile](https://github.com/jackc/pgpassfile/blob/v1.0.0/LICENSE) | v1.0.0 | MIT |
 | [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile/blob/5a60cdf6a761/LICENSE) | v0.0.0-20240606120523-5a60cdf6a761 | MIT |
-| [github.com/jackc/pgx/v5](https://github.com/jackc/pgx/blob/v5.14.0/LICENSE) | v5.14.0 | MIT |
+| [github.com/jackc/pgx/v5](https://github.com/jackc/pgx/blob/v5.14.1/LICENSE) | v5.14.1 | MIT |
 | [github.com/jackc/puddle/v2](https://github.com/jackc/puddle/blob/v2.2.4/LICENSE) | v2.2.4 | MIT |
 | [github.com/jonboulle/clockwork](https://github.com/jonboulle/clockwork/blob/v0.5.0/LICENSE) | v0.5.0 | Apache-2.0 |
 | [github.com/mattermost/xml-roundtrip-validator](https://github.com/mattermost/xml-roundtrip-validator/blob/v0.1.0/LICENSE.txt) | v0.1.0 | Apache-2.0 |
