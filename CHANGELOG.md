@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.3](https://github.com/tugrahq/tugra/compare/v1.6.2...v1.6.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/russellhaering/gosaml2 to v0.13.0 ([#445](https://github.com/tugrahq/tugra/issues/445)) ([430e69c](https://github.com/tugrahq/tugra/commit/430e69c58ebe23e6416b3914883af9d131ce849e))
+* **deps:** update module github.com/russellhaering/goxmldsig to v1.6.2 ([#444](https://github.com/tugrahq/tugra/issues/444)) ([4628f11](https://github.com/tugrahq/tugra/commit/4628f113129ec323bd633b35774147207f693ded))
+
 ## [1.6.2](https://github.com/tugrahq/tugra/compare/v1.6.1...v1.6.2) (2026-12-30)
 
 
