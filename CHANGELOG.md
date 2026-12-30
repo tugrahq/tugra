@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/tugrahq/tugra/compare/v1.6.1...v1.6.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/jackc/pgx/v5 to v5.14.1 ([#441](https://github.com/tugrahq/tugra/issues/441)) ([da0a6ed](https://github.com/tugrahq/tugra/commit/da0a6ed80d92a3b368be16589fe865d41cc109bf))
+
 ## [1.6.1](https://github.com/tugrahq/tugra/compare/v1.6.0...v1.6.1) (2026-12-29)
 
 
