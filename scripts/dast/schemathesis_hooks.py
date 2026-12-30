@@ -135,13 +135,16 @@ def _only_zero_integer(case):
     """
     body = case.body if isinstance(case.body, dict) else {}
     phase = getattr(getattr(case, "meta", None), "phase", None)
-    mutations = getattr(getattr(phase, "data", None), "mutations", None) or ()
-    return bool(mutations) and all(
-        getattr(m, "path", None)
-        and m.path[0] in ZERO_IS_DEFAULT
-        and type(body.get(m.path[0])) is int
-        and body[m.path[0]] == 0
-        for m in mutations
+    data = getattr(phase, "data", None)
+    mutations = getattr(data, "mutations", None) or ()
+    fields = [m.path[0] if getattr(m, "path", None) else None for m in mutations]
+    # The coverage phase has no list of mutations: it names one location, such
+    # as /properties/invitation_ttl_seconds/anyOf/1/type.
+    location = str(getattr(data, "location", "") or "").split("/")
+    if not fields and location[1:2] == ["properties"] and location[-1] == "type":
+        fields = location[2:3]
+    return bool(fields) and all(
+        f in ZERO_IS_DEFAULT and type(body.get(f)) is int and body[f] == 0 for f in fields
     )
 
 
