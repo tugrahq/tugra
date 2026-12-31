@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.4](https://github.com/tugrahq/tugra/compare/v1.6.3...v1.6.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/zitadel/oidc/v3 to v3.57.1 ([#451](https://github.com/tugrahq/tugra/issues/451)) ([5919a0f](https://github.com/tugrahq/tugra/commit/5919a0f1e58bc28794c662d6d23d8c775cc10e30))
+
 ## [1.6.3](https://github.com/tugrahq/tugra/compare/v1.6.2...v1.6.3) (2026-12-30)
 
 
